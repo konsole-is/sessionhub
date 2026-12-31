@@ -328,9 +328,9 @@ describe('the life of a session', () => {
   });
 
   describe('Clear of a review whose pull request ended', () => {
-    const createReview = async (state: 'open' | 'merged') => {
+    const createReview = async (state: 'open' | 'merged', endedAt: number | null = null) => {
       const session = await client.request('sessions.create', { cwd: repo });
-      daemon.store.insertReview(reviewRecord({ sessionId: session.id, state }));
+      daemon.store.insertReview(reviewRecord({ sessionId: session.id, state, endedAt }));
       return session;
     };
 
@@ -360,6 +360,37 @@ describe('the life of a session', () => {
       const sessionIds = [working.id, ended.id];
       expect(await client.request('sessions.clearDone', { sessionIds })).toBe(0);
       expect(daemon.sessions.get(working.id).state).toBe('working');
+    });
+
+    it('stops one whose agent waited since before the end, and leaves one that waits since after it', async () => {
+      const end = Date.now();
+      const before = await createReview('merged', end);
+      const after = await createReview('merged', end);
+      daemon.store.updateSession(before.id, { state: 'waiting', waitingSince: end - 1000 });
+      daemon.store.updateSession(after.id, { state: 'waiting', waitingSince: end + 1000 });
+      const sessionIds = [before.id, after.id];
+      expect(await client.request('sessions.clearDone', { sessionIds })).toBe(1);
+      expect(daemon.sessions.get(before.id).state).toBe('ended');
+      expect(daemon.sessions.get(after.id).state).toBe('waiting');
+    });
+
+    it('stops one whose agent asked before the end, and leaves one that asked after it', async () => {
+      const asked = async (endedAt: number) => {
+        const { id } = await createReview('merged', endedAt);
+        const attention = 'Which one?';
+        daemon.store.addActivity(id, attention, 'attention');
+        daemon.store.updateSession(id, {
+          state: 'needs_you',
+          attention,
+          attentionKind: 'question',
+        });
+        return id;
+      };
+      const before = await asked(Date.now() + 60_000);
+      const after = await asked(Date.now() - 60_000);
+      expect(await client.request('sessions.clearDone', { sessionIds: [before, after] })).toBe(1);
+      expect(daemon.sessions.get(before).state).toBe('ended');
+      expect(daemon.sessions.get(after).state).toBe('needs_you');
     });
   });
 

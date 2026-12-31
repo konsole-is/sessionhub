@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Project, Session } from '@sessionhub/protocol';
+import type { Feature, Project, Session } from '@sessionhub/protocol';
 import { bridge, request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { useRestartStatus } from '../../api/queries.ts';
@@ -358,6 +358,20 @@ function GroupHeading({
   );
 }
 
+/** Stops or clears done sessions, also with a daemon whose `sessions.clearDone` needs a report. */
+async function clearDone(sessions: Session[]): Promise<void> {
+  const feature: Feature = 'clear-ended-reviews';
+  const isEndedReview = (session: Session) => !!session.review?.ended && isLive(session);
+  const stopsEach =
+    sessions.some(isEndedReview) && !(await bridge().daemonInfo()).features.includes(feature);
+  const toStop = stopsEach ? sessions.filter(isEndedReview) : [];
+  const sessionIds = sessions.filter((each) => !toStop.includes(each)).map(({ id }) => id);
+  await Promise.all([
+    ...toStop.map(({ id }) => request('sessions.stop', { sessionId: id })),
+    ...(sessionIds.length > 0 ? [request('sessions.clearDone', { sessionIds })] : []),
+  ]);
+}
+
 /** A Done group. Clear stops its sessions, which moves them to the group of the ended ones. */
 function DoneGroup({
   sessions,
@@ -379,8 +393,7 @@ function DoneGroup({
         busy={clear.busy}
         onClear={(button) => {
           onClear(button);
-          const sessionIds = sessions.map((session) => session.id);
-          void clear.run(() => request('sessions.clearDone', { sessionIds }));
+          void clear.run(() => clearDone(sessions));
         }}
       />
       <ErrorText error={clear.error} />

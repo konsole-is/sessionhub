@@ -42,7 +42,9 @@ function reviewStopped({ state, review }: Pick<Session, 'state' | 'review'>): bo
 
 /** True for a session that the sidebar shows as one that needs the owner. */
 export function needsYou(session: Pick<Session, 'state' | 'done' | 'review'>): boolean {
-  return session.state === 'needs_you' || (reviewStopped(session) && !isDone(session));
+  if (session.state === 'needs_you') return true;
+  const inDoneGroup = session.done?.clearedAt === null;
+  return reviewStopped(session) && !session.review?.ended && !inDoneGroup;
 }
 
 /** Whose turn it is in a review where nothing else happens, or null when its state says more. */
@@ -70,7 +72,7 @@ export function statusText(
 ): string {
   if (session.state === 'needs_you' && session.attention) return session.attention;
   if (session.state === 'waiting' && session.attention) return `Waiting: ${session.attention}`;
-  if (isDone(session))
+  if (isDone(session) && !needsYou(session))
     return session.review?.ended ? `Done · ${endLabel[session.review.ended]}` : 'Done';
   return turnText(session) ?? stateLabel[session.state];
 }

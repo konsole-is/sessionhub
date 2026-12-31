@@ -201,6 +201,8 @@ export interface SessionServiceOptions {
    * order with the other changes of the review. Without it, the archive deletes them at once.
    */
   unpinReview?: (sessionId: string) => Promise<void>;
+  /** Whether what the agent of a review session waits for is over, so that the apps show it idle. */
+  isReviewWaitOver?: (session: SessionRecord) => boolean;
 }
 
 /** A slow start with many MCP servers takes seconds, and a prompt can wait forever. */
@@ -847,6 +849,7 @@ export class SessionService {
   private readonly processFolders: typeof processFolders;
   private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
   private readonly unpinReviewOf: ((sessionId: string) => Promise<void>) | null;
+  private readonly isReviewWaitOver: (session: SessionRecord) => boolean;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
   /** Set by `setProjects`: the daemon builds the projects after the sessions. */
@@ -902,6 +905,7 @@ export class SessionService {
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.unpinReviewOf = options.unpinReview ?? null;
+    this.isReviewWaitOver = options.isReviewWaitOver ?? (() => false);
     this.instructionsDir = options.instructionsDir ?? null;
     this.shellStateDir =
       options.shellStateDir ?? join(tmpdir(), `sessionhub-shells-${process.pid}`);
@@ -2500,10 +2504,13 @@ export class SessionService {
     const now = Date.now();
     let cleared = 0;
     const stops: Promise<boolean>[] = [];
+    const stateOf = (session: SessionRecord) =>
+      session.review && this.isReviewWaitOver(session) ? 'idle' : session.state;
     for (const id of new Set(sessionIds)) {
       const session = this.store.getSession(id);
       if (!session || !awaitsClear(session)) continue;
-      if (session.state === 'idle' || (session.state === 'ended' && !session.outside)) {
+      const state = stateOf(session);
+      if (state === 'idle' || (state === 'ended' && !session.outside)) {
         // The check runs again in the turn, because work queued before it can make the
         // session work again. sessionhub cannot stop a session that started outside it.
         stops.push(
@@ -2513,7 +2520,7 @@ export class SessionService {
               'Stopped',
               (current) =>
                 !current.outside &&
-                (current.state === session.state || current.state === 'ended') &&
+                (stateOf(current) === state || current.state === 'ended') &&
                 awaitsClear(current) &&
                 current.done?.at === session.done?.at,
             ),

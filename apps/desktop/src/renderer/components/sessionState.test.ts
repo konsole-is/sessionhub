@@ -27,6 +27,17 @@ describe('needsYou', () => {
     expect(needsYou(inReview('stopped', 'ended', 'merged'))).toBe(false);
     expect(needsYou(inReview('author', 'idle'))).toBe(false);
   });
+
+  it('is true for an open review that changed after the owner cleared its done report', () => {
+    const report = { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: 2 };
+    const cleared = { ...inReview('stopped', 'ended'), done: report };
+    expect(needsYou(cleared)).toBe(true);
+    expect(statusText(cleared)).toBe(
+      'Needs you: the pull request changed, and the agent does not run',
+    );
+    expect(needsYou({ ...cleared, done: { ...report, clearedAt: null } })).toBe(false);
+    expect(needsYou({ ...inReview('stopped', 'ended', 'merged'), done: report })).toBe(false);
+  });
 });
 
 describe('statusText', () => {

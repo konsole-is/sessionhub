@@ -152,6 +152,21 @@ describe('Sidebar reviews', () => {
       expect(request).toHaveBeenCalledWith('sessions.clearDone', { sessionIds: ['r2', 'r3'] });
     });
 
+    it('stops the reviews whose pull request ended one by one with a daemon that cannot clear them', async () => {
+      const { request } = installBridge({
+        'sessions.clearDone': () => 1,
+        'sessions.stop': () => null,
+      });
+      window.sessionhub!.daemonInfo = async () => ({ app: '0.2.0', daemon: '0.1.0', features: [] });
+      show([review, merged, reported]);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Clear the done reviews' }));
+      await waitFor(() =>
+        expect(request).toHaveBeenCalledWith('sessions.stop', { sessionId: 'r2' }),
+      );
+      expect(request).toHaveBeenCalledWith('sessions.clearDone', { sessionIds: ['r3'] });
+      expect(request).not.toHaveBeenCalledWith('sessions.stop', { sessionId: 'r3' });
+    });
+
     it('asks before it archives only the stopped reviews, and names what is lost', async () => {
       const { request } = installBridge({ 'sessions.archiveEnded': () => 1 });
       show([session({ id: 's1', state: 'ended' }), review, stopped]);
