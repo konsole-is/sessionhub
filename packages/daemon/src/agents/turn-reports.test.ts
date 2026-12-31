@@ -576,6 +576,20 @@ describe('the project part of a reminder', () => {
     expect(await end(turns)).toContain(question);
   });
 
+  it('keeps the answer for its own turn when the turn before still ends', async () => {
+    const { dir } = repo();
+    const turns = inProject(dir);
+    await turns.start('s1', Date.now());
+    change(dir);
+    turns.noteCall('s1', 'end_turn', { waiting_for: 'answer', question: 'Manual or Rolling?' });
+    const before = turns.end('s1', false);
+    const started = turns.start('s1', Date.now());
+    await before;
+    await started;
+    change(dir, 'package app\n\nfunc restore() error { return nil }\n');
+    expect(await end(turns)).toContain(`Does the answer of the owner ${question}`);
+  });
+
   it('asks after the agent settled a question that the owner answered in the terminal', async () => {
     const { dir } = repo();
     const turns = inProject(dir);

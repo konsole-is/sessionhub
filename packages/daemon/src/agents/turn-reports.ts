@@ -358,6 +358,8 @@ export class TurnReports {
     turn: Turn,
     changedPaths: string[],
   ): Promise<string[]> {
+    // The owner can answer while this turn still ends. That answer belongs to the next turn.
+    if (this.turns.has(sessionId)) return [];
     const documents = this.options.sharedDocuments?.(sessionId);
     const answered = changedPaths.length > 0 && this.answered.delete(sessionId);
     if (!documents) return [];
