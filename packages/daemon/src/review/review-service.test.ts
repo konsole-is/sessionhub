@@ -1252,6 +1252,22 @@ describe('ReviewService CI results', () => {
     expect(shownWaiting(context, 1).state).toBe(state);
   });
 
+  it('asks the owner about a failed check in a truncated list after the agent was told of a failure', async () => {
+    const context = ciSetup();
+    const { agents, store, poll } = context;
+    agents.add('own');
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    store.setCiResultStatus(KEY, 'sent', undefined, 'own');
+    const read = ciRead([...failing, run('e2e', 'FAILURE')]);
+    read.detail.checksTruncated = true;
+    await poll(read);
+    expect(shownWaiting(context, 1)).toMatchObject({
+      state: 'needs_you',
+      attention: 'widgets #5: 2 checks failed',
+    });
+  });
+
   it('asks the owner about a failed check from before CI results were turned on', async () => {
     const context = ciSetup();
     const { agents, store, reviews, poll } = context;

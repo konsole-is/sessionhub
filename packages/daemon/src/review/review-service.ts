@@ -1401,7 +1401,7 @@ export class ReviewService {
     const result = last?.commit === detail.headRefOid && last.outcome === 'failed' ? last : null;
     const told = result?.status === 'sent' && (result.toldSessionId ?? session.id) === session.id;
     // Once told, the agent can wait again before it pushes a fix, such as for a local test run.
-    if (told) return null;
+    if (told && !detail.checksTruncated) return null;
     if (this.tellsCi(session.id, detail) && (!result || result.status === 'due')) return null;
     const what = failed.length === 1 ? failed[0]!.name : `${failed.length} checks`;
     return `${member.ref.repo} #${member.ref.number}: ${what} failed`;

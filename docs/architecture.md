@@ -168,7 +168,7 @@ Gemini receives CI results through its separate terminal. For Claude Code and Co
 
 Before a failure is sent, the daemon saves the log of each failed GitHub Actions job to `.sessionhub/ci-logs/<owner>/<repo>/<number>-<short sha>/<check>.log` in the session folder, at most 5 MiB of its end, and adds `.sessionhub/` to the exclude file of the repository. The message gives the path of each log, and the agent searches it. The daemon deletes the logs of older commits, the logs of a pull request that merged or closed, and all logs of a session that is archived.
 
-A failed check does not show the session as needing the owner while its agent still has to get the result, nor after the agent got it. The store keeps which session got a result, because another session can take over the pull request. A result that the agent got still counts after the owner turns CI results off, until a check runs again. A wait has no time limit. It ends when the next turn starts.
+A failed check does not show the session as needing the owner while its agent still has to get the result, nor after the agent got it. The store keeps which session got a result, because another session can take over the pull request. A result that the agent got still counts after the owner turns CI results off, until a check runs again. When GitHub returns only a part of the checks, a failed check asks for the owner also after the agent got a result. A wait has no time limit. It ends when the next turn starts.
 
 ## Agent instructions
 
