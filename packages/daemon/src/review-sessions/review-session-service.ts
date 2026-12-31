@@ -94,6 +94,7 @@ import {
   afterReview,
   isAutoreview,
   isFollowed,
+  isSubmittedReview,
   NO_ROUND,
   NOT_FOLLOWED,
   stateOfThread,
@@ -554,10 +555,18 @@ export class ReviewSessionService {
         : permission === 'autoreview'
           ? {}
           : { round: NO_ROUND };
-      const resetOwn = isHandover && review.isOwn && !following.ownReviews?.length;
+      const resetOwn =
+        isHandover &&
+        review.isOwn &&
+        (review.coveredReview === null || !isSubmittedReview(review.coveredReview, review));
       this.store.updateReview(sessionId, {
         ...(resetOwn ? { reviewedHead: null, reviewedBase: null, coveredReview: null } : {}),
-        following: { ...following, ...patch, permission },
+        following: {
+          ...following,
+          ...patch,
+          ...(resetOwn ? { reviewedCode: following.code, reviewedBaseRef: null } : {}),
+          permission,
+        },
       });
       this.notifier.changed('reviews', sessionId);
       return null;

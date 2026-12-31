@@ -478,6 +478,11 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
       sessionId: pr.world.session.id,
       permission: 'ask',
     });
+    pr.world.setFollowing({
+      ownReviews: ['R_EARLIER'],
+      reviewedCode: 'stale',
+      reviewedBaseRef: 'dev',
+    });
     await pr.addAuthorReview('R_AUTHOR', 'Addressed earlier notes.');
     expect(pr.world.record().coveredReview).toBe('R_AUTHOR');
 
@@ -488,8 +493,11 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
     await pr.read();
     expect(pr.world.record().reviewedHead).toBeNull();
     expect(pr.world.record().coveredReview).toBeNull();
+    expect(pr.world.record().following.reviewedBaseRef).toBeNull();
+    expect(pr.world.record().following.reviewedCode).toBe(pr.world.record().following.code);
     expect(sends().at(-1)).toContain('Go through all of its changes');
     expect(sends().at(-1)).toContain('Addressed earlier notes.');
     expect(sends().at(-1)).not.toContain('Read these comments of the owner');
+    expect(sends().at(-1)).not.toContain('The base branch changed');
   });
 });
