@@ -1342,6 +1342,18 @@ interface ParameterWrite {
   literal: string | null;
 }
 
+function bashAssignmentTilde(line: string, start: number): boolean {
+  while (line.startsWith('\\\n', start)) start += 2;
+  if (line[start] !== '~') return false;
+  for (let i = start + 1; i < line.length; i++) {
+    const c = line[i]!;
+    if (':/ \t\n;|&<>'.includes(c)) break;
+    if (c === '\\' && line[i + 1] === '\n') i++;
+    else if (/['"\\]/.test(c)) return false;
+  }
+  return true;
+}
+
 /** A shell word with outer quotes removed and nested expansions left unevaluated. */
 function shellWord(
   line: string,
@@ -1360,6 +1372,7 @@ function shellWord(
   let numericTest = false;
   let pattern = false;
   let expands = false;
+  let bashAssignment: boolean | undefined;
   let brace = false;
   let i = start;
   if (mode === 'command' && bashOrZsh(shell) && /^\[\[(?=\s)/.test(line.slice(start))) {
@@ -1379,6 +1392,14 @@ function shellWord(
         if (shell === 'bash') pattern = true;
       }
       if ((c === '~' && i === start) || c === '(') expands = true;
+      if (
+        !expands &&
+        shell === 'bash' &&
+        ((c === '=' && bashAssignment === undefined) || (c === ':' && bashAssignment))
+      ) {
+        bashAssignment ??= /^[A-Za-z_]\w*\+?$/.test(line.slice(start, i).replaceAll('\\\n', ''));
+        expands = bashAssignment && bashAssignmentTilde(line, i + 1);
+      }
     }
     if (close === '))' && c === ')') {
       if (next !== ')') return { word: '', end: start };

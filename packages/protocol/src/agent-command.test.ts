@@ -2432,6 +2432,15 @@ it.each([
   ['codex -- $((1+2))', 'bash'],
   ['codex -- "Check $=TARGET"', 'zsh'],
   ['codex -- "Check $^TARGET"', 'zsh'],
+  ['codex -- TASK=~/repo', 'bash'],
+  ['codex -- TASK+=~/repo', 'bash'],
+  ['codex -- TA\\\nSK=\\\n~/repo', 'bash'],
+  ['codex -- TASK=~\\\n/repo', 'bash'],
+  ['codex -- TASK=~"literal":~/repo', 'bash'],
+  ['codex -- TASK=src:~/repo', 'bash'],
+  ['codex -- TASK=~/"my repo"', 'bash'],
+  ['codex resume 0199 -- TASK="src":~/repo', 'bash'],
+  ['codex resume --last _TASK2+=src:~+/repo', 'bash'],
   ['codex -- ~/task', 'zsh'],
   ['codex -- *.ts', 'sh'],
   ['codex -- {a,b}', 'bash'],
@@ -2444,11 +2453,34 @@ it.each([
 });
 
 it.each([
+  ['"TASK=~/repo"', 'TASK=~/repo'],
+  ['TASK="~/repo"', 'TASK=~/repo'],
+  ['TASK=\\~/repo', 'TASK=~/repo'],
+  ['TASK=~"/repo"', 'TASK=~/repo'],
+  ['TASK=~\\/repo', 'TASK=~/repo'],
+  ['TASK"="~/repo', 'TASK=~/repo'],
+  ['TASK\\=~/repo', 'TASK=~/repo'],
+  ['TASK=src":"~/repo', 'TASK=src:~/repo'],
+  ['TASK=src\\:~/repo', 'TASK=src:~/repo'],
+  ['TASK=src=~/repo', 'TASK=src=~/repo'],
+  ['TASK-NAME=~/repo', 'TASK-NAME=~/repo'],
+  ['src:~/repo', 'src:~/repo'],
+])('keeps the tilde literal in the Bash argument %s', (argument, expected) => {
+  expect(agentPrompt('codex -- ' + argument)).toBe(expected);
+});
+
+it.each(['sh', 'dash', 'zsh', 'fish'])('keeps assignment arguments literal in %s', (shell) => {
+  expect(agentPrompt('codex -- TASK=~/repo', shell)).toBe('TASK=~/repo');
+  expect(agentPrompt('codex resume 0199 -- TASK=src:~/repo', shell)).toBe('TASK=src:~/repo');
+});
+
+it.each([
   ['claude -- "Check the parser."', 'Check the parser.'],
   ["exec env MODE=test claude --model opus 'Check the parser.'", 'Check the parser.'],
   ['claude --verbose --dangerously-skip-permissions Check\\ this', 'Check this'],
   ['claude --resume original "Check the parser."', 'Check the parser.'],
   ['claude --continue "Check $HOME"', null],
+  ['claude --resume original -- TASK=src:~/repo', null],
   ["claude -p 'Check $HOME'", 'Check $HOME'],
   ["claude -p 'Summarize.'", 'Summarize.'],
   ["claude 'Summarize.'", 'Summarize.'],
