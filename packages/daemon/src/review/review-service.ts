@@ -330,22 +330,26 @@ export class ReviewService {
    * The items that the poll reads. `tracked` are those of `itemMembers`. `archived` are those
    * that only archived sessions of a project have: they are linked items, which raise no alert,
    * because nobody answers their feedback. Deletes what the store keeps of any other item, and
-   * the feedback state of each item that no session registered itself.
+   * the feedback state from before the archive.
    */
   private currentItems(rows: ReadonlyMap<string, HostItemRecord>) {
     const { members: tracked, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
     const history = this.archivedMembers(rows);
-    const registered = new Set(
-      [...tracked.values()].filter((member) => !member.linkedOnly).map((member) => member.key),
-    );
+    // Only a session that registers an item sets baselined, and the reset clears it. So the
+    // owner can discuss an item that a live pull request still names, and the next poll keeps it.
+    const leftByArchive = (key: string) =>
+      rows.get(key)?.baselined === true &&
+      history.members.get(key)?.linkedOnly === false &&
+      tracked.get(key)?.linkedOnly !== false;
+    const kept = new Set([...keep].filter((key) => !leftByArchive(key)));
     for (const key of rows.keys()) {
-      if (registered.has(key)) continue;
+      if (kept.has(key)) continue;
       this.store.setValue(newsVersionKey(key), null);
       this.store.setValue(approvalVersionsKey(key), null);
     }
-    this.store.keepHostItems(registered, new Set([...keep, ...history.keep]));
+    this.store.keepHostItems(kept, history.keep);
     const archived = [...history.members.values()]
       .filter((member) => !tracked.has(member.key))
       .map((member) => ({ ...member, linkedOnly: true, artifacts: [] }));

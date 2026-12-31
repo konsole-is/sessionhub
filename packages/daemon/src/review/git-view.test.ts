@@ -97,6 +97,16 @@ describe('ReviewService items', () => {
     expect(reviews.gitView('parent').items).toEqual([]);
   });
 
+  it('keeps the discussion of an issue that only a pull request of a session names', async () => {
+    const { store, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(true);
+    await reviews.poll(true);
+    store.openDiscussion('github:acme/widgets#7', 'IC_1', 1, 'child');
+    await reviews.poll(true);
+    expect(store.hasDiscussion('github:acme/widgets#7', 'IC_1')).toBe(true);
+  });
+
   describe('for a session archived while in a project', () => {
     afterEach(() => vi.useRealTimers());
 
@@ -185,8 +195,10 @@ describe('ReviewService items', () => {
       expect(reviews.gitView('other').items[0]!.waiting).toEqual([]);
     });
 
-    it('lets nothing old wait when a live pull request names the item since before the archive', async () => {
-      const { store, host, reviews } = await inProject(ISSUE, 'issue');
+    /** The archived session registered the issue, and a pull request of a live session names it. */
+    const namedByLive = async () => {
+      const world = await inProject(ISSUE, 'issue');
+      const { store, host, reviews } = world;
       const pr = prRead();
       const issues = [{ ...pr.detail.issues[0]!, url: ISSUE }];
       const named = { ...pr, detail: { ...pr.detail, issues } };
@@ -196,10 +208,26 @@ describe('ReviewService items', () => {
       await reviews.poll(true);
       store.updateSession('child', { state: 'archived' });
       host.answer = (ref) => (ref.number === 5 ? named : commented());
+      return world;
+    };
+
+    it('lets nothing old wait when a live pull request names the item since before the archive', async () => {
+      const { store, reviews } = await namedByLive();
       await reviews.poll(true);
       store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
       await reviews.poll(true);
       expect(reviews.gitView('other').items[0]).toMatchObject({ url: ISSUE, waiting: [] });
+    });
+
+    it('drops the discussion at the archive, and keeps one that starts later', async () => {
+      const { store, reviews } = await namedByLive();
+      const key = 'github:acme/widgets#12';
+      store.openDiscussion(key, 'IC_before', 1, 'child');
+      reviews.sessionArchived();
+      expect(store.hasDiscussion(key, 'IC_before')).toBe(false);
+      store.openDiscussion(key, 'IC_later', 1, 'parent');
+      await reviews.poll(true);
+      expect(store.hasDiscussion(key, 'IC_later')).toBe(true);
     });
 
     /** Archives the session while the host answers the next read. */
