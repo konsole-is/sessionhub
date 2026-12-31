@@ -19,6 +19,7 @@ import type {
   Project,
   ProjectAlert,
   ProjectAlertItem,
+  ProjectAutopilot,
   ProjectView,
   RepositoryRow,
   RequestedReviews,
@@ -791,6 +792,11 @@ export interface Methods {
   };
   'projects.list': { params: Record<string, never>; result: Project[] };
   'projects.get': { params: { projectId: string }; result: ProjectView };
+  /** Only the owner can save these settings. Saving with autopilot enabled retries failed starts. */
+  'projects.setAutopilot': {
+    params: { projectId: string } & Omit<ProjectAutopilot, 'failures'>;
+    result: ProjectView;
+  };
   /**
    * What still waits for the owner in each project, in the order of the ids. An alert whose item
    * is not in the answer is over. A project that does not exist has nothing that waits.

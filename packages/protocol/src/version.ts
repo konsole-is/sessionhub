@@ -12,6 +12,7 @@ export const FEATURES = [
   'setup-checks',
   'review-approval',
   'start-steps',
+  'project-autopilot',
   'parakeet-ultra',
   'autoreview',
 ] as const;

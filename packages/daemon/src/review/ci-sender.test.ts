@@ -2,11 +2,15 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate as tick } from 'node:timers/promises';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { defaultConfig, type Config } from '@sessionhub/protocol';
 import { FakeCodeHost, issueRead, prRead } from '../../test/fake-code-host.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
+import { TurnReports } from '../agents/turn-reports.ts';
 import { HostRegistry } from '../hosts/registry.ts';
+import { Autopilot } from '../projects/autopilot.ts';
+import { ProjectService } from '../projects/project-service.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import type { SessionRecord } from '../store/store.ts';
@@ -97,10 +101,31 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
         confirm: (news) => sender.confirmNews(news),
       },
     });
-    const sender = new CiSender({ store, reviews, sessions, notifier, config, hosts });
-    return { reviews, sessions, sender };
+    const projects = new ProjectService({
+      store,
+      sessions,
+      identity: { memberId: 'owner', deviceSeed: Buffer.alloc(32), devicePublicKey: '00' },
+      notify: (topic) => notifier.changed(topic),
+    });
+    const turns = new TurnReports({
+      store,
+      roots: async () => [],
+      covered: () => new Set(),
+      linkedTests: () => new Set(),
+    });
+    const autopilot = new Autopilot({
+      projects,
+      sessions,
+      store,
+      notifier,
+      turns,
+      config,
+      pendingStop: () => false,
+    });
+    const sender = new CiSender({ store, reviews, sessions, notifier, config, hosts, autopilot });
+    return { reviews, sessions, sender, projects, turns, autopilot };
   };
-  const { reviews, sessions, sender } = reopen();
+  const { reviews, sessions, sender, projects, autopilot, turns } = reopen();
   await sender.run();
   /** Lets the host give `reads` by pull request number, and reads twice, so that the reads agree. */
   const settle = async (reads: Record<number, ReturnType<typeof ciRead>>) => {
@@ -120,6 +145,9 @@ async function setup(numbers = [5], patch: Partial<SessionRecord> = {}) {
     reviews,
     sessions,
     sender,
+    projects,
+    autopilot,
+    turns,
     settle,
     reopen,
     typed,
@@ -154,6 +182,141 @@ describe('ciDelivery', () => {
 });
 
 describe('CiSender', () => {
+  const app = { sessionId: null, confirmed: [] };
+  async function waitingProject(kind: string) {
+    const ctx = await setup([5], {
+      state: 'waiting',
+      attention: 'CI',
+      waitingSince: 7,
+      agentSessionId: 'original',
+    });
+    const { projects, store, settle, reviews } = ctx;
+    const { id: projectId } = projects.create({ name: 'Parser', fromSessionId: 'A' });
+    projects.setAutopilot({ projectId, enabled: true, prompt: null, limit: 1 });
+    await settle({ 5: ciRead(passing) });
+    if (kind === 'news') await settle({ 5: ciRead(passing, '3f2a9c1d0e', 'MERGED') });
+    const due = () =>
+      kind === 'news'
+        ? reviews.pullRequestNews().some((news) => news.sessionId === 'A')
+        : store.ciResult(key(5))?.status === 'due';
+    expect(due()).toBe(true);
+    onTestFinished(() => ctx.sender.stop());
+    return { ...ctx, projectId, due };
+  }
+
+  it('lets the working agent take CI through a hook while the project is full', async () => {
+    const { sender, store, typed, due } = await waitingProject('CI');
+    store.updateSession('A', { state: 'working' });
+    await sender.run();
+    expect(typed()).toBe('');
+    expect(sender.take('A')).toContain('All 2 checks passed.');
+    expect(due()).toBe(false);
+  });
+
+  it('counts CI queued for the next turn of a working Codex without a hook', async () => {
+    const { sender, settings, sessions, store, due, autopilot, turns } = await waitingProject('CI');
+    settings.reviews.sendWhen = 'now';
+    store.updateSession('A', { state: 'working', hooksSeen: false, usesCodex: true });
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await sender.run();
+    await vi.waitFor(() => expect(due()).toBe(false), 3000);
+    expect(send).toHaveBeenCalledOnce();
+    store.updateSession('A', { state: 'idle' });
+    expect(autopilot.canWake(store.getSession('A')!)).toBe(false);
+    await turns.start('A', 20);
+    expect(autopilot.canWake(store.getSession('A')!)).toBe(true);
+  });
+
+  it('sends a kept result during a pause and counts the wake when autopilot resumes', async () => {
+    const { sender, store, typed, due, projects, projectId, autopilot, turns } =
+      await waitingProject('CI');
+    store.insertSession(sessionRecord({ id: 'B', state: 'working' }));
+    projects.request(projectId, { kind: 'joinSession', sessionId: 'B' }, app);
+    await sender.run();
+    expect(typed()).toBe('');
+    projects.setAutopilot({ projectId, enabled: false, prompt: null, limit: 1 });
+    await sender.run();
+    await vi.waitFor(() => expect(due()).toBe(false), 3000);
+    expect(typed()).toContain('All 2 checks passed.');
+    store.updateSession('B', { state: 'idle' });
+    projects.setAutopilot({ projectId, enabled: true, prompt: null, limit: 1 });
+    expect(autopilot.canWake(store.getSession('B')!)).toBe(false);
+    await turns.start('A', 20);
+    expect(autopilot.canWake(store.getSession('B')!)).toBe(true);
+  });
+
+  it.each(['CI', 'news'])(
+    'checks the project limit before typing %s and before Enter',
+    async (kind) => {
+      const { sender, projects, projectId, store, terminals, typed, due } =
+        await waitingProject(kind);
+      store.insertSession(sessionRecord({ id: 'B', state: 'working' }));
+      projects.request(projectId, { kind: 'joinSession', sessionId: 'B' }, app);
+      await sender.run();
+      expect(typed()).toBe('');
+      store.updateSession('B', { state: 'idle' });
+      await sender.run();
+      expect(typed()).toContain(kind === 'CI' ? 'CI results:' : 'was merged');
+      store.updateSession('B', { state: 'starting' });
+      await vi.waitFor(() => expect(terminals.written[1]).toContain('\x15'), 3000);
+      expect(due()).toBe(true);
+      sender.start();
+      await tick();
+      projects.setAutopilot({ projectId, enabled: true, prompt: null, limit: 2 });
+      await vi.waitFor(() => expect(due()).toBe(false), 3000);
+      expect(terminals.written.filter((text) => text === '\r')).toHaveLength(1);
+    },
+  );
+
+  it.each([
+    ['CI', 'accepted'],
+    ['news', 'accepted'],
+    ['CI', 'uncertain'],
+    ['news', 'uncertain'],
+    ['CI', 'refused'],
+    ['news', 'refused'],
+  ] as const)('counts a %s wake across restart when the queue is %s', async (kind, result) => {
+    const { sender, sessions, projects, projectId, store, cwd, reopen, notifier, due } =
+      await waitingProject(kind);
+    store.updateSession('A', { agent: 'codex', hooksSeen: false, usesCodex: true });
+    const send = vi.fn(async () => {
+      if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+      return result === 'accepted';
+    });
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await sender.run();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    await tick();
+    expect(due()).toBe(result !== 'accepted');
+    sender.stop();
+    projects.request(projectId, { kind: 'addRepository', path: cwd, name: 'repo' }, app);
+    projects.changePlan({
+      projectId,
+      changes: [{ kind: 'add', title: 'Docs', after: null, sessionId: null }],
+    });
+    const stepId = projects.get(projectId).steps[0]!.id;
+    projects.changePlan({
+      projectId,
+      changes: [{ kind: 'declare', stepId, waitsFor: [], repository: null }],
+    });
+    const next = reopen();
+    const start = vi.spyOn(next.sessions, 'create').mockRejectedValue(new Error('No terminal'));
+    next.autopilot.start();
+    onTestFinished(() => next.autopilot.stop());
+    await tick();
+    await tick();
+    if (result !== 'refused') {
+      expect(start).not.toHaveBeenCalled();
+      if (result === 'uncertain') next.turns.forget('A');
+      else if (kind === 'CI') await next.turns.start('A', 20);
+      else store.updateSession('A', { waitingSince: 8 });
+      notifier.changed('sessions');
+    }
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+    expect(start.mock.calls[0]![0].stepIds).toEqual([stepId]);
+  });
+
   it('types a failure with the path of its saved log, and the instructions of the owner', async () => {
     const { store, cwd, sender, settle, typed, activity, settings } = await setup();
     settings.reviews.ciInstructions = 'Grep the log.';
@@ -534,6 +697,70 @@ describe('CiSender', () => {
 
   const wait = { state: 'waiting', attention: 'Review of #5' } as const;
 
+  it.each(['CI', 'news'])('allows Retry for the same Gemini project %s wake', async (kind) => {
+    const first = await waitingProject(kind);
+    first.store.updateSession('A', { agent: 'gemini' });
+    const path = join(first.cwd, 'original.jsonl');
+    writeFileSync(path, '');
+    const send = connectGemini(first.sessions, path).mockResolvedValueOnce(false);
+    await first.sender.run();
+    const queue = first.sessions.geminiMessages;
+    await queue.settle();
+    const [{ id }] = send.mock.calls[0]!;
+    queue.retry('A', id);
+    await queue.settle();
+    expect(send.mock.calls.map(([delivery]) => delivery.id)).toEqual([id, id]);
+    expect(first.due()).toBe(false);
+  });
+
+  it.each(['CI', 'news'])('recovers the Gemini receipt for a project %s wake', async (kind) => {
+    const first = await waitingProject(kind);
+    first.store.updateSession('A', { agent: 'gemini' });
+    const path = join(first.cwd, 'original.jsonl');
+    writeFileSync(path, '');
+    const send = connectGemini(first.sessions, path).mockResolvedValueOnce(false);
+    await first.sender.run();
+    await first.sessions.geminiMessages.settle();
+    const [{ id, text }] = send.mock.calls[0]!;
+    first.sender.stop();
+    await first.sessions.geminiMessages.stop();
+    const next = first.reopen();
+    onTestFinished(() => next.sender.stop());
+    const resumed = connectGemini(next.sessions, path);
+    await next.reviews.poll(true);
+    await next.sender.run();
+    const queue = next.sessions.geminiMessages;
+    await queue.settle();
+    expect(queue.pending('A')).toMatchObject({ id, state: 'uncertain', count: 1 });
+    writeFileSync(
+      path,
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+      }) + '\n',
+    );
+    queue.wake('A');
+    await queue.settle();
+    expect(resumed).not.toHaveBeenCalled();
+    expect(queue.pending('A')).toBeUndefined();
+    expect(first.due()).toBe(false);
+  });
+
+  function connectGemini(sessions: SessionService, transcriptPath: string) {
+    vi.spyOn(sessions.gemini, 'has').mockReturnValue(true);
+    vi.spyOn(sessions, 'geminiDeliveryStatus').mockReturnValue({
+      conversationId: 'original',
+      transcriptPath,
+      agentState: 'idle',
+      taskCount: 0,
+      toolConfirmationPending: false,
+      searchPath: '',
+    });
+    return vi.spyOn(sessions.gemini, 'deliver').mockResolvedValue(true);
+  }
+
   async function restartWithNews(
     read: ReturnType<typeof ciRead>,
     accepted: boolean,
@@ -544,18 +771,7 @@ describe('CiSender', () => {
     const first = await setup([5, 6], { ...wait, agent: 'gemini', agentSessionId: 'original' });
     const transcriptPath = join(first.cwd, 'original.jsonl');
     writeFileSync(transcriptPath, '{}\n');
-    const connect = (sessions: SessionService) => {
-      vi.spyOn(sessions.gemini, 'has').mockReturnValue(true);
-      vi.spyOn(sessions, 'geminiDeliveryStatus').mockReturnValue({
-        conversationId: 'original',
-        transcriptPath,
-        agentState: 'idle',
-        taskCount: 0,
-        toolConfirmationPending: false,
-        searchPath: '',
-      });
-      return vi.spyOn(sessions.gemini, 'deliver').mockResolvedValue(true);
-    };
+    const connect = (sessions: SessionService) => connectGemini(sessions, transcriptPath);
     const send = connect(first.sessions).mockResolvedValueOnce(false);
     await first.settle({ 5: known, 6: approvedRead(0) });
     await first.settle({ 5: read, 6: other });

@@ -1,0 +1,565 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultConfig, type PlanChange } from '@sessionhub/protocol';
+import { fakeAgentCommand, memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
+import { TurnReports } from '../agents/turn-reports.ts';
+import { TerminalHost } from '../pty/terminal-host.ts';
+import { SessionService } from '../sessions/session-service.ts';
+import { Autopilot, readyGroups } from './autopilot.ts';
+import { ChangeNotes } from './change-notes.ts';
+import { ProjectService } from './project-service.ts';
+
+const app = { sessionId: null, confirmed: [] };
+const settle = async () => {
+  await setImmediate();
+  await setImmediate();
+  await setImmediate();
+};
+
+function setup() {
+  const store = memoryStore();
+  const notifier = quietNotifier();
+  const config = () => ({
+    ...defaultConfig(),
+    agents: { fake: { command: fakeAgentCommand, resume: null } },
+    defaultAgent: 'fake',
+  });
+  const host = new TerminalHost();
+  const sessions = new SessionService({
+    store,
+    notifier,
+    host,
+    config,
+    projectWakes: (): Autopilot => autopilot,
+  });
+  const projects = new ProjectService({
+    store,
+    sessions,
+    identity: { memberId: 'owner', deviceSeed: Buffer.alloc(32), devicePublicKey: '00' },
+    notify: (topic) => notifier.changed(topic),
+  });
+  sessions.setProjects(projects);
+  const { id: projectId } = projects.create({ name: 'Parser' });
+  const view = () => projects.get(projectId);
+  const set = (enabled: boolean, limit = 2) =>
+    projects.setAutopilot({ projectId, enabled, limit, prompt: null });
+  const repo = (path: string, replaces?: string) =>
+    projects.request(projectId, { kind: 'addRepository', path, replaces, name: 'parser' }, app);
+  const plan = (...changes: PlanChange[]) => projects.changePlan({ projectId, changes });
+  plan(
+    ...['Docs', 'Parser', 'Examples', 'Later', 'Tests'].reverse().map((title): PlanChange => ({
+      kind: 'add',
+      title,
+      sessionId: null,
+      after: null,
+    })),
+  );
+  const [docs, parser, examples, later, tests] = view().steps.map((step) => step.id) as [
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+  const declare = (
+    stepId: string,
+    repository: string | null = null,
+    waitsFor: string[] = [],
+  ): PlanChange => ({ kind: 'declare', stepId, repository, waitsFor });
+  const turns = new TurnReports({
+    store,
+    roots: async () => [],
+    covered: () => new Set(),
+    linkedTests: () => new Set(),
+  });
+  const stopping = new Set<string>();
+  const autopilot = new Autopilot({
+    projects,
+    sessions,
+    store,
+    notifier,
+    turns,
+    config,
+    pendingStop: (id) => stopping.has(id),
+  });
+  return {
+    autopilot,
+    host,
+    store,
+    notifier,
+    projects,
+    sessions,
+    turns,
+    stopping,
+    projectId,
+    set,
+    view,
+    repo,
+    plan,
+    declare,
+    docs,
+    parser,
+    examples,
+    later,
+    tests,
+  };
+}
+
+describe('project autopilot', () => {
+  let context: ReturnType<typeof setup>;
+
+  beforeEach(() => {
+    context = setup();
+  });
+
+  afterEach(async () => {
+    await context.autopilot.stop();
+    context.store.db.close();
+  });
+
+  it('does not start on an incomplete plan, without a destination, or without owner opt-in', async () => {
+    const { sessions, repo, set, plan, declare, parser, autopilot } = context;
+    const starts = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('Unexpected start'));
+    autopilot.start();
+    set(true);
+    await settle();
+    plan(declare(parser));
+    await settle();
+    set(false);
+    repo('/a');
+    await settle();
+    expect(starts).not.toHaveBeenCalled();
+  });
+
+  it('counts a reservation for several steps once against the project limit', async () => {
+    const {
+      sessions,
+      repo,
+      set,
+      view,
+      projects,
+      projectId,
+      plan,
+      declare,
+      parser,
+      docs,
+      tests,
+      autopilot,
+    } = context;
+    const starts = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('No terminal'));
+    repo('/a');
+    plan(declare(parser), declare(docs), declare(tests));
+    const manual = projects.reserveSteps(projectId, [docs, parser], false);
+    set(true);
+    await settle();
+    autopilot.start();
+    await settle();
+    expect(starts.mock.calls.map(([params]) => params.stepIds)).toEqual([[tests]]);
+    expect(view().autopilot!.failures).toEqual([{ stepIds: [tests], message: 'No terminal' }]);
+    manual.cancel();
+  });
+
+  it('holds a slot during a permission request and frees it for an owner question', async () => {
+    const { sessions, store, projects, projectId, repo, set, plan, declare, parser, autopilot } =
+      context;
+    store.insertSession(
+      sessionRecord({
+        id: 's',
+        state: 'needs_you',
+        attentionKind: 'permission',
+        attention: 'Allow this?',
+      }),
+    );
+    projects.request(projectId, { kind: 'joinSession', sessionId: 's' }, app);
+    const starts = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('No terminal'));
+    repo('/a');
+    plan(declare(parser));
+    set(true, 1);
+    autopilot.start();
+    await settle();
+    expect(starts).not.toHaveBeenCalled();
+    store.updateSession('s', { attentionKind: 'question', attention: 'Which file?' });
+    autopilot.wake();
+    await settle();
+    expect(starts).toHaveBeenCalledOnce();
+  });
+
+  it('holds a slot while a Stop can still return a session to work', async () => {
+    const {
+      sessions,
+      store,
+      projects,
+      projectId,
+      stopping,
+      repo,
+      set,
+      plan,
+      declare,
+      parser,
+      autopilot,
+    } = context;
+    store.insertSession(sessionRecord({ id: 's', state: 'idle' }));
+    projects.request(projectId, { kind: 'joinSession', sessionId: 's' }, app);
+    const starts = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('No terminal'));
+    repo('/a');
+    plan(declare(parser));
+    set(true, 1);
+    stopping.add('s');
+    autopilot.start();
+    await settle();
+    expect(starts).not.toHaveBeenCalled();
+    store.updateSession('s', { state: 'working' });
+    stopping.delete('s');
+    autopilot.wake();
+    await settle();
+    expect(starts).not.toHaveBeenCalled();
+    store.updateSession('s', { state: 'idle' });
+    autopilot.wake();
+    await settle();
+    expect(starts).toHaveBeenCalledOnce();
+  });
+
+  it('groups only ready steps with the same destination in plan order', () => {
+    const {
+      projects,
+      projectId,
+      set,
+      view,
+      repo,
+      plan,
+      declare,
+      docs,
+      parser,
+      examples,
+      later,
+      tests,
+    } = context;
+    repo('/a');
+    repo('/b');
+    repo('/gone');
+    plan(
+      { kind: 'recommend', stepIds: [examples, tests, docs, later], reason: 'One feature' },
+      { kind: 'wait', stepId: later, on: docs, reason: 'Needs examples' },
+      declare(later, '/a', [docs]),
+      declare(docs, '/a'),
+      declare(examples, '/a'),
+      declare(tests, '/b'),
+    );
+    set(true);
+    const groups = () => readyGroups(view()).map((group) => group.stepIds);
+    expect(groups()).toEqual([[docs, examples], [tests]]);
+    plan(declare(parser));
+    expect(groups()).toEqual([[docs, examples], [tests]]);
+    plan(declare(parser, '/gone'));
+    expect(groups()).toEqual([[docs, examples], [parser], [tests]]);
+    repo('/new', '/gone');
+    const start = projects.reserveSteps(projectId, [docs], false);
+    expect(groups()).toEqual([[examples], [tests]]);
+    start.cancel();
+    expect(groups()).toEqual([[docs, examples], [tests]]);
+  });
+
+  describe('project notes sent before enabling autopilot', () => {
+    let notes: ChangeNotes;
+
+    beforeEach(() => {
+      const { store, sessions, projects, projectId, plan, repo, declare, parser, notifier } =
+        context;
+      store.insertSession(sessionRecord({ id: 's', hooksSeen: true, agentSessionId: 'original' }));
+      store.insertTerminal({ id: 't', sessionId: 's', kind: 'agent', title: '', cwd: '/a' });
+      projects.request(projectId, { kind: 'joinSession', sessionId: 's' }, app);
+      repo('/a');
+      plan(declare(parser));
+      vi.spyOn(sessions, 'agentRunning').mockReturnValue(true);
+      vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
+      notes = new ChangeNotes({ store, sessions, projects, notifier });
+    });
+
+    afterEach(() => notes.stop());
+
+    it.each(['terminal', 'accepted', 'uncertain', 'refused'])(
+      'holds the slot until the note starts a turn unless delivery is refused (%s)',
+      async (result) => {
+        const { sessions, host, autopilot, set, turns } = context;
+        const write = vi.spyOn(host, 'write');
+        const send = vi.fn(async () => {
+          if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+          if (result === 'refused') set(true, 1);
+          return result === 'accepted';
+        });
+        if (result !== 'terminal')
+          sessions.setInbox('s', { open: async () => ({ send, close: () => {} }) });
+        const delivery = vi.spyOn(sessions, 'deliverToAgent');
+        await notes.run();
+        expect(delivery).toHaveBeenCalledOnce();
+        expect(await delivery.mock.results[0]!.value).toBe(
+          result === 'terminal' || result === 'accepted',
+        );
+        if (result === 'terminal') expect(write).toHaveBeenCalledWith('t', '\r');
+        else {
+          expect(send).toHaveBeenCalledOnce();
+          expect(write).not.toHaveBeenCalled();
+        }
+        const start = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('No terminal'));
+        set(true, 1);
+        autopilot.start();
+        await settle();
+        if (result !== 'refused') {
+          expect(start).not.toHaveBeenCalled();
+          await turns.start('s', 20);
+          autopilot.wake();
+          await settle();
+        }
+        expect(start).toHaveBeenCalledOnce();
+      },
+    );
+
+    it.each([false, true])(
+      'counts a Gemini note including a retry without a listener (retry %s)',
+      async (retry) => {
+        const { sessions, store, autopilot, set, turns } = context;
+        const transcriptPath = join(mkdtempSync(join(tmpdir(), 'note-')), 'log');
+        writeFileSync(transcriptPath, '{}\n');
+        store.updateSession('s', { agent: 'gemini' });
+        vi.spyOn(sessions.gemini, 'has').mockReturnValue(true);
+        vi.spyOn(sessions, 'geminiDeliveryStatus').mockReturnValue({
+          conversationId: 'original',
+          transcriptPath,
+          searchPath: '',
+          agentState: 'idle',
+          taskCount: 0,
+          toolConfirmationPending: false,
+        });
+        const send = vi
+          .spyOn(sessions.gemini, 'deliver')
+          .mockResolvedValue(true)
+          .mockResolvedValueOnce(false);
+        const queue = sessions.geminiMessages;
+        await notes.run();
+        await queue.settle();
+        expect(send).toHaveBeenCalledOnce();
+        queue.finishSession('s');
+        if (retry) {
+          await turns.start('s', 20);
+          queue.retry('s', queue.pending('s')!.id);
+          await queue.settle();
+          expect(send).toHaveBeenCalledTimes(2);
+        }
+        set(true, 1);
+        expect(autopilot.canWake(store.getSession('s')!)).toBe(false);
+      },
+    );
+  });
+
+  describe('dependency waits', () => {
+    const messages: string[] = [];
+    let beforeSubmit: () => void;
+    const report = () =>
+      context.turns.noteCall('s', 'end_turn', {
+        waiting_for: 'external',
+        waiting_on: 'Parser',
+        dependency_step_id: context.docs,
+      });
+    const complete = () => {
+      context.projects.request(
+        context.projectId,
+        {
+          kind: 'reportStep',
+          stepId: context.parser,
+          state: 'done',
+          links: [],
+        },
+        { sessionId: 'a', confirmed: [] },
+      );
+    };
+
+    beforeEach(() => {
+      const { store, sessions, projects, projectId, set, plan, docs, parser, declare } = context;
+      for (const id of ['s', 'a']) {
+        store.insertSession(
+          sessionRecord({ id, state: 'waiting', hooksSeen: true, attention: 'Parser' }),
+        );
+        projects.request(projectId, { kind: 'joinSession', sessionId: id }, app);
+      }
+      plan(
+        { kind: 'wait', stepId: docs, on: parser, reason: 'Uses its names' },
+        declare(docs, null, [parser]),
+        { kind: 'assign', stepId: docs, sessionId: 's' },
+        { kind: 'assign', stepId: parser, sessionId: 'a' },
+      );
+      beforeSubmit = () => {};
+      messages.length = 0;
+      vi.spyOn(sessions, 'agentRunning').mockReturnValue(true);
+      vi.spyOn(sessions, 'deliverToAgent').mockImplementation(async (id, text, options) => {
+        if (options.ready && !options.ready()) return false;
+        beforeSubmit();
+        if (options.canSubmit && !options.canSubmit()) return false;
+        messages.push(id + ' ' + text);
+        options.onSubmitted?.();
+        return true;
+      });
+      set(true, 1);
+      report();
+    });
+
+    it('resumes the original session once after the prerequisite and the Stop hook finish', async () => {
+      const { autopilot, stopping, notifier, docs } = context;
+      autopilot.start();
+      await settle();
+      expect(messages).toEqual([]);
+      stopping.add('s');
+      complete();
+      await settle();
+      expect(messages).toEqual([]);
+      stopping.delete('s');
+      notifier.changed('sessions');
+      await settle();
+      complete();
+      notifier.changed('sessions');
+      await settle();
+      expect(messages).toHaveLength(1);
+      expect(messages[0]).toMatch(/^s /);
+      expect(messages[0]).toContain(docs);
+    });
+
+    it('resumes once after the last prerequisite is removed and the empty set is confirmed', async () => {
+      const { autopilot, plan, docs, parser, projects, projectId, declare, notifier } = context;
+      autopilot.start();
+      plan({ kind: 'unwait', stepId: docs, on: parser });
+      await settle();
+      expect(messages).toEqual([]);
+      projects.changePlan({
+        projectId,
+        sessionId: 's',
+        changes: [declare(docs, null, [])],
+      });
+      await settle();
+      expect(messages[0]).toMatch(/^s /);
+      expect(messages[0]).toContain(`The prerequisites of your step ${docs} no longer block it`);
+      notifier.changed('sessions');
+      await settle();
+      expect(messages).toHaveLength(1);
+    });
+
+    it('counts manual work and gives a free slot to a resume before a new start', async () => {
+      const { store, sessions, notifier, autopilot, repo, plan, declare, tests } = context;
+      const starts = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('Unexpected start'));
+      repo('/a');
+      plan(declare(tests));
+      complete();
+      store.updateSession('a', { state: 'working' });
+      autopilot.start();
+      await settle();
+      expect(messages).toEqual([]);
+      expect(starts).not.toHaveBeenCalled();
+      store.updateSession('a', { state: 'needs_you', attentionKind: 'question' });
+      notifier.changed('sessions');
+      await settle();
+      expect(messages).toHaveLength(1);
+      expect(starts).not.toHaveBeenCalled();
+    });
+
+    it.each(['Parser ready', 'Parser  \nready'])(
+      'matches the wait when the agent displays %j',
+      async (attention) => {
+        const { turns, docs, store, autopilot } = context;
+        turns.noteCall('s', 'end_turn', {
+          waiting_for: 'external',
+          waiting_on: 'Parser  \nready',
+          dependency_step_id: docs,
+        });
+        store.updateSession('s', { attention });
+        complete();
+        autopilot.start();
+        await settle();
+        expect(messages).toHaveLength(1);
+      },
+    );
+
+    it.each(['no agent', 'refused', 'owner draft'])(
+      'starts independent work when a resume fails (%s)',
+      async (failure) => {
+        const { sessions, repo, plan, declare, tests, autopilot } = context;
+        const starts = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('No terminal'));
+        if (failure === 'no agent') vi.mocked(sessions.agentRunning).mockReturnValue(false);
+        else if (failure === 'owner draft')
+          vi.spyOn(sessions, 'takesMessage').mockReturnValue(false);
+        else vi.mocked(sessions.deliverToAgent).mockResolvedValue(false);
+        repo('/a');
+        plan(declare(tests));
+        complete();
+        await settle();
+        autopilot.start();
+        await settle();
+        expect(starts.mock.calls.map(([params]) => params.stepIds)).toEqual([[tests]]);
+        expect(messages).toEqual([]);
+      },
+    );
+
+    it('leaves ordinary external waits alone even if the reason matches', async () => {
+      context.turns.noteCall('s', 'end_turn', { waiting_for: 'external', waiting_on: 'Parser' });
+      complete();
+      context.autopilot.start();
+      await settle();
+      expect(messages).toEqual([]);
+    });
+
+    it.each([
+      'pause',
+      'new turn',
+      'owner question',
+      'Git question',
+      'unassign',
+      'another wait',
+      'new conversation',
+      'later wait',
+    ])('checks for a change before submitting the resume message (%s)', async (change) => {
+      const { turns, projects, store, projectId, set, docs, tests, plan, autopilot } = context;
+      store.updateSession('s', { agentSessionId: 'original', waitingSince: 7 });
+      turns.saveDependencyWait('s');
+      complete();
+      await settle();
+      let attempted = false;
+      beforeSubmit = () => {
+        attempted = true;
+        switch (change) {
+          case 'pause':
+            set(false);
+            break;
+          case 'new turn':
+            void turns.start('s', Date.now());
+            break;
+          case 'new conversation':
+            store.updateSession('s', { agentSessionId: 'other' });
+            break;
+          case 'later wait':
+            store.updateSession('s', { waitingSince: 8 });
+            break;
+          case 'owner question':
+            store.updateSession('s', { state: 'needs_you', attentionKind: 'question' });
+            break;
+          case 'Git question':
+            store.setHostQuestion('pr', 't', 'Ready?', 1, { sessionId: 's', commentId: 5 });
+            break;
+          case 'unassign':
+            projects.changePlan({
+              projectId,
+              sessionId: 's',
+              changes: [{ kind: 'assign', stepId: docs, sessionId: null }],
+            });
+            break;
+          case 'another wait':
+            plan({ kind: 'wait', stepId: docs, on: tests, reason: 'Needs passing tests' });
+            break;
+        }
+      };
+      autopilot.start();
+      await settle();
+      expect(attempted).toBe(true);
+      expect(messages).toEqual([]);
+    });
+  });
+});

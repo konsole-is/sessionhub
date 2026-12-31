@@ -1,7 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { filesCommittedSince, headCommit, uncommittedFiles, withGitSignal } from '../git/git.ts';
 import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
 import { PROJECT_UPDATE_TOOLS } from './project-skill.ts';
 import { END_TURN_CHOICES } from './skill.ts';
 
@@ -13,6 +15,9 @@ const NAMED_FILES = 5;
 
 /** How long the end of a turn waits for the work of earlier turns, by default. */
 const EARLIER_WORK_MS = 1200;
+
+const dependencyWaitKey = (sessionId: string) => 'dependency-wait:' + sessionId;
+const wakeKey = (sessionId: string) => 'project-wake:' + sessionId;
 
 /** Test files by the usual names: `x.test.ts`, `x.spec.js`, `x_test.go`, `test_x.py`, `x_test.py`. */
 const TEST_FILE = /(\.(test|spec)\.[cm]?[jt]sx?|_test\.(go|py))$|(^|\/)test_[^/]*\.py$/;
@@ -40,6 +45,7 @@ interface RootStart {
 }
 
 export interface TurnReportsOptions {
+  store?: Store;
   /** The git repositories that a session works in. */
   roots: (sessionId: string) => Promise<string[]>;
   /** The files of `root` that an explanation or a test link of the session covers. */
@@ -85,6 +91,10 @@ export interface TurnEnd {
   waitingFor: 'answer' | 'nothing' | 'external' | 'done';
   question: string | null;
   waitingOn: string | null;
+  /** The held step whose prerequisites alone delay this turn. */
+  dependencyStepId?: string;
+  dependencyWait?: { conversationId: string; waitingSince: number };
+  resumeSubmitted?: true;
   /** The short answers that the owner can pick with a button, or null for none. */
   options: string[] | null;
 }
@@ -144,7 +154,7 @@ export class TurnReports {
     const unread = this.unread.get(sessionId)?.size;
     if (unread || this.ends.get(sessionId)?.waitingFor === 'answer') this.answered.add(sessionId);
     this.unread.delete(sessionId);
-    this.ends.delete(sessionId);
+    this.clearEnd(sessionId);
     const turn: Turn = {
       startedAt: at,
       roots,
@@ -175,7 +185,123 @@ export class TurnReports {
     this.turns.delete(sessionId);
     this.latest.delete(sessionId);
     this.named.delete(sessionId);
+    this.clearEnd(sessionId);
+  }
+
+  clearEnd(sessionId: string, keepNextTurn = false): void {
+    this.options.store?.setValue(dependencyWaitKey(sessionId), null);
+    const wake = keepNextTurn && this.options.store?.value(wakeKey(sessionId));
+    if (!wake || !JSON.parse(wake).nextTurn) this.options.store?.setValue(wakeKey(sessionId), null);
     this.ends.delete(sessionId);
+  }
+
+  /** Call the returned function on a definite refusal. A lost reply can still start a turn. */
+  reserveWake(session: SessionRecord, feedbackBatch?: string): () => void {
+    const { store } = this.options;
+    const { id, agentSessionId, waitingSince } = session;
+    const key = wakeKey(id);
+    const marker = JSON.stringify({
+      attempt: randomUUID(),
+      agentSessionId,
+      waitingSince,
+      feedbackBatch,
+      nextTurn: session.state === 'working',
+    });
+    store?.setValue(key, marker);
+    return () => {
+      if (store?.value(key) === marker) store.setValue(key, null);
+    };
+  }
+
+  hasSubmittedWake(session: SessionRecord, batch?: string | null): boolean {
+    return !!this.submittedWakeId(session, batch);
+  }
+
+  submittedWakeId(session: SessionRecord, batch?: string | null): string | undefined {
+    const { store } = this.options;
+    const key = wakeKey(session.id);
+    const saved = store?.value(key);
+    if (!saved) return;
+    const {
+      attempt,
+      agentSessionId,
+      waitingSince,
+      feedbackBatch = null,
+      nextTurn,
+    } = JSON.parse(saved);
+    if (
+      agentSessionId === session.agentSessionId &&
+      (nextTurn
+        ? session.state !== 'ended' && session.state !== 'archived'
+        : waitingSince === session.waitingSince &&
+          (session.state === 'idle' ||
+            session.state === 'waiting' ||
+            session.state === 'needs_you'))
+    )
+      return batch === undefined || batch === feedbackBatch ? attempt : undefined;
+    store?.setValue(key, null);
+  }
+
+  /** Only a Stop that ends the turn can establish a wait across restarts. */
+  saveDependencyWait(sessionId: string): void {
+    const end = this.ends.get(sessionId);
+    if (!end?.dependencyStepId || end.dependencyWait) return;
+    const session = this.options.store?.getSession(sessionId);
+    if (session?.state !== 'waiting' || !session.agentSessionId || session.waitingSince == null)
+      return;
+    end.dependencyWait = {
+      conversationId: session.agentSessionId,
+      waitingSince: session.waitingSince,
+    };
+    this.setResumeSubmitted(sessionId, end, false);
+  }
+
+  /** Stale delivery callbacks must leave a later turn's wait intact. */
+  setResumeSubmitted(sessionId: string, end: TurnEnd, submitted: boolean): void {
+    if (this.ends.get(sessionId) !== end) return;
+    if (submitted) end.resumeSubmitted = true;
+    else delete end.resumeSubmitted;
+    if (end.dependencyWait)
+      this.options.store?.setValue(dependencyWaitKey(sessionId), JSON.stringify(end));
+  }
+
+  private dependencyWait(sessionId: string): TurnEnd | null {
+    const current = this.ends.get(sessionId);
+    if (current && !current.dependencyWait) return current;
+    const { store } = this.options;
+    if (!store) return null;
+    const saved = current ? null : store.value(dependencyWaitKey(sessionId));
+    const end = current ?? (saved && (JSON.parse(saved) as TurnEnd));
+    if (!end) return null;
+    const session = store.getSession(sessionId);
+    if (
+      !end.dependencyWait ||
+      session?.state !== 'waiting' ||
+      session.agentSessionId !== end.dependencyWait.conversationId ||
+      session.waitingSince !== end.dependencyWait.waitingSince
+    ) {
+      this.clearEnd(sessionId, true);
+      return null;
+    }
+    return end;
+  }
+
+  waitsForDependencies(sessionId: string): boolean {
+    return !!this.dependencyWait(sessionId)?.dependencyStepId;
+  }
+
+  hasSubmittedResume(sessionId: string): boolean {
+    return !!this.dependencyWait(sessionId)?.resumeSubmitted;
+  }
+
+  /** The reopened agent must confirm its conversation before the wait can resume. */
+  restoreDependencyWait(sessionId: string, conversationId: unknown): boolean {
+    if (!conversationId || this.ends.has(sessionId)) return false;
+    const end = this.dependencyWait(sessionId);
+    if (!end || end.resumeSubmitted || end.dependencyWait?.conversationId !== conversationId)
+      return false;
+    this.ends.set(sessionId, end);
+    return true;
   }
 
   /**
@@ -232,10 +358,12 @@ export class TurnReports {
   /** Notes a sessionhub tool that the agent called, with its arguments. */
   noteCall(sessionId: string, tool: string, args?: unknown): void {
     if (tool === 'end_turn') {
+      this.clearEnd(sessionId, true);
       const said = (args ?? {}) as {
         waiting_for?: unknown;
         question?: unknown;
         waiting_on?: unknown;
+        dependency_step_id?: unknown;
         options?: unknown;
       };
       const waitingFor =
@@ -248,6 +376,9 @@ export class TurnReports {
         waitingFor,
         question: typeof said.question === 'string' ? said.question.trim() : null,
         waitingOn: typeof said.waiting_on === 'string' ? said.waiting_on.trim() : null,
+        ...(waitingFor === 'external' && typeof said.dependency_step_id === 'string'
+          ? { dependencyStepId: said.dependency_step_id.trim() }
+          : {}),
         options:
           Array.isArray(said.options) && said.options.length > 0
             ? said.options.map((option) => String(option).trim())

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   AUTO_FIX_AUTHOR,
   AUTO_FIX_MESSAGE_LIMIT,
@@ -691,8 +692,13 @@ export class ThreadService {
         gitChanged(this.notifier, this.store, sessionId);
       }
       if (!texts.length) return { delivery: null };
+      const wakes = this.sessions.projectWakes?.();
+      const feedbackBatch = randomUUID();
+      const projectId = this.store.projectOfSession(sessionId);
+      let undo: (() => void) | undefined;
       const current = () => {
         if (!enabled()) return false;
+        if (wakes && !wakes.canWake(this.sessions.get(sessionId), feedbackBatch)) return false;
         const batch = parts[0]!;
         const dueNow =
           gemini && !batch.some((part) => part.staged)
@@ -764,13 +770,19 @@ export class ThreadService {
       };
       const delivery = this.sessions.sendBatchToAgent(sessionId, texts, {
         label,
+        feedbackBatch,
+        returnOnInboxRejection:
+          !!projectId &&
+          this.store.projectAutopilot(projectId).enabled &&
+          this.sessions.queueOpen(sessionId),
         autoFixRequests: () => requests,
         ready: current,
         canSubmit: current,
-        beforeSubmit: () => {
+        beforeSubmit: (viaInbox) => {
           attempt = Date.now();
           requests = [];
           this.store.transaction(() => {
+            undo = wakes?.reserveWake(sessionId, feedbackBatch, viaInbox);
             for (const { target } of parts[0]!) {
               if (target) this.store.reserveHostSend(target.key, target.id, attempt);
             }
@@ -787,7 +799,10 @@ export class ThreadService {
             }
           });
         },
-        onInboxRejected: () => finish(false),
+        onInboxRejected: () => {
+          undo?.();
+          finish(false);
+        },
         onSubmitted: () => {
           finish(true);
           parts.shift();

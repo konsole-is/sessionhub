@@ -56,7 +56,7 @@ expect(stepOf('Docs').dependenciesDeclared).toBeUndefined();
 
 ### Start and resume sessions (#666)
 
-- [ ] Add `packages/daemon/src/projects/autopilot.test.ts` and integration coverage beside `start-on-steps.test.ts`. Cover opt-in, partial groups, order, capacity, prompt snapshots, concurrent requests, stale state at launch, repeated notifications, failed placement and explicit retry.
+- [x] Add `packages/daemon/src/projects/autopilot.test.ts` and integration coverage beside `start-on-steps.test.ts`. Cover opt-in, partial groups, order, capacity, prompt snapshots, concurrent requests, stale state at launch, repeated notifications, failed placement and explicit retry.
 
 ```ts
 expect(eligible.map((group) => group.stepIds)).toEqual([[parser], [docs, examples]]);
@@ -64,13 +64,15 @@ expect(holders().Parser).toBe(originalSession);
 expect(holders().Blocked).toBeNull();
 ```
 
-- [ ] Run `pnpm exec vitest run autopilot.test.ts start-on-steps.test.ts` and see the missing request or scheduler.
-- [ ] Define `ProjectAutopilot` with `enabled: boolean`, `limit: number`, `prompt: string | null` and a visible failure reason. Add owner-only settings through `methods.ts`, the daemon request handler, project rules, events and store. Use a default of two, require a positive integer and read the default prompt from `config.ts` only at launch.
-- [ ] In `projects/autopilot.ts` implement `Autopilot.start(): void` and `stop(): Promise<void>`. Coalesce project and session changes, reconcile on startup and allow only one pass at a time. Recheck state before submit. Take eligible resumes first, then independent ready groups by plan order. Count active sessions and in-flight reservations once. Never mix repositories. Block absent, stale and undeclared destinations. Reuse `SessionService.create` and `ProjectService.reserveSteps` with no wait override. Require a separate worktree. Release failed starts and latch the error until retry.
-- [ ] In `agents/tool-schemas.ts`, `mcp-tools.ts` and `turn-reports.ts`, allow `end_turn` with an external wait to identify the held step via `dependency_step_id`. Validate ownership and record a reason tied to that turn. Use the existing message path to resume the same session once. Recheck the wait, session, question, step and project before delivery. Test cancellation on a new turn, pause, a question or a changed assignment.
-- [ ] Repeat the tests with coverage. Exercise the real daemon and fake agent. Commit after both passes and review before opening the PR.
+- [x] Run `pnpm exec vitest run autopilot.test.ts start-on-steps.test.ts` and see the missing request or scheduler.
+- [x] Define `ProjectAutopilot` with `enabled: boolean`, `limit: number`, `prompt: string | null` and a visible failure reason. Add owner-only settings through `methods.ts`, the daemon request handler, project rules, events and store. Use a default of two, require a positive integer and read the default prompt from `config.ts` only at launch.
+- [x] In `projects/autopilot.ts` implement `Autopilot.start(): void` and `stop(): Promise<void>`. Coalesce project and session changes, reconcile on startup and allow only one pass at a time. Recheck state before submit. Take eligible resumes first, then independent ready groups by plan order. Count active sessions and in-flight reservations once. Never mix repositories. Block absent, stale and undeclared destinations. Reuse `SessionService.create` and `ProjectService.reserveSteps` with no wait override. Require a separate worktree. Release failed starts and latch the error until retry.
+- [x] In `agents/tool-schemas.ts`, `mcp-tools.ts` and `turn-reports.ts`, allow `end_turn` with an external wait to identify the held step via `dependency_step_id`. Validate ownership and record a reason tied to that turn. Use the existing message path to resume the same session once. Recheck the wait, session, question, step and project before delivery. Test cancellation on a new turn, pause, a question or a changed assignment.
+- [x] Repeat the tests with coverage. Exercise the real daemon and fake agent. Commit after both passes and review before opening the PR.
 
 ### Project and Settings controls (#667)
+
+The daemon exposes `ProjectView.autopilot` with `enabled`, `limit`, `prompt` and `failures`. Each failure names the affected `stepIds` and a `message`. Save the enabled settings again to retry. The global default is `Config.autopilotPrompt`. Allow the new project method in `apps/desktop/src/main/renderer-methods.ts` when connecting the controls.
 
 - [ ] Add renderer tests in `apps/desktop/src/renderer/features/projects/Autopilot.test.tsx` and the settings tests. Assert the visible state and saved requests for pause, resume, limits, dependency confirmation, missing repositories, launch errors, blank overrides, inheritance and older daemons.
 

@@ -698,6 +698,14 @@ export const toolSchemas = {
   }),
   end_turn: z.object({
     waiting_for: z.enum(['answer', 'nothing', 'external', 'done']).describe(END_TURN_CHOICES),
+    dependency_step_id: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        'With "external" only, give the ID of your own step if you wait only for its declared prerequisites. Autopilot can then resume this session. Omit for CI or a question.',
+      ),
     question: z
       .string()
       .trim()
