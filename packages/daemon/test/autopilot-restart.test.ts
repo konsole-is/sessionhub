@@ -1,8 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
+import { shellQuote } from '@sessionhub/protocol/node';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CodexInbox } from '../src/agents/codex-inbox.ts';
+import { TerminalHost } from '../src/pty/terminal-host.ts';
 import { SessionService } from '../src/sessions/session-service.ts';
 import {
   agentChain,
@@ -856,6 +858,99 @@ describe('restart before a project session begins its first turn', () => {
     await restart();
     await daemon.sessions.refreshAgents();
     expect(send).toHaveBeenCalledOnce();
+  });
+
+  const deferredProfile = async (duringLaunch: boolean) => {
+    const task = await launch();
+    const { id, view, hook, projectId, assignment } = task;
+    await hook('SessionStart');
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'remove', stepId: view().steps[1]!.id }],
+    });
+    const command = fakeClaude(home);
+    await setConfig({
+      agents: {
+        fake: { command, resume: command + ' --resume {id} -- ' + shellQuote(assignment) },
+      },
+    });
+    const pause = () =>
+      daemon.projects.setAutopilot({ projectId, enabled: false, prompt: null, limit: 1 });
+    const output = TerminalHost.prototype.waitForOutput;
+    const ready = vi.spyOn(TerminalHost.prototype, 'waitForOutput');
+    const resume = vi.spyOn(SessionService.prototype, 'resumeAfterStart');
+    const write = vi.spyOn(TerminalHost.prototype, 'write');
+    onTestFinished(() => write.mockRestore());
+    try {
+      if (duringLaunch)
+        ready.mockImplementationOnce(async function (this: TerminalHost, ...args) {
+          await output.call(this, ...args);
+          pause();
+        });
+      else pause();
+      await restartDaemon();
+      await resume.mock.results[0]!.value;
+      if (duringLaunch) expect(ready).toHaveBeenCalledOnce();
+      else expect(ready).not.toHaveBeenCalled();
+    } finally {
+      ready.mockRestore();
+      resume.mockRestore();
+    }
+    const commands = () =>
+      write.mock.calls.filter(([, text]) => text.includes('Original owner instructions'));
+    expect(commands()).toHaveLength(0);
+    expect(daemon.sessions.get(id)).toMatchObject({ state: 'idle', needsReopen: true });
+    expect(daemon.sessions.launchOf(id)).toBeUndefined();
+    return { ...task, commands };
+  };
+
+  it.each([false, true])(
+    'defers a matching automatic resume task until enabled with a slot (late pause %s)',
+    async (late) => {
+      const { id, projectId, enable, output, assignment, commands, hook } =
+        await deferredProfile(late);
+      const release = daemon.projects.reserveStart(projectId);
+      const reopen = vi.spyOn(daemon.sessions, 'reopen');
+      enable('Changed instructions');
+      await setImmediate();
+      await setImmediate();
+      expect(reopen).not.toHaveBeenCalled();
+      release();
+      await waitFor(() => !daemon.sessions.get(id).needsReopen);
+      expect(await waitForAgentArgs(output)).toContain(assignment);
+      const send = vi.fn(async () => true);
+      daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+      await hook('SessionStart');
+      await daemon.sessions.refreshAgents();
+      await setImmediate();
+      expect(reopen).toHaveBeenCalledOnce();
+      expect(commands()).toHaveLength(1);
+      expect(send).not.toHaveBeenCalled();
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    },
+  );
+
+  it('drops a deferred automatic resume when the session loses its assignment', async () => {
+    const { view, projectId, enable, commands } = await deferredProfile(false);
+    const change = daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'remove', stepId: view().steps[0]!.id }],
+    });
+    if (!change.applied) await daemon.projects.confirmChange(change.pending.id, 'Remove Parser');
+    const reopen = vi.spyOn(daemon.sessions, 'reopen');
+    enable('Changed instructions');
+    await setImmediate();
+    await setImmediate();
+    expect(reopen).not.toHaveBeenCalled();
+    expect(commands()).toHaveLength(0);
+    const resume = vi.spyOn(SessionService.prototype, 'resumeAfterStart');
+    try {
+      await restartDaemon();
+      await resume.mock.results[0]!.value;
+    } finally {
+      resume.mockRestore();
+    }
+    expect(commands()).toHaveLength(0);
   });
 
   it.each(['before restart', 'while the inbox opens', 'after refusal'])(

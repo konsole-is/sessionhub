@@ -151,7 +151,7 @@ export interface SessionServiceOptions {
   hasReadItem?: (key: string) => boolean;
   geminiNews?: GeminiNews;
   canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait';
-  projectWakes?: () => Pick<Autopilot, 'canWake' | 'reserveWake'>;
+  projectWakes?: () => Pick<Autopilot, 'canWake' | 'reserveWake' | 'canReopenPrompt'>;
   recordPermissionAnswer?: (
     session: SessionRecord,
     allow: boolean,
@@ -734,6 +734,7 @@ export class SessionService {
   /** The code that the agent of each session knows the messages of sessionhub by. */
   private readonly messageCodes = new Map<string, string>();
   private readonly recovering = new Set<string>();
+  private readonly deferredReopens = new Map<string, SavedProjectPrompt>();
   private readonly continuations = new Map<string, Continuation>();
   private readonly codexReconnected: SessionServiceOptions['codexReconnected'];
   readonly gemini: GeminiAdapter;
@@ -2596,6 +2597,8 @@ export class SessionService {
     if (session.needsReopen && !interrupted) interrupted = this.savedInitialPrompt(sessionId);
     const initial =
       session.needsReopen && typeof interrupted === 'object' ? interrupted : undefined;
+    if (!initial && typeof interrupted === 'object' && interrupted.automatic)
+      return publicSession(session);
     const checkAssignment = () => {
       if (!initial) return;
       const current = this.get(sessionId);
@@ -2608,6 +2611,7 @@ export class SessionService {
     };
     checkAssignment();
     const configured = initial && agentPrompt(resume, this.shellName());
+    this.deferredReopens.delete(sessionId);
     if (
       initial &&
       (!agentConfig ||
@@ -2618,6 +2622,17 @@ export class SessionService {
         'Restore the original profile before retrying this assignment.',
         'invalid',
       );
+    const defer = () => {
+      if (
+        !initial?.automatic ||
+        configured === undefined ||
+        (this.promptEnabled(initial) && this.projectWakes?.().canReopenPrompt(session) !== false)
+      )
+        return false;
+      this.deferredReopens.set(sessionId, initial);
+      return true;
+    };
+    if (defer()) return publicSession(session);
     const prompt =
       !agentSessionId && initial?.instructions && configured === undefined
         ? this.launchPrompt(initial.instructions, agentConfig?.prompt, codex, true)
@@ -2724,7 +2739,7 @@ export class SessionService {
       }
       if (sibling) this.startingSiblings.set(sessionId, sibling);
       try {
-        await this.startAgentTerminal(
+        const launched = await this.startAgentTerminal(
           this.get(sessionId),
           this.launchCommand(
             sessionId,
@@ -2740,9 +2755,16 @@ export class SessionService {
           () => {
             verifyCheckout();
             checkAssignment();
-            return this.mayLaunch(sessionId, 'reopen');
+            return this.mayLaunch(sessionId, 'reopen') && !defer();
           },
         );
+        if (!launched && this.deferredReopens.has(sessionId)) {
+          const shell = this.agentTerminal(sessionId)!;
+          this.store.deleteTerminal(shell.id);
+          this.host.kill(shell.id);
+          await this.host.waitForExit(shell.id, TERMINAL_EXIT_MS);
+          return publicSession(this.get(sessionId));
+        }
       } finally {
         if (sibling) this.startingSiblings.delete(sessionId);
       }
@@ -2819,15 +2841,17 @@ export class SessionService {
     }
     for (const session of waiting) {
       if (this.stopping) return;
-      try {
-        await this.reopen(session.id, interrupted.get(session.id));
-      } catch (error) {
-        process.stderr.write(
-          `could not resume session ${session.id}: ${(error as Error).message}\n`,
-        );
-      } finally {
-        if (this.recovering.delete(session.id)) this.notifier.changed('sessions');
-      }
+      await this.recover(session.id, interrupted.get(session.id));
+    }
+  }
+
+  private async recover(sessionId: string, interrupted?: Interrupted): Promise<void> {
+    try {
+      await this.reopen(sessionId, interrupted);
+    } catch (error) {
+      process.stderr.write(`could not resume session ${sessionId}: ${(error as Error).message}\n`);
+    } finally {
+      if (this.recovering.delete(sessionId)) this.notifier.changed('sessions');
     }
   }
 
@@ -3109,6 +3133,7 @@ export class SessionService {
   }
 
   clearInitialPrompt(sessionId: string): void {
+    this.deferredReopens.delete(sessionId);
     const terminal = this.agentTerminal(sessionId);
     if (terminal && this.continuations.get(terminal.id)?.initial)
       this.clearContinuation(terminal.id);
@@ -4539,7 +4564,10 @@ export class SessionService {
           !session.done &&
           (unconfirmed || initial.conversation === session.agentSessionId) &&
           (fresh || session.state === 'idle') &&
-          this.currentProjectPrompt(session, initial)
+          (this.currentProjectPrompt(session, initial) ||
+            (initial.automatic &&
+              agentPrompt(this.agentConfig(session.agent)?.resume ?? '', this.shellName()) !==
+                undefined))
         ) {
           // A spooled SessionEnd can name a conversation that never reported SessionStart.
           if (unconfirmed && session.agentSessionId)
@@ -4677,6 +4705,23 @@ export class SessionService {
 
   /** A paused or refused assignment can wait without holding a project slot. */
   retryProjectPrompts(canWake: (session: SessionRecord) => boolean): void {
+    for (const [id, initial] of this.deferredReopens) {
+      if (this.recovering.has(id)) continue;
+      const session = this.store.getSession(id);
+      if (
+        !session?.needsReopen ||
+        session.state !== 'idle' ||
+        session.agentSessionId !== initial.conversation ||
+        !this.currentProjectPrompt(session, initial)
+      ) {
+        this.deferredReopens.delete(id);
+        continue;
+      }
+      if (!this.promptEnabled(initial) || !canWake(session)) continue;
+      this.deferredReopens.delete(id);
+      this.recovering.add(id);
+      void this.recover(id, initial);
+    }
     for (const [terminalId, pending] of this.continuations) {
       if (!pending.retry || !pending.initial) continue;
       const terminal = this.store.getTerminal(terminalId);

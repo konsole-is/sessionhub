@@ -122,14 +122,20 @@ export class Autopilot {
     );
   }
 
-  private capacity(view: ProjectView): number {
+  private capacity(view: ProjectView, except?: string): number {
     const { projects, store } = this.options;
     let slots = (view.autopilot?.limit ?? 0) - projects.startingSessions(view.project.id);
     for (const id of view.sessionIds) {
+      if (id === except) continue;
       const session = store.getSession(id);
       if (session && this.occupiesSlot(session)) slots--;
     }
     return slots;
+  }
+
+  canReopenPrompt(session: SessionRecord): boolean {
+    const view = session.projectId && this.enabled(session.projectId);
+    return !!view && this.capacity(view, session.id) > 0;
   }
 
   canWake(session: SessionRecord, retry: boolean | string = false): boolean {
