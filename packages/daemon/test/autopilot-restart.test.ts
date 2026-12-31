@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { slashed } from '../../../test/platform.ts';
 import { CodexInbox } from '../src/agents/codex-inbox.ts';
 import { TerminalHost } from '../src/pty/terminal-host.ts';
-import { SessionService } from '../src/sessions/session-service.ts';
+import { SessionService, START_REPORT_MS } from '../src/sessions/session-service.ts';
 import {
   agentChain,
   client,
@@ -1412,13 +1412,55 @@ describe('project capacity during interrupted turn recovery', () => {
         expect(daemon.sessions.queueOpen(id)).toBe(true);
         expect(send).toHaveBeenCalledOnce();
         if (result !== 'refused') {
+          const shown = async () =>
+            (await client.request('sessions.list', {})).find((session) => session.id === id)!;
+          await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+          expect((await shown()).state).toBe('idle');
           await held();
           await restartDaemon();
           await waitFor(() => daemon.sessions.queueOpen(id));
+          const alerts: string[] = [];
+          client.on('session.alert', (alert) => alerts.push(alert.body));
+          expect((await shown()).state).toBe('idle');
+          const job = result === 'uncertain' ? vi.spyOn(daemon.host, 'runsJob') : null;
+          try {
+            await daemon.sessions.expireStarts(Date.now());
+            job?.mockReturnValue(false);
+            await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+          } finally {
+            job?.mockRestore();
+          }
+          const warning = await shown();
+          expect(warning).toMatchObject({ state: 'needs_you', attentionKind: 'startup' });
+          expect(warning.attention).toMatch(/holds a project slot/i);
+          expect(warning.attention).toMatch(/check Codex in this terminal/i);
+          expect(warning.attention).toMatch(
+            /only if Codex is running, idle and has no queued work/i,
+          );
+          expect((await client.request('overview.get', { sessionId: id })).session.attention).toBe(
+            warning.attention,
+          );
+          await vi.waitFor(() => expect(alerts).toEqual([warning.attention]));
+          const stored = daemon.sessions.get(id);
+          expect(stored).toMatchObject({ state: 'idle', attention: null });
+          for (const attentionKind of ['question', 'permission'] as const) {
+            const request = {
+              ...stored,
+              state: 'needs_you' as const,
+              attentionKind,
+              attention: 'Allow?',
+            };
+            expect(daemon.sessions.asShown([request])).toEqual([request]);
+          }
+          const terminalId = daemon.sessions.agentTerminal(id)!.id;
+          await client.request('terminals.write', { terminalId, data: 'Continue\r' });
+          await waitForAgentOutput(() => daemon.host.buffer(terminalId), 'got: Continue');
+          expect((await shown()).attention).toBe(warning.attention);
           await held();
           expect(send).toHaveBeenCalledOnce();
           await hook('UserPromptSubmit');
-          expect(daemon.sessions.get(id).state).toBe('working');
+          expect(await shown()).toMatchObject({ state: 'working', attention: null });
+          expect(daemon.sessions.overdueStarts()).toEqual([]);
           await held();
           await hook('Stop');
         }

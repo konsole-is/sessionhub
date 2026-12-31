@@ -201,6 +201,8 @@ export interface SessionServiceOptions {
 /** A slow start with many MCP servers takes seconds, and a prompt can wait forever. */
 export const START_REPORT_MS = 60_000;
 const START_NOTICE = 'The agent has not checked in. Its terminal can show a login or trust prompt.';
+const CODEX_RESUME_NOTICE =
+  'Codex has not confirmed a turn since restart. This session holds a project slot. Check Codex in this terminal. Send a prompt only if Codex is running, idle and has no queued work.';
 
 /**
  * Whether no hook of the agent arrived since its start. A session that the daemon reopens after
@@ -217,6 +219,7 @@ const awaitsReport = ({ hooksSeen, state, attentionKind }: Session): boolean =>
 /** An agent that must report after its start. */
 interface UnreportedStart {
   terminalId: string;
+  restoredCodexPrompt: boolean;
   onFailure: ((message: string) => void) | undefined;
   at: number;
   overdue: boolean;
@@ -228,10 +231,10 @@ interface UnreportedStart {
   group: number | null;
 }
 
-const withStartNotice = <T extends Session>(session: T): T => ({
+const withStartNotice = <T extends Session>(session: T, notice: string): T => ({
   ...session,
   state: 'needs_you',
-  attention: START_NOTICE,
+  attention: notice,
   attentionKind: 'startup',
   attentionOptions: null,
   waitingSince: null,
@@ -929,6 +932,19 @@ export class SessionService {
     });
   }
 
+  private startNotice(session: Session, start: UnreportedStart): string | undefined {
+    if (!start.restoredCodexPrompt) return awaitsReport(session) ? START_NOTICE : undefined;
+    const pending = this.continuations.get(start.terminalId);
+    if (
+      pending?.initial?.submitted &&
+      session.state === 'idle' &&
+      session.attention === null &&
+      session.projectId === pending.initial.projectId &&
+      session.agentSessionId === pending.conversation
+    )
+      return CODEX_RESUME_NOTICE;
+  }
+
   /**
    * The sessions as the apps show them: one whose agent did not report in time after its start
    * needs the owner, unless it already asks for them. The stored state does not change.
@@ -937,18 +953,21 @@ export class SessionService {
     return sessions.map((session) => {
       if (session.attentionKind === 'question' && this.gemini.ownsSession(session.id))
         return { ...session, questionId: this.geminiMessages.questionId(session.id) };
-      if (!this.unreported.get(session.id)?.overdue || !awaitsReport(session)) return session;
+      const start = this.unreported.get(session.id);
+      const notice = start?.overdue && this.startNotice(session, start);
+      if (!notice) return session;
       // The attention of a waiting session is what it waits on.
       if (session.state !== 'waiting' && session.attention !== null) return session;
-      return withStartNotice(session);
+      return withStartNotice(session, notice);
     });
   }
 
   /** The sessions whose agent did not report in time after its start, with the notice of it. */
   overdueStarts(): SessionRecord[] {
-    return [...this.unreported].flatMap(([sessionId, { overdue }]) => {
-      const session = overdue ? this.store.getSession(sessionId) : null;
-      return session && awaitsReport(session) ? [withStartNotice(session)] : [];
+    return [...this.unreported].flatMap(([sessionId, start]) => {
+      const session = start.overdue ? this.store.getSession(sessionId) : null;
+      const notice = session && this.startNotice(session, start);
+      return session && notice ? [withStartNotice(session, notice)] : [];
     });
   }
 
@@ -970,13 +989,18 @@ export class SessionService {
     for (const [sessionId, start] of this.unreported) {
       const session = this.store.getSession(sessionId);
       const due = now - start.at >= START_REPORT_MS;
-      const ended = !session || session.hooksSeen || this.agentExited(start, due);
+      const ended =
+        !session ||
+        (start.restoredCodexPrompt
+          ? !this.continuations.has(start.terminalId)
+          : session.hooksSeen || this.agentExited(start, due));
       if (ended) {
         this.unreported.delete(sessionId);
         const failure = session && this.archiveFailedAutomaticStart(session, start);
         if (failure) failures.push(failure);
-      } else if (start.overdue || !due || !awaitsReport(session)) continue;
-      else this.store.addActivity(sessionId, START_NOTICE, 'attention', now);
+      } else if (start.overdue || !due || !this.startNotice(session, start)) continue;
+      else if (!start.restoredCodexPrompt)
+        this.store.addActivity(sessionId, START_NOTICE, 'attention', now);
       if (ended && !start.overdue) continue;
       start.overdue = true;
       this.notifier.changed('sessions');
@@ -5614,9 +5638,11 @@ export class SessionService {
       const reports = codex
         ? initialPromptPending
         : instructionsFor(launchedCommand, this.shellName())?.tracksTurns;
-      if (reports || onFailure)
+      const restoredCodexPrompt = codex && !!this.savedInitialPrompt(record.sessionId)?.submitted;
+      if (reports || onFailure || restoredCodexPrompt)
         this.unreported.set(record.sessionId, {
           terminalId: record.id,
+          restoredCodexPrompt,
           onFailure,
           at: Date.now(),
           overdue: false,
