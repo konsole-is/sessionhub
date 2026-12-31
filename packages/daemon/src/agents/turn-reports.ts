@@ -116,6 +116,8 @@ export class TurnReports {
    * or recorded a change in the project.
    */
   private readonly answered = new Set<string>();
+  /** The sessions whose last reminder asks about the answer of the owner. */
+  private readonly asking = new Set<string>();
   /** The turn of each session that started last, also after it ended. */
   private readonly latest = new Map<string, Turn>();
   private readonly options: TurnReportsOptions;
@@ -357,6 +359,14 @@ export class TurnReports {
     return `sessionhub: ${reasons.join(' ')} Then end your reply.`;
   }
 
+  /**
+   * Records that the agent got the reminder of its last turn. The daemon can drop a reminder,
+   * and the next one then asks again about the answer of the owner.
+   */
+  reminderSent(sessionId: string): void {
+    if (this.asking.delete(sessionId)) this.answered.delete(sessionId);
+  }
+
   /** What the turn can have changed for the other sessions of the project. */
   private async projectReasons(
     sessionId: string,
@@ -368,10 +378,14 @@ export class TurnReports {
     const paths = new Set([...changedPaths, ...turn.edited]);
     const differing = documents ? await changedDocuments(paths, documents) : [];
     // The daemon drops the reminder of a turn when a newer one started before it was ready.
-    // This comes after the last wait, so that a dropped reminder does not use up the answer.
     if (this.latest.get(sessionId) !== turn) return [];
-    const answered = changedPaths.length > 0 && this.answered.delete(sessionId);
-    if (!documents) return [];
+    const answered = changedPaths.length > 0 && this.answered.has(sessionId);
+    if (!documents) {
+      if (answered) this.answered.delete(sessionId);
+      return [];
+    }
+    if (answered) this.asking.add(sessionId);
+    else this.asking.delete(sessionId);
     const reasons: string[] = [];
     const opened = turn.pullRequests.size > 0 && !recorded(turn);
     if (answered || opened) {

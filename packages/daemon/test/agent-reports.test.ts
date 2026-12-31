@@ -980,6 +980,43 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(output.reason).toMatch(/\n\nCI failed\.$/);
     });
 
+    it('asks one time what the answer of the owner changed for the project', async () => {
+      ciNotes(null);
+      const session = await client.request('sessions.create', { cwd: repo });
+      const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+      const env = { sessionEnv: session.id };
+      daemon.projects.request(
+        projectId,
+        { kind: 'joinSession', sessionId: session.id },
+        { sessionId: null, confirmed: [] },
+      );
+      const call = (tool: string, args: unknown) =>
+        client.request('mcp.call', { caller: { ...env, parentPid: 0 }, tool, args });
+      const prompt = () =>
+        client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Go on' }, env));
+      const stop = async () =>
+        (await client.request('hooks.event', hookEvent('Stop', {}, env)))?.stdout ?? '';
+      const question = 'Does the answer of the owner change a rule';
+      await call('publish_project', {
+        request_id: 'first',
+        summary: 'Export',
+        sections: [{ id: 'format', title: 'File format', body: 'CSV' }],
+      });
+      await prompt();
+      await call('end_turn', { waiting_for: 'answer', question: 'CSV or JSON?' });
+      expect(await stop()).not.toContain(question);
+      for (const asks of [true, false]) {
+        await prompt();
+        await snapshotTime();
+        writeFileSync(join(repo, 'backup.sh'), `echo ${asks}\n`);
+        const reason = await stop();
+        expect(reason).toContain('backup.sh');
+        expect(reason.includes(question)).toBe(asks);
+      }
+      // The files of a published project are read-only, so the cleanup of the tests cannot delete them.
+      await client.request('projects.delete', { projectId });
+    });
+
     it('announces the working state of a blocked Stop to the list of sessions', async () => {
       const session = await client.request('sessions.create', { cwd: repo });
       const env = { sessionEnv: session.id };

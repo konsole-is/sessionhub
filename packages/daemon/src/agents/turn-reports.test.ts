@@ -543,11 +543,13 @@ describe('the project part of a reminder', () => {
     await turns.start('s1', Date.now());
   }
 
-  /** Ends a turn that reported everything else. */
-  function end(turns: TurnReports) {
+  /** Ends a turn that reported everything else, and sends its reminder to the agent. */
+  async function end(turns: TurnReports) {
     turns.noteCall('s1', 'report_status', {});
     turns.noteCall('s1', 'explain_changes', {});
-    return endSaid(turns);
+    const reminder = await endSaid(turns);
+    if (reminder) turns.reminderSent('s1');
+    return reminder;
   }
 
   const change = (dir: string, text = 'package app\n\nfunc restore() {}\n') =>
@@ -564,6 +566,17 @@ describe('the project part of a reminder', () => {
     await turns.start('s1', Date.now());
     change(dir, 'package app\n\nfunc restore() error { return nil }\n');
     expect(await end(turns)).toBeNull();
+  });
+
+  it('asks again when the daemon dropped the reminder', async () => {
+    const { dir } = repo();
+    const turns = inProject(dir);
+    await ask(turns);
+    change(dir);
+    expect(await turns.end('s1', false)).toContain(question);
+    await turns.start('s1', Date.now());
+    change(dir, 'package app\n\nfunc restore() error { return nil }\n');
+    expect(await end(turns)).toContain(question);
   });
 
   it('keeps the answer until a turn changes files', async () => {
