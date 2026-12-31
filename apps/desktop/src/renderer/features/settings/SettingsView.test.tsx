@@ -1,12 +1,17 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { defaultConfig, DEFAULT_AGENT_INSTRUCTIONS, type Config } from '@sessionhub/protocol';
+import {
+  defaultConfig,
+  DEFAULT_AGENT_INSTRUCTIONS,
+  type Config,
+  type Feature,
+} from '@sessionhub/protocol';
 import type { SaveConfigResult } from '../../../shared/bridge.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { SettingsView } from './SettingsView.tsx';
-import { findTab, tabButton } from './settingsTestSetup.tsx';
+import { findTab, openSettings, tabButton } from './settingsTestSetup.tsx';
 
 const config = (patch: Partial<Config> = {}): Config => ({
   ...defaultConfig(),
@@ -29,6 +34,38 @@ const openSection = async (user: ReturnType<typeof userEvent.setup>, name: strin
   user.click(await findTab(name));
 
 describe('SettingsView', () => {
+  it('saves the default autopilot prompt separately from instructions for every session', async () => {
+    const { user, saveConfig } = setup(config({ autopilotPrompt: 'Run tests.' }));
+    await openSection(user, 'Agents');
+    const prompt = await screen.findByRole('textbox', { name: 'Default autopilot prompt' });
+    expect(prompt).toHaveValue('Run tests.');
+    await user.clear(prompt);
+    await user.type(prompt, 'Review each step.');
+    await user.tab();
+    expect(savedConfig(saveConfig)).toMatchObject({
+      autopilotPrompt: 'Review each step.',
+      agentInstructions: DEFAULT_AGENT_INSTRUCTIONS,
+    });
+  });
+
+  it('finds the autopilot prompt when the daemon answers during a search', async () => {
+    let answer!: (features: Feature[]) => void;
+    const features = new Promise<Feature[]>((resolve) => (answer = resolve));
+    const { user } = await openSettings('general', {}, features);
+    await user.click(screen.getByRole('searchbox'));
+    await user.paste('autopilot');
+    expect(screen.getByRole('status')).toHaveTextContent('No setting matches.');
+    answer(['project-autopilot']);
+    expect(await screen.findByRole('textbox', { name: 'Default autopilot prompt' })).toBeVisible();
+    expect(tabButton('Agents')).toHaveAccessibleDescription('1 match');
+  });
+
+  it('hides the autopilot prompt on older daemons', async () => {
+    await openSettings('agents', {}, []);
+    expect(screen.getByRole('textbox', { name: 'Instructions for each session' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: /autopilot/i })).toBeNull();
+  });
+
   it('saves the session loading animations switch in General', async () => {
     const { user, saveConfig } = setup();
     const toggle = await screen.findByRole('switch', { name: 'Session loading animations' });

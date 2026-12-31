@@ -16,9 +16,11 @@ import { SetupDialog } from '../launcher/SetupDialog.tsx';
 import { checkSetup, type SetupQuestion } from '../launcher/setupCheck.ts';
 import type { StartRequest, Starts } from '../launcher/starts.ts';
 import overview from '../overview/Overview.module.css';
+import { Autopilot } from './Autopilot.tsx';
 import { number } from './ProjectLinks.tsx';
 import { ProjectPlan, type PlanStarts } from './ProjectPlan.tsx';
 import { StartPanel, type StartPlace } from './StartPanel.tsx';
+import { StepDependencies } from './StepDependencies.tsx';
 import styles from './PlanStart.module.css';
 
 type PlanProps = ComponentProps<typeof ProjectPlan>;
@@ -50,6 +52,8 @@ export function StartablePlan({
   const { steps } = view;
   const phases = view.design?.phases ?? noPhases;
   const supported = useFeature('start-steps');
+  const autopilot = useFeature('project-autopilot') ? view.autopilot : undefined;
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const { place, setPlace, agents } = useStartPlace(view, sessions);
   const [open, setOpen] = useState<string | null>(null);
   // Another step can start while the agent of the first one is still checked.
@@ -193,7 +197,7 @@ export function StartablePlan({
     };
   };
 
-  const stepStart: PlanStarts['step'] = (step) => {
+  const manualStart: PlanStarts['step'] = (step) => {
     const pulse =
       isFreeStep(step) && starting.has(step.id)
         ? {
@@ -263,6 +267,26 @@ export function StartablePlan({
     };
   };
 
+  const stepStart: PlanStarts['step'] = (step) => {
+    const manual = manualStart(step);
+    if (!autopilot || (!autopilot.enabled && !settingsOpen) || step.state === 'done') return manual;
+    return {
+      ...manual,
+      note: (
+        <>
+          {manual.note}
+          <StepDependencies
+            key={JSON.stringify([step.repository, step.waits?.map((wait) => wait.on)])}
+            step={step}
+            view={view}
+            busy={!!plan.busy}
+            onChange={plan.onChange}
+          />
+        </>
+      ),
+    };
+  };
+
   return (
     <div ref={root}>
       <div className={styles.heading}>
@@ -282,6 +306,15 @@ export function StartablePlan({
             steps.some(free) && <span>Nothing is ready to start</span>
           ))}
       </div>
+      {autopilot && (
+        <Autopilot
+          view={view}
+          settings={autopilot}
+          open={settingsOpen}
+          onToggle={() => setSettingsOpen(!settingsOpen)}
+          showStep={show}
+        />
+      )}
       {failed.map((one) => (
         <div key={one.key} className={styles.failed} role="alert">
           <span>

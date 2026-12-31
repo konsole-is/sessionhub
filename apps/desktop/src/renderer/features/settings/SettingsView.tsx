@@ -80,6 +80,7 @@ export function SettingsView({
   const config = useConfig();
   // Read here, because the count of the matches must run again when it changes.
   const canAutoreview = useFeature('autoreview') ?? false;
+  const canAutopilot = useFeature('project-autopilot') ?? false;
   const { save, errors } = useSave();
   const [section, setSection] = useState<SectionId>(initialSection);
   const [query, setQuery] = useState('');
@@ -131,7 +132,7 @@ export function SettingsView({
       next[block.dataset.tab as SectionId] = shown.length;
     }
     setCounts((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
-  }, [query, searching, config.data, canAutoreview]);
+  }, [query, searching, config.data, canAutoreview, canAutopilot]);
 
   const remember = useNavigationDetail({ kind: 'settings', section, query }, (saved) => {
     setSection(saved.section);
@@ -321,6 +322,7 @@ export function SettingsView({
                         id={item.id}
                         props={props}
                         canAutoreview={canAutoreview}
+                        canAutopilot={canAutopilot}
                         onOpen={openTabFromPanel}
                         onRunSetup={onRunSetup}
                       />
@@ -339,12 +341,14 @@ function Section({
   id,
   props,
   canAutoreview,
+  canAutopilot,
   onOpen,
   onRunSetup,
 }: {
   id: SectionId;
   props: SectionProps;
   canAutoreview: boolean;
+  canAutopilot: boolean;
   onOpen: (id: SectionId) => void;
   onRunSetup: (() => void) | undefined;
 }) {
@@ -355,7 +359,7 @@ function Section({
     case 'themes':
       return <ThemesSection {...props} />;
     case 'agents':
-      return <Agents {...props} />;
+      return <Agents {...props} canAutopilot={canAutopilot} />;
     case 'terminal':
       return <Terminal {...props} />;
     case 'speech':
@@ -516,7 +520,7 @@ function General({
   );
 }
 
-function Agents(props: SectionProps) {
+function Agents(props: SectionProps & { canAutopilot: boolean }) {
   const { config, save, errors } = props;
   return (
     <>
@@ -589,6 +593,17 @@ function Agents(props: SectionProps) {
             save('agentInstructions', (current) => ({ ...current, agentInstructions }))
           }
         />
+        {props.canAutopilot && config.autopilotPrompt !== undefined && (
+          <TextAreaSetting
+            label="Default autopilot prompt"
+            hint="Extra instructions for new sessions that autopilot starts. Each project can set its own prompt."
+            value={config.autopilotPrompt}
+            error={errors.autopilotPrompt}
+            onSave={(autopilotPrompt) =>
+              save('autopilotPrompt', (current) => ({ ...current, autopilotPrompt }))
+            }
+          />
+        )}
       </SettingsGroup>
     </>
   );
