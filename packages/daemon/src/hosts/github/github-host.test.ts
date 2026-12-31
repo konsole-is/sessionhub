@@ -8,6 +8,7 @@ import {
   HostUnavailableError,
   RateLimitError,
   MAY_HAVE_PUBLISHED_TEXT,
+  PENDING_CHANGED_TEXT,
   PENDING_LEFT_TEXT,
   PENDING_REVIEW_TEXT,
   type PullRequestSnapshot,
@@ -829,6 +830,19 @@ describe('GithubHost.submitReview', () => {
     expect(mutations.map(({ query }) => /(\w+)\(\s*input/.exec(query)![1])).toEqual(
       last ? [last] : [],
     );
+  });
+
+  it('publishes no review from which the owner deleted a comment, and deletes the rest', async () => {
+    const { host, calls } = recordingHost(undefined, undefined, 'PENDING', (sent) => ({
+      comments: sent.slice(0, -1),
+    }));
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+      code: 'unavailable',
+      message: PENDING_CHANGED_TEXT,
+    });
+    expect(calls.some(({ query }) => query.includes('submitPullRequestReview'))).toBe(false);
+    expect(calls.at(-1)!.query).toContain('deletePullRequestReview');
   });
 
   it('publishes a review with replies when GitHub changed only the line ends', async () => {

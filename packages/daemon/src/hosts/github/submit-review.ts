@@ -3,6 +3,7 @@ import {
   HostUnavailableError,
   isPartOf,
   MAY_HAVE_PUBLISHED_TEXT,
+  PENDING_CHANGED_TEXT,
   PENDING_LEFT_TEXT,
   PENDING_REVIEW_TEXT,
   RateLimitError,
@@ -109,6 +110,8 @@ export async function submitReview(
     // The owner has the same account, so a comment that they start now is in this review too.
     const held = await readReview(graphql, reviewId);
     if (held && !isOnlyOurs(held, input)) throw new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
+    if (held?.comments.length !== input.threads.length + input.replies.length)
+      throw new RpcError(PENDING_CHANGED_TEXT, 'unavailable');
     return await publish(
       async () => {
         await graphql(
