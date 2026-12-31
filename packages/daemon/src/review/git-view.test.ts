@@ -97,6 +97,80 @@ describe('ReviewService items', () => {
     expect(reviews.gitView('parent').items).toEqual([]);
   });
 
+  describe('for a session archived while in a project', () => {
+    const inProject = async (url: string, kind: 'pr' | 'issue') => {
+      const world = setup();
+      const { store, reviews } = world;
+      store.addArtifact('child', { kind, title: 'Item', url });
+      await reviews.poll(false);
+      const project = { id: 'p1', name: 'Export', summary: '', ownerId: 'm1' };
+      store.saveProjectState(
+        {
+          project: { ...project, createdAt: 1, updatedAt: 1 },
+          steps: [],
+          sessionIds: [],
+          archivedSessionIds: ['child'],
+          repositories: [],
+        },
+        () => 1,
+      );
+      store.updateSession('child', { state: 'archived' });
+      return world;
+    };
+
+    it('still lists its pull request and reads the merge', async () => {
+      const { host, reviews } = await inProject(PR, 'pr');
+      const read = prRead();
+      host.answer = () => ({ ...read, detail: { ...read.detail, state: 'merged' } });
+      await reviews.poll(true);
+      const items = reviews.gitView('child').items;
+      expect(items[0]).toMatchObject({
+        url: PR,
+        ownerSessionId: 'child',
+        pullRequest: { state: 'merged' },
+      });
+      expect(keys(reviews.gitView('parent'))).toEqual([]);
+    });
+
+    it('raises nothing for new feedback', async () => {
+      const { store, host, reviews } = await inProject(ISSUE, 'issue');
+      const before = store.activityOf(['child']);
+      const read = issueRead();
+      const comment = {
+        id: 'IC_new',
+        author: { login: 'erin', bot: false },
+        body: 'Any news?',
+        createdAt: 5,
+        editedAt: null,
+      };
+      host.answer = () => ({ ...read, detail: { ...read.detail, comments: [comment] } });
+      await reviews.poll(true);
+      expect(reviews.gitView('child').items[0]).toMatchObject({
+        issue: { comments: [{ id: 'IC_new' }] },
+        waiting: [],
+      });
+      expect(store.activityOf(['child'])).toEqual(before);
+      expect(store.getSession('child')).toMatchObject({ state: 'archived', attention: null });
+    });
+
+    it('lets nothing old wait when another session tracks the item later', async () => {
+      const { store, host, reviews } = await inProject(ISSUE, 'issue');
+      const read = issueRead();
+      const comment = {
+        id: 'IC_old',
+        author: { login: 'erin', bot: false },
+        body: 'Any news?',
+        createdAt: 5,
+        editedAt: null,
+      };
+      host.answer = () => ({ ...read, detail: { ...read.detail, comments: [comment] } });
+      await reviews.poll(true);
+      store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
+      await reviews.poll(true);
+      expect(reviews.gitView('other').items[0]!.waiting).toEqual([]);
+    });
+  });
+
   it('gives an item that the parent registered too to the parent once the child is archived', async () => {
     const { store, reviews } = setup();
     store.addArtifact('parent', { kind: 'issue', title: '#12', url: ISSUE });

@@ -1,10 +1,8 @@
 import type { IssueDetail, PullRequestDetail } from '@sessionhub/protocol';
 import { itemKey, type ItemRef } from '../hosts/code-host.ts';
-import type { HostItemRecord, Store } from '../store/store.ts';
+import type { HostItemRecord, TrackedItem } from '../store/store.ts';
 
 const MINUTE = 60_000;
-
-export type TrackedItem = ReturnType<Store['trackedItems']>[number];
 
 /** A pull request or an issue that one or more sessions work on. */
 export interface ItemMember {

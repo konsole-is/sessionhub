@@ -139,7 +139,11 @@ export function ProjectView({
   const [step, setStep] = useState<string | null>(null);
   const [review, setReview] = useState<{ id: string; revision: number } | null>(null);
   const { detail: file, show: openFile, close } = useDetailPage<ProjectFile>();
-  const git = useProjectItems(view?.sessionIds ?? [], onOpenGitItem);
+  const git = useProjectItems(
+    view?.sessionIds ?? [],
+    view?.archivedSessionIds ?? [],
+    onOpenGitItem,
+  );
   const layout = useRef<HTMLDivElement>(null);
   const defaults = [0.7, 0.3];
   const [widths, setWidths] = useSavedSizes('sessionhub.projectWidths', 2, defaults);
@@ -280,9 +284,10 @@ export function ProjectView({
   if (error) return <p className={styles.failed}>{error.message}</p>;
   if (!view) return null;
   const { project, steps, repositories, pending } = view;
-  const members = view.sessionIds.flatMap(
-    (id) => sessions.find((session) => session.id === id) ?? [],
-  );
+  const sessionsOf = (ids: string[]) =>
+    ids.flatMap((id) => sessions.find((session) => session.id === id) ?? []);
+  const members = sessionsOf(view.sessionIds);
+  const archived = sessionsOf(view.archivedSessionIds ?? []);
 
   const design = view.design ?? emptyProjectDesign();
   const current =
@@ -303,9 +308,9 @@ export function ProjectView({
       ? decision
       : decision?.history.find((r) => r.revision === review?.revision);
   const sessionName = (id: string) => {
-    const title = members.find((s) => s.id === id)?.title;
+    const title = sessions.find((s) => s.id === id)?.title;
     if (!title) return id;
-    const peers = members.filter((s) => s.id !== id && s.title === title);
+    const peers = [...members, ...archived].filter((s) => s.id !== id && s.title === title);
     if (!peers.length) return title;
     const short = id.slice(0, 8);
     return title + ' · ' + (peers.some((s) => s.id.startsWith(short)) ? id : short);
@@ -487,7 +492,7 @@ export function ProjectView({
                               onNavigate={() => flushSync(() => keepPhaseOpen(step.id))}
                             />
                           )}
-                          sessions={members}
+                          sessions={[...members, ...archived]}
                           onChange={flow.change}
                           busy={flow.editing.busy}
                           onOpenSession={onOpenSession}

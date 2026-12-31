@@ -33,7 +33,7 @@ import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { checkKey, checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
-import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
+import { isDue, isFinal, itemMembers, type ItemMember } from './items.ts';
 import {
   discussionEntry,
   entryIds,
@@ -53,6 +53,7 @@ import type {
   PendingComment,
   Store,
   ToldReview,
+  TrackedItem,
 } from '../store/store.ts';
 
 /** How many base branches the poll fetches at the same time. */
@@ -318,6 +319,13 @@ export class ReviewService {
     return states;
   }
 
+  /** The items of the archived sessions that a project still names. */
+  private archivedMembers(rows: ReadonlyMap<string, HostItemRecord>) {
+    return itemMembers(this.store.archivedProjectItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+  }
+
   /** The sessions that work on a pull request or an issue of the host. */
   private sessionsOn(hostId: string): Set<string> {
     const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
@@ -347,7 +355,13 @@ export class ReviewService {
         this.store.setValue(newsVersionKey(key), null);
         this.store.setValue(approvalVersionsKey(key), null);
       }
-      this.store.keepHostItems(keep);
+      // The project page still shows the items of its archived sessions. Nobody answers their
+      // feedback, so they are read as linked items, which raise no alert.
+      const archived = this.archivedMembers(rows);
+      this.store.keepHostItems(keep, archived.keep);
+      const shownOnly = [...archived.members.values()]
+        .filter((member) => !members.has(member.key))
+        .map((member) => ({ ...member, linkedOnly: true, artifacts: [] }));
       for (const id of this.uncertain.keys()) {
         if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
       }
@@ -357,9 +371,9 @@ export class ReviewService {
       };
       const live = (id: string) => {
         const session = this.store.getSession(id);
-        return session !== null && session.state !== 'ended';
+        return session !== null && session.state !== 'ended' && session.state !== 'archived';
       };
-      const due = [...members.values()].filter(
+      const due = [...members.values(), ...shownOnly].filter(
         (member) =>
           (!sessionId || member.sessions.has(sessionId)) &&
           (force || isDue(member, rows.get(member.key), now, intervals, live)),
@@ -585,14 +599,15 @@ export class ReviewService {
    * and how the daemon reaches their code hosts.
    */
   gitView(sessionId: string): GitView {
-    if (!this.store.getSession(sessionId))
-      throw new RpcError(`no session ${sessionId}`, 'not_found');
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new RpcError(`no session ${sessionId}`, 'not_found');
+    const archived = session.state === 'archived';
     const tree = new Set([sessionId, ...this.store.descendantsOf(sessionId).map((s) => s.id)]);
     const rows = this.store.hostItems();
     const stored = this.storedFeedback();
-    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
-      this.hosts.parseItemUrl(url),
-    );
+    const { members } = archived
+      ? this.archivedMembers(rows)
+      : itemMembers(this.store.trackedItems(), rows, (url) => this.hosts.parseItemUrl(url));
     const items: HostItem[] = [];
     for (const member of members.values()) {
       const sessionIds = [...member.sessions.keys()].filter((id) => tree.has(id));
@@ -600,7 +615,9 @@ export class ReviewService {
       const row = rows.get(member.key);
       if (row?.kind === 'pr' && member.linkedOnly) continue;
       const kind = row?.kind ?? (member.ref.kind === 'pr' ? 'pr' : 'issue');
-      const { waiting, withAgent } = this.openEntries(member, row, stored);
+      const { waiting, withAgent } = archived
+        ? { waiting: [], withAgent: [] }
+        : this.openEntries(member, row, stored);
       items.push({
         key: member.key,
         url: member.url,

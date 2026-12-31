@@ -37,6 +37,22 @@ const show = (shown: ProjectStep[] = steps, { busy = false, ok = true } = {}) =>
 const row = (title: string) => screen.getByText(title).closest('li')!;
 
 describe('ProjectPlan', () => {
+  it('names an archived session on the step that it did, and offers it on no other step', () => {
+    render(
+      <ProjectPlan
+        steps={steps}
+        sessions={[{ ...sessions[0]!, state: 'archived' }, sessions[1]!]}
+        onChange={vi.fn()}
+        onOpenSession={vi.fn()}
+      />,
+    );
+    const done = within(row('Agree on the format'));
+    expect(done.queryByRole('button', { name: 'Export API' })).toBeNull();
+    expect(done.getByRole('combobox')).toHaveDisplayValue('Export API (archived)');
+    const options = within(row('Document the format')).getAllByRole('option');
+    expect(options.map((option) => option.textContent)).toEqual(['Nobody', 'Export (Sam)']);
+  });
+
   it('shows the session phase markers and progress and restarts numbering for each phase', async () => {
     const links = { sectionIds: [], decisionIds: [], files: [] };
     render(

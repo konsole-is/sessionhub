@@ -35,7 +35,10 @@ export interface PlanStarts {
 interface ProjectPlanProps {
   /** The steps in plan order. */
   steps: ProjectStep[];
-  /** The sessions of the project: the titles of the holders, and the choices of the assign menu. */
+  /**
+   * The sessions of the project: the titles of the holders, and the choices of the assign menu.
+   * An archived one shows only on the steps that it did.
+   */
   sessions: Session[];
   git?: PhaseLinkContext;
   renderLinks?: (step: ProjectStep) => ReactNode;
@@ -205,6 +208,8 @@ function StepRow({
   const holder = step.sessionId
     ? sessions.find((session) => session.id === step.sessionId)
     : undefined;
+  // An archived session cannot be opened.
+  const live = holder?.state === 'archived' ? undefined : holder;
   const name = `"${step.title}"`;
   return (
     <li
@@ -240,22 +245,25 @@ function StepRow({
             {(!position || step.state === 'waiting') && (
               <span className={overview.muted}> · {stateLabel[step.state]}</span>
             )}
-            {holder && (
+            {holder?.state === 'archived' && (
+              <span className={overview.muted}> · {holder.title} (archived)</span>
+            )}
+            {live && (
               <>
                 <span className={overview.muted}> · </span>
                 <button
                   type="button"
                   className={styles.holder}
-                  onClick={() => onOpenSession(holder.id)}
+                  onClick={() => onOpenSession(live.id)}
                 >
-                  {holder.title}
+                  {live.title}
                 </button>
               </>
             )}
             <StepLinks
               git={git}
               links={phaseLinks(step)}
-              holderId={holder?.id ?? null}
+              holderId={live?.id ?? null}
               onOpenSession={onOpenSession}
             />
           </div>
@@ -290,11 +298,13 @@ function StepRow({
             }
           >
             <option value="">Nobody</option>
-            {sessions.map((session) => (
-              <option key={session.id} value={session.id}>
-                {session.title}
-              </option>
-            ))}
+            {sessions
+              .filter((session) => session.state !== 'archived' || session === holder)
+              .map((session) => (
+                <option key={session.id} value={session.id}>
+                  {session.state === 'archived' ? `${session.title} (archived)` : session.title}
+                </option>
+              ))}
           </select>
           <Button
             variant="ghost"

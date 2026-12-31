@@ -317,6 +317,11 @@ export interface ProjectView {
   steps: ProjectStep[];
   /** The sessions that are not archived, oldest first. */
   sessionIds: string[];
+  /**
+   * The sessions that were archived while they were in the project, the first archived first.
+   * A done step can still name one as its session. An older daemon leaves it out.
+   */
+  archivedSessionIds?: string[];
   repositories: ProjectRepository[];
   pending: PendingPlanChange[];
   /** Oldest first. A step is in one at most. An older daemon leaves it out. */
