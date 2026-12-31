@@ -720,6 +720,7 @@ export class ReviewService {
         this.endedCi.push({ sessionId: member.ownerSessionId, ref: member.ref });
       return;
     }
+    if (known && known.commit === detail.checksCommit) this.forgetReruns(known, detail);
     if (!this.config().reviews.ciResults) return;
     if (known?.status === 'due' && known.commit !== detail.headRefOid)
       this.store.setCiResultStatus(member.key, 'dropped');
@@ -736,6 +737,20 @@ export class ReviewService {
         member.key,
         result?.commit === now.commit && result.outcome === now.outcome,
       );
+  }
+
+  /**
+   * Forgets that the agent was told of a check that runs again or passes in the read `detail`
+   * of the same commit. When it fails after that, the failure is new, also when the check
+   * keeps its page.
+   */
+  private forgetReruns(record: CiResultRecord, detail: PullRequestDetail): void {
+    const { told } = record;
+    if (!told) return;
+    const over = new Set(detail.checks.filter(({ state }) => state !== 'failed').map(checkKey));
+    const checks = told.checks.filter((key) => !over.has(key));
+    if (checks.length < told.checks.length)
+      this.store.setCiResultStatus(record.key, 'sent', record, { ...told, checks });
   }
 
   /**

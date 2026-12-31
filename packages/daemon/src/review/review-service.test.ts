@@ -1252,6 +1252,12 @@ describe('ReviewService CI results', () => {
   it.each([
     { first: failing, reads: [failing], state: 'waiting', name: 'a failure that the agent got' },
     { first: failing, reads: [running, failedRerun], state: 'needs_you', name: 'a failed rerun' },
+    {
+      first: failing,
+      reads: [running, failing],
+      state: 'needs_you',
+      name: 'a failed rerun on the same page',
+    },
     { first: failing, reads: otherRerun, state: 'waiting', name: 'a rerun of another check' },
     { first: passing, reads: [failing], state: 'needs_you', name: 'a failure after a pass' },
   ])(
