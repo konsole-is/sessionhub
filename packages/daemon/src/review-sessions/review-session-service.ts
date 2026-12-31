@@ -111,7 +111,7 @@ import {
   withPoint,
 } from './points.ts';
 import type { ProposalRow } from './proposals.ts';
-import { takesProposals, type UnsentRound } from './rounds.ts';
+import { dueRound, roundWait, takesProposals, type UnsentRound } from './rounds.ts';
 import { reviewEvents } from './review-events.ts';
 import {
   diffLinesRefusal,
@@ -625,6 +625,23 @@ export class ReviewSessionService {
     return this.reviewOf(sessionId).following.rounds.some(({ reviewId }) => reviewId === null);
   }
 
+  /** Whether a review of the agent goes out now or can have arrived, so that all else waits. */
+  sendsRound(review: ReviewRecord): boolean {
+    return (
+      review.following.rounds.some(({ reviewId }) => reviewId === null) ||
+      dueRound(review, this.unsentRound(review)) !== null
+    );
+  }
+
+  /**
+   * As `sendsRound`, but also true while the review of the agent cannot go out, because the host
+   * refused it too often or a review of the owner there holds it back.
+   */
+  owesRound(review: ReviewRecord): boolean {
+    const following = { ...review.following, roundRefused: null };
+    return this.sendsRound({ ...review, pendingReview: false, following });
+  }
+
   /** Marks as submitted what went out in the reviews of the agent that the host has. */
   closeRounds(sessionId: string): void {
     const { following, proposedReview, overall: accepted } = this.reviewOf(sessionId);
@@ -851,6 +868,8 @@ export class ReviewSessionService {
         comments: Math.max(comments, this.isWriting(sessionId) ? 1 : 0),
         suggestions: this.waitingSuggestions(sessionId, review),
       },
+      round: roundWait(review, this.unsentRound(review)),
+      sendsRound: this.sendsRound(review),
     };
   }
 
@@ -1514,19 +1533,23 @@ export class ReviewSessionService {
   }
 
   /**
-   * Resolves the thread `threadId` on the host, where the agent settled it. The agent hears
-   * nothing of it. Call it in a turn of the review.
+   * Resolves the thread `threadId` on the host, where the agent settled it, or reopens it, where
+   * the agent still waits for the author. The agent hears nothing of it. Call it in a turn of the
+   * review.
    */
-  async resolveForAgent(sessionId: string, threadId: string): Promise<void> {
+  async resolveForAgent(sessionId: string, threadId: string, resolved: boolean): Promise<void> {
     const host = this.hostOf(this.reviewOf(sessionId));
     try {
-      await this.setResolved(host, sessionId, threadId, true);
+      await this.setResolved(host, sessionId, threadId, resolved);
       const { hostThreads, hostData, following } = this.reviewOf(sessionId);
       const viewer = hostData.viewer ?? host.viewer();
       const now = hostThreads.map((thread) =>
-        thread.id === threadId ? { ...thread, resolved: true, resolvedBy: viewer } : thread,
+        thread.id === threadId
+          ? { ...thread, resolved, resolvedBy: resolved ? viewer : null }
+          : thread,
       );
       const { concerns, heard } = following;
+      const { closed: _, ...found } = { ...concerns[threadId]! };
       const state = stateOfThread(
         now.find(({ id }) => id === threadId)!,
         viewer ?? '',
@@ -1537,7 +1560,11 @@ export class ReviewSessionService {
           ...following,
           concerns: {
             ...concerns,
-            [threadId]: { ...concerns[threadId]!, resolved: true, closed: true },
+            [threadId]: {
+              ...found,
+              resolved,
+              ...(resolved ? { closed: true as const } : {}),
+            },
           },
           heard: heard && { ...heard, threads: { ...heard.threads, [threadId]: state } },
         },
@@ -2144,6 +2171,7 @@ export class ReviewSessionService {
   /**
    * Stores the proposals `rows` of the agent of the review session `sessionId`, and `overall` in
    * place of the proposed overall comment, in a turn of the review, after a Submit that runs.
+   * `points` are the points of `overall`, when it is more than one text.
    * Answers whether it kept `overall`: it keeps it only when `overall` reviewed the pinned diff.
    * A proposal written at an earlier pinned head moves to the pinned head in the same turn, or
    * turns outdated, as `moveToHead` says.
@@ -2152,6 +2180,7 @@ export class ReviewSessionService {
     sessionId: string,
     rows: ProposalRow[],
     overall: ProposedReview | null = null,
+    points?: string[],
   ): Promise<boolean> {
     return this.inTurn(sessionId, async () => {
       const ids = rows.map((row) => this.store.insertReviewComment(sessionId, row).id);
@@ -2170,6 +2199,7 @@ export class ReviewSessionService {
               comments: answers ? [...round.comments, ...ids] : round.comments,
               // The new overall comment takes the place of the one before it.
               overall: kept ? answers : round.overall,
+              ...(kept ? { points } : {}),
             },
           },
         });

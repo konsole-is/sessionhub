@@ -115,6 +115,7 @@ describe('toSnapshot', () => {
       baseRefName: 'main',
       headRefName: 'feat/restore',
       headRefOid: 'c9',
+      baseRefOid: null,
     });
     expect(snapshot.detail.threads[0]).toMatchObject({
       id: 'T1',

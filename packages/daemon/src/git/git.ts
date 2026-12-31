@@ -485,13 +485,31 @@ export interface ChangedPath {
 }
 
 /** All tracked edits against the base. Restricting the paths here would lose rename sources. */
-export async function changedPaths(
+export function changedPaths(
   root: string,
   base: string,
   env: NodeJS.ProcessEnv,
 ): Promise<ChangedPath[]> {
+  return rawChanges(root, [base], env);
+}
+
+/** The files that differ between the commits `from` and `to`. Empty when git fails. */
+export function filesBetween(root: string, from: string, to: string): Promise<ChangedPath[]> {
+  return rawChanges(root, [from, to]).catch(() => []);
+}
+
+async function rawChanges(
+  root: string,
+  revisions: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<ChangedPath[]> {
   const fields = (
-    await git(root, [...DIFF_ARGS, '--raw', '--no-abbrev', '-z', base, '--'], undefined, env)
+    await git(
+      root,
+      [...DIFF_ARGS, '--raw', '--no-abbrev', '-z', ...revisions, '--'],
+      undefined,
+      env,
+    )
   ).split('\0');
   const files: ChangedPath[] = [];
   for (let i = 0; i + 1 < fields.length;) {
@@ -1979,6 +1997,14 @@ export function showFilePrefix(
       ),
     );
   });
+}
+
+/**
+ * The bytes of the file at `path` in the commit `commit`. Null when git cannot read it, or when
+ * it has more than MAX_FILE_DIFF bytes.
+ */
+export function fileInCommit(root: string, commit: string, path: string): Promise<Buffer | null> {
+  return gitBytes(root, ['cat-file', 'blob', `${commit}:${path}`]);
 }
 
 export async function showFile(root: string, ref: string, path: string): Promise<string | null> {

@@ -29,7 +29,7 @@ export type ProjectRequest =
   // reason and touches go into the `plan.changed` event as they are. touches: of a confirmed stop, else empty.
   | { kind: 'changePlan'; changes: PlanChange[]; reason: string | null; touches: PlanChangeTouch[] }
   | { kind: 'joinSession'; sessionId: string }
-  | { kind: 'leaveSession'; sessionId: string }
+  | { kind: 'leaveSession'; sessionId: string; archived?: true }
   | { kind: 'addRepository'; name: string; path: string; replaces?: string }
   | { kind: 'reportStep'; stepId: string; state: PhaseState; links: PhaseLink[] };
 
@@ -86,7 +86,13 @@ export function decide(state: ProjectState, request: ProjectRequest, actor: Acto
 }
 
 function decidePlan(state: ProjectState, changes: PlanChange[], actor: Actor): Decision {
-  const holders = new Map(state.steps.map((step) => [step.id, step.sessionId]));
+  // An archived session does no more work, so a change to a step that names it needs no answer.
+  const holders = new Map(
+    state.steps.map(({ id, sessionId }) => [
+      id,
+      sessionId !== null && state.sessionIds.includes(sessionId) ? sessionId : null,
+    ]),
+  );
   const advice = new AdviceRules(state);
   const stopped = new Set<string>();
   for (const change of changes) {

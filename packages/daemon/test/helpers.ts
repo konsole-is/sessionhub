@@ -76,6 +76,7 @@ export function toVersion48(db: Database): void {
     ALTER TABLE projects DROP COLUMN autopilot;
     ALTER TABLE ci_results DROP COLUMN told;
     DROP TABLE project_proposal_notes;
+    ALTER TABLE projects DROP COLUMN archived_sessions;
     PRAGMA user_version = 48;`);
 }
 

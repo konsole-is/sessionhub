@@ -116,7 +116,7 @@ A session joins a project in three ways:
 
 A project starts empty, or from an existing session. In the second case the phases of that session become steps that it holds.
 
-If its owner removes or archives a session, the session leaves the project. A session is in one project at most.
+If its owner removes or archives a session, the session leaves the project. A session is in one project at most. Its unfinished steps become free. After an archive, the finished steps still name the session, and its pull requests and issues stay on the project page. After a removal, they do not.
 
 The owner can delete a project. The sessions stay, outside any project. The daemon removes the data that the project owns and leaves original files and other projects alone. Archive of a project and Leave are not built: they matter only with members.
 

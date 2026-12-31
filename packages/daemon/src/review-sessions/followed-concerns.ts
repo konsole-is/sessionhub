@@ -59,6 +59,12 @@ export function followed(
   review: ReviewRecord,
 ): FollowedConcern {
   const { viewer, comments: onPullRequest, reviews } = review.hostData;
+  /** The reply of an agent that ran the review about the point `id`, in the review `reviewId`. */
+  const replyIn = (reviewId: string, id: string) =>
+    review.following.rounds
+      .filter((round) => round.reviewId === reviewId)
+      .flatMap(({ replies = [] }) => replies.filter((reply) => reply.id === id))
+      .map(({ body }) => ({ author: { login: viewer! }, body }));
   const nameOf = (login: string) => (login === viewer ? `${login} (the owner)` : login);
   const earlier = review.following.concerns[id]?.decision.replace('_', ' ') ?? null;
   if (point) {
@@ -69,7 +75,10 @@ export function followed(
     );
     const talk = since.flatMap((match) =>
       match.kind === 'comment'
-        ? [...onPullRequest, ...reviews].filter(({ id }) => id === match.id)
+        ? [
+            ...[...onPullRequest, ...reviews].filter((each) => each.id === match.id),
+            ...replyIn(match.id, id),
+          ]
         : [],
     );
     return {

@@ -479,6 +479,8 @@ const migrations: string[] = [
     due TEXT, told INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (project_id, session_id, decision_id)
   );`,
+  // The ids of the sessions that were archived while in the project, as JSON. Built from project_events.
+  `ALTER TABLE projects ADD COLUMN archived_sessions TEXT;`,
   `ALTER TABLE projects ADD COLUMN autopilot TEXT;`,
 ];
 
@@ -521,8 +523,8 @@ function missingReviewFollowing(db: Database, version: number): boolean {
 }
 
 function autopilotPreview(db: Database, version: number): boolean {
-  // Previews counted autopilot in versions 50 and 51, so they lack one migration from main.
-  if (version !== 50 && version !== 51) return false;
+  // Previews counted autopilot in versions 50–52, so they lack one migration from main.
+  if (version < 50 || version > 52) return false;
   return !!db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name = 'autopilot'").get();
 }
 

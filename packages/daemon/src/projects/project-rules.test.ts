@@ -100,6 +100,15 @@ describe('decide', () => {
     expect(decide(state, plan(change), actor('a'))).toEqual({ kind: 'stop', stepIds: ['x'] });
   });
 
+  it.each<PlanChange>([
+    rename,
+    { kind: 'assign', stepId: 'x', sessionId: 'a' },
+    { kind: 'remove', stepId: 'x' },
+  ])('allows a $kind of a step whose session is archived', (change) => {
+    const archived = { ...state, sessionIds: ['a', 'c'], archivedSessionIds: ['b'] };
+    expect(decide(archived, plan(change), actor('a'))).toEqual({ kind: 'allow' });
+  });
+
   it('names each stopped step once', () => {
     expect(
       decide(state, plan(rename, { kind: 'move', stepId: 'x', after: 'y' }), actor('a')),

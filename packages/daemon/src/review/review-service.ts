@@ -33,7 +33,7 @@ import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { checkKey, checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
-import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
+import { isDue, isFinal, itemMembers, type Intervals, type ItemMember } from './items.ts';
 import {
   discussionEntry,
   entryIds,
@@ -53,6 +53,7 @@ import type {
   PendingComment,
   Store,
   ToldReview,
+  TrackedItem,
 } from '../store/store.ts';
 
 /** How many base branches the poll fetches at the same time. */
@@ -307,6 +308,7 @@ export class ReviewService {
       this.store.setPullRequest(artifact.id, artifact.title, {
         ...pr,
         headRefOid: fresh.headRefOid,
+        baseRefOid: fresh.baseRefOid ?? pr.baseRefOid,
         mergeCommitOid: fresh.mergeCommitOid,
         headRefName: fresh.headRefName ?? pr.headRefName,
         baseRefName: fresh.baseRefName ?? pr.baseRefName,
@@ -317,12 +319,83 @@ export class ReviewService {
     return states;
   }
 
-  /** The sessions that work on a pull request or an issue of the host. */
-  private sessionsOn(hostId: string): Set<string> {
-    const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
+  /** The items of the archived sessions that a project still names. */
+  private archivedMembers(rows: ReadonlyMap<string, HostItemRecord>) {
+    return itemMembers(this.store.archivedProjectItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
     );
-    const onHost = [...members.values()].filter((member) => member.ref.host === hostId);
+  }
+
+  /**
+   * The items that the poll reads. `tracked` are those of `itemMembers`. `archived` are those
+   * that only archived sessions of a project have: they are linked items, which raise no alert,
+   * because nobody answers their feedback. Deletes what the store keeps of any other item, and
+   * the feedback state from before the archive.
+   */
+  private currentItems(rows: ReadonlyMap<string, HostItemRecord>) {
+    const { members: tracked, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const history = this.archivedMembers(rows);
+    // Only a session that registers an item sets baselined, and the reset clears it. So the
+    // owner can discuss an item that a live pull request still names, and the next poll keeps it.
+    const leftByArchive = (key: string) =>
+      rows.get(key)?.baselined === true &&
+      history.members.get(key)?.linkedOnly === false &&
+      tracked.get(key)?.linkedOnly !== false;
+    const kept = new Set([...keep].filter((key) => !leftByArchive(key)));
+    for (const key of rows.keys()) {
+      if (kept.has(key)) continue;
+      this.store.setValue(newsVersionKey(key), null);
+      this.store.setValue(approvalVersionsKey(key), null);
+    }
+    this.store.keepHostItems(kept, history.keep);
+    const archived = [...history.members.values()]
+      .filter((member) => !tracked.has(member.key))
+      .map((member) => ({ ...member, linkedOnly: true, artifacts: [] }));
+    return { tracked, archived, viewers: (member: ItemMember) => this.viewersOf(member, history) };
+  }
+
+  /**
+   * The sessions whose Git view shows the item. A project still shows it for its archived
+   * sessions, so they are among them.
+   */
+  private viewersOf(
+    { key, sessions }: ItemMember,
+    history = this.archivedMembers(this.store.hostItems()),
+  ): string[] {
+    return [...sessions.keys(), ...(history.members.get(key)?.sessions.keys() ?? [])];
+  }
+
+  /**
+   * Forgets the feedback of the items that no session tracks any more. A session that tracks
+   * one later starts with nothing that waits. Call it after a session is archived.
+   */
+  sessionArchived(): void {
+    this.currentItems(this.store.hostItems());
+  }
+
+  /**
+   * The item as it is now, when a session that registered it was archived after `member` was
+   * made. Null when no session has it any more.
+   */
+  private afterArchives(member: ItemMember): ItemMember | null {
+    const archived = (id: string) => this.store.getSession(id)?.state === 'archived';
+    if (member.linkedOnly || ![...member.sessions.keys()].some(archived)) return member;
+    const items = this.currentItems(this.store.hostItems());
+    return (
+      items.tracked.get(member.key) ?? items.archived.find(({ key }) => key === member.key) ?? null
+    );
+  }
+
+  /** The sessions whose Git view shows a pull request or an issue of the host. */
+  private sessionsOn(hostId: string): Set<string> {
+    const rows = this.store.hostItems();
+    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
+      this.hosts.parseItemUrl(url),
+    );
+    const all = [...members.values(), ...this.archivedMembers(rows).members.values()];
+    const onHost = all.filter((member) => member.ref.host === hostId);
     return new Set(onHost.flatMap((member) => [...member.sessions.keys()]));
   }
 
@@ -338,15 +411,7 @@ export class ReviewService {
     try {
       const now = Date.now();
       const rows = this.store.hostItems();
-      const { members, keep } = itemMembers(this.store.trackedItems(), rows, (url) =>
-        this.hosts.parseItemUrl(url),
-      );
-      for (const key of rows.keys()) {
-        if (keep.has(key)) continue;
-        this.store.setValue(newsVersionKey(key), null);
-        this.store.setValue(approvalVersionsKey(key), null);
-      }
-      this.store.keepHostItems(keep);
+      const { tracked, archived, viewers } = this.currentItems(rows);
       for (const id of this.uncertain.keys()) {
         if (this.store.getMessage(id)?.postedToHost !== false) this.uncertain.delete(id);
       }
@@ -358,11 +423,15 @@ export class ReviewService {
         const session = this.store.getSession(id);
         return session !== null && session.state !== 'ended';
       };
-      const due = [...members.values()].filter(
-        (member) =>
-          (!sessionId || member.sessions.has(sessionId)) &&
-          (force || isDue(member, rows.get(member.key), now, intervals, live)),
-      );
+      const idle = { ...intervals, liveMinutes: intervals.idleMinutes };
+      const dueAt = (times: Intervals) => (member: ItemMember) =>
+        (!sessionId || member.sessions.has(sessionId)) &&
+        (force || isDue(member, rows.get(member.key), now, times, live));
+      // Nobody waits for the checks of an archived session, so they do not speed up its reads.
+      const due = [
+        ...[...tracked.values()].filter(dueAt(intervals)),
+        ...archived.filter(dueAt(idle)),
+      ];
       for (const [hostId, hostMembers] of Map.groupBy(due, (member) => member.ref.host)) {
         const host = this.hosts.get(hostId);
         const until = this.reach.get(hostId)?.rateLimitedUntil;
@@ -386,10 +455,10 @@ export class ReviewService {
           }
           try {
             if (await this.keepRead(host, member, read, start, fetches))
-              for (const id of member.sessions.keys()) touched.add(id);
+              for (const id of viewers(member)) touched.add(id);
           } catch (error) {
             if (rows.get(member.key)?.error !== (error as Error).message)
-              for (const id of member.sessions.keys()) touched.add(id);
+              for (const id of viewers(member)) touched.add(id);
             process.stderr.write(
               `${host.displayName} update of ${member.url} failed: ${(error as Error).message}\n`,
             );
@@ -409,9 +478,8 @@ export class ReviewService {
         }
         // A change of how the host is reached shows in the Git tab of each of its sessions.
         if (JSON.stringify({ ...this.reach.get(hostId), readAt: null }) !== before)
-          for (const member of members.values())
-            if (member.ref.host === hostId)
-              for (const id of member.sessions.keys()) touched.add(id);
+          for (const member of [...tracked.values(), ...archived])
+            if (member.ref.host === hostId) for (const id of viewers(member)) touched.add(id);
       }
     } catch (error) {
       process.stderr.write(`pull request poll failed: ${(error as Error).message}\n`);
@@ -452,11 +520,14 @@ export class ReviewService {
    */
   private async keepRead(
     host: CodeHost,
-    member: ItemMember,
+    asked: ItemMember,
     read: ItemRead | undefined,
     start: ReadStart,
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
+    // A session can be archived while the host answers.
+    const member = this.afterArchives(asked);
+    if (!member) return false;
     // Reads can overlap, and one that started earlier can end later.
     if (start.order < (this.readThisRun.get(member.key)?.order ?? 0)) return false;
     const previous = this.store.hostItems().get(member.key);
@@ -584,14 +655,15 @@ export class ReviewService {
    * and how the daemon reaches their code hosts.
    */
   gitView(sessionId: string): GitView {
-    if (!this.store.getSession(sessionId))
-      throw new RpcError(`no session ${sessionId}`, 'not_found');
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new RpcError(`no session ${sessionId}`, 'not_found');
+    const archived = session.state === 'archived';
     const tree = new Set([sessionId, ...this.store.descendantsOf(sessionId).map((s) => s.id)]);
     const rows = this.store.hostItems();
     const stored = this.storedFeedback();
-    const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
-      this.hosts.parseItemUrl(url),
-    );
+    const { members } = archived
+      ? this.archivedMembers(rows)
+      : itemMembers(this.store.trackedItems(), rows, (url) => this.hosts.parseItemUrl(url));
     const items: HostItem[] = [];
     for (const member of members.values()) {
       const sessionIds = [...member.sessions.keys()].filter((id) => tree.has(id));
@@ -599,7 +671,9 @@ export class ReviewService {
       const row = rows.get(member.key);
       if (row?.kind === 'pr' && member.linkedOnly) continue;
       const kind = row?.kind ?? (member.ref.kind === 'pr' ? 'pr' : 'issue');
-      const { waiting, withAgent } = this.openEntries(member, row, stored);
+      const { waiting, withAgent } = archived
+        ? { waiting: [], withAgent: [] }
+        : this.openEntries(member, row, stored);
       items.push({
         key: member.key,
         url: member.url,
@@ -1520,7 +1594,7 @@ export class ReviewService {
    * owning session any more, the session stops showing review feedback as wanting the owner.
    */
   private settle(member: ItemMember): void {
-    for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+    for (const id of this.viewersOf(member)) gitChanged(this.notifier, this.store, id);
     this.notifier.changed('sessions');
     const owner = this.store.getSession(member.ownerSessionId);
     if (owner?.attentionKind !== 'review') return;
@@ -1641,7 +1715,7 @@ export class ReviewService {
     const { member, host } = this.listed(key);
     await host.updateDescription(member.ref, body, expectedBody);
     this.store.setHostItemBody(key, body);
-    for (const id of member.sessions.keys()) gitChanged(this.notifier, this.store, id);
+    for (const id of this.viewersOf(member)) gitChanged(this.notifier, this.store, id);
   }
 
   /** Finds the folder of the session whose remote is the pull request's repository. */

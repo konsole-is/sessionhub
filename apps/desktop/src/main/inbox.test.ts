@@ -486,6 +486,7 @@ describe('a notice that waits for the owner', () => {
     return inbox;
   };
   const question = { sessionId: 's', title: 'Search needs you', body: 'Which branch?' };
+  const review = { sessionId: 's', title: 'Review again', body: '', tab: 'changes' as const };
 
   it('is read once its session no longer needs the owner, also when it is gone', async () => {
     const prompt = true as const;
@@ -493,7 +494,7 @@ describe('a notice that waits for the owner', () => {
       { ...question, prompt },
       { ...question, sessionId: 'asks', prompt },
       { ...question, sessionId: 'gone', prompt },
-      question,
+      review,
     );
     await inbox.syncPrompts(async () => {
       inbox.receive({ ...question, body: 'During the read?', prompt });
@@ -513,8 +514,27 @@ describe('a notice that waits for the owner', () => {
 
   it('reads no sessions while no prompt is unread', async () => {
     const read = vi.fn();
-    await inboxWith(question).syncPrompts(read);
+    await inboxWith(review).syncPrompts(read);
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it('is read also when an older version saved it without the prompt flag', async () => {
+    const inbox = inboxWith(
+      question,
+      { ...question, sessionId: 'asks' },
+      { ...question, tab: 'reviews' },
+      { ...question, title: 'Search' },
+    );
+    await inbox.syncPrompts(async () => [
+      { id: 's', state: 'waiting' },
+      { id: 'asks', state: 'needs_you' },
+    ]);
+    expect(inbox.list()).toMatchObject([
+      { title: 'Search', read: false },
+      { source: { tab: 'reviews' }, read: false },
+      { source: { sessionId: 'asks' }, read: false },
+      { source: { sessionId: 's' }, read: true },
+    ]);
   });
 
   it('is read once the pull request needs something else, or nothing', async () => {

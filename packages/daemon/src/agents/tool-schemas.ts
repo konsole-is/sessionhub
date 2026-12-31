@@ -275,7 +275,9 @@ const finding = {
     .min(1)
     .max(65_536)
     .optional()
-    .describe('A reply to the author, in the words of the owner. Only the owner can send it.'),
+    .describe(
+      'A reply to the author, in the words of the owner. Only the owner can send it. When you run the review, sessionhub posts it with your label.',
+    ),
   answers: z
     .array(z.string().max(200))
     .max(100)
@@ -499,6 +501,13 @@ export const toolSchemas = {
       .describe(
         'The overall comment and verdict that you propose for the review. It replaces your earlier one.',
       ),
+    points: z
+      .array(z.string().trim().min(1).max(4000))
+      .max(50)
+      .default([])
+      .describe(
+        'Only when you run the review, in place of review: each thing that the author must change or answer and that has no line, in Markdown. sessionhub makes the overall comment of them and follows each one on its own.',
+      ),
   }),
   write_update: z.object({
     entries: z
@@ -595,6 +604,21 @@ export const toolSchemas = {
       .default([])
       .describe(
         'The ids of the concerns, and of the comments on the whole pull request, that the owner answered in the chat. They then no longer show as new.',
+      ),
+    replies: z
+      .array(
+        z.object({
+          comment_id: z
+            .string()
+            .max(200)
+            .describe('The id of the comment, as the message gives it.'),
+          body: z.string().trim().min(1).max(10_000).describe('Your answer, in Markdown.'),
+        }),
+      )
+      .max(20)
+      .default([])
+      .describe(
+        'Only when you run the review: your answers to comments of the author on the whole pull request that are about no concern. sessionhub posts them.',
       ),
   }),
   update_review_comment: z.object({
@@ -757,6 +781,39 @@ export const toolSchemas = {
       .max(30)
       .optional()
       .describe('Each item that you did not deliver, with why. Allowed only with "done".'),
+    project_review: z
+      .array(
+        z.object({
+          item: z
+            .string()
+            .trim()
+            .min(1)
+            .max(200)
+            .describe('The item, as the refusal of "done" names it.'),
+          answer: z
+            .enum(['unchanged', 'updated'])
+            .describe(
+              '"updated" when you recorded a change in the project, also when the owner did not decide on it yet. "unchanged" when this work changed nothing that the item says.',
+            ),
+          note: z
+            .string()
+            .trim()
+            .min(1)
+            .max(300)
+            .describe('One line for the owner: what you recorded, or why nothing changed.'),
+          decision_id: z
+            .string()
+            .trim()
+            .min(1)
+            .max(100)
+            .optional()
+            .describe('The decision or correction that records the update.'),
+        }),
+      )
+      .optional()
+      .describe(
+        'What the work changed for the project. Allowed only with "done". A session that holds steps of a project with a published design needs it: the refusal of "done" names the items.',
+      ),
     summary: z
       .string()
       .trim()
@@ -795,7 +852,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   propose_review_comments:
     'Only in a review session: propose review comments on lines of the pull request, and the overall comment and verdict of the review. The owner accepts, edits or rejects each one before it goes out. When a message says that you run the review, they go out after your next assess_review instead. The lines of a comment must be in one hunk of the diff of the pull request, on the new side.',
   assess_review:
-    'Only in a review session, after a message says that the pull request changed after the review of the owner: say for each concern of the owner whether it is settled, list the points of each comment that the message tells you to read, and say what the owner must do. Call it again with the number of the last message when the owner answers in the chat what a concern or the pull request waited for. It posts nothing on the code host, except when a message says that you run the review: sessionhub then posts the comments that you proposed since that message.',
+    'Only in a review session, after a message says that the pull request changed after the review of the owner: say for each concern of the owner whether it is settled, list the points of each comment that the message tells you to read, and say what the owner must do. Call it again with the number of the last message when the owner answers in the chat what a concern or the pull request waited for. It posts nothing on the code host, except when a message says that you run the review: sessionhub then posts the comments that you proposed since that message, and your replies.',
   write_update:
     'Only in a review session, after the owner asked for an update for the author: say for each concern that waits for the author what is still missing. sessionhub makes one comment of it, which the owner edits and posts. It posts nothing on the code host.',
   update_review_comment:
@@ -814,7 +871,7 @@ export const toolDescriptions: Record<ToolName, string> = {
     'Read how sessionhub looks now, the saved and built-in themes that you can start from, and every color and style that you can change in each section of the app, with what it accepts.',
   propose_theme:
     'Change how sessionhub looks, only when the owner asks for it. Call read_theme first. The new look shows in the app at once, and the owner has 10 seconds to keep it. Without "Keep", the old look comes back. The call waits for that, and says what the owner did. It changes colors and styles, never the layout. It can also put your own animated SVG drawings behind a section.',
-  end_turn: `Call it last in every turn. When the turn ends, "answer" shows "Needs you" with the question, "external" shows "Waiting" with the work, "nothing" shows "Idle" and "done" shows "Done" with your report. ${IDLE_RULE} Use "done" only after you have completed all the requested work. Give delivered, left_out and summary only with "done". sessionhub refuses "done" while a phase or step of your last report_status is not done, while a folder of the session has uncommitted files or committed changes that have not landed, or until every pull request of the session has merged. If sessionhub cannot identify a base for committed work, restore the base or confirm the merged head before retrying. Committed changes must land even if you list the folder under left_out. If the work stays local, use waiting_for "nothing" for Idle. For work with a key in the refusal, finish the work or list it under left_out with why and with refers_to as the refusal names it. A pull request must merge even if you list it under left_out. ${MERGE_RULE} A new prompt ends the done state. If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts until your next turn, and no time limit ends it, so use "external" only when something will wake you up. If a turn starts before that work finishes, end it with "external" again. When your instructions say that sessionhub watches CI, do not watch it yourself.`,
+  end_turn: `Call it last in every turn. When the turn ends, "answer" shows "Needs you" with the question, "external" shows "Waiting" with the work, "nothing" shows "Idle" and "done" shows "Done" with your report. ${IDLE_RULE} Use "done" only after you have completed all the requested work. Give delivered, left_out and summary only with "done". sessionhub refuses "done" while a phase or step of your last report_status is not done, while a folder of the session has uncommitted files or committed changes that have not landed, or until every pull request of the session has merged. If sessionhub cannot identify a base for committed work, restore the base or confirm the merged head before retrying. Committed changes must land even if you list the folder under left_out. If the work stays local, use waiting_for "nothing" for Idle. For work with a key in the refusal, finish the work or list it under left_out with why and with refers_to as the refusal names it. In a project, the refusal can also name items for project_review. A pull request must merge even if you list it under left_out. ${MERGE_RULE} A new prompt ends the done state. If a short answer is enough, give options with the question: the owner then answers with a button. A wait on outside work lasts until your next turn, and no time limit ends it, so use "external" only when something will wake you up. If a turn starts before that work finishes, end it with "external" again. When your instructions say that sessionhub watches CI, do not watch it yourself.`,
 };
 
 export const serverInstructions = [

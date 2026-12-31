@@ -649,7 +649,7 @@ describe('the review poller', manyGitCommands, () => {
       await resolve('PRRT_1', true);
       await resolve('PRRT_2', true);
       await resolve('PRRT_2', false);
-      await env.daemon.reviewSessions.resolveForAgent(session.id, 'PRRT_4');
+      await env.daemon.reviewSessions.resolveForAgent(session.id, 'PRRT_4', true);
       return read;
     });
     await env.daemon.reviewPoller.poll();

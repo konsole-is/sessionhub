@@ -18,8 +18,10 @@ import {
   isAboutPoint,
   isApprovedPoint,
   isApprovedThread,
+  isAutoreview,
   isFollowed,
   isKnown,
+  isReplySent,
   isRewritten,
   isSameThread,
   keyedComment,
@@ -31,6 +33,7 @@ import {
   saidReadyAt,
   saysReady,
   stateOfThread,
+  writtenByOwner,
   type ConcernAssessment,
   type Following,
   type Heard,
@@ -117,11 +120,14 @@ function plainGroup(
   return answers.length > 0 ? 'needs_you' : 'waiting';
 }
 
-/** The group that the assessment `found` gives, while the author is `done` with it or not. */
-function assessedGroup(found: ConcernAssessment, done: boolean): ConcernGroup {
+/**
+ * The group that the assessment `found` gives, while the author is `done` with it or not.
+ * `reopens` says that sessionhub opens the thread again if someone resolved it.
+ */
+function assessedGroup(found: ConcernAssessment, done: boolean, reopens: boolean): ConcernGroup {
   if (found.decision === 'settled') return 'settled';
   // The author sees a resolved thread as closed, so nobody goes on with it.
-  const asks = found.decision === 'ask_owner' || found.resolved;
+  const asks = found.decision === 'ask_owner' || (found.resolved && !reopens);
   return asks && (found.authorAsks || done) ? 'needs_you' : 'waiting';
 }
 
@@ -163,6 +169,7 @@ export function marksAfterRead(
     if (plainGroup(thread, viewer, mark) !== 'needs_you') continue;
     const last = aroundLastOwn(thread, viewer);
     if (!last.own || published(before).some(({ id }) => id === last.own?.id)) continue;
+    if (!writtenByOwner(thread, review).some(({ id }) => id === last.own?.id)) continue;
     const then = { ...thread, comments: last.before };
     marks[thread.id] = markOf(then, viewer, 'waiting', review.following.code);
   }
@@ -226,7 +233,7 @@ function threadSubject(thread: HostReviewThread, review: ReviewRecord): Subject 
     concern: { id: thread.id, kind: 'thread' },
     state: stateOfThread(thread, viewer),
     closed: byViewer && !byAgent,
-    own: ownKey(thread, viewer),
+    own: ownKey(thread, review),
     answered: published(thread).at(-1)?.author.login === viewer,
     approved: isApprovedThread(thread, review),
     isUnchanged: (found) => isSameThread(found, thread, review),
@@ -294,9 +301,11 @@ export const concernParts = (review: ReviewRecord) => ({
 /** The key of what the owner wrote in each concern, if anything, by the id of the concern. */
 export function ownInConcerns(review: ReviewRecord): Record<string, string> {
   const { threads, points } = concernParts(review);
-  const { viewer } = review.hostData;
   return Object.fromEntries([
-    ...threads.map((thread) => [thread.id, ownKey(thread, viewer!)!]),
+    ...threads.flatMap((thread) => {
+      const own = ownKey(thread, review);
+      return own === null ? [] : [[thread.id, own]];
+    }),
     ...points.flatMap((point) => {
       const { own } = aroundLastOwnIn(point, review);
       return own === null ? [] : [[point.id, own]];
@@ -350,7 +359,8 @@ export function concernsOf(
     const isReady = done && (askedMoreAt === null || saidReadyAt(review, now) > askedMoreAt);
     const isDone =
       newer !== undefined && (isReady || (newer.answered ?? subject.isAnswered(newer, mark)));
-    const assessed = newer ? assessedGroup(newer, isDone) : 'waiting';
+    const reopens = isAutoreview(following) && newer?.sends === true;
+    const assessed = newer ? assessedGroup(newer, isDone, reopens) : 'waiting';
     const isHeld =
       newer?.decision === 'ask_owner' &&
       newer.own === subject.own &&
@@ -370,7 +380,9 @@ export function concernsOf(
         ...(note ? { note } : {}),
         assessedAt: at,
         ...(fix ? { fix } : {}),
-        ...(suggestedReply && group !== 'settled' ? { suggestedReply } : {}),
+        ...(suggestedReply && group !== 'settled' && !isReplySent(following, concern.id, at)
+          ? { suggestedReply }
+          : {}),
         ...(group === 'settled' ? { settledBy: 'agent' } : {}),
         ...held,
       };

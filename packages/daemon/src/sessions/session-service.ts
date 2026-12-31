@@ -190,6 +190,8 @@ export interface SessionServiceOptions {
   seeMainCheckout?: (session: SessionRecord) => Promise<void>;
   /** Drops the watch of the main checkout of an archived session. */
   forgetMainCheckout?: (sessionId: string) => void;
+  /** Runs after a session is archived in the store. */
+  forgetFeedback?: () => void;
   /** Lists the current folder of each process, or rejects. Tests replace it. */
   processFolders?: () => Promise<string[]>;
   /** Adds the worktrees that a marker gives to the session to its declared folders. */
@@ -797,6 +799,7 @@ export class SessionService {
   private readonly gitHooksDir: string | null;
   private readonly seeMainCheckout: ((session: SessionRecord) => Promise<void>) | null;
   private readonly forgetMainCheckout: ((sessionId: string) => void) | null;
+  private readonly forgetFeedback: (() => void) | null;
   private readonly instructionsDir: string | null;
   private readonly shellStateDir: string;
   private readonly cliCommand: CliCommand;
@@ -887,6 +890,7 @@ export class SessionService {
     this.gitHooksDir = options.gitHooksDir ?? null;
     this.seeMainCheckout = options.seeMainCheckout ?? null;
     this.forgetMainCheckout = options.forgetMainCheckout ?? null;
+    this.forgetFeedback = options.forgetFeedback ?? null;
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.unpinReviewOf = options.unpinReview ?? null;
@@ -2139,6 +2143,7 @@ export class SessionService {
               `${session.agent} exited before checking in. Check its command and arguments in Settings, then retry.`,
             );
             this.forgetMainCheckout?.(id);
+            this.forgetFeedback?.();
             this.removeInstructions(id);
             archived.push(id);
             if (before !== 'archived') parents.push(id);
@@ -2539,6 +2544,7 @@ export class SessionService {
             this.store.updateSession(id, { state: 'archived', needsReopen: false });
             if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
             this.forgetMainCheckout?.(id);
+            this.forgetFeedback?.();
             this.removeInstructions(id);
             archived.push(id);
           }),

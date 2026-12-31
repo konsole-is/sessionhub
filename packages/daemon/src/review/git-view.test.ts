@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Config, type Notifications } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
-import { HostUnavailableError, RateLimitError } from '../hosts/code-host.ts';
+import { HostUnavailableError, RateLimitError, type ItemRead } from '../hosts/code-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from './review-service.ts';
 import { FakeCodeHost, issueRead, prRead } from '../../test/fake-code-host.ts';
@@ -95,6 +95,224 @@ describe('ReviewService items', () => {
     ]);
     store.updateSession('child', { state: 'archived' });
     expect(reviews.gitView('parent').items).toEqual([]);
+  });
+
+  it('keeps the discussion of an issue that only a pull request of a session names', async () => {
+    const { store, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    await reviews.poll(true);
+    await reviews.poll(true);
+    store.openDiscussion('github:acme/widgets#7', 'IC_1', 1, 'child');
+    await reviews.poll(true);
+    expect(store.hasDiscussion('github:acme/widgets#7', 'IC_1')).toBe(true);
+  });
+
+  describe('for a session archived while in a project', () => {
+    afterEach(() => vi.useRealTimers());
+
+    const comment = {
+      id: 'IC_old',
+      author: { login: 'erin', bot: false },
+      body: 'Any news?',
+      createdAt: 5,
+      editedAt: null,
+    };
+    const commented = () => {
+      const read = issueRead();
+      return { ...read, detail: { ...read.detail, comments: [comment] } };
+    };
+
+    const inProject = async (url: string, kind: 'pr' | 'issue') => {
+      const world = setup();
+      const { store, reviews } = world;
+      store.addArtifact('child', { kind, title: 'Item', url });
+      await reviews.poll(false);
+      const project = { id: 'p1', name: 'Export', summary: '', ownerId: 'm1' };
+      store.saveProjectState(
+        {
+          project: { ...project, createdAt: 1, updatedAt: 1 },
+          steps: [],
+          sessionIds: [],
+          archivedSessionIds: ['child'],
+          repositories: [],
+        },
+        () => 1,
+      );
+      store.updateSession('child', { state: 'archived' });
+      return world;
+    };
+
+    it('still lists its pull request and reads the merge', async () => {
+      const { host, reviews } = await inProject(PR, 'pr');
+      const read = prRead();
+      host.answer = () => ({ ...read, detail: { ...read.detail, state: 'merged' } });
+      await reviews.poll(true);
+      const items = reviews.gitView('child').items;
+      expect(items[0]).toMatchObject({
+        url: PR,
+        ownerSessionId: 'child',
+        pullRequest: { state: 'merged' },
+      });
+      expect(keys(reviews.gitView('parent'))).toEqual([]);
+    });
+
+    it('raises nothing for new feedback', async () => {
+      const { store, host, reviews } = await inProject(ISSUE, 'issue');
+      const before = store.activityOf(['child']);
+      const read = issueRead();
+      const comment = {
+        id: 'IC_new',
+        author: { login: 'erin', bot: false },
+        body: 'Any news?',
+        createdAt: 5,
+        editedAt: null,
+      };
+      host.answer = () => ({ ...read, detail: { ...read.detail, comments: [comment] } });
+      await reviews.poll(true);
+      expect(reviews.gitView('child').items[0]).toMatchObject({
+        issue: { comments: [{ id: 'IC_new' }] },
+        waiting: [],
+      });
+      expect(store.activityOf(['child'])).toEqual(before);
+      expect(store.getSession('child')).toMatchObject({ state: 'archived', attention: null });
+    });
+
+    it('lets nothing old wait when another session tracks the item later', async () => {
+      const { store, host, reviews } = await inProject(ISSUE, 'issue');
+      host.answer = commented;
+      await reviews.poll(true);
+      store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
+      await reviews.poll(true);
+      expect(reviews.gitView('other').items[0]!.waiting).toEqual([]);
+    });
+
+    it('lets nothing old wait when another session tracks the item before the next poll', async () => {
+      const { store, host, reviews } = await inProject(ISSUE, 'issue');
+      reviews.sessionArchived();
+      store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
+      host.answer = commented;
+      await reviews.poll(true);
+      expect(reviews.gitView('other').items[0]!.waiting).toEqual([]);
+    });
+
+    /** The archived session registered the issue, and a pull request of a live session names it. */
+    const namedByLive = async () => {
+      const world = await inProject(ISSUE, 'issue');
+      const { store, host, reviews } = world;
+      const pr = prRead();
+      const issues = [{ ...pr.detail.issues[0]!, url: ISSUE }];
+      const named = { ...pr, detail: { ...pr.detail, issues } };
+      host.answer = (ref) => (ref.number === 5 ? named : issueRead());
+      store.updateSession('child', { state: 'idle' });
+      store.addArtifact('parent', { kind: 'pr', title: '#5', url: PR });
+      await reviews.poll(true);
+      store.updateSession('child', { state: 'archived' });
+      host.answer = (ref) => (ref.number === 5 ? named : commented());
+      return world;
+    };
+
+    it('lets nothing old wait when a live pull request names the item since before the archive', async () => {
+      const { store, reviews } = await namedByLive();
+      await reviews.poll(true);
+      store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
+      await reviews.poll(true);
+      expect(reviews.gitView('other').items[0]).toMatchObject({ url: ISSUE, waiting: [] });
+    });
+
+    it('drops the discussion at the archive, and keeps one that starts later', async () => {
+      const { store, reviews } = await namedByLive();
+      const key = 'github:acme/widgets#12';
+      store.openDiscussion(key, 'IC_before', 1, 'child');
+      reviews.sessionArchived();
+      expect(store.hasDiscussion(key, 'IC_before')).toBe(false);
+      store.openDiscussion(key, 'IC_later', 1, 'parent');
+      await reviews.poll(true);
+      expect(store.hasDiscussion(key, 'IC_later')).toBe(true);
+    });
+
+    /** Archives the session while the host answers the next read. */
+    const archiveDuringRead = (
+      { store, host, reviews }: Awaited<ReturnType<typeof inProject>>,
+      read: ItemRead,
+    ) => {
+      store.updateSession('child', { state: 'idle' });
+      host.answer = () => {
+        store.updateSession('child', { state: 'archived' });
+        reviews.sessionArchived();
+        return read;
+      };
+    };
+
+    it.each([
+      ['a poll', (reviews: ReviewService) => reviews.poll(true)],
+      [
+        'the read after a reply',
+        (reviews: ReviewService) =>
+          reviews.reply('github:acme/widgets#12', { kind: 'item' }, 'Thanks'),
+      ],
+    ])('lets nothing old wait when the archive comes during %s', async (_name, readAgain) => {
+      const world = await inProject(ISSUE, 'issue');
+      const { store, host, reviews } = world;
+      archiveDuringRead(world, issueRead());
+      await readAgain(reviews);
+      store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
+      host.answer = commented;
+      await reviews.poll(true);
+      expect(reviews.gitView('other').items[0]).toMatchObject({ url: ISSUE, waiting: [] });
+    });
+
+    it('shows a merge that a read finds during the archive, and writes no activity', async () => {
+      const world = await inProject(PR, 'pr');
+      const { store, reviews } = world;
+      const before = store.activityOf(['child']);
+      archiveDuringRead(world, prRead({ state: 'MERGED' }));
+      await reviews.poll(true);
+      expect(reviews.gitView('child').items[0]).toMatchObject({ pullRequest: { state: 'merged' } });
+      expect(store.activityOf(['child'])).toEqual(before);
+    });
+
+    it.each<[string, (reviews: ReviewService, host: FakeCodeHost) => Promise<unknown>]>([
+      ['a read', (reviews) => reviews.poll(true)],
+      ['a reply', (reviews) => reviews.reply('github:acme/widgets#5', { kind: 'item' }, 'Thanks')],
+      [
+        'a new description',
+        (reviews) =>
+          reviews.updateDescription('github:acme/widgets#5', 'New text', prRead().detail.body),
+      ],
+      [
+        'a rate limit',
+        (reviews, host) => {
+          host.fail = new RateLimitError('API rate limit exceeded', Date.now() + 60_000);
+          return reviews.pullRequestStates('other');
+        },
+      ],
+    ])('tells its project of %s that a session outside the project caused', async (_name, act) => {
+      const { store, host, reviews, changed } = await inProject(PR, 'pr');
+      store.addArtifact('other', { kind: 'pr', title: '#5', url: PR });
+      const tick = () => new Promise((resolve) => setImmediate(resolve));
+      await tick();
+      changed.length = 0;
+      await act(reviews, host);
+      await tick();
+      expect(changed).toContainEqual({ topic: 'git', sessionId: 'child' });
+    });
+
+    it('reads a pull request whose checks run at the idle interval', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const { host, reviews } = await inProject(PR, 'pr');
+      const read = prRead();
+      const checks = [{ name: 'test', state: 'running' as const, url: null, logId: null }];
+      host.answer = () => ({ ...read, detail: { ...read.detail, checks } });
+      await reviews.poll(true);
+      const { liveIntervalMinutes, idleIntervalMinutes } = defaultConfig().hosts.github;
+      const before = host.reads.length;
+      vi.advanceTimersByTime(liveIntervalMinutes * 60_000);
+      await reviews.poll(false);
+      expect(host.reads).toHaveLength(before);
+      vi.advanceTimersByTime(idleIntervalMinutes * 60_000);
+      await reviews.poll(false);
+      expect(host.reads).toHaveLength(before + 1);
+    });
   });
 
   it('gives an item that the parent registered too to the parent once the child is archived', async () => {

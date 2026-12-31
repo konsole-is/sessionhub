@@ -6,6 +6,7 @@ import { useParts } from '../../keys/useParts.ts';
 import git from '../git/Git.module.css';
 import { step } from '../git/git.ts';
 import { InTour } from '../tour/in-tour.ts';
+import { AutoreviewBar } from './AutoreviewBar.tsx';
 import { useConcernFilter } from './concernFilter.ts';
 import { ConcernsPage } from './ConcernsPage.tsx';
 import { OtherComments } from './OtherComments.tsx';
@@ -205,6 +206,7 @@ export function ReviewsView({
           data-part-self
         >
           <div className={concernStyles.pane}>
+            <AutoreviewBar />
             <div className={concernStyles.tabRow} data-part>
               <div className={git.itemTabs} role="tablist" aria-label="Reviews">
                 {tabs.map(([id, label], index) => (

@@ -281,6 +281,7 @@ export class Daemon {
       seeMainCheckout: this.seeMainCheckout,
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
+      forgetFeedback: () => this.reviews.sessionArchived(),
       claimWorktrees: (session) => this.worktrees.claim(session),
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
@@ -387,8 +388,8 @@ export class Daemon {
     });
     this.mcp = new McpTools({
       themes: this.themes,
-      storeProposals: (sessionId, rows, overall) =>
-        this.reviewSessions.storeProposals(sessionId, rows, overall),
+      storeProposals: (sessionId, rows, overall, points) =>
+        this.reviewSessions.storeProposals(sessionId, rows, overall, points),
       updateDiscussed: (sessionId, threadId, readId, body) =>
         this.reviewSessions.updateDiscussed(sessionId, threadId, readId, body),
       writeUpdate: (sessionId, entries) => this.reviewSessions.writeUpdate(sessionId, entries),

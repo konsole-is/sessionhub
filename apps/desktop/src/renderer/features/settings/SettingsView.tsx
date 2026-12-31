@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import type { Config } from '@sessionhub/protocol';
 import { DEFAULT_AGENT_INSTRUCTIONS } from '@sessionhub/protocol/agent-instructions';
 import { bridge } from '../../api/bridge.ts';
-import { useConfig } from '../../api/queries.ts';
+import { useConfig, useFeature } from '../../api/queries.ts';
 import { AgentIcon } from '../../components/AgentIcon.tsx';
 import { Button } from '../../components/Button.tsx';
 import { dialogOrInboxOpen } from '../../components/Dialog.tsx';
@@ -78,6 +78,8 @@ export function SettingsView({
   onRunSetup?: () => void;
 }) {
   const config = useConfig();
+  // Read here, because the count of the matches must run again when it changes.
+  const canAutoreview = useFeature('autoreview') ?? false;
   const { save, errors } = useSave();
   const [section, setSection] = useState<SectionId>(initialSection);
   const [query, setQuery] = useState('');
@@ -129,7 +131,7 @@ export function SettingsView({
       next[block.dataset.tab as SectionId] = shown.length;
     }
     setCounts((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
-  }, [query, searching, config.data]);
+  }, [query, searching, config.data, canAutoreview]);
 
   const remember = useNavigationDetail({ kind: 'settings', section, query }, (saved) => {
     setSection(saved.section);
@@ -318,6 +320,7 @@ export function SettingsView({
                       <Section
                         id={item.id}
                         props={props}
+                        canAutoreview={canAutoreview}
                         onOpen={openTabFromPanel}
                         onRunSetup={onRunSetup}
                       />
@@ -335,11 +338,13 @@ export function SettingsView({
 function Section({
   id,
   props,
+  canAutoreview,
   onOpen,
   onRunSetup,
 }: {
   id: SectionId;
   props: SectionProps;
+  canAutoreview: boolean;
   onOpen: (id: SectionId) => void;
   onRunSetup: (() => void) | undefined;
 }) {
@@ -375,7 +380,7 @@ function Section({
     case 'autofix':
       return <AutoFixSection {...props} />;
     case 'reviews':
-      return <ReviewsSection {...props} />;
+      return <ReviewsSection {...props} canAutoreview={canAutoreview} />;
     case 'repositories':
       return <RepositoriesSection {...props} />;
     case 'prompts':

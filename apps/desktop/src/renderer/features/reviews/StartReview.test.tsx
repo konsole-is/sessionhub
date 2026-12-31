@@ -119,6 +119,67 @@ describe('StartReview', () => {
     expect(await screen.findByRole('checkbox', { name: /^Let Claude approve/ })).toBeChecked();
   });
 
+  it('lets the agent run the whole review, which includes the approval', async () => {
+    const { user, onStart } = show({ 'config.get': defaultConfig });
+    await openApi(user);
+    const whole = await screen.findByRole('checkbox', { name: /^Let Claude run the whole review/ });
+    const approves = screen.getByRole('checkbox', { name: /^Let Claude approve/ });
+    expect(whole).not.toBeChecked();
+    expect(whole).toHaveAccessibleName(
+      /Claude comments, .* Each comment is marked \[Claude Autoreview\]\./,
+    );
+    expect(approves).toBeEnabled();
+    await user.click(whole);
+    expect(whole).toBeChecked();
+    expect(approves).toBeChecked();
+    expect(approves).toBeDisabled();
+    expect(field()).toHaveFocus();
+    await user.keyboard('cache{Enter}');
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ review: { slug: 'acme/api', number: 14, autoreview: true } }),
+    );
+  });
+
+  it('gives the choice about the approval back when the agent does not run the review', async () => {
+    const { user, onStart } = show({ 'config.get': defaultConfig });
+    await openApi(user);
+    const whole = await screen.findByRole('checkbox', { name: /^Let Claude run the whole review/ });
+    await user.click(whole);
+    await user.click(whole);
+    const approves = screen.getByRole('checkbox', { name: /^Let Claude approve/ });
+    expect(approves).not.toBeChecked();
+    expect(approves).toBeEnabled();
+    await user.keyboard('cache{Enter}');
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ review: { slug: 'acme/api', number: 14 } }),
+    );
+  });
+
+  it('starts with the agent in charge when the settings say so', async () => {
+    const config = defaultConfig();
+    config.reviews.follow.autoreview = true;
+    const { user } = show({ 'config.get': () => config });
+    await openApi(user);
+    expect(
+      await screen.findByRole('checkbox', { name: /^Let Claude run the whole review/ }),
+    ).toBeChecked();
+  });
+
+  it('offers only the approval when the daemon cannot run a review', async () => {
+    const config = defaultConfig();
+    config.reviews.follow.autoreview = true;
+    const { user, onStart } = show({ 'config.get': () => config }, ['review-approval']);
+    await openApi(user);
+    const approves = await screen.findByRole('checkbox', { name: /^Let Claude approve/ });
+    expect(screen.getAllByRole('checkbox')).toEqual([approves]);
+    expect(approves).toBeEnabled();
+    expect(approves).not.toBeChecked();
+    await user.keyboard('cache{Enter}');
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ review: { slug: 'acme/api', number: 14 } }),
+    );
+  });
+
   it('does not offer that choice when the daemon cannot approve', async () => {
     const config = defaultConfig();
     config.reviews.follow.approveWithoutReview = true;

@@ -20,7 +20,7 @@ import {
   stopText,
   type PullRequestStatus,
 } from '@sessionhub/protocol';
-import { windowsLacks } from '../../../../test/platform.ts';
+import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import { manyGitCommands, waitTimeout } from '../../../../test/timeouts.ts';
 import { ProjectFiles } from '../projects/project-files.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
@@ -32,6 +32,7 @@ import { ReviewService } from '../review/review-service.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
+import type { PullRequestHead } from '../hosts/code-host.ts';
 import { testRepo, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import type { Identity } from '../projects/identity.ts';
 import { ProjectService } from '../projects/project-service.ts';
@@ -2885,6 +2886,7 @@ describe('assess_review', () => {
       author_asks: false,
       author_done: false,
       owner_answered: [],
+      replies: [],
       concerns: [{ ...found, author_asks: false, answers: [], commits: [] }],
       comments: [
         {
@@ -3414,8 +3416,12 @@ describe('project tools', () => {
 });
 
 describe('project design across sessions', () => {
-  function projectSetup(stateDir?: string, cwd = stateDir) {
-    const { store, projects, tools } = setup({}, stateDir);
+  function projectSetup(
+    stateDir?: string,
+    cwd = stateDir,
+    options: Parameters<typeof setup>[0] = {},
+  ) {
+    const { store, projects, tools } = setup(options, stateDir);
     const id = projects.create({ name: 'Cache operator' }).id;
     for (const sessionId of ['api', 'docs', 'other', 'outside']) {
       store.insertSession(sessionRecord({ id: sessionId, ...(cwd && { cwd }) }));
@@ -3574,6 +3580,300 @@ describe('project design across sessions', () => {
     await call('api', 'end_turn', { waiting_for: 'answer', question: 'Approve the policy?' });
     expect(tools.canPairWithQuestion('api')).toBe(false);
   });
+
+  const finished = {
+    waiting_for: 'done',
+    delivered: [{ item: 'Guide', delivered: 'The guide' }],
+    summary: 'The guide is written.',
+  };
+  const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'project-done-')));
+
+  it('refuses done when the session moved to another project while the check ran', async () => {
+    let move = async () => {};
+    const { call, projects, store } = projectSetup(undefined, folder(), {
+      pullRequestStates: async () => {
+        await move();
+        return new Map();
+      },
+    });
+    await call('api', 'publish_project', first);
+    const other = projects.create({ name: 'Other' }).id;
+    move = async () => {
+      await projects.removeSession('docs');
+      projects.addSession(other, 'docs');
+      move = async () => {};
+    };
+    await expect(call('docs', 'end_turn', finished)).rejects.toThrow(
+      'the project of the session changed while the check ran. Call end_turn again',
+    );
+    expect(store.getSession('docs')!.done).toBeNull();
+    await call('docs', 'end_turn', finished);
+    expect(store.getSession('docs')!.done).not.toBeNull();
+  });
+
+  it('refuses done when the session got its first step while the check ran', async () => {
+    let take = () => {};
+    const { call, id, projects, store } = projectSetup(undefined, folder(), {
+      pullRequestStates: async () => {
+        take();
+        return new Map();
+      },
+    });
+    await call('api', 'publish_project', { ...first, steps: [{ id: 'guide', title: 'Guide' }] });
+    const stepId = projects.get(id).steps[0]!.id;
+    take = () => {
+      take = () => {};
+      projects.changePlan({
+        projectId: id,
+        changes: [{ kind: 'assign', stepId, sessionId: 'docs' }],
+      });
+    };
+    await expect(call('docs', 'end_turn', finished)).rejects.toThrow(
+      'the project of the session changed while the check ran. Call end_turn again',
+    );
+    expect(store.getSession('docs')!.done).toBeNull();
+    await expect(call('docs', 'end_turn', finished)).rejects.toThrow('item "undescribed"');
+  });
+
+  it('names the open work and the project items of done in one refusal', async () => {
+    const { call, store } = projectSetup();
+    await call('api', 'publish_project', first);
+    store.setStatus('docs', 'Working.', [{ title: 'Review', state: 'doing' }], null);
+    const message = (await call('docs', 'end_turn', finished).catch(
+      (error: Error) => error.message,
+    )) as string;
+    expect(message).toContain('refers_to "Review"');
+    expect(message).toContain('item "undescribed"');
+    expect(message).not.toContain('CacheCluster API');
+    expect(store.getSession('docs')!.done).toBeNull();
+  });
+
+  it('takes done with a proposal that still waits, and keeps its id in the report', async () => {
+    const { call, store, projects, id } = projectSetup(undefined, folder());
+    await call('api', 'publish_project', first);
+    const section = projects.get(id).design!.sections[0]!;
+    const { decision_id: decisionId } = JSON.parse(
+      await call('docs', 'propose_decision', {
+        title: 'Update policy',
+        reason: 'Avoid restarts',
+        alternatives: 'Rolling',
+        consequences: 'Opt in',
+        sections: [
+          { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+        ],
+      }),
+    );
+    await call('docs', 'end_turn', {
+      ...finished,
+      project_review: [
+        {
+          item: `section ${section.id}`,
+          answer: 'updated',
+          note: 'Manual is the default now',
+          decision_id: decisionId,
+        },
+        { item: 'undescribed', answer: 'unchanged', note: 'Nothing new' },
+      ],
+    });
+    expect(projects.get(id).design!.decisions[0]!.status).toBe('pending');
+    expect(store.getSession('docs')!.done!.projectReview).toEqual({
+      projectId: id,
+      answers: [
+        {
+          item: 'Section "CacheCluster API"',
+          answer: 'updated',
+          note: 'Manual is the default now',
+          decisionId,
+        },
+        { item: 'Behavior that no section describes', answer: 'unchanged', note: 'Nothing new' },
+      ],
+    });
+  });
+
+  it('takes done without project_review from a session that holds no step', async () => {
+    const { call, store } = projectSetup(undefined, folder());
+    await call('api', 'publish_project', first);
+    await call('api', 'end_turn', finished);
+    expect(store.getSession('api')!.done).not.toHaveProperty('projectReview');
+  });
+
+  it('takes project_review only with done', async () => {
+    const { call } = projectSetup();
+    await expect(
+      call('api', 'end_turn', { waiting_for: 'nothing', project_review: [] }),
+    ).rejects.toThrow('project_review');
+  });
+
+  it('asks at done for a shared document that the session changed and did not share', async () => {
+    const state = folder();
+    const cwd = join(state, 'repo');
+    mkdirSync(cwd);
+    execFileSync('git', ['init', '-q'], { cwd });
+    const { call, projects, id, store } = projectSetup(state, cwd);
+    try {
+      await call('api', 'publish_project', first);
+      const path = join(cwd, 'design.md');
+      writeFileSync(path, 'Old');
+      await call('api', 'share_project_file', { path });
+      const file = projects.get(id).design!.files[0]!;
+      writeFileSync(path, 'New');
+      store.replaceExplanations('docs', cwd, [
+        { title: 'Design', summary: '', files: [{ path: 'design.md' }] },
+      ]);
+      const refusal = async () =>
+        (await call('docs', 'end_turn', finished).catch((error: Error) => error.message)) as string;
+      expect(await refusal()).toContain(`item "file ${file.id}"`);
+      await projects.share({ projectId: id, path, fileId: file.id, expectedVersion: 1 }, 'docs');
+      expect(await refusal()).not.toContain('item "file');
+    } finally {
+      await projects.stop();
+      await projects.deleteProject(id);
+      store.db.close();
+      rmSync(state, { recursive: true, force: true });
+    }
+  });
+
+  it('takes an answer for each item of a large project', async () => {
+    const { call, store, projects, id } = projectSetup(undefined, folder());
+    await call('api', 'publish_project', first);
+    const section = projects.get(id).design!.sections[0]!;
+    const answer = (item: string) => ({ item, answer: 'unchanged', note: 'As designed' });
+    // An answer about anything that is not an item is dropped.
+    const others = Array.from({ length: 1000 }, (_, index) => answer(`step s${index}`));
+    await call('docs', 'end_turn', {
+      ...finished,
+      project_review: [...others, answer(`section ${section.id}`), answer('undescribed')],
+    });
+    expect(store.getSession('docs')!.done!.projectReview!.answers).toHaveLength(2);
+  });
+
+  /**
+   * How a pull request that changed design.md landed. Returns its head, its merge commit and the
+   * tip of its base branch that the code host names.
+   */
+  type Landing = (repo: {
+    home: string;
+    cwd: string;
+    git: ReturnType<typeof testRepo>['git'];
+    commit: (file: string, text: string, folder?: string) => string;
+  }) => [head: string, merge: string, base?: string];
+  const missing = 'a'.repeat(40);
+  const text = (last: string) => 'A line that stays the same.\n'.repeat(10) + last;
+  const squash: Landing = ({ cwd, git, commit }) => {
+    git(cwd, 'checkout', '-qb', 'feat/a');
+    const head = commit('design.md', text('New'));
+    git(cwd, 'checkout', '-q', 'main');
+    // A change of another session, which this pull request did not make.
+    commit('other.md', text('Newer'));
+    git(cwd, 'merge', '-q', '--squash', 'feat/a');
+    git(cwd, 'commit', '-qm', 'squash');
+    return [head, git(cwd, 'rev-parse', 'HEAD')];
+  };
+  const landings: Record<string, Landing> = {
+    'a squash merge': squash,
+    'a merge commit': ({ cwd, git, commit }) => {
+      git(cwd, 'checkout', '-qb', 'feat/a');
+      const head = commit('design.md', text('New'));
+      git(cwd, 'checkout', '-q', 'main');
+      commit('other.md', text('Newer'));
+      git(cwd, 'merge', '-q', '--no-ff', '-m', 'merge', 'feat/a');
+      return [head, git(cwd, 'rev-parse', 'HEAD')];
+    },
+    'a merge that is not fetched': ({ cwd, git, commit }) => {
+      git(cwd, 'checkout', '-qb', 'feat/a');
+      return [commit('design.md', text('New')), missing];
+    },
+    'a squash merge whose head no one has': (repo) => [missing, squash(repo)[1]],
+    'a merge of two commits that made no new commit': ({ cwd, git, commit }) => {
+      const base = git(cwd, 'rev-parse', 'HEAD');
+      commit('design.md', text('New'));
+      const head = commit('code.ts', 'code');
+      return [head, head, base];
+    },
+    'a checkout from before the merge': (repo) => {
+      const commits = squash(repo);
+      repo.git(repo.cwd, 'checkout', '-q', '--detach', 'main~1');
+      return commits;
+    },
+    'a new name for the document': ({ cwd, git, commit }) => {
+      git(cwd, 'checkout', '-qb', 'feat/a');
+      git(cwd, 'mv', 'design.md', 'architecture.md');
+      const head = commit('architecture.md', text('New'));
+      return [head, missing];
+    },
+    'a rebase merge whose head only origin has': ({ home, cwd, git, commit }) => {
+      const origin = join(home, 'origin.git');
+      const fork = join(home, 'fork');
+      git(home, 'clone', '-q', '--bare', cwd, origin);
+      git(home, 'clone', '-q', origin, fork);
+      commit('design.md', text('New'), fork);
+      const head = commit('code.ts', 'code', fork);
+      git(fork, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
+      const github = 'https://github.com/acme/widgets.git';
+      git(cwd, 'remote', 'add', 'origin', github);
+      const config = join(home, 'gitconfig');
+      writeFileSync(config, `[url "${slashed(origin)}"]\n\tinsteadOf = ${github}\n`);
+      vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+      onTestFinished(() => void vi.unstubAllEnvs());
+      commit('other.md', text('Newer'));
+      commit('design.md', text('New'));
+      return [head, commit('code.ts', 'code')];
+    },
+  };
+
+  it.each(Object.entries(landings))(
+    'asks at done for a shared document that a pull request changed: %s',
+    async (_way, land) => {
+      const { home, dir: cwd, git } = testRepo();
+      const state = folder();
+      const url = 'https://github.com/acme/widgets/pull/1';
+      // The commits of this one are nowhere.
+      const lost = 'https://github.com/acme/widgets/pull/2';
+      let head = {} as PullRequestHead;
+      const { call, projects, id, store } = projectSetup(state, cwd, {
+        pullRequestStates: async () =>
+          new Map([
+            [lost, { state: 'merged', headRefOid: missing }],
+            [url, head],
+          ]),
+      });
+      const commit = (file: string, content: string, dir = cwd) => {
+        writeFileSync(join(dir, file), content);
+        git(dir, 'add', '.');
+        git(dir, 'commit', '-qm', file);
+        return git(dir, 'rev-parse', 'HEAD');
+      };
+      try {
+        await call('api', 'publish_project', first);
+        for (const file of ['design.md', 'other.md']) {
+          commit(file, text('Old'));
+          await call('api', 'share_project_file', { path: join(cwd, file) });
+        }
+        git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
+        const [headRefOid, mergeCommitOid, baseRefOid] = land({ home, cwd, git, commit });
+        head = {
+          state: 'merged',
+          headRefOid,
+          mergeCommitOid,
+          baseRefOid,
+          headRefName: 'feat/a',
+          baseRefName: 'main',
+        };
+        for (const pr of [lost, url])
+          store.addArtifact('docs', { kind: 'pr', title: 'PR', url: pr });
+        const refusal = (await call('docs', 'end_turn', finished).catch(
+          (error: Error) => error.message,
+        )) as string;
+        const files = [...refusal.matchAll(/item "file ([^"]+)"/g)].map((match) => match[1]);
+        expect(files).toEqual([projects.get(id).design!.files[0]!.id]);
+      } finally {
+        await projects.stop();
+        await projects.deleteProject(id);
+        store.db.close();
+        rmSync(state, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('distinguishes notes and earlier discussion from current requirements in search', async () => {
     const { call, id, projects } = projectSetup();

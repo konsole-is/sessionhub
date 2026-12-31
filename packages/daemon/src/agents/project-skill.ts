@@ -103,6 +103,12 @@ owner is enough to go on with work that does not depend on the answer.
 At the end of a turn, sessionhub can ask if something changed. If nothing changed, say so
 and call no tool for it.
 
+When you end your work with \`end_turn\`, \`waiting_for: "done"\`, sessionhub names the
+parts of the project that your steps depend on. Read each part and compare it with what
+you built. Record what changed, then answer each item in \`project_review\` with "updated"
+or "unchanged" and one line. Give \`decision_id\` when a proposal records the change. You
+do not have to wait until the owner decides on it.
+
 ## Design, decisions and project files
 
 Keep the summary short. Put deliverables in the plan, current requirements in Design

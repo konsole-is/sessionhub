@@ -343,7 +343,7 @@ export class ProjectService {
     throw new RpcError('No published design.', 'not_found');
   }
 
-  /** Fails with `not_found` for an unknown project. `sessionIds` leaves out archived sessions. */
+  /** Fails with `not_found` for an unknown project. */
   get(projectId: string): ProjectView {
     const state = this.loadState(projectId);
     // An archive takes a session out of its project. A session archived before that rule can
@@ -515,14 +515,15 @@ export class ProjectService {
   }
 
   /**
-   * Takes an archived session out of its project, as `removeSession` does. The store
-   * changes before this returns, and the promise settles when the answers are sent.
+   * Takes an archived session out of its project, as `removeSession` does, but its done steps
+   * keep it and the view names it in `archivedSessionIds`. The store changes before this
+   * returns, and the promise settles when the answers are sent.
    */
   sessionArchived(sessionId: string): Promise<void> {
     this.discussionEnded(sessionId, true);
     const projectId = this.store.projectOfSession(sessionId);
     if (projectId === null) return Promise.resolve();
-    return this.tellDropped(this.leave(projectId, sessionId));
+    return this.tellDropped(this.leave(projectId, sessionId, true));
   }
 
   /**
@@ -826,9 +827,15 @@ export class ProjectService {
    * Takes the session out of the project, and drops each pending change that touches only its
    * steps. Returns the dropped changes.
    */
-  private leave(projectId: string, sessionId: string): PendingPlanChange[] {
+  private leave(projectId: string, sessionId: string, archived = false): PendingPlanChange[] {
     return this.store.transaction(() => {
-      allowed(this.request(projectId, { kind: 'leaveSession', sessionId }, APP));
+      allowed(
+        this.request(
+          projectId,
+          { kind: 'leaveSession', sessionId, ...(archived && { archived }) },
+          APP,
+        ),
+      );
       const dropped = this.store
         .pendingChanges(projectId)
         .filter(
@@ -924,6 +931,7 @@ export class ProjectService {
       project,
       steps: this.store.projectSteps(projectId),
       sessionIds: this.store.sessionsOfProject(projectId),
+      archivedSessionIds: this.store.archivedSessionsOfProject(projectId),
       repositories: this.store.projectRepositories(projectId),
       design: this.store.projectDesign(projectId),
       autopilot: this.store.projectAutopilot(projectId),
@@ -993,7 +1001,11 @@ function eventBody(request: ProjectRequest): ProjectEventBody {
     case 'joinSession':
       return { kind: 'session.joined', sessionId: request.sessionId };
     case 'leaveSession':
-      return { kind: 'session.left', sessionId: request.sessionId };
+      return {
+        kind: 'session.left',
+        sessionId: request.sessionId,
+        ...(request.archived && { archived: true }),
+      };
     case 'addRepository':
       return { ...request, kind: 'repository.added' };
     case 'reportStep':

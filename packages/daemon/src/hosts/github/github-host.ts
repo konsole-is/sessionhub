@@ -33,7 +33,7 @@ import {
 } from './open-pull-requests.ts';
 import { githubLinks } from './links.ts';
 import { pullRequestStates } from './pull-request-states.ts';
-import { submitReview } from './submit-review.ts';
+import { discardPending, submitReview } from './submit-review.ts';
 import {
   itemsQuery,
   fetchOlderPages,
@@ -426,6 +426,14 @@ export class GithubHost implements CodeHost {
 
   reviewRequested(): Promise<{ rows: HostPullRequestRow[]; incomplete: string | null }> {
     return reviewRequested(this.graphql);
+  }
+
+  discardPending(
+    slug: string,
+    number: number,
+    isOurs: (texts: string[]) => boolean,
+  ): Promise<boolean> {
+    return discardPending(this.graphql, slug, number, isOurs);
   }
 
   submitReview(input: SubmitReviewInput): Promise<string> {

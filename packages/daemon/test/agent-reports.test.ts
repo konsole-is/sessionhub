@@ -3,7 +3,7 @@ import { mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { PROJECT_CHANGED_NOTE, type SessionAlert } from '@sessionhub/protocol';
+import { PROJECT_CHANGED_NOTE, proposalNote, type SessionAlert } from '@sessionhub/protocol';
 import { FIRST_SNAPSHOT_WAIT_MS } from '../src/daemon.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
@@ -944,6 +944,73 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       });
       expect(await afterTool(b.id)).toBeNull();
       expect(await afterTool(a.id)).toBeNull();
+    });
+
+    it('tells a session about a proposal, and takes done only after it accounts for the project', async () => {
+      ciNotes(null);
+      const { a, b, projectId } = await projectChangeByA();
+      const stepId = daemon.store.projectSteps(projectId)[0]!.id;
+      await client.request('projects.changePlan', {
+        projectId,
+        changes: [{ kind: 'assign', stepId, sessionId: b.id }],
+        sessionId: b.id,
+      });
+      const call = async (sessionId: string, tool: string, args = {}) =>
+        (
+          await client.request('mcp.call', {
+            caller: { sessionEnv: sessionId, parentPid: 0 },
+            tool,
+            args,
+          })
+        ).text;
+      await call(b.id, 'publish_project', {
+        request_id: 'first',
+        summary: 'Export',
+        sections: [{ id: 'format', title: 'File format', body: 'CSV' }],
+        links: [{ step_id: stepId, section_ids: ['format'], reason: 'It writes the file' }],
+      });
+      const project = JSON.parse(await call(b.id, 'read_project'));
+      const sectionId = project.design[0].id;
+      // The note about the published design comes before the note about a proposal.
+      for (const change_id of project.unread_changes)
+        await call(b.id, 'read_change', { change_id });
+      const { decision_id: decisionId } = JSON.parse(
+        await call(a.id, 'propose_decision', {
+          title: 'Write JSON',
+          reason: 'Nested data',
+          alternatives: 'CSV',
+          consequences: 'A new reader',
+          sections: [
+            { section_id: sectionId, base_revision: 1, title: 'File format', body: 'JSON' },
+          ],
+        }),
+      );
+      const note = JSON.parse((await afterTool(b.id))!.stdout);
+      expect(note.hookSpecificOutput.additionalContext).toBe(proposalNote(decisionId, 'proposed'));
+
+      const done = {
+        waiting_for: 'done',
+        delivered: [{ item: 'Command', delivered: 'The export command' }],
+        summary: 'The command writes a file.',
+      };
+      const refused = (await call(b.id, 'end_turn', done).catch(
+        (error: Error) => error.message,
+      )) as string;
+      const items = [...refused.matchAll(/item "([^"]+)"/g)].map((match) => match[1]!);
+      expect(items).toEqual([`section ${sectionId}`, 'undescribed']);
+      await call(b.id, 'end_turn', {
+        ...done,
+        project_review: items.map((item) => ({ item, answer: 'unchanged', note: 'As designed' })),
+      });
+      expect(daemon.sessions.get(b.id).done!.projectReview).toEqual({
+        projectId,
+        answers: [
+          { item: 'Section "File format"', answer: 'unchanged', note: 'As designed' },
+          { item: 'Behavior that no section describes', answer: 'unchanged', note: 'As designed' },
+        ],
+      });
+      // The files of a published project are read-only, so the cleanup of the tests cannot delete them.
+      await client.request('projects.delete', { projectId });
     });
 
     it('keeps the change note from the late hook of an agent that stopped', async () => {

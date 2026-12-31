@@ -9,9 +9,19 @@ import { ProjectArtifacts } from './ProjectArtifacts.tsx';
 import type { ProjectContext } from './ProjectLinks.tsx';
 import styles from './ProjectReview.module.css';
 
-export function useProjectItems(sessionIds: string[], open?: (id: string, url: string) => void) {
-  const results = useProjectGit(sessionIds);
-  const members = new Set(sessionIds);
+/**
+ * The pull requests and issues of the project. `open` shows one in the Git tab of its session.
+ * One that only sessions of `archivedIds` have opens in the browser instead.
+ */
+export function useProjectItems(
+  sessionIds: string[],
+  archivedIds: string[],
+  open?: (id: string, url: string) => void,
+) {
+  const all = [...sessionIds, ...archivedIds];
+  const results = useProjectGit(all);
+  const members = new Set(all);
+  const archived = new Set(archivedIds);
   const items = new Map<string, HostItem>();
   for (const result of results) {
     for (const item of result.data?.items ?? []) {
@@ -20,7 +30,12 @@ export function useProjectItems(sessionIds: string[], open?: (id: string, url: s
         : item.sessionIds.find((id) => members.has(id));
       if (!source) continue;
       const existing = items.get(item.url);
-      if (existing && (existing.fetchedAt ?? 0) >= (item.fetchedAt ?? 0)) continue;
+      if (
+        existing &&
+        ((archived.has(source) && !archived.has(existing.ownerSessionId)) ||
+          (existing.fetchedAt ?? 0) >= (item.fetchedAt ?? 0))
+      )
+        continue;
       items.set(
         item.url,
         source === item.ownerSessionId ? item : { ...item, ownerSessionId: source },
@@ -31,13 +46,18 @@ export function useProjectItems(sessionIds: string[], open?: (id: string, url: s
   const onOpenGitItem = open
     ? (url: string) => {
         const item = items.get(url);
-        if (item) open(item.ownerSessionId, url);
+        if (!item) return;
+        if (archived.has(item.ownerSessionId)) void bridge().openUrl(url);
+        else open(item.ownerSessionId, url);
       }
     : undefined;
   return {
     items: list,
     links: {
       ...phaseLinkContext([], list, { onOpenGitItem }),
+      gitUrls: new Set(
+        list.filter((item) => !archived.has(item.ownerSessionId)).map((item) => item.url),
+      ),
       gitRepositories: new Map(list.map((item) => [item.url, item.repo.split('/').at(-1)!])),
     },
   };

@@ -8,7 +8,9 @@ import {
   HostUnavailableError,
   RateLimitError,
   MAY_HAVE_PUBLISHED_TEXT,
+  PENDING_CHANGED_TEXT,
   PENDING_LEFT_TEXT,
+  PENDING_REVIEW_TEXT,
   type PullRequestSnapshot,
   type ItemRef,
   type SubmitReviewInput,
@@ -185,6 +187,7 @@ describe('GithubHost.pullRequestStates', () => {
             headRefName: 'feat/a',
             baseRefName: 'main',
             headRefOid: 'final',
+            baseRefOid: 'tip',
             mergeCommit: { oid: 'landed' },
           },
         },
@@ -200,12 +203,13 @@ describe('GithubHost.pullRequestStates', () => {
         headRefName: 'feat/a',
         baseRefName: 'main',
         headRefOid: 'final',
+        baseRefOid: 'tip',
         mergeCommitOid: 'landed',
       },
       { state: 'closed' },
     ]);
     expect(queries).toHaveLength(1);
-    expect(queries[0]).toContain('headRefName baseRefName headRefOid');
+    expect(queries[0]).toContain('headRefName baseRefName headRefOid baseRefOid');
     expect(queries[0]).toContain('mergeCommit { oid }');
     expect(queries[0]).not.toMatch(/reviewThreads|comments/);
   });
@@ -545,6 +549,61 @@ describe('GithubHost.pullRequestForReview', () => {
   });
 });
 
+describe('GithubHost.discardPending', () => {
+  /** A host with the pending review `review`, and the ids of the reviews that it deleted. */
+  function pendingHost(review: { body: string; comments: string[]; total?: number } | null) {
+    const deleted: string[] = [];
+    const host = new GithubHost(async (query, variables = {}) => {
+      if (query.includes('deletePullRequestReview')) {
+        deleted.push(variables.review!);
+        return {};
+      }
+      const nodes = review
+        ? [
+            {
+              id: 'PRR_1',
+              body: review.body,
+              comments: {
+                totalCount: review.total ?? review.comments.length,
+                nodes: review.comments.map((body) => ({ body })),
+              },
+            },
+          ]
+        : [];
+      return { repository: { pullRequest: { reviews: { nodes } } } };
+    });
+    return { host, deleted };
+  }
+
+  it('deletes the review when all of its texts are ours', async () => {
+    const { host, deleted } = pendingHost({ body: '', comments: ['One', 'Two'] });
+    const seen: string[][] = [];
+    const isOurs = (texts: string[]) => seen.push(texts) > 0;
+    expect(await host.discardPending('acme/widgets', 7, isOurs)).toBe(true);
+    expect(seen).toEqual([['One', 'Two']]);
+    expect(deleted).toEqual(['PRR_1']);
+  });
+
+  it('keeps a review with another text, also in its overall comment', async () => {
+    const { host, deleted } = pendingHost({ body: 'Mine', comments: ['One'] });
+    const isOurs = (texts: string[]) => texts.every((text) => text === 'One');
+    expect(await host.discardPending('acme/widgets', 7, isOurs)).toBe(false);
+    expect(deleted).toEqual([]);
+  });
+
+  it('keeps a review with more comments than one read gives', async () => {
+    const { host, deleted } = pendingHost({ body: '', comments: ['One'], total: 101 });
+    expect(await host.discardPending('acme/widgets', 7, () => true)).toBe(false);
+    expect(deleted).toEqual([]);
+  });
+
+  it('is done when nothing is pending', async () => {
+    const { host, deleted } = pendingHost(null);
+    expect(await host.discardPending('acme/widgets', 7, () => false)).toBe(true);
+    expect(deleted).toEqual([]);
+  });
+});
+
 describe('GithubHost.submitReview', () => {
   const input = (patch: Partial<SubmitReviewInput> = {}): SubmitReviewInput => ({
     slug: 'acme/widgets',
@@ -560,12 +619,29 @@ describe('GithubHost.submitReview', () => {
     ...patch,
   });
 
-  /** A host whose GraphQL answers each call by its operation, and records each call. */
+  /** What a review holds on GitHub: its overall comment and its other comments. */
+  interface Held {
+    body?: string;
+    comments: string[];
+  }
+  /**
+   * A host whose GraphQL answers each call by its operation, and records each call. `held` gives
+   * what the review of this call holds on GitHub, from the texts that the call sent.
+   */
   function recordingHost(
     fail: (query: string) => Error | null = () => null,
     reviews: (read: number) => unknown[] = () => [],
     reviewState = 'PENDING',
+    held: (sent: string[]) => Held = (comments) => ({ comments }),
   ) {
+    const sentTexts = () =>
+      calls.flatMap(({ query, variables }) =>
+        /addPullRequestReview(ThreadReply)?\(/.test(query)
+          ? Object.entries(variables).flatMap(([name, text]) =>
+              name.startsWith('body') ? text : [],
+            )
+          : [],
+      );
     let reads = 0;
     const calls: Array<{ query: string; variables: Record<string, string> }> = [];
     const host = new GithubHost(async (query, variables = {}) => {
@@ -577,7 +653,15 @@ describe('GithubHost.submitReview', () => {
           viewer: { login: 'owner' },
           repository: { pullRequest: { reviews: { nodes: reviews(reads++) } } },
         };
-      if (query.includes('node(id:')) return { node: { state: reviewState } };
+      if (query.includes('node(id:')) {
+        const { body = '', comments } = held(sentTexts());
+        const end = Number(variables.after ?? 0) + 100;
+        const page = {
+          pageInfo: { hasNextPage: end < comments.length, endCursor: String(end) },
+          nodes: comments.slice(end - 100, end).map((text) => ({ body: text })),
+        };
+        return { node: { state: reviewState, body, comments: page } };
+      }
       if (query.includes('pullRequest(number: 7)'))
         return { repository: { pullRequest: { id: 'PR_7' } } };
       if (query.includes('addPullRequestReview('))
@@ -663,6 +747,113 @@ describe('GithubHost.submitReview', () => {
     ).rejects.toThrow('thread is gone');
     expect(calls.at(-1)!.query).toContain('deletePullRequestReview');
     expect(calls.at(-1)!.variables).toEqual({ review: 'PRR_1' });
+  });
+
+  it('asks again before it publishes a review with replies, and deletes the review on a no', async () => {
+    const { host, calls } = recordingHost();
+    const steps = () =>
+      calls
+        .filter(({ query }) => /^\s*mutation/.test(query))
+        .map(({ query }) => /(\w+)\(\s*input/.exec(query)![1]);
+    const beforePublish = vi.fn(async () => {
+      expect(steps()).toEqual(['addPullRequestReview', 'addPullRequestReviewThreadReply']);
+      throw new Error('stop');
+    });
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    await expect(host.submitReview(input({ replies, beforePublish }))).rejects.toThrow('stop');
+    expect(steps()).toEqual([
+      'addPullRequestReview',
+      'addPullRequestReviewThreadReply',
+      'deletePullRequestReview',
+    ]);
+  });
+
+  describe('with a text of the owner in the pending review of replies', () => {
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    const isSent = (calls: Array<{ query: string }>, mutation: string) =>
+      calls.some(({ query }) => query.includes(mutation));
+
+    it.each<[string, (sent: string[]) => Held]>([
+      ['a new comment', (sent) => ({ comments: [...sent, 'My draft.'] })],
+      ['an edited comment', (sent) => ({ comments: ['My edit.', ...sent.slice(1)] })],
+      ['an overall comment', (sent) => ({ comments: sent, body: 'My draft.' })],
+      ['a copy of a comment', (sent) => ({ comments: [...sent, sent[0]!] })],
+      [
+        'a copy in place of another comment',
+        (sent) => ({ comments: [sent[0]!, ...sent.slice(0, 2)] }),
+      ],
+    ])('publishes and deletes nothing: %s', async (_, held) => {
+      const { host, calls } = recordingHost(undefined, undefined, 'PENDING', held);
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'pending_review',
+        message: PENDING_REVIEW_TEXT,
+      });
+      expect(isSent(calls, 'submitPullRequestReview')).toBe(false);
+      expect(isSent(calls, 'deletePullRequestReview')).toBe(false);
+    });
+
+    it.each([
+      ['a reply failed', 'addPullRequestReviewThreadReply', () => []],
+      [
+        'the answer was lost',
+        'addPullRequestReview(',
+        (read: number) => (read ? [review({ state: 'PENDING' })] : []),
+      ],
+    ])('deletes nothing after %s', async (_, match, reviews) => {
+      const { host, calls } = recordingHost(lost(match), reviews, 'PENDING', (sent) => ({
+        comments: [...sent, 'My draft.'],
+      }));
+      await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+        code: 'pending_review',
+      });
+      expect(isSent(calls, 'deletePullRequestReview')).toBe(false);
+    });
+  });
+
+  it.each([
+    ['publishes a review with more comments than one page', 'Text 150', 'submitPullRequestReview'],
+    ['leaves an edited comment on the second page alone', 'My edit.', null],
+  ])('%s', async (_, text, last) => {
+    const threads = Array.from({ length: 150 }, (_, index) => ({
+      path: 'src/a.ts',
+      line: index + 1,
+      startLine: null,
+      body: `Text ${index + 1}`,
+    }));
+    const { host, calls } = recordingHost(undefined, undefined, 'PENDING', (sent) => ({
+      comments: sent.map((each) => (each === 'Text 150' ? text : each)),
+    }));
+    const sent = host.submitReview(
+      input({ threads, replies: [{ threadId: 'PRRT_1', body: 'Agreed.' }] }),
+    );
+    if (last) await sent;
+    else await expect(sent).rejects.toMatchObject({ code: 'pending_review' });
+    const mutations = calls.filter(({ query }) => /(submit|delete)PullRequestReview/.test(query));
+    expect(mutations.map(({ query }) => /(\w+)\(\s*input/.exec(query)![1])).toEqual(
+      last ? [last] : [],
+    );
+  });
+
+  it('publishes no review from which the owner deleted a comment, and deletes the rest', async () => {
+    const { host, calls } = recordingHost(undefined, undefined, 'PENDING', (sent) => ({
+      comments: sent.slice(0, -1),
+    }));
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
+      code: 'unavailable',
+      message: PENDING_CHANGED_TEXT,
+    });
+    expect(calls.some(({ query }) => query.includes('submitPullRequestReview'))).toBe(false);
+    expect(calls.at(-1)!.query).toContain('deletePullRequestReview');
+  });
+
+  it('publishes a review with replies when GitHub changed only the line ends', async () => {
+    const { host, calls } = recordingHost(undefined, undefined, 'PENDING', (sent) => ({
+      comments: sent.map((text) => text.trim().replaceAll('\n', '\r\n')),
+    }));
+    const replies = [{ threadId: 'PRRT_1', body: 'One.\n\nTwo.\n' }];
+    await host.submitReview(input({ replies }));
+    expect(calls.at(-1)!.query).toContain('submitPullRequestReview');
   });
 
   it('rejects with pending_review while the owner has a pending review, and deletes nothing', async () => {
@@ -882,9 +1073,11 @@ describe('GithubHost.submitReview', () => {
     });
 
     it('says that GitHub may have published the review when the final answer, the check and the delete fail', async () => {
-      const { host } = recordingHost(
-        failing('submitPullRequestReview', 'node(id:', 'deletePullRequestReview'),
-      );
+      let isSubmitted = false;
+      const { host } = recordingHost((query) => {
+        isSubmitted ||= query.includes('submitPullRequestReview');
+        return isSubmitted ? new Error('gh: connection reset') : null;
+      });
       await expect(host.submitReview(input({ replies }))).rejects.toMatchObject({
         code: 'unavailable',
         message: MAY_HAVE_PUBLISHED_TEXT,

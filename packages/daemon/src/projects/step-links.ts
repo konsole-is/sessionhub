@@ -13,10 +13,11 @@ const OUTSIDE = 'This session is not in a project, so sessionhub left out each s
 
 /**
  * Links the phases and items of a status report to the steps of the session's project. A
- * step of this session is kept, a free step is taken with an `assign` change, and a link to
- * any other step is refused: the returned phases lose that `stepId`, and `refused` gets one
- * plain line for it. Then each step of this session that a phase links follows its linked
- * phases in state and links. A step that no phase links any more keeps its session and state.
+ * step of this session is kept. A free step, or one of an archived session, is taken with an
+ * `assign` change. A link to any other step is refused: the returned phases lose that
+ * `stepId`, and `refused` gets one plain line for it. Then each step of this session that a
+ * phase links follows its linked phases in state and links. A step that no phase links any
+ * more keeps its session and state.
  */
 export function linkPhases(
   projects: ProjectService,
@@ -57,8 +58,9 @@ export function linkPhases(
 }
 
 /**
- * Makes sure that the session holds the step, and takes it when it is free. Returns null when
- * the session holds it, else the line that says why the link was refused.
+ * Makes sure that the session holds the step, and takes it when it is free or when the session
+ * that did it is archived. Returns null when the session holds it, else the line that says why
+ * the link was refused.
  */
 function take(
   projects: ProjectService,
@@ -70,7 +72,8 @@ function take(
   const step = findStep(projects, projectId, stepId);
   if (!step) return `The plan has no step ${stepId}. Call read_project for the step ids.`;
   if (step.sessionId === sessionId) return null;
-  if (step.sessionId === null) {
+  const { archivedSessionIds = [] } = projects.get(projectId);
+  if (step.sessionId === null || archivedSessionIds.includes(step.sessionId)) {
     const decision = projects.request(
       projectId,
       {

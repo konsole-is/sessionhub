@@ -15,8 +15,11 @@ export interface StartRequest {
   stepIds?: string[];
   /** Starts on `stepIds` also when one of them waits for another step. */
   ignoreWaits?: boolean;
-  /** With `approveWithoutReview`, sessionhub can approve when the agent finds nothing. */
-  review?: { slug: string; number: number; approveWithoutReview?: true };
+  /**
+   * With `approveWithoutReview`, sessionhub can approve when the agent finds nothing. With
+   * `autoreview`, the agent runs the review.
+   */
+  review?: { slug: string; number: number; approveWithoutReview?: true; autoreview?: true };
 }
 
 type Params = {
@@ -108,12 +111,13 @@ function retryFor(failure: unknown, params: Params): Retry | null {
 async function startReview(
   client: QueryClient,
   repo: string,
-  { number, approveWithoutReview }: NonNullable<StartRequest['review']>,
+  { number, approveWithoutReview, autoreview }: NonNullable<StartRequest['review']>,
 ) {
   const session = await request('reviews.start', {
     repo,
     number,
     ...(approveWithoutReview ? { approveWithoutReview } : {}),
+    ...(autoreview ? { autoreview } : {}),
   });
   // The change notice can arrive later. An existing review can also return without a notice.
   if (client.getQueryData(keys.sessions) === undefined)

@@ -75,8 +75,8 @@ const daemon = (patch: StoryHandlers = {}) => ({
 
 /** Types `keys` into the field after the repositories show. */
 const typed =
-  (keys: string): Story['play'] =>
-  async ({ canvasElement }) => {
+  (keys: string) =>
+  async ({ canvasElement }: { canvasElement: HTMLElement }) => {
     const page = within(canvasElement);
     await page.findByRole('option', { name: /billing/ });
     await userEvent.type(page.getByRole('combobox'), keys);
@@ -95,6 +95,20 @@ type Story = StoryObj<typeof meta>;
 export const Repositories: Story = {};
 
 export const PullRequests: Story = { play: typed('widgets-api{Enter}') };
+
+/** The agent runs the review, which includes the approval. */
+export const AgentRunsReview: Story = {
+  play: async (context) => {
+    await typed('widgets-api{Enter}')(context);
+    const page = within(context.canvasElement);
+    await userEvent.click(await page.findByRole('checkbox', { name: /run the whole review/ }));
+  },
+};
+
+export const AgentRunsReviewInDaylight: Story = {
+  ...AgentRunsReview,
+  parameters: { ...daemon(), theme: 'daylight' },
+};
 
 export const FilteredPullRequests: Story = { play: typed('widgets-api{Enter}lease') };
 

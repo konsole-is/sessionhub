@@ -1,6 +1,11 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_FOLLOW_INSTRUCTIONS, DEFAULT_REMINDER, defaultConfig } from '@sessionhub/protocol';
+import {
+  DEFAULT_AUTOREVIEW_INSTRUCTIONS,
+  DEFAULT_FOLLOW_INSTRUCTIONS,
+  DEFAULT_REMINDER,
+  defaultConfig,
+} from '@sessionhub/protocol';
 import { openSettings } from './settingsTestSetup.tsx';
 
 const field = () => screen.getByRole('textbox', { name: 'Your instructions' });
@@ -65,6 +70,37 @@ describe('After you submit', () => {
     expect(saved().reviews.follow).toMatchObject({ approve: false, approveWithoutReview: false });
     await user.click(start);
     expect(saved().reviews.follow).toMatchObject({ approveWithoutReview: true });
+  });
+
+  it('saves whether the agent runs a new review, and what it follows', async () => {
+    const { user, saved } = await openSettings('reviews');
+    const whole = await screen.findByRole('switch', { name: 'Let the agent run a new review' });
+    expect(whole).not.toBeChecked();
+    await user.click(whole);
+    expect(saved().reviews.follow).toMatchObject({ autoreview: true, approveWithoutReview: false });
+
+    const policy = screen.getByRole('textbox', { name: 'Your instructions for autoreview' });
+    expect(policy).toHaveValue(DEFAULT_AUTOREVIEW_INSTRUCTIONS);
+    await user.clear(policy);
+    await user.type(policy, 'Ask for a test with each fix.');
+    const message = screen.getByLabelText('A message while the agent runs the review');
+    expect(message).toHaveTextContent('[Claude Autoreview]');
+    expect(message).toHaveTextContent(/Ask for a test with each fix\.$/);
+    await user.tab();
+    expect(saved().reviews.follow).toMatchObject({
+      autoreviewInstructions: 'Ask for a test with each fix.',
+      instructions: DEFAULT_FOLLOW_INSTRUCTIONS,
+    });
+  });
+
+  it('shows nothing about autoreview when the daemon cannot run a review', async () => {
+    const { bridge } = await openSettings('reviews', {}, []);
+    await waitFor(() => expect(bridge.daemonInfo).toHaveBeenCalled());
+    expect(
+      screen.getByRole('switch', { name: 'Approve a new review if the agent finds nothing' }),
+    ).toBeVisible();
+    expect(screen.queryByText('Let the agent run a new review')).not.toBeInTheDocument();
+    expect(screen.queryByText('Your instructions for autoreview')).not.toBeInTheDocument();
   });
 
   it('saves the reminder of open concerns, and shows how it reads', async () => {

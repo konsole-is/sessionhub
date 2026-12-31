@@ -12,6 +12,7 @@ sessionhub is not another code editor. It is mission control for your agents.
 - Hand off review feedback. Comments on GitHub go straight to the agent, which answers and resolves them.
 - Review the pull requests of others in the app. An agent groups the files, answers your questions and proposes comments. You write the review beside the code, and nothing goes to GitHub before you submit it.
 - Follow a review until it is settled. The agent checks each change against what you asked for, and tells you only what needs you. When nothing is open any more, sessionhub approves for you, if you allow it.
+- Hand over a whole review. The agent comments on the pull request, follows the fixes, resolves the discussions and approves. A label such as `[Claude Autoreview]` marks each comment, and you can take over at any time.
 - Talk instead of type. Hold a key and speak your next instruction.
 - Close the window, and your agents keep working. sessionhub stays in the system tray and tells you when an agent needs you.
 - Nothing gets lost. After a restart of your computer, open sessionhub, and your agents pick up where they left off.
@@ -39,7 +40,11 @@ Work out the first design in any session in the project. When you agree on it, a
 
 To change a requirement, ask your agent to propose a decision. Open **Decisions** to review the design and plan changes together. Type a question below the changes and choose **Ask my agent**. The reply appears in the discussion. If you want different edits, ask the proposing session to revise the proposal before you accept it.
 
+The number on the **Decisions** tab counts the proposals and corrections that wait for you. In the list, **New** marks one that you did not open yet, and **To review** marks one that you opened. Sessions that a proposal can affect hear about it before you decide, and keep to the current design until then.
+
 Choose **Accept** or **Reject** for the entire proposal, with an optional comment. Accepting applies the displayed edits together and tells affected sessions which change to read. Rejecting leaves the plan and design alone.
+
+Sessionhub reminds an agent to record a change after you answer its question or it opens a pull request. Before a session with steps is done, its agent must also say for each linked requirement and decision whether the work changed it. The Done card shows these answers.
 
 To keep an original sketch for reference, open the project's **Artifacts** tab and choose **Share file**. Sessionhub saves a copy that survives edits to the original. Choose **Share new version** to add another copy while keeping earlier versions. Files you share only in a session stay in that session.
 

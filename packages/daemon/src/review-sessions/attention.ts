@@ -19,6 +19,7 @@ import {
   type Approval,
   type Assessment,
   type Point,
+  type Round,
 } from './following.ts';
 import { newComments, type NewComment } from './new-comments.ts';
 import { openPoints } from './points.ts';
@@ -90,15 +91,39 @@ function currentAssessment(review: ReviewRecord): Assessment | null {
 export function adviceOf(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
   if (!isFollowed(review)) return null;
   const assessment = currentAssessment(review);
+  const held = assessment && roundAdvice(review, assessment, moment);
+  if (held) return held;
   return (
     (assessment && assessedAdvice(review, assessment, moment)) ?? requestAdvice(review, moment)
   );
+}
+
+/** What the owner must do so that the review of the agent can go out, or null. */
+function roundAdvice(
+  { following }: ReviewRecord,
+  { at }: Assessment,
+  { round }: Moment,
+): ReviewAdvice | null {
+  if (!round) return null;
+  return round === 'failed'
+    ? {
+        outcome: 'ask_owner',
+        reason: `sessionhub could not post the comments of the agent: ${following.roundRefused!.error}`,
+        at,
+      }
+    : {
+        outcome: 'finish_review',
+        reason:
+          'You have a review on GitHub that is not submitted, and the comments of the agent wait for it. Submit or discard it there.',
+        at,
+      };
 }
 
 /** The advice about a review request that would otherwise stay without any answer, or null. */
 function requestAdvice(review: ReviewRecord, moment: Moment): ReviewAdvice | null {
   const at = openRequest(review);
   if (at === null || awaitsRequest(review, moment.now) || dueReminder(review, moment)) return null;
+  if (moment.sendsRound) return null;
   if (concernsOf(review, moment).some(isCall)) return null;
   const assessment = currentAssessment(review);
   const { following } = review;
@@ -180,7 +205,7 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
       const thread = threads.get(id);
       if (!thread) return { key: pointCallKey(points.get(id)!, review), concern };
       const { replies, resolved } = stateOfThread(thread, hostData.viewer!);
-      const own = ownKey(thread, hostData.viewer!);
+      const own = ownKey(thread, review);
       const answers = following.concerns[id]?.answers ?? [];
       const outside = answers.length > 0 ? [[...answers].sort()] : [];
       return { key: JSON.stringify([id, own, replies, resolved, ...outside]), concern };
@@ -190,13 +215,15 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   const { outcome } = advice;
   const { assessment } = following;
   // The questions on the concerns say it already, but not a question outside them.
-  if (outcome === 'ask_owner' && !assessment!.authorAsks && calls.length > 0) return calls;
+  if (outcome === 'ask_owner' && !moment.round && !assessment!.authorAsks && calls.length > 0)
+    return calls;
   const about = outcome === 'ask_owner' ? assessment!.comments : review.head;
   const key = JSON.stringify([
     outcome,
     lastReviewAt(review),
     // The owner knows after the first call that a new review is due.
     ...(outcome === 'review_again' ? [] : [about]),
+    ...(moment.round ? [moment.round] : []),
   ]);
   return [...calls, { key, advice }];
 }
@@ -225,6 +252,20 @@ export const approvedAlert = (
   body: firstLine(reason),
   tab: 'reviews',
 });
+
+/** The notification about a review that names a problem after an approval, or null for another. */
+export const problemAlert = (
+  { sessionId, slug, number }: ReviewRecord,
+  { problem }: Round,
+): SessionAlert | null =>
+  problem
+    ? {
+        sessionId,
+        title: `${slug} #${number}: ${problem.approvedBy === 'agent' ? 'Approval taken back' : 'A problem after your approval'}`,
+        body: firstLine(problem.reason),
+        tab: 'reviews',
+      }
+    : null;
 
 /** One notification about `calls`. */
 export function attentionAlert(review: ReviewRecord, calls: Attention[]): SessionAlert | null {

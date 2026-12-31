@@ -100,6 +100,20 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+/** The agent runs the review, and the owner can take over. */
+export const AgentRunsReview: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...answered,
+      approval: approval({ permission: 'autoreview', waitsOn: 'concerns' }),
+    }),
+  },
+};
+
+export const AgentRunsReviewInDaylight: Story = {
+  parameters: { ...AgentRunsReview.parameters, theme: 'daylight' },
+};
+
 /** No review went out yet. */
 export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
 
@@ -209,7 +223,7 @@ export const Approval: Story = {
   },
 };
 
-/** The three levels of who approves. */
+/** The levels of who approves. The last one hands the whole review to the agent. */
 export const WhoApproves: Story = {
   ...Approval,
   play: async ({ canvasElement }) => {

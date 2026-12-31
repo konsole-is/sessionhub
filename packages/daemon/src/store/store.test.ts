@@ -980,17 +980,21 @@ describe('Store projects', () => {
     [50, 'autopilot preview'],
     [51, 'main'],
     [51, 'autopilot preview'],
+    [52, 'main'],
+    [52, 'autopilot preview'],
   ] as const)('keeps data from schema %i on %s', (version, source) => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const old = new Store(openDatabase(file));
     const autopilot = { enabled: true, limit: 3, prompt: 'Run lint', failures: [] };
     const told = { sessionId: 'a', checks: ['lint https://ci/1'] };
-    old.saveProjectState({ ...state, autopilot }, () => 1);
+    old.saveProjectState({ ...state, autopilot, archivedSessionIds: ['archived'] }, () => 1);
     old.recordCiResult('pr', 'c1', 'failed', 'due', 10);
     old.setCiResultStatus('pr', 'sent', { commit: 'c1', outcome: 'failed' }, told);
-    const hasTold = source === 'main' || version === 51;
-    const hasNotes = source === 'main' && version === 51;
+    const hasTold = source === 'main' || version >= 51;
+    const hasNotes = version >= 52 || (source === 'main' && version === 51);
+    const hasArchived = source === 'main' && version === 52;
     if (source === 'main') old.db.exec('ALTER TABLE projects DROP COLUMN autopilot');
+    if (!hasArchived) old.db.exec('ALTER TABLE projects DROP COLUMN archived_sessions');
     if (!hasTold) old.db.exec('ALTER TABLE ci_results DROP COLUMN told');
     if (hasNotes)
       old.db.exec("INSERT INTO project_proposal_notes VALUES ('p1','a','d1','rejected',1)");
@@ -1000,6 +1004,7 @@ describe('Store projects', () => {
 
     const store = new Store(openDatabase(file));
     expect(store.project('p1')).toEqual(state.project);
+    expect(store.archivedSessionsOfProject('p1')).toEqual(hasArchived ? ['archived'] : []);
     expect(store.projectAutopilot('p1')).toEqual(
       source === 'main' ? { enabled: false, limit: 2, prompt: null, failures: [] } : autopilot,
     );

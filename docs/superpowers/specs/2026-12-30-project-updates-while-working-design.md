@@ -115,9 +115,11 @@ The bell and the dot on the project row are built in #628 and #630. This part ad
 When a session that holds steps calls `end_turn` with "done", the daemon returns a list of what to account for:
 
 - each design section and accepted decision that is linked to its steps, without those that hold for the whole project
-- each step that waits for one of its steps, with the reason of the wait
+- each step of another session that waits for one of its steps
 - each shared document that a pull request of the session changed and that the project holds in an older version
 - behavior that no section describes, always
+
+The refusal names an item by its id and the tool that reads it. It holds no title and no reason, because those are text of other agents. The Done card shows the titles.
 
 The last item is there because a list of linked sections cannot show a missing one. The waits of #637 are such a case.
 

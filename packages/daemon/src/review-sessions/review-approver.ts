@@ -1,13 +1,14 @@
-import { withAutoreviewLabel } from '@sessionhub/protocol';
+import { withAutoreviewLabel, type HostReviewThread } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, MAX_TRIES, permissionWait } from './approval.ts';
 import { answered, AutomaticReviewer, withoutOpen, type Outgoing } from './automatic-review.ts';
 import { concernsOf } from './concerns.ts';
-import { isAutoreview } from './following.ts';
+import { isAbout, isAutoreview, isReplySent } from './following.ts';
 
 /**
- * Approves a pull request for the owner when nothing holds the approval back, and resolves the
- * threads that the agent settled. It does so only in a review whose owner allowed it.
+ * Approves a pull request for the owner when nothing holds the approval back, resolves the threads
+ * that the agent settled, and reopens the ones that it did not settle in autoreview. It does so
+ * only in a review whose owner allowed it.
  */
 export class ReviewApprover extends AutomaticReviewer {
   protected readonly what = 'approval';
@@ -15,14 +16,15 @@ export class ReviewApprover extends AutomaticReviewer {
   private readonly refused = new Map<string, number>();
 
   protected override async runNow(sessionId: string): Promise<void> {
-    const review = this.liveReview(sessionId);
-    if (!review) return;
     await this.resolveSettled(sessionId);
+    await this.reopenUnsettled(sessionId);
     await super.runNow(sessionId);
   }
 
   protected due(review: ReviewRecord): Outgoing | null {
-    if (approvalWait(review, this.deps.reviews.momentOf(review.sessionId)) !== null) return null;
+    const { reviews } = this.deps;
+    if (approvalWait(review, reviews.momentOf(review.sessionId)) !== null) return null;
+    if (reviews.owesRound(review)) return null;
     const { reason, at: assessedAt } = review.following.assessment!;
     const body = this.textFor(review);
     return {
@@ -69,11 +71,10 @@ export class ReviewApprover extends AutomaticReviewer {
     );
   }
 
-  private async resolveSettled(sessionId: string, byOwner = false): Promise<void> {
-    const { reviews, refresh } = this.deps;
-    const due = () => {
-      const review = this.liveReview(sessionId);
-      if (!review || review.isOwn) return [];
+  private resolveSettled(sessionId: string, byOwner = false): Promise<void> {
+    const { reviews } = this.deps;
+    return this.changeThreads(sessionId, true, (review) => {
+      if (review.isOwn) return [];
       if (!byOwner && permissionWait(review) !== null) return [];
       const { code, concerns } = review.following;
       const settled = new Set(
@@ -86,9 +87,41 @@ export class ReviewApprover extends AutomaticReviewer {
           settled.has(id) &&
           // After a push, the agent has to look at it again.
           concerns[id]?.code === code &&
-          !resolved &&
-          (this.refused.get(id) ?? 0) < MAX_TRIES,
+          !resolved,
       );
+    });
+  }
+
+  /** Reopens each thread that someone resolved and in which the agent replied what is missing. */
+  private reopenUnsettled(sessionId: string): Promise<void> {
+    return this.changeThreads(sessionId, false, (review) => {
+      const { following, hostThreads, hostData } = review;
+      if (!isAutoreview(following)) return [];
+      return hostThreads.filter((thread) => {
+        const found = following.concerns[thread.id];
+        return (
+          thread.resolved &&
+          (thread.resolvedBy !== hostData.viewer || found?.closed) &&
+          found?.decision === 'waiting' &&
+          isReplySent(following, thread.id, found.at) &&
+          isAbout(found, thread, review)
+        );
+      });
+    });
+  }
+
+  /** Resolves or reopens each thread that `dueIn` gives, also after another read of the host. */
+  private async changeThreads(
+    sessionId: string,
+    resolved: boolean,
+    dueIn: (review: ReviewRecord) => HostReviewThread[],
+  ): Promise<void> {
+    const { reviews, refresh } = this.deps;
+    const due = () => {
+      const review = this.liveReview(sessionId);
+      // The author reads the replies before the discussions close.
+      if (!review || reviews.owesRound(review)) return [];
+      return dueIn(review).filter(({ id }) => (this.refused.get(id) ?? 0) < MAX_TRIES);
     };
     if (due().length === 0) return;
     // An answer since the last read can open a concern again.
@@ -96,7 +129,7 @@ export class ReviewApprover extends AutomaticReviewer {
     for (const { id } of due())
       await reviews.inTurn(sessionId, async () => {
         if (!due().some((thread) => thread.id === id)) return;
-        await reviews.resolveForAgent(sessionId, id).catch((error: unknown) => {
+        await reviews.resolveForAgent(sessionId, id, resolved).catch((error: unknown) => {
           this.refused.set(id, (this.refused.get(id) ?? 0) + 1);
           this.log(sessionId, error);
         });

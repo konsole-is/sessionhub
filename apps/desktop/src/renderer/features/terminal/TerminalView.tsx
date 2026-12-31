@@ -26,6 +26,7 @@ import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { shellZone } from '../../keys/focus-map.ts';
 import { useParts } from '../../keys/useParts.ts';
 import { AgentRequest, useAgentRequests } from '../overview/AgentRequest.tsx';
+import type { OpenProject } from '../overview/DoneCard.tsx';
 import { Overview } from '../overview/Overview.tsx';
 import { SharedFileContext } from '../overview/FilePage.tsx';
 import type { ArtifactFocus } from '../overview/Artifacts.tsx';
@@ -287,7 +288,7 @@ export function TerminalView({
   tabBarSlot?: (slot: HTMLElement | null) => void;
   onMinimized?: (value: boolean) => void;
   onShowSession?: (id: string) => void;
-  onOpenProject?: (projectId: string) => void;
+  onOpenProject?: OpenProject;
   /** When set, Overview takes the place of the agent terminal. */
   overviewPanel?: {
     onShowSession: (id: string) => void;
@@ -846,6 +847,7 @@ export function TerminalView({
               onShowArtifact={showArtifact}
               {...(onOpenGit ? { onOpenGit } : {})}
               {...(onOpenFile ? { onOpenFile } : {})}
+              onOpenProject={onOpenProject}
             />
           </div>
         )}

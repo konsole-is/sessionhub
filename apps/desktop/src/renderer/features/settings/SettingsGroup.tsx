@@ -38,7 +38,8 @@ export function SettingsGroup({
   useLayoutEffect(() => {
     if (!searching || whole || group.words) return;
     setEmpty(!element.current?.querySelector('[data-setting]:not([hidden])'));
-  }, [query, searching, whole, group.words]);
+    // The settings of a group can change during a search.
+  }, [query, searching, whole, group.words, children]);
   const hidden = searching && !whole && (group.words !== undefined || empty);
   return (
     <section

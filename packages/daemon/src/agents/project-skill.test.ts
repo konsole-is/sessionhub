@@ -27,6 +27,8 @@ describe('the project skill', () => {
       'file_id',
       'expected_version',
       'shared_files',
+      'project_review',
+      'decision_id',
     ]);
     // Every tool name has an underscore, so a word without one is a value, such as `doing`.
     const named = [...PROJECT_SKILL_MARKDOWN.matchAll(/`([a-z]+_[a-z_]+)`/g)].map(
