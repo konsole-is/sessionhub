@@ -4532,6 +4532,37 @@ describe('SessionService with a draft or an inbox', () => {
     expect(host.written).toEqual([['term-A', 'half a thought']]);
   });
 
+  it.each(['open', 'beforeSubmit', 'send', 'onSubmitted'])(
+    'reports uncertainty only when the inbox send rejects (%s)',
+    async (failure) => {
+      const { sessionService } = running();
+      const fail = (stage: string) => {
+        if (stage === failure) throw new Error('Failed at ' + stage);
+      };
+      sessionService.setInbox('A', {
+        open: async () => {
+          fail('open');
+          return {
+            close: () => {},
+            send: async () => {
+              fail('send');
+              return true;
+            },
+          };
+        },
+      });
+      const onUnconfirmed = vi.fn();
+      const sent = await sessionService.deliverToAgent('A', 'Fix it', {
+        label,
+        beforeSubmit: () => fail('beforeSubmit'),
+        onSubmitted: () => fail('onSubmitted'),
+        onUnconfirmed,
+      });
+      expect(sent).toBe(false);
+      expect(onUnconfirmed).toHaveBeenCalledTimes(failure === 'send' ? 1 : 0);
+    },
+  );
+
   it('sends nothing through the inbox when the message is no longer due', async () => {
     const { host, sessionService } = running();
     const { state, inbox } = fakeInbox();

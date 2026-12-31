@@ -201,4 +201,44 @@ describe('dependency waits across a daemon restart', () => {
     await hook('SessionStart');
     await quiet();
   });
+
+  it.each(['uncertain', 'refused'])(
+    'retries a resume only after a definite inbox refusal (%s)',
+    async (result) => {
+      const { id, docs, complete, hook, restart, set } = await waiting();
+      const received: string[] = [];
+      let first = true;
+      daemon.sessions.setInbox(id, {
+        open: async () => ({
+          close: () => {},
+          send: async (text) => {
+            if (first) {
+              first = false;
+              set(false);
+              if (result === 'refused') return false;
+              received.push(text);
+              throw new Error('Inbox acknowledgement lost');
+            }
+            received.push(text);
+            return true;
+          },
+        }),
+      });
+      vi.spyOn(daemon.sessions, 'refreshAgents').mockResolvedValue();
+      const delivery = vi.spyOn(daemon.sessions, 'deliverToAgent');
+      complete();
+      set(true);
+      await setImmediate();
+      expect(await delivery.mock.results[0]!.value).toBe(false);
+      expect(received).toHaveLength(result === 'refused' ? 0 : 1);
+      set(true);
+      await setImmediate();
+      await setImmediate();
+      expect(received).toHaveLength(1);
+      expect(received[0]).toContain(docs);
+      const quiet = await restart();
+      await hook('SessionStart');
+      await quiet();
+    },
+  );
 });

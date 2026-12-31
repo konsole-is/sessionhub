@@ -2,11 +2,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate as afterScheduling } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CreateSessionParams, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
-import { fakeAgentCommand } from '../../test/helpers.ts';
+import { fakeAgent, fakeAgentCommand, fakeCodex } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
 import { gitTestEnv } from '../worktrees/test-repo.ts';
 
@@ -101,6 +102,93 @@ describe('a session that starts on steps of a project', () => {
       return (await waitForAgentArgs(() => daemon.host.buffer(terminal.id))).join(' ');
     };
     const failures = () => view().autopilot!.failures;
+
+    it.each([
+      ['automatic', 'claude', 'Stop'],
+      ['automatic', 'claude', 'waiting'],
+      ['manual steps', 'codex', 'Stop'],
+      ['manual prompt', 'claude', 'Interrupt'],
+      ['manual prompt', 'claude', 'idle_prompt'],
+      ['manual prompt', 'claude', 'reopen'],
+      ['no prompt', 'claude', 'SessionStart'],
+    ] as const)(
+      'counts the first prompt against the limit until work ends (%s, %s, %s)',
+      async (kind, agent, end) => {
+        initialize();
+        register(folder);
+        if (agent === 'codex') {
+          const config = await client.request('config.get', {});
+          const command = fakeCodex(home) + ' ' + fakeAgent;
+          await client.request('config.set', {
+            config: { ...config, agents: { fake: { command, resume: null } } },
+          });
+        }
+        let id: string;
+        if (kind === 'automatic') {
+          declare(parser);
+          set(true, null, 1);
+          await promptFor('Parser');
+          id = holders().Parser!;
+        } else {
+          const session =
+            kind === 'manual steps'
+              ? await start([parser])
+              : await client.request('sessions.create', {
+                  cwd: folder,
+                  projectId,
+                  ...(kind === 'manual prompt' && { prompt: 'Check the parser.' }),
+                });
+          id = session.id;
+          const terminal = daemon.sessions.agentTerminal(id)!;
+          await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
+          set(true, null, 1);
+        }
+        const hook = (event: string, patch = {}) =>
+          client.request('hooks.event', {
+            agent,
+            event,
+            sessionEnv: id,
+            ancestors: [],
+            configDir: null,
+            at: Date.now(),
+            payload: { session_id: 'first', ...patch },
+          });
+        const starts = vi.spyOn(daemon.sessions, 'create');
+        declare(docs);
+        await hook('SessionStart');
+        expect(daemon.sessions.get(id).state).toBe('idle');
+        await afterScheduling();
+        if (end !== 'SessionStart') {
+          expect(starts).not.toHaveBeenCalled();
+          if (end === 'Stop' || end === 'waiting') {
+            await hook('UserPromptSubmit');
+            expect(daemon.sessions.get(id).state).toBe('working');
+            await afterScheduling();
+            expect(starts).not.toHaveBeenCalled();
+            if (end === 'waiting')
+              await client.request('mcp.call', {
+                caller: { sessionEnv: id, parentPid: 0 },
+                tool: 'end_turn',
+                args: { waiting_for: 'external', waiting_on: 'CI' },
+              });
+            await hook('Stop', { stop_hook_active: true });
+            expect(daemon.sessions.get(id).state).toBe(end === 'waiting' ? 'waiting' : 'idle');
+          } else if (end === 'idle_prompt') {
+            await hook('Notification', { notification_type: 'idle_prompt' });
+          } else if (end === 'reopen') {
+            set(false);
+            await daemon.sessions.stop(id);
+            await daemon.sessions.reopen(id);
+            const terminal = daemon.sessions.agentTerminal(id)!;
+            await waitForAgentArgs(() => daemon.host.buffer(terminal.id));
+            await hook('SessionStart');
+            set(true, null, 1);
+          } else await hook('Interrupt');
+        }
+        expect(await promptFor('Docs')).toContain(docs);
+        expect(view().sessionIds).toHaveLength(2);
+      },
+    );
 
     it('uses separate worktrees and the effective prompt at each start, including a blank override', async () => {
       initialize();

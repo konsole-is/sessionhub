@@ -599,7 +599,7 @@ export interface SendOptions {
   ciResult?: { key: string; version: string; foundAt: number };
   prNews?: PullRequestNews[];
   projectNote?: () => { projectId: string; changeId?: string } | undefined;
-  /** Gemini keeps the attempted delivery after Stop releases the caller with false. */
+  /** Runs before returning false for a lost inbox reply or a Gemini send still pending at Stop. */
   onUnconfirmed?: () => void;
   /** Tells, just before each try to send the message, if it still has to go out. */
   ready?: () => boolean;
@@ -2869,6 +2869,11 @@ export class SessionService {
     return this.launches.get(this.agentTerminal(sessionId)?.id ?? '');
   }
 
+  clearInitialPrompt(sessionId: string): void {
+    const launch = this.launchOf(sessionId);
+    if (launch) launch.initialPromptPending = false;
+  }
+
   /** Undefined after a switch, a duplicate claim or a detach. */
   geminiStatus(sessionId: string) {
     return this.gemini.current(sessionId)?.status;
@@ -3352,7 +3357,16 @@ export class SessionService {
     sessionId: string,
     terminalId: string,
     text: string,
-    { label, signal, ready, canSubmit, beforeSubmit, onInboxRejected, onSubmitted }: SendOptions,
+    {
+      label,
+      signal,
+      ready,
+      canSubmit,
+      beforeSubmit,
+      onInboxRejected,
+      onSubmitted,
+      onUnconfirmed,
+    }: SendOptions,
     atOnce = false,
   ): Promise<boolean> {
     const due = () => !signal?.aborted && (ready?.() ?? true);
@@ -3383,10 +3397,16 @@ export class SessionService {
           open.close();
           throw error;
         }
-        const submission = open.send(message).then((accepted) => {
-          if (accepted) onSubmitted?.();
-          return accepted;
-        });
+        const submission = open.send(message).then(
+          (accepted) => {
+            if (accepted) onSubmitted?.();
+            return accepted;
+          },
+          (error: unknown) => {
+            onUnconfirmed?.();
+            throw error;
+          },
+        );
         if (onSubmitted) this.inboxSubmissions.add(submission);
         try {
           if (await submission) return true;
@@ -4915,6 +4935,7 @@ export class SessionService {
     this.store.insertTerminal(record);
     this.launches.set(record.id, {
       command,
+      initialPromptPending: 'SESSIONHUB_PROMPT' in extraEnv,
       stateFile: shell.stateFile,
       shell: this.shellName(),
       hasMessageRule: this.messageCodes.has(record.sessionId),

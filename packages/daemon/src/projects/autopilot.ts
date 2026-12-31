@@ -107,7 +107,7 @@ export class Autopilot {
   }
 
   private capacity(view: ProjectView): number {
-    const { projects, store, turns } = this.options;
+    const { projects, sessions, store, turns } = this.options;
     let slots = (view.autopilot?.limit ?? 0) - projects.startingSessions(view.project.id);
     for (const id of view.sessionIds) {
       const state = store.getSession(id)?.state;
@@ -115,6 +115,8 @@ export class Autopilot {
       if (
         state === 'working' ||
         state === 'starting' ||
+        // SessionStart can report idle before the agent begins its first turn.
+        (state === 'idle' && sessions.launchOf(id)?.initialPromptPending) ||
         (state === 'waiting' && end && (this.resuming.has(end) || this.submitted.has(end)))
       )
         slots--;

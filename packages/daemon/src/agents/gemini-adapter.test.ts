@@ -347,6 +347,42 @@ it.each(['working', 'permission', 'missed Stop'])(
   },
 );
 
+it('counts a Gemini launch prompt until the first turn reaches idle', async () => {
+  const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+  const { id } = await rpc.request('sessions.create', {
+    cwd: cwd(),
+    projectId,
+    prompt: 'Check the parser.',
+  });
+  const agent = await waitForLaunch(id);
+  await agent.status('first');
+  expect(agent.session().state).toBe('idle');
+  daemon.projects.request(
+    projectId,
+    { kind: 'addRepository', path: cwd(), name: 'parser' },
+    { sessionId: null, confirmed: [] },
+  );
+  daemon.projects.changePlan({
+    projectId,
+    changes: [{ kind: 'add', title: 'Docs', after: null, sessionId: null }],
+  });
+  const stepId = daemon.projects.get(projectId).steps[0]!.id;
+  daemon.projects.changePlan({
+    projectId,
+    changes: [{ kind: 'declare', stepId, waitsFor: [], repository: null }],
+  });
+  const starts = vi.spyOn(daemon.sessions, 'create').mockRejectedValue(new Error('No terminal'));
+  daemon.projects.setAutopilot({ projectId, enabled: true, prompt: null, limit: 1 });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(starts).not.toHaveBeenCalled();
+  await agent.status('first', { agent_state: 'working' });
+  expect(agent.session().state).toBe('working');
+  expect(starts).not.toHaveBeenCalled();
+  await agent.status('first');
+  await waitFor(() => starts.mock.calls.length > 0);
+  expect(starts.mock.calls[0]![0].stepIds).toEqual([stepId]);
+});
+
 it('keeps a report for a delayed Stop but drops it if another turn starts first', async () => {
   const a = await start();
   await a.status('a');

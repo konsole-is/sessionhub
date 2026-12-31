@@ -846,6 +846,7 @@ export class Daemon {
   }
 
   private readonly resetGeminiTurn = (id: string, startedAt: number | 'canceled') => {
+    this.sessions.clearInitialPrompt(id);
     this.pendingStops.delete(id);
     this.mcp.newTurn(id);
     if (startedAt === 'canceled') this.turns.forget(id);
@@ -1106,6 +1107,11 @@ export class Daemon {
     }
     const session = this.claude.handle(event, spooled, recovering);
     if (session && !session.outside) {
+      if (
+        ['UserPromptSubmit', 'Stop', 'Interrupt', 'SessionEnd'].includes(event.event) ||
+        (event.event === 'Notification' && event.payload.notification_type === 'idle_prompt')
+      )
+        this.sessions.clearInitialPrompt(session.id);
       if (event.event === 'SessionStart' && (!spooled || event.at >= this.startedAt))
         this.turns.restoreDependencyWait(session.id, event.payload.session_id);
       const { turn_id, tool_use_id } = event.payload;
