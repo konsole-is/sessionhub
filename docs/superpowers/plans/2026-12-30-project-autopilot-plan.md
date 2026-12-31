@@ -74,18 +74,20 @@ expect(holders().Blocked).toBeNull();
 
 The daemon exposes `ProjectView.autopilot` with `enabled`, `limit`, `prompt` and `failures`. Each failure names the affected `stepIds` and a `message`. Save the enabled settings again to retry. The global default is `Config.autopilotPrompt`. Allow the new project method in `apps/desktop/src/main/renderer-methods.ts` when connecting the controls.
 
-- [ ] Add renderer tests in `apps/desktop/src/renderer/features/projects/Autopilot.test.tsx` and the settings tests. Assert the visible state and saved requests for pause, resume, limits, dependency confirmation, missing repositories, launch errors, blank overrides, inheritance and older daemons.
+- [x] Add renderer tests in `apps/desktop/src/renderer/features/projects/Autopilot.test.tsx` and the settings tests. Assert the visible state and saved requests for pause, resume, limits, dependency confirmation, missing repositories, launch errors, blank overrides, inheritance and older daemons.
 
 ```ts
 expect(screen.getByRole('button', { name: 'Pause autopilot' })).toBeEnabled();
 expect(screen.getByRole('textbox', { name: 'Project prompt' })).toHaveValue('');
 ```
 
-- [ ] Run `pnpm exec vitest run Autopilot.test.tsx SettingsView.test.tsx`. Confirm the controls are absent.
-- [ ] Add `Autopilot.tsx` beside `ProjectView.tsx`. Use the project query and the existing settings controls. Surface the default in Settings and show the source and effective prompt in the project. Let the owner declare the displayed waits and select from project checkouts. Preserve manual start controls from #652 and hide unsupported actions on older daemons.
+- [x] Run `pnpm exec vitest run Autopilot.test.tsx SettingsView.test.tsx`. Confirm the controls are absent.
+- [x] Add `Autopilot.tsx` beside `ProjectView.tsx`. Use the project query and the existing settings controls. Surface the default in Settings and show the source and effective prompt in the project. Let the owner declare the displayed waits and select from project checkouts. Preserve manual start controls from #652 and hide unsupported actions on older daemons.
 - [ ] Repeat the tests with coverage and inspect the rendered controls. Commit and review locally.
 
 ### Integrated verification
 
-- [ ] Drive one project through `test/e2e/project-plan.e2e.test.ts` with `test/e2e/project-agent.mjs`. Show independent sessions working, one paused on a dependency and the original session resuming once while an owner question remains open.
-- [ ] Run the project tests, lint, promise lint, type check and end-to-end checks. Inspect the complete diff and update the guide. Resolve any local findings before opening each PR. Request Copilot until clean and require green CI for the latest commit before each merge.
+- [x] Drive one project through `test/e2e/project-plan.e2e.test.ts` with `test/e2e/project-agent.mjs`. Show independent sessions working, one paused on a dependency and the original session resuming once while an owner question remains open.
+- [x] In `apps/desktop/e2e/project.spec.ts`, choose a repository, start and pause autopilot, then reopen the project and check its saved limit and prompt.
+- [x] Run the project tests, lint, promise lint, type check and end-to-end checks. Inspect the complete diff and update the guide.
+- [ ] Resolve any local findings before opening each PR. Request Copilot until clean and require green CI for the latest commit before each merge.

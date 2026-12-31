@@ -43,6 +43,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'projects.review',
   'projects.create',
   'projects.rename',
+  'projects.setAutopilot',
   'projects.changePlan',
   'projects.confirmChange',
   'projects.dropChange',

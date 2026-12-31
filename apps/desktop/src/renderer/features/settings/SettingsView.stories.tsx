@@ -16,6 +16,7 @@ const config = (): Config => {
     ...base,
     roots: ['~/Documents', '~/work'],
     pinned: ['~/Documents/widgets-api'],
+    autopilotPrompt: 'Run the tests for each step.',
     prompts: [
       { name: 'Ship it', text: 'Merge when the checks pass and the review is clean.' },
       { name: 'Review loop', text: 'Run the review loop until nothing new comes back.' },

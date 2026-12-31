@@ -269,15 +269,19 @@ export async function startScriptSession(
     ...(options.title ? { title: options.title } : {}),
   });
   // Change notes go only to a session whose agent runs, so the script must be up first.
+  await waitForScriptAgent(daemon, session.id);
+  return session;
+}
+
+export async function waitForScriptAgent(daemon: TestDaemon, sessionId: string): Promise<void> {
   await waitFor(async () => {
-    const terminals = await daemon.client.request('terminals.list', { sessionId: session.id });
+    const terminals = await daemon.client.request('terminals.list', { sessionId });
     const agent = terminals.find((terminal) => terminal.kind === 'agent');
     if (!agent) return false;
     const screen = await daemon.client.request('terminals.attach', { terminalId: agent.id });
     await daemon.client.request('terminals.detach', { terminalId: agent.id });
     return screen.buffer.includes('fake agent ready');
   }, 'the script agent did not start');
-  return session;
 }
 
 /** A git repository with one commit, in the temporary folder of the daemon. */

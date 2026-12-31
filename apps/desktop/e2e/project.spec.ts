@@ -7,6 +7,7 @@ import {
   saveLogOnFailure,
   startScriptSession,
   startTestDaemon,
+  waitForScriptAgent,
   type TestDaemon,
 } from '../../../test/e2e/harness.ts';
 import { shellQuote } from '@sessionhub/protocol/node';
@@ -622,4 +623,64 @@ test('starts a session on a step from the plan and stays on the project page', a
   expect(sessions.find((session) => session.id === taken!.sessionId)?.title).toBe('Parser');
   expect(waiting!.sessionId).toBeNull();
   await expect(plan).toContainText('Nothing is ready to start');
+});
+
+test('starts autopilot in the chosen repository and pauses it from the plan', async () => {
+  const { client } = daemon;
+  const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+  const docs = gitRepo(daemon, 'guide');
+  await startScriptSession(daemon, { cwd: docs, projectId, title: 'Writer' });
+  await startScriptSession(daemon, {
+    cwd: gitRepo(daemon, 'widgets'),
+    projectId,
+    title: 'Planner',
+  });
+  await client.request('projects.changePlan', {
+    projectId,
+    changes: [{ kind: 'add', title: 'Docs', after: null, sessionId: null }],
+  });
+  const read = () => client.request('projects.get', { projectId });
+  app = await launchApp(daemon);
+  const view = (await openProject(app.window, 'Export')).getByRole('region', { name: 'Plan' });
+  const button = (name: string) => view.getByRole('button', { name, exact: true });
+  await button('Autopilot settings').click();
+  await view.getByRole('spinbutton', { name: 'Active session limit' }).fill('3');
+  await view.getByRole('checkbox', { name: 'Use default' }).uncheck();
+  await view.getByRole('textbox', { name: 'Project prompt' }).fill('Follow the style guide.');
+  await button('Save changes').click();
+  await expect
+    .poll(async () => (await read()).autopilot)
+    .toMatchObject({
+      enabled: false,
+      limit: 3,
+      prompt: 'Follow the style guide.',
+    });
+  await button('Start autopilot').click();
+  await button('Dependencies for "Docs"').click();
+  await expect(button('Confirm dependencies')).toBeDisabled();
+  await view.getByRole('combobox', { name: 'Repository' }).selectOption(docs);
+  await button('Confirm dependencies').click();
+  await expect(button('Docs')).toBeVisible();
+  const sessionId = (await read()).steps[0]!.sessionId!;
+  await waitForScriptAgent(daemon, sessionId);
+  await expect
+    .poll(async () => {
+      const sessions = await client.request('sessions.list', {});
+      return sessions.find(({ id }) => id === sessionId)?.repository;
+    })
+    .toMatchObject({ path: docs, worktree: expect.any(String) });
+  await button('Pause autopilot').click();
+  await expect(button('Start autopilot')).toBeVisible();
+  const project = await read();
+  expect(project.autopilot?.enabled).toBe(false);
+  expect(project.steps[0]).toMatchObject({ repository: docs, sessionId });
+  await button('Docs').click();
+  await expect(view).toBeHidden();
+  await openProject(app.window, 'Export');
+  await expect(button('Start autopilot')).toBeVisible();
+  await button('Autopilot settings').click();
+  await expect(view.getByRole('spinbutton', { name: 'Active session limit' })).toHaveValue('3');
+  await expect(view.getByRole('textbox', { name: 'Project prompt' })).toHaveValue(
+    'Follow the style guide.',
+  );
 });
