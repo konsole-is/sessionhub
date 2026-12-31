@@ -4144,9 +4144,11 @@ export class SessionService {
     const sessions = records.map(publicSession);
     const live = sessions.filter(isLive);
     // A session that waits on a question that it asked with end_turn ended its turn.
-    const betweenTurns = (session: Session) =>
-      session.state === 'idle' ||
-      (session.state === 'needs_you' && session.attentionKind === 'question');
+    const betweenTurns = (session: Session) => {
+      if (session.state === 'needs_you' && session.attentionKind === 'question')
+        return !this.gemini.hasBackgroundWork(session.id);
+      return session.state === 'idle';
+    };
     // A restart kills the watcher of a waiting session, so it counts as busy.
     const midTurn = live.filter(
       (session) =>

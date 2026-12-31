@@ -2464,6 +2464,86 @@ it('settles a working session when the first status comes after the invocation t
   expect(a.session()).toMatchObject({ state: 'idle', done: null, attention: null });
 });
 
+it.each(['running', 'completed', 'detached'])(
+  'restores a finalized question after a subagent approval (%s)',
+  async (after) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    if (after === 'completed') await a.status('a');
+    const pending = { subagents: [{ status: 'running' }], tool_confirmation_pending: true };
+    await delayRefresh(
+      () => a.status('a', pending),
+      async () => expect((await daemon.sessions.restartStatus()).safe).toBe(false),
+    );
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+      attention: 'Answer the permission request in Antigravity.',
+      attentionOptions: null,
+    });
+    expect(await daemon.sessions.chooseOption(a.id, 0, questionId)).toBe(false);
+    await a.status('a', pending);
+    if (after === 'detached') await detachGemini(a);
+    else await a.status('a', { subagents: [{ status: after }] });
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions,
+    });
+    if (after !== 'detached') {
+      expect(daemon.overview(a.id).session.questionId).toBe(questionId);
+      expect((await daemon.sessions.restartStatus()).safe).toBe(after === 'completed');
+    }
+  },
+);
+
+it('preserves a finalized external wait across a subagent approval', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'external', waiting_on: 'the build' });
+  await stop('a');
+  const { waitingSince } = a.session();
+  await a.status('a', { subagents: [{ status: 'running' }], tool_confirmation_pending: true });
+  expect(a.session().attentionKind).toBe('permission');
+  await a.status('a');
+  expect(a.session()).toMatchObject({ state: 'waiting', attention: 'the build', waitingSince });
+});
+
+it('drops the finalized question if a new invocation starts during a subagent approval', async () => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  const subagents = [{ status: 'running' }];
+  await a.status('a', { subagents, tool_confirmation_pending: true });
+  expect(a.session().attentionKind).toBe('permission');
+  await invoke('a');
+  await a.status('a', { subagents });
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+});
+
+it.skipIf(process.platform === 'win32')(
+  'replaces a finalized question when a follow-up starts with a subagent approval',
+  async () => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    expect(
+      await daemon.sessions.deliverToAgent(a.id, 'Run the tests', {
+        label: { from: 'owner', purpose: 'comment' },
+      }),
+    ).toBe(true);
+    const subagents = [{ status: 'running' }];
+    await a.status('a', { subagents, tool_confirmation_pending: true });
+    expect(a.session().attentionKind).toBe('permission');
+    await a.status('a', { subagents });
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  },
+);
+
 it('does not replay the previous question when a turn has only status updates', async () => {
   const a = await start();
   await a.status('a');

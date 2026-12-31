@@ -54,7 +54,12 @@ interface Launch {
   status?: GeminiStatus;
   staleIdle?: GeminiStatus;
   activitySinceIdle?: boolean;
+  submittedBetweenTurns?: boolean;
   backgroundAfterCancelAt?: number;
+  beforePermission?: Pick<
+    SessionRecord,
+    'state' | 'attention' | 'attentionKind' | 'attentionOptions' | 'waitingSince'
+  >;
   instructed?: boolean;
   turn?: {
     reminder?: 'pending' | 'continued';
@@ -151,10 +156,18 @@ export class GeminiAdapter {
     delete launch.claim;
     delete launch.status;
     delete launch.turn;
+    if (
+      launch.beforePermission &&
+      this.sessions.agentTerminal(launch.sessionId)?.id === terminalId &&
+      this.store.getSession(launch.sessionId)?.attentionKind === 'permission'
+    )
+      this.update(launch.sessionId, launch.beforePermission);
+    delete launch.beforePermission;
   }
 
   forget(terminalId: string) {
     const marker = this.launches.get(terminalId)?.marker;
+    this.detach(terminalId);
     this.launches.delete(terminalId);
     if (marker) {
       try {
@@ -277,13 +290,22 @@ export class GeminiAdapter {
     const surviving = background && launch.backgroundAfterCancelAt !== undefined;
     if (!background && (parentActive || idle)) delete launch.backgroundAfterCancelAt;
     const backgroundInIdleSession = background && session.state === 'idle' && !session.done;
+    const savedReport = session.attentionKind === 'question' || session.state === 'waiting';
+    const continuingBackground =
+      savedReport && background && (agentState === 'idle' || toolConfirmationPending);
     const firstStatus = launch.activitySinceIdle === undefined;
     const newWork = launch.turn
       ? (launch.turn.afterIdle === 'submitted' && active) ||
         (launch.turn.afterIdle === 'awaitingStop' && parentActive && !background)
-      : active && !surviving && (!launch.activitySinceIdle || backgroundInIdleSession);
-    if (active) launch.activitySinceIdle = !surviving;
-    else if (idle) {
+      : active &&
+        !surviving &&
+        (launch.submittedBetweenTurns ||
+          backgroundInIdleSession ||
+          (!launch.activitySinceIdle && !continuingBackground));
+    if (active) {
+      launch.activitySinceIdle = !surviving;
+      delete launch.submittedBetweenTurns;
+    } else if (idle) {
       if (launch.turn) launch.turn.afterIdle ??= 'awaitingStop';
       else launch.activitySinceIdle = false;
     }
@@ -291,6 +313,7 @@ export class GeminiAdapter {
       launch.turn.reminder = 'continued';
       delete launch.turn.afterIdle;
     } else if (newWork) {
+      delete launch.beforePermission;
       launch.turn = {
         hooksSeen: false,
         earlierPrompts: new Set(
@@ -301,8 +324,21 @@ export class GeminiAdapter {
       resetTurn(id, Date.now());
       patch.done = null;
     }
-    if (toolConfirmationPending && (launch.turn || surviving)) {
+    if (toolConfirmationPending && (launch.turn || background || launch.beforePermission)) {
+      if (!launch.turn && savedReport) {
+        const { state, attention, attentionKind, attentionOptions, waitingSince } = session;
+        launch.beforePermission = {
+          state,
+          attention,
+          attentionKind,
+          attentionOptions,
+          waitingSince,
+        };
+      }
       this.showPermission(session, patch);
+    } else if (launch.beforePermission) {
+      if (session.attentionKind === 'permission') Object.assign(patch, launch.beforePermission);
+      delete launch.beforePermission;
     } else if (idle && (session.state === 'working' || session.attentionKind === 'permission')) {
       patch.state = 'idle';
       patch.attention = null;
@@ -356,6 +392,14 @@ export class GeminiAdapter {
     return launch?.sessionId === id ? launch : undefined;
   }
 
+  hasBackgroundWork(id: string) {
+    const launch = this.current(id);
+    if (!launch?.status) return false;
+    if (launch.claim?.pending)
+      return launch.claim.background || hasGeminiBackgroundWork(launch.status);
+    return launch.status !== launch.staleIdle && hasGeminiBackgroundWork(launch.status);
+  }
+
   resumeReminder(launch: Launch) {
     if (launch.turn?.reminder !== 'pending') return;
     launch.turn.reminder = 'continued';
@@ -366,7 +410,7 @@ export class GeminiAdapter {
   private submitted(launch: Launch) {
     delete launch.backgroundAfterCancelAt;
     if (launch.turn?.afterIdle) launch.turn.afterIdle = 'submitted';
-    else if (!launch.turn && launch.activitySinceIdle) launch.activitySinceIdle = false;
+    else if (!launch.turn) launch.submittedBetweenTurns = true;
   }
 
   /** For a saved prompt, pass the question ID from before the first wait. */
@@ -478,6 +522,8 @@ export class GeminiAdapter {
 
   private advanceTurn(launch: Launch) {
     delete launch.backgroundAfterCancelAt;
+    delete launch.beforePermission;
+    delete launch.submittedBetweenTurns;
     launch.turnRevision = ++this.revision;
     invalidateIdle(launch);
   }
