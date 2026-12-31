@@ -354,7 +354,7 @@ describe('dependency waits across a daemon restart', () => {
 describe('restart before a project session begins its first turn', () => {
   useDaemon();
 
-  const start = async () => {
+  const start = async (prompt?: string) => {
     await setConfig({
       agents: { fake: { command: fakeAgentCommand, resume: `${fakeAgentCommand} --resume {id}` } },
       remindToReport: false,
@@ -387,14 +387,19 @@ describe('restart before a project session begins its first turn', () => {
     });
     const enable = (prompt: string) =>
       daemon.projects.setAutopilot({ projectId, enabled: true, prompt, limit: 1 });
-    enable('Original owner instructions');
-    await waitFor(() => !!view().steps[0]?.sessionId);
-    const id = view().steps[0]!.sessionId!;
+    let id: string;
+    if (prompt) {
+      ({ id } = await client.request('sessions.create', { cwd: repo, projectId, prompt }));
+    } else {
+      enable('Original owner instructions');
+      await waitFor(() => !!view().steps[0]?.sessionId);
+      id = view().steps[0]!.sessionId!;
+    }
     const output = () => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id);
     await waitFor(() => !!daemon.sessions.agentTerminal(id));
     const [assignment] = await waitForAgentArgs(output);
-    expect(assignment).toContain(parser);
-    expect(assignment).toContain('Original owner instructions');
+    if (!prompt) expect(assignment).toContain(parser);
+    expect(assignment).toContain(prompt ?? 'Original owner instructions');
     const hook = (event: string, conversation = 'original') =>
       client.request(
         'hooks.event',
@@ -427,6 +432,19 @@ describe('restart before a project session begins its first turn', () => {
     };
     return { id, view, hook, assignment: assignment!, restart };
   };
+
+  it('recovers the original manual project prompt without assigned steps', async () => {
+    const prompt = 'Check all the API examples';
+    const { hook, restart } = await start(prompt);
+    const { send, settle } = await restart();
+    await hook('SessionStart');
+    await settle();
+    expect(send).toHaveBeenCalledOnce();
+    const [message] = send.mock.calls[0]!;
+    expect(message).toContain(prompt);
+    expect(message).not.toContain('Updated owner instructions');
+    expect(message).not.toContain(fakeAgentCommand);
+  });
 
   it.each(['accepted', 'uncertain'])(
     'holds the slot across restarts after one %s assignment',

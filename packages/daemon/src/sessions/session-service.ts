@@ -1404,7 +1404,7 @@ export class SessionService {
           launch.projectPrompt = {
             projectId,
             stepIds: params.stepIds ?? [],
-            ...(internal.steps && { instructions: internal.steps.prompt }),
+            ...(params.prompt && { instructions: params.prompt }),
           };
       }
       return publicSession(this.get(record.id));
