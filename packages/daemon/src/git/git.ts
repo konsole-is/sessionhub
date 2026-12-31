@@ -485,13 +485,31 @@ export interface ChangedPath {
 }
 
 /** All tracked edits against the base. Restricting the paths here would lose rename sources. */
-export async function changedPaths(
+export function changedPaths(
   root: string,
   base: string,
   env: NodeJS.ProcessEnv,
 ): Promise<ChangedPath[]> {
+  return rawChanges(root, [base], env);
+}
+
+/** The files that differ between the commits `from` and `to`. Empty when git fails. */
+export function filesBetween(root: string, from: string, to: string): Promise<ChangedPath[]> {
+  return rawChanges(root, [from, to]).catch(() => []);
+}
+
+async function rawChanges(
+  root: string,
+  revisions: string[],
+  env?: NodeJS.ProcessEnv,
+): Promise<ChangedPath[]> {
   const fields = (
-    await git(root, [...DIFF_ARGS, '--raw', '--no-abbrev', '-z', base, '--'], undefined, env)
+    await git(
+      root,
+      [...DIFF_ARGS, '--raw', '--no-abbrev', '-z', ...revisions, '--'],
+      undefined,
+      env,
+    )
   ).split('\0');
   const files: ChangedPath[] = [];
   for (let i = 0; i + 1 < fields.length;) {
@@ -506,15 +524,6 @@ export async function changedPaths(
     files.push(file);
   }
   return files;
-}
-
-/**
- * The paths of the files that differ between two commits, a renamed file under both names.
- * Empty when git fails.
- */
-export async function filesBetween(root: string, from: string, to: string): Promise<string[]> {
-  const args = ['diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', from, to, '--'];
-  return (await gitEntries(root, args)) ?? [];
 }
 
 export type DiffCounts = Pick<DiffFile, 'additions' | 'deletions' | 'binary'>;
@@ -1754,6 +1763,13 @@ export async function hasCommit(root: string, commit: string): Promise<boolean> 
   return (await tryGit(root, ['cat-file', '-e', `${commit}^{commit}`])) !== null;
 }
 
+/** The commits `commits`, the oldest first by commit time. Empty when git fails. */
+export async function oldestFirst(root: string, commits: string[]): Promise<string[]> {
+  if (commits.length === 0) return [];
+  const sorted = await tryGit(root, ['rev-list', '--no-walk=sorted', ...commits, '--']);
+  return sorted?.split('\n').reverse() ?? [];
+}
+
 /**
  * Makes sure that the repository of `root` has each commit of `commits`, full commit ids, and
  * fetches by id from the remote `origin` the ones it lacks, with the safety rules of
@@ -1988,6 +2004,14 @@ export function showFilePrefix(
       ),
     );
   });
+}
+
+/**
+ * The bytes of the file at `path` in the commit `commit`. Null when git cannot read it, or when
+ * it has more than MAX_FILE_DIFF bytes.
+ */
+export function fileInCommit(root: string, commit: string, path: string): Promise<Buffer | null> {
+  return gitBytes(root, ['cat-file', 'blob', `${commit}:${path}`]);
 }
 
 export async function showFile(root: string, ref: string, path: string): Promise<string | null> {

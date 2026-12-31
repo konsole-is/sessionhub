@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { windowsLacks } from '../../../../test/platform.ts';
-import { changedDocuments } from './shared-documents.ts';
+import { changedDocuments, documentsChangedInGit } from './shared-documents.ts';
 
 const document = (id: string, name: string, content: string) => ({
   id,
@@ -66,4 +66,38 @@ describe('changedDocuments', () => {
       expect(await changedDocuments([fifo, link], documents)).toEqual([]);
     },
   );
+});
+
+describe('documentsChangedInGit', () => {
+  const documents = [
+    document('1', 'design.md', 'Old\r\nText\r\n'),
+    document('2', 'notes.md', 'Notes'),
+    document('3', 'design.md', 'Other'),
+  ];
+  const changed = (content: string | null, ...names: string[]) =>
+    documentsChangedInGit(
+      [{ names }],
+      async () => (content === null ? null : Buffer.from(content)),
+      documents,
+    );
+
+  it('gives every document that has a name of a changed file', async () => {
+    expect(await changed('New', 'docs/design.md', 'docs/architecture.md')).toEqual([
+      documents[0],
+      documents[2],
+    ]);
+    expect(await changed('New', 'docs/other.md')).toEqual([]);
+  });
+
+  it('leaves out content that one of these documents holds', async () => {
+    expect(await changed('Other', 'design.md')).toEqual([]);
+  });
+
+  it('takes the line endings of git and of a Windows checkout as the same', async () => {
+    expect(await changed('Old\nText\n', 'design.md')).toEqual([]);
+  });
+
+  it('counts a file that git cannot give as changed', async () => {
+    expect(await changed(null, 'notes.md')).toEqual([documents[1]]);
+  });
 });

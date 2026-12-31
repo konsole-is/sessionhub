@@ -27,12 +27,15 @@ import { mergeHostCopies, type AgentRunning } from './thread-copies.ts';
 import { worktreeMaker } from '../worktrees/git-worktrees.ts';
 import { parseDiff, untrackedFileDiff } from '../git/diff-parser.ts';
 import {
+  configuredOrigin,
   currentBranch,
   headCommit,
   mergeBase,
+  oldestFirst,
   diffCommitsText,
   diffAttributes,
   diffText,
+  fetchCommits,
   filesBetween,
   filesOnRef,
   generatedByAttributes,
@@ -43,9 +46,10 @@ import {
   resolveBase,
   untrackedFiles,
   type Base,
+  type ChangedPath,
 } from '../git/git.ts';
 import { slugOf, type PullRequestHead } from '../hosts/code-host.ts';
-import { matchRemote, parsePullRequestUrl } from '../hosts/links.ts';
+import { matchFetchUrl, matchRemote, parsePullRequestUrl } from '../hosts/links.ts';
 import { limiter } from '../launcher/launcher.ts';
 import type {
   CoverageRecord,
@@ -75,6 +79,18 @@ const MAX_LOCATE_PATHS = 64;
  * so more folders do not load faster, and they hold up the terminals.
  */
 const FOLDER_CONCURRENCY = 4;
+
+/** How long a fetch of the heads of pull requests can take. */
+const HEADS_FETCH_MS = 15_000;
+
+/** A file that a pull request changed. */
+export interface PullRequestFile {
+  /** The commit that holds the file as the pull request left it. */
+  commit: string;
+  path: string;
+  /** Each path that the file had, `path` included. */
+  names: string[];
+}
 
 export interface RootRef {
   root: string;
@@ -557,32 +573,59 @@ export class ChangesService {
   }
 
   /**
-   * The paths, relative to `root`, of the files that the pull requests of the session changed,
-   * also after they merged. It reads the commits in the repository of `root` and fetches none,
-   * so a pull request gives no file when that repository has neither its head nor its merge.
+   * The files that the pull requests of the session changed, each as the newest of them left it,
+   * without deleted files and symlinks. It also fetches the head of a pull request from origin
+   * when the repository at `root` does not have it. A pull request whose head and merge are both
+   * missing gives no file.
    */
   async pullRequestFiles(
     sessionId: string,
     root: string,
     current: ReadonlyMap<string, PullRequestHead>,
-  ): Promise<string[]> {
-    const files = new Set<string>();
-    for (const { sessionId: owner, url, pr } of this.store.trackedPullRequests()) {
-      if (owner !== sessionId) continue;
-      const read = current.get(url);
-      const local = async (commit: string | null | undefined) =>
-        commit && (await hasCommit(root, commit)) ? commit : null;
-      const head = await local(read?.headRefOid ?? pr?.headRefOid);
-      const merge = await local(read?.mergeCommitOid ?? pr?.mergeCommitOid);
-      // After a merge commit, the branch holds the head. Its first parent does not.
-      const base = merge
-        ? `${merge}^1`
-        : `refs/remotes/origin/${read?.baseRefName ?? pr?.baseRefName}`;
-      const from = head ? await mergeBase(root, head, base) : merge && base;
-      const to = head ?? merge;
-      if (from && to) for (const file of await filesBetween(root, from, to)) files.add(file);
+  ): Promise<PullRequestFile[]> {
+    const pullRequests = this.store
+      .trackedPullRequests()
+      .filter((tracked) => tracked.sessionId === sessionId)
+      .map(({ url, pr }) => ({
+        url,
+        head: current.get(url)?.headRefOid ?? pr?.headRefOid,
+        merge: current.get(url)?.mergeCommitOid ?? pr?.mergeCommitOid,
+        base: current.get(url)?.baseRefName ?? pr?.baseRefName,
+      }));
+    if (pullRequests.length === 0) return [];
+    const origin = await configuredOrigin(root);
+    const repo = origin ? matchFetchUrl(origin) : null;
+    const heads = pullRequests.flatMap(({ url, head }) => {
+      const ref = parsePullRequestUrl(url);
+      return head && repo && ref?.host === repo.host && slugOf(ref) === repo.slug ? [head] : [];
+    });
+    await fetchCommits(root, heads, HEADS_FETCH_MS).catch(() => false);
+    const local = async (commit: string | null | undefined) =>
+      commit && (await hasCommit(root, commit)) ? commit : null;
+    const changes = new Map<string, ChangedPath[]>();
+    for (const pr of pullRequests) {
+      const head = await local(pr.head);
+      const merge = await local(pr.merge);
+      const landed = merge ?? head;
+      if (!landed) continue;
+      // The base branch itself can hold the head after a merge. The first parent of the merge
+      // does not. After a rebase merge, that parent can be a commit of the same pull request, so
+      // only the head shows where the pull request started.
+      const base = merge ? `${merge}^1` : `refs/remotes/origin/${pr.base}`;
+      const from = head ? await mergeBase(root, head, base) : base;
+      const found = from ? await filesBetween(root, from, head ?? landed) : [];
+      changes.set(landed, [...(changes.get(landed) ?? []), ...found]);
     }
-    return [...files];
+    const files = new Map<string, PullRequestFile>();
+    for (const commit of await oldestFirst(root, [...changes.keys()]))
+      for (const { path, oldPath, raw } of changes.get(commit) ?? []) {
+        const names = files.get(oldPath ?? path)?.names ?? [oldPath ?? path];
+        files.delete(oldPath ?? path);
+        // The mode of a regular file after the change.
+        if (/^:\d{6} 100/.test(raw))
+          files.set(path, { commit, path, names: [...new Set([...names, path])] });
+      }
+    return [...files.values()];
   }
 
   private async comparison(

@@ -15,6 +15,7 @@ import { windowsLacks } from '../../../../test/platform.ts';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import { leadsToOtherShare, realPathOrNull } from '../fs/folders.ts';
 import { withGitSignal } from '../git/git.ts';
+import type { PullRequestHead } from '../hosts/code-host.ts';
 import * as processes from '../processes/stop-tree.ts';
 import { MARKER_FILE } from '../worktrees/hooks.ts';
 import { testRepo } from '../worktrees/test-repo.ts';
@@ -164,6 +165,54 @@ describe('ChangesService.unexplainedWork', () => {
       { title: 'Retries', summary: 'x', files: [{ path: 'retry.ts' }, { path: 'backoff.ts' }] },
     ]);
     expect((await changes.unexplainedWork(session())).size).toBe(0);
+  });
+});
+
+describe('ChangesService.pullRequestFiles', () => {
+  it('gives each file as the newest pull request left it, with its earlier names', async () => {
+    const { dir, git } = repo();
+    const { changes, store } = service(dir);
+    const current = new Map<string, PullRequestHead>();
+    /** Lands a pull request as one commit. */
+    const land = (number: number, minute: number, work: () => void) => {
+      work();
+      git('add', '.');
+      vi.stubEnv('GIT_COMMITTER_DATE', `2026-01-01T00:${minute}:00Z`);
+      git('commit', '-qm', `${number}`);
+      vi.unstubAllEnvs();
+      const commit = git('rev-parse', 'HEAD');
+      const url = `https://github.com/acme/widgets/pull/${number}`;
+      current.set(url, { state: 'merged', headRefOid: commit, mergeCommitOid: commit });
+      return commit;
+    };
+    const write = (file: string, last: string) =>
+      writeFileSync(join(dir, file), 'A line that stays the same.\n'.repeat(10) + last);
+    const first = land(1, 10, () => {
+      write('design.md', 'one');
+      write('gone.md', 'one');
+      write('kept.md', 'one');
+    });
+    land(2, 20, () => {
+      git('mv', 'design.md', 'architecture.md');
+      write('architecture.md', 'two');
+      git('rm', '-q', 'gone.md');
+    });
+    const last = land(3, 30, () => write('architecture.md', 'three'));
+    writeFileSync(join(dir, 'base.txt'), 'another session\n');
+    git('commit', '-qam', 'other');
+    // The order in which the session names them does not count.
+    for (const url of [...current.keys()].reverse())
+      store.addArtifact('s', { kind: 'pr', title: 'PR', url });
+
+    const files = await changes.pullRequestFiles('s', dir, current);
+    expect(files).toHaveLength(2);
+    expect(files).toEqual(
+      expect.arrayContaining([
+        { commit: first, path: 'kept.md', names: ['kept.md'] },
+        { commit: last, path: 'architecture.md', names: ['design.md', 'architecture.md'] },
+      ]),
+    );
+    expect(await changes.pullRequestFiles('other', dir, current)).toEqual([]);
   });
 });
 

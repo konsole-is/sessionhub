@@ -20,7 +20,7 @@ import {
   stopText,
   type PullRequestStatus,
 } from '@sessionhub/protocol';
-import { windowsLacks } from '../../../../test/platform.ts';
+import { slashed, windowsLacks } from '../../../../test/platform.ts';
 import { manyGitCommands, waitTimeout } from '../../../../test/timeouts.ts';
 import { ProjectFiles } from '../projects/project-files.ts';
 import { memoryStore, quietNotifier, reviewRecord, sessionRecord } from '../../test/helpers.ts';
@@ -3657,47 +3657,98 @@ describe('project design across sessions', () => {
     expect(store.getSession('docs')!.done!.projectReview!.answers).toHaveLength(2);
   });
 
-  it.each(['squash', 'merge commit', 'merge that is not fetched', 'merge without its head'])(
-    'asks at done for a shared document that a merged pull request changed: %s',
-    async (way) => {
-      const { dir: cwd, git } = testRepo();
+  /** How a pull request that changed design.md landed. Returns its head and its merge commit. */
+  type Landing = (repo: {
+    home: string;
+    cwd: string;
+    git: ReturnType<typeof testRepo>['git'];
+    commit: (file: string, text: string, folder?: string) => string;
+  }) => [head: string, merge: string];
+  const missing = 'a'.repeat(40);
+  const text = (last: string) => 'A line that stays the same.\n'.repeat(10) + last;
+  const squash: Landing = ({ cwd, git, commit }) => {
+    git(cwd, 'checkout', '-qb', 'feat/a');
+    const head = commit('design.md', text('New'));
+    git(cwd, 'checkout', '-q', 'main');
+    // A change of another session, which this pull request did not make.
+    commit('other.md', text('Newer'));
+    git(cwd, 'merge', '-q', '--squash', 'feat/a');
+    git(cwd, 'commit', '-qm', 'squash');
+    return [head, git(cwd, 'rev-parse', 'HEAD')];
+  };
+  const landings: Record<string, Landing> = {
+    'a squash merge': squash,
+    'a merge commit': ({ cwd, git, commit }) => {
+      git(cwd, 'checkout', '-qb', 'feat/a');
+      const head = commit('design.md', text('New'));
+      git(cwd, 'checkout', '-q', 'main');
+      commit('other.md', text('Newer'));
+      git(cwd, 'merge', '-q', '--no-ff', '-m', 'merge', 'feat/a');
+      return [head, git(cwd, 'rev-parse', 'HEAD')];
+    },
+    'a merge that is not fetched': ({ cwd, git, commit }) => {
+      git(cwd, 'checkout', '-qb', 'feat/a');
+      return [commit('design.md', text('New')), missing];
+    },
+    'a squash merge whose head no one has': (repo) => [missing, squash(repo)[1]],
+    'a checkout from before the merge': (repo) => {
+      const commits = squash(repo);
+      repo.git(repo.cwd, 'checkout', '-q', '--detach', 'main~1');
+      return commits;
+    },
+    'a new name for the document': ({ cwd, git, commit }) => {
+      git(cwd, 'checkout', '-qb', 'feat/a');
+      git(cwd, 'mv', 'design.md', 'architecture.md');
+      const head = commit('architecture.md', text('New'));
+      return [head, missing];
+    },
+    'a rebase merge whose head only origin has': ({ home, cwd, git, commit }) => {
+      const origin = join(home, 'origin.git');
+      const fork = join(home, 'fork');
+      git(home, 'clone', '-q', '--bare', cwd, origin);
+      git(home, 'clone', '-q', origin, fork);
+      commit('design.md', text('New'), fork);
+      const head = commit('code.ts', 'code', fork);
+      git(fork, 'push', '-q', 'origin', 'HEAD:refs/pull/1/head');
+      const github = 'https://github.com/acme/widgets.git';
+      git(cwd, 'remote', 'add', 'origin', github);
+      const config = join(home, 'gitconfig');
+      writeFileSync(config, `[url "${slashed(origin)}"]\n\tinsteadOf = ${github}\n`);
+      vi.stubEnv('GIT_CONFIG_GLOBAL', config);
+      onTestFinished(() => void vi.unstubAllEnvs());
+      commit('other.md', text('Newer'));
+      commit('design.md', text('New'));
+      return [head, commit('code.ts', 'code')];
+    },
+  };
+
+  it.each(Object.entries(landings))(
+    'asks at done for a shared document that a pull request changed: %s',
+    async (_way, land) => {
+      const { home, dir: cwd, git } = testRepo();
       const state = folder();
       const url = 'https://github.com/acme/widgets/pull/1';
       let head = {} as PullRequestHead;
       const { call, projects, id, store } = projectSetup(state, cwd, {
         pullRequestStates: async () => new Map([[url, head]]),
       });
+      const commit = (file: string, content: string, dir = cwd) => {
+        writeFileSync(join(dir, file), content);
+        git(dir, 'add', '.');
+        git(dir, 'commit', '-qm', file);
+        return git(dir, 'rev-parse', 'HEAD');
+      };
       try {
-        const path = join(cwd, 'design.md');
-        const other = join(cwd, 'other.md');
-        for (const file of [path, other]) writeFileSync(file, 'Old');
-        git(cwd, 'add', '.');
-        git(cwd, 'commit', '-qm', 'docs');
-        git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
         await call('api', 'publish_project', first);
-        for (const file of [path, other]) await call('api', 'share_project_file', { path: file });
-        const [file] = projects.get(id).design!.files;
-        git(cwd, 'checkout', '-qb', 'feat/a');
-        writeFileSync(path, 'New');
-        git(cwd, 'commit', '-qam', 'design');
-        const headRefOid = git(cwd, 'rev-parse', 'HEAD');
-        let mergeCommitOid = 'a'.repeat(40);
-        if (way !== 'merge that is not fetched') {
-          git(cwd, 'checkout', '-q', 'main');
-          // A change of another session, which this pull request did not make.
-          writeFileSync(other, 'Newer');
-          git(cwd, 'commit', '-qam', 'other');
-          if (way === 'merge commit') git(cwd, 'merge', '-q', '--no-ff', '-m', 'merge', 'feat/a');
-          else {
-            git(cwd, 'merge', '-q', '--squash', 'feat/a');
-            git(cwd, 'commit', '-qm', 'squash');
-          }
-          mergeCommitOid = git(cwd, 'rev-parse', 'HEAD');
-          git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
+        for (const file of ['design.md', 'other.md']) {
+          commit(file, text('Old'));
+          await call('api', 'share_project_file', { path: join(cwd, file) });
         }
+        git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
+        const [headRefOid, mergeCommitOid] = land({ home, cwd, git, commit });
         head = {
           state: 'merged',
-          headRefOid: way === 'merge without its head' ? 'b'.repeat(40) : headRefOid,
+          headRefOid,
           mergeCommitOid,
           headRefName: 'feat/a',
           baseRefName: 'main',
@@ -3706,9 +3757,8 @@ describe('project design across sessions', () => {
         const refusal = (await call('docs', 'end_turn', finished).catch(
           (error: Error) => error.message,
         )) as string;
-        expect([...refusal.matchAll(/item "file ([^"]+)"/g)].map((match) => match[1])).toEqual([
-          file!.id,
-        ]);
+        const files = [...refusal.matchAll(/item "file ([^"]+)"/g)].map((match) => match[1]);
+        expect(files).toEqual([projects.get(id).design!.files[0]!.id]);
       } finally {
         await projects.stop();
         await projects.deleteProject(id);

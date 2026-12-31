@@ -19,12 +19,12 @@ import {
   RpcError,
   stopText,
 } from '@sessionhub/protocol';
-import type { ChangesService, RootRef } from '../changes/changes-service.ts';
+import type { ChangesService, PullRequestFile, RootRef } from '../changes/changes-service.ts';
 import { pullRequestBase } from '../changes/changes-service.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
 import { addedLines } from '../git/diff-parser.ts';
-import { gitEntryAbove, repoFiles } from '../git/git.ts';
+import { fileInCommit, gitEntryAbove, repoFiles } from '../git/git.ts';
 import type { PullRequestHead } from '../hosts/code-host.ts';
 import { changesChanged, gitChanged, overviewChanged, type Notifier } from '../notifier.ts';
 import { PROMPT_LIMIT_BYTES, type SessionService } from '../sessions/session-service.ts';
@@ -37,7 +37,11 @@ import { proposeComments, type ProposalRow } from '../review-sessions/proposals.
 import type { ProjectService } from '../projects/project-service.ts';
 import { linkPhases } from '../projects/step-links.ts';
 import { reviewProject } from '../projects/project-review.ts';
-import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
+import {
+  changedDocuments,
+  documentsChangedInGit,
+  type SharedDocument,
+} from '../projects/shared-documents.ts';
 import { stepWaits, type StepWaitRow } from '../projects/step-waits.ts';
 import { inCallOrder, type AgentPlanChange } from './plan-change-order.ts';
 import { keepPhaseHistory } from './phase-history.ts';
@@ -420,15 +424,19 @@ export class McpTools {
     const documents = this.projects.sharedDocuments(sessionId);
     if (!documents || documents.length === 0) return [];
     const current = await states;
-    const paths = new Set<string>();
+    const changed: SharedDocument[] = [];
     for (const { root, isGit } of roots) {
       const explained = this.store
         .explanationsOf(sessionId, root)
-        .flatMap((change) => change.files.map((file) => file.path));
-      const landed = isGit ? await this.changes.pullRequestFiles(sessionId, root, current) : [];
-      for (const file of [...explained, ...landed]) paths.add(join(root, file));
+        .flatMap((change) => change.files.map((file) => join(root, file.path)));
+      for (const { documents: found } of await changedDocuments(explained, documents))
+        changed.push(...found);
+      if (!isGit) continue;
+      const files = await this.changes.pullRequestFiles(sessionId, root, current);
+      const read = (file: PullRequestFile) => fileInCommit(root, file.commit, file.path);
+      changed.push(...(await documentsChangedInGit(files, read, documents)));
     }
-    return (await changedDocuments(paths, documents)).flatMap((change) => change.documents);
+    return changed;
   }
 
   /**
