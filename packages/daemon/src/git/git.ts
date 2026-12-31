@@ -1764,21 +1764,6 @@ export async function hasCommit(root: string, commit: string): Promise<boolean> 
 }
 
 /**
- * The commits `commits`, full commit ids, each one after its ancestors. Commits that are not
- * related go by commit time, the oldest first. Empty when git fails.
- */
-export async function oldestFirst(root: string, commits: string[]): Promise<string[]> {
-  if (commits.length === 0) return [];
-  // Without the history before the first of them, the walk stays short.
-  const base = await tryGit(root, ['merge-base', '--octopus', ...commits]);
-  const walk = ['rev-list', '--date-order', ...commits, ...(base ? [`^${base}`] : []), '--'];
-  const newestFirst = await tryGit(root, walk);
-  if (newestFirst === null) return [];
-  const wanted = new Set(commits);
-  return [...newestFirst.split('\n'), base ?? ''].filter((id) => wanted.has(id)).reverse();
-}
-
-/**
  * Makes sure that the repository of `root` has each commit of `commits`, full commit ids, and
  * fetches by id from the remote `origin` the ones it lacks, with the safety rules of
  * fetchFromOrigin. Sets no ref: pin a commit before git can prune it. False when a value is

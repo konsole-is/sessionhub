@@ -3657,13 +3657,16 @@ describe('project design across sessions', () => {
     expect(store.getSession('docs')!.done!.projectReview!.answers).toHaveLength(2);
   });
 
-  /** How a pull request that changed design.md landed. Returns its head and its merge commit. */
+  /**
+   * How a pull request that changed design.md landed. Returns its head, its merge commit and the
+   * tip of its base branch that the code host names.
+   */
   type Landing = (repo: {
     home: string;
     cwd: string;
     git: ReturnType<typeof testRepo>['git'];
     commit: (file: string, text: string, folder?: string) => string;
-  }) => [head: string, merge: string];
+  }) => [head: string, merge: string, base?: string];
   const missing = 'a'.repeat(40);
   const text = (last: string) => 'A line that stays the same.\n'.repeat(10) + last;
   const squash: Landing = ({ cwd, git, commit }) => {
@@ -3691,6 +3694,12 @@ describe('project design across sessions', () => {
       return [commit('design.md', text('New')), missing];
     },
     'a squash merge whose head no one has': (repo) => [missing, squash(repo)[1]],
+    'a merge of two commits that made no new commit': ({ cwd, git, commit }) => {
+      const base = git(cwd, 'rev-parse', 'HEAD');
+      commit('design.md', text('New'));
+      const head = commit('code.ts', 'code');
+      return [head, head, base];
+    },
     'a checkout from before the merge': (repo) => {
       const commits = squash(repo);
       repo.git(repo.cwd, 'checkout', '-q', '--detach', 'main~1');
@@ -3728,9 +3737,15 @@ describe('project design across sessions', () => {
       const { home, dir: cwd, git } = testRepo();
       const state = folder();
       const url = 'https://github.com/acme/widgets/pull/1';
+      // The commits of this one are nowhere.
+      const lost = 'https://github.com/acme/widgets/pull/2';
       let head = {} as PullRequestHead;
       const { call, projects, id, store } = projectSetup(state, cwd, {
-        pullRequestStates: async () => new Map([[url, head]]),
+        pullRequestStates: async () =>
+          new Map([
+            [lost, { state: 'merged', headRefOid: missing }],
+            [url, head],
+          ]),
       });
       const commit = (file: string, content: string, dir = cwd) => {
         writeFileSync(join(dir, file), content);
@@ -3745,15 +3760,17 @@ describe('project design across sessions', () => {
           await call('api', 'share_project_file', { path: join(cwd, file) });
         }
         git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
-        const [headRefOid, mergeCommitOid] = land({ home, cwd, git, commit });
+        const [headRefOid, mergeCommitOid, baseRefOid] = land({ home, cwd, git, commit });
         head = {
           state: 'merged',
           headRefOid,
           mergeCommitOid,
+          baseRefOid,
           headRefName: 'feat/a',
           baseRefName: 'main',
         };
-        store.addArtifact('docs', { kind: 'pr', title: 'PR', url });
+        for (const pr of [lost, url])
+          store.addArtifact('docs', { kind: 'pr', title: 'PR', url: pr });
         const refusal = (await call('docs', 'end_turn', finished).catch(
           (error: Error) => error.message,
         )) as string;

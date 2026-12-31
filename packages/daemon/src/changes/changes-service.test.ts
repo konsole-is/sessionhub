@@ -169,49 +169,43 @@ describe('ChangesService.unexplainedWork', () => {
 });
 
 describe('ChangesService.pullRequestFiles', () => {
-  it('gives each file as the newest pull request left it, with its earlier names', async () => {
+  it('gives the files of each pull request, with every name that one of them gave a file', async () => {
     const { dir, git } = repo();
     const { changes, store } = service(dir);
     const current = new Map<string, PullRequestHead>();
     /** Lands a pull request as one commit. */
-    const land = (number: number, minute: number, work: () => void) => {
+    const land = (work: () => void) => {
       work();
       git('add', '.');
-      vi.stubEnv('GIT_COMMITTER_DATE', `2026-01-01T00:${minute}:00Z`);
-      git('commit', '-qm', `${number}`);
-      vi.unstubAllEnvs();
+      git('commit', '-qm', 'work');
       const commit = git('rev-parse', 'HEAD');
-      const url = `https://github.com/acme/widgets/pull/${number}`;
+      const url = `https://github.com/acme/widgets/pull/${current.size + 1}`;
       current.set(url, { state: 'merged', headRefOid: commit, mergeCommitOid: commit });
+      store.addArtifact('s', { kind: 'pr', title: 'PR', url });
       return commit;
     };
     const write = (file: string, last: string) =>
       writeFileSync(join(dir, file), 'A line that stays the same.\n'.repeat(10) + last);
-    const first = land(1, 10, () => {
+    const first = land(() => {
       write('design.md', 'one');
       write('gone.md', 'one');
-      write('kept.md', 'one');
     });
-    land(2, 20, () => {
+    const second = land(() => {
       git('mv', 'design.md', 'architecture.md');
-      write('architecture.md', 'two');
       git('rm', '-q', 'gone.md');
     });
-    const last = land(3, 30, () => write('architecture.md', 'three'));
+    const third = land(() => write('architecture.md', 'three'));
     writeFileSync(join(dir, 'base.txt'), 'another session\n');
     git('commit', '-qam', 'other');
-    // The order in which the session names them does not count.
-    for (const url of [...current.keys()].reverse())
-      store.addArtifact('s', { kind: 'pr', title: 'PR', url });
 
+    const names = ['architecture.md', 'design.md'];
     const files = await changes.pullRequestFiles('s', dir, current);
-    expect(files).toHaveLength(2);
-    expect(files).toEqual(
-      expect.arrayContaining([
-        { commit: first, path: 'kept.md', names: ['kept.md'] },
-        { commit: last, path: 'architecture.md', names: ['design.md', 'architecture.md'] },
-      ]),
-    );
+    expect(files.map((file) => ({ ...file, names: file.names.toSorted() }))).toEqual([
+      { commit: first, path: 'design.md', names },
+      { commit: first, path: 'gone.md', names: ['gone.md'] },
+      { commit: second, path: 'architecture.md', names },
+      { commit: third, path: 'architecture.md', names },
+    ]);
     expect(await changes.pullRequestFiles('other', dir, current)).toEqual([]);
   });
 });

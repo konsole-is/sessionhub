@@ -185,6 +185,7 @@ describe('GithubHost.pullRequestStates', () => {
             headRefName: 'feat/a',
             baseRefName: 'main',
             headRefOid: 'final',
+            baseRefOid: 'tip',
             mergeCommit: { oid: 'landed' },
           },
         },
@@ -200,12 +201,13 @@ describe('GithubHost.pullRequestStates', () => {
         headRefName: 'feat/a',
         baseRefName: 'main',
         headRefOid: 'final',
+        baseRefOid: 'tip',
         mergeCommitOid: 'landed',
       },
       { state: 'closed' },
     ]);
     expect(queries).toHaveLength(1);
-    expect(queries[0]).toContain('headRefName baseRefName headRefOid');
+    expect(queries[0]).toContain('headRefName baseRefName headRefOid baseRefOid');
     expect(queries[0]).toContain('mergeCommit { oid }');
     expect(queries[0]).not.toMatch(/reviewThreads|comments/);
   });
