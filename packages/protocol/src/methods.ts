@@ -218,7 +218,8 @@ export interface Methods {
   'sessions.archiveEnded': { params: { sessionIds: string[] }; result: number };
   /**
    * Moves each done session from the Done group of the sidebar to the Ended group, and
-   * returns how many it moved. It stops a done session that is still open.
+   * returns how many it moved. It stops a done session that is still open. An open review whose
+   * pull request merged or closed is done too, and moves to the Stopped group of the reviews.
    */
   'sessions.clearDone': { params: { sessionIds: string[] }; result: number };
   'sessions.retryDelivery': { params: { sessionId: string; id: string }; result: null };

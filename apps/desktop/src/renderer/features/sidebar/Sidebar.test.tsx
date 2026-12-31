@@ -92,6 +92,90 @@ describe('Sidebar reviews', () => {
     expect(onSelect).toHaveBeenCalledWith('r1');
   });
 
+  describe('groups', () => {
+    const report = { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null };
+    const about = (number: number, title: string) => ({ ...review.review!, number, title });
+    const merged = session({
+      id: 'r2',
+      review: { ...about(8, 'Dark theme'), ended: 'merged' },
+    });
+    const reported = session({ id: 'r3', review: about(9, 'Fix the cache'), done: report });
+    const stopped = session({ id: 'r4', state: 'ended', review: about(10, 'Old login') });
+    const section = () => within(screen.getByRole('group', { name: 'Reviews' }));
+
+    it('folds the done and the stopped reviews under a heading with their number', async () => {
+      installBridge();
+      show([review, merged, reported, stopped]);
+      const user = userEvent.setup();
+      expect(section().getByRole('button', { name: /#7 Renew the lease/ })).toBeInTheDocument();
+      expect(section().queryByText('#8 Dark theme')).not.toBeInTheDocument();
+      await user.click(section().getByRole('button', { name: 'Done 2' }));
+      expect(section().getByText('#8 Dark theme')).toBeInTheDocument();
+      expect(section().getByText('#9 Fix the cache')).toBeInTheDocument();
+      expect(section().queryByText('#10 Old login')).not.toBeInTheDocument();
+      await user.click(section().getByRole('button', { name: 'Stopped 1' }));
+      expect(section().getByText('#10 Old login')).toBeInTheDocument();
+    });
+
+    it('shows no heading for a group without reviews', () => {
+      installBridge();
+      show([review]);
+      expect(section().queryByRole('button', { name: /^(Done|Stopped)/ })).not.toBeInTheDocument();
+    });
+
+    it('stops a done review from its row', async () => {
+      const { request } = installBridge({ 'sessions.stop': () => null });
+      show([review, merged]);
+      const user = userEvent.setup();
+      await user.click(section().getByRole('button', { name: 'Done 1' }));
+      await user.click(section().getByRole('button', { name: 'Stop #8 Dark theme' }));
+      expect(request).toHaveBeenCalledWith('sessions.stop', { sessionId: 'r2' });
+      expect(
+        screen.queryByRole('button', { name: 'Stop #7 Renew the lease' }),
+      ).not.toBeInTheDocument();
+    });
+
+    it('reopens a stopped review from its row', async () => {
+      const { request } = installBridge({ 'sessions.reopen': () => stopped });
+      show([stopped]);
+      const user = userEvent.setup();
+      await user.click(section().getByRole('button', { name: 'Stopped 1' }));
+      await user.click(section().getByRole('button', { name: 'Reopen #10 Old login' }));
+      expect(request).toHaveBeenCalledWith('sessions.reopen', { sessionId: 'r4' });
+    });
+
+    it('clears only the done reviews, without asking', async () => {
+      const { request } = installBridge({ 'sessions.clearDone': () => 2 });
+      show([session({ id: 's1', done: report }), review, merged, reported, stopped]);
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Clear the done reviews' }));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(request).toHaveBeenCalledWith('sessions.clearDone', { sessionIds: ['r2', 'r3'] });
+    });
+
+    it('asks before it archives only the stopped reviews, and names what is lost', async () => {
+      const { request } = installBridge({ 'sessions.archiveEnded': () => 1 });
+      show([session({ id: 's1', state: 'ended' }), review, stopped]);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Clear the stopped reviews' }));
+      const dialog = screen.getByRole('dialog');
+      expect(dialog).toHaveTextContent('Clear 1 stopped review?');
+      expect(dialog).toHaveTextContent('draft comments that you did not send');
+      expect(request).not.toHaveBeenCalledWith('sessions.archiveEnded', expect.anything());
+      await user.click(within(dialog).getByRole('button', { name: 'Clear' }));
+      expect(request).toHaveBeenCalledWith('sessions.archiveEnded', { sessionIds: ['r4'] });
+    });
+
+    it('marks the Stopped heading only while a stopped review needs the owner', () => {
+      installBridge();
+      const mark = () => screen.queryByRole('img', { name: 'A stopped review needs you' });
+      const { unmount } = show([stopped]);
+      expect(mark()).not.toBeInTheDocument();
+      unmount();
+      show([{ ...stopped, review: { ...stopped.review!, turn: 'stopped' } }]);
+      expect(mark()).toBeInTheDocument();
+    });
+  });
+
   it('opens the review picker from the + of Reviews', async () => {
     installBridge();
     const { onOpenLauncher } = show([]);

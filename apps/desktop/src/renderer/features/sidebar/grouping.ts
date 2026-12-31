@@ -18,6 +18,16 @@ export interface ProjectGroup {
   stopped: Session[];
 }
 
+/** The review sessions, grouped by activity as the other sessions are. */
+export interface ReviewGroups {
+  /** The live reviews that are not done, in the order they started. */
+  active: Session[];
+  /** The reviews that are done, until the owner stops or clears them, in the order they started. */
+  done: Session[];
+  /** The other ended reviews, the latest ended first. */
+  stopped: Session[];
+}
+
 export interface GroupedSessions {
   /** Every project, in the order the projects were made, with its sessions. */
   projects: ProjectGroup[];
@@ -30,8 +40,7 @@ export interface GroupedSessions {
   done: Session[];
   /** The other ended sessions: stopped before the work was done, or stopped or cleared from done. */
   ended: Session[];
-  /** The review sessions, live and ended, in the order they started. */
-  reviews: Session[];
+  reviews: ReviewGroups;
 }
 
 /** True for a session that can head a group under Active. */
@@ -113,6 +122,7 @@ export function groupSessions(all: Session[], projects: Project[] = []): Grouped
   const inProject = (session: Session) =>
     !session.review && !!session.projectId && known.has(session.projectId);
   const sessions = all.filter((session) => !session.review && !inProject(session));
+  const reviews = all.filter((session) => session.review);
   const ended = sessions.filter((session) => session.state === 'ended').sort(latestEndFirst);
   const active = treeGroups(sessions, isActive, awaitsClear);
   const nested = new Set(active.flatMap((group) => group.children.map((child) => child.id)));
@@ -135,7 +145,13 @@ export function groupSessions(all: Session[], projects: Project[] = []): Grouped
     active,
     done,
     ended: ended.filter((session) => !awaitsClear(session)),
-    reviews: all.filter((session) => session.review && session.state !== 'archived').sort(byStart),
+    reviews: {
+      active: reviews.filter(isActive).sort(byStart),
+      done: reviews.filter(awaitsClear).sort(byStart),
+      stopped: reviews
+        .filter((session) => session.state === 'ended' && !awaitsClear(session))
+        .sort(latestEndFirst),
+    },
   };
 }
 
@@ -145,7 +161,7 @@ const rowsOf = (groups: SessionGroup[]) =>
 /**
  * The order in which keyboard navigation visits sessions, as the sidebar lists them: the
  * active sessions of each project that `folded` does not fold, then the other active
- * sessions, then the live review sessions.
+ * sessions, then the active review sessions.
  */
 export function navigationOrder(
   grouped: GroupedSessions,
@@ -154,17 +170,23 @@ export function navigationOrder(
   return [
     ...grouped.projects.flatMap((group) => (folded(group.project.id) ? [] : rowsOf(group.active))),
     ...rowsOf(grouped.active),
-    ...grouped.reviews.filter(isLive).map((session) => session.id),
+    ...grouped.reviews.active.map((session) => session.id),
   ];
 }
 
 /**
  * The sessions that need the owner, in the order of the sidebar. It holds the sessions of a
- * folded project and the ended reviews too, which `navigationOrder` can leave out.
+ * folded project and the stopped reviews too, which `navigationOrder` can leave out.
  */
 export function needsYouOrder(grouped: GroupedSessions): string[] {
   const groups = [...grouped.projects.flatMap((group) => group.active), ...grouped.active];
-  return [...groups.flatMap(({ session, children }) => [session, ...children]), ...grouped.reviews]
+  const { active, done, stopped } = grouped.reviews;
+  return [
+    ...groups.flatMap(({ session, children }) => [session, ...children]),
+    ...active,
+    ...done,
+    ...stopped,
+  ]
     .filter(needsYou)
     .map((session) => session.id);
 }

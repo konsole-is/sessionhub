@@ -118,6 +118,37 @@ export const Sessions: Story = {};
 
 export const NoSessions: Story = { args: { grouped: groupSessions([]), selectedId: null } };
 
+/** Unfold Done and Stopped below Reviews, and hover a row, to see Stop and Reopen. */
+export const ReviewGroups: Story = {
+  args: {
+    grouped: groupSessions([
+      ...sessions,
+      session({
+        id: 'r3',
+        title: 'Review the cache fix',
+        state: 'idle',
+        createdAt: 8,
+        done: report(),
+        review: { slug: 'acme/widgets-api', number: 415, title: 'fix: cache keys', author: 'sam' },
+      }),
+      session({
+        id: 'r4',
+        title: 'Review the login page',
+        state: 'ended',
+        endedAt: 9,
+        createdAt: 9,
+        review: {
+          slug: 'acme/widgets-web',
+          number: 91,
+          title: 'feat: new login page',
+          author: 'kim',
+          turn: 'stopped',
+        },
+      }),
+    ]),
+  },
+};
+
 export const ReviewsTourOffer: Story = {
   args: {
     grouped: groupSessions(sessions.filter((session) => !session.review)),

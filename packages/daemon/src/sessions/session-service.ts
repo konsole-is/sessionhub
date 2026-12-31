@@ -666,6 +666,14 @@ export const SUBMIT_DELAY_MS = 300;
 const RESUME_CHECK_MS = 200;
 const RESUME_CHECKS = 100;
 
+/**
+ * Whether Clear in the Done group applies to a session that is idle or ended: its report is not
+ * cleared, or it is an open review whose pull request ended.
+ */
+function awaitsClear({ done, review, state }: Pick<SessionRecord, 'done' | 'review' | 'state'>) {
+  return done?.clearedAt === null || (!!review?.ended && state !== 'ended');
+}
+
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
 interface Continuation {
@@ -2245,7 +2253,8 @@ export class SessionService {
   /**
    * Moves each done session from the Done group to Ended. It stops a done session that is
    * still open, unless it started outside sessionhub, and marks the done report of an ended
-   * one as cleared. The report stays. Returns how many it moved.
+   * one as cleared. The report stays. An open review whose pull request ended is done too, also
+   * without a report. Returns how many it moved.
    */
   async clearDone(sessionIds: string[]): Promise<number> {
     const now = Date.now();
@@ -2253,7 +2262,7 @@ export class SessionService {
     const stops: Promise<boolean>[] = [];
     for (const id of new Set(sessionIds)) {
       const session = this.store.getSession(id);
-      if (!session?.done || session.done.clearedAt !== null) continue;
+      if (!session || !awaitsClear(session)) continue;
       if (session.state === 'idle' || (session.state === 'ended' && !session.outside)) {
         // The check runs again in the turn, because work queued before it can make the
         // session work again. sessionhub cannot stop a session that started outside it.
@@ -2265,14 +2274,14 @@ export class SessionService {
               (current) =>
                 !current.outside &&
                 (current.state === session.state || current.state === 'ended') &&
-                current.done?.clearedAt === null &&
-                current.done.at === session.done?.at,
+                awaitsClear(current) &&
+                current.done?.at === session.done?.at,
             ),
           ),
         );
         continue;
       }
-      if (session.state !== 'ended') continue;
+      if (session.state !== 'ended' || !session.done) continue;
       this.store.updateSession(id, { done: { ...session.done, clearedAt: now } });
       cleared++;
     }
