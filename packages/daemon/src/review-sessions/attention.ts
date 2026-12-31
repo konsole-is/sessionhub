@@ -159,8 +159,8 @@ function assessedAdvice(
       if (
         !isAutoreview(following) ||
         review.endedAt !== null ||
-        review.pendingReview ||
-        moment.sendsRound
+        moment.sendsRound ||
+        moment.owesRound
       )
         return null;
       const concerns = concernsOf(review, moment);

@@ -548,13 +548,17 @@ export class ReviewSessionService {
         throw new RpcError(`unknown permission ${String(permission)}`, 'invalid');
       const review = this.reviewOf(sessionId);
       const { following } = review;
-      const patch =
-        permission === 'autoreview' && !isAutoreview(following)
-          ? this.handedOver(review)
-          : permission === 'autoreview'
-            ? {}
-            : { round: NO_ROUND };
-      this.store.updateReview(sessionId, { following: { ...following, ...patch, permission } });
+      const isHandover = permission === 'autoreview' && !isAutoreview(following);
+      const patch = isHandover
+        ? this.handedOver(review)
+        : permission === 'autoreview'
+          ? {}
+          : { round: NO_ROUND };
+      const resetOwn = isHandover && review.isOwn && !following.ownReviews?.length;
+      this.store.updateReview(sessionId, {
+        ...(resetOwn ? { reviewedHead: null, reviewedBase: null, coveredReview: null } : {}),
+        following: { ...following, ...patch, permission },
+      });
       this.notifier.changed('reviews', sessionId);
       return null;
     });
@@ -868,6 +872,7 @@ export class ReviewSessionService {
       },
       round: roundWait(review, this.unsentRound(review)),
       sendsRound: this.sendsRound(review),
+      owesRound: this.owesRound(review),
     };
   }
 

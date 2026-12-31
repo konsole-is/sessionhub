@@ -420,10 +420,8 @@ export const isSentReply = (
 /** Whether `reviewId` was submitted by the owner from sessionhub. */
 export const isSubmittedReview = (
   reviewId: string | null | undefined,
-  review: Pick<ReviewRecord, 'coveredReview' | 'following'>,
-): boolean =>
-  reviewId != null &&
-  (reviewId === review.coveredReview || (review.following.ownReviews?.includes(reviewId) ?? false));
+  review: Pick<ReviewRecord, 'following'>,
+): boolean => reviewId != null && (review.following.ownReviews?.includes(reviewId) ?? false);
 
 /** Whether `comment` in `thread` was posted by autoreview rather than by the author. */
 export function isAutoreviewComment(

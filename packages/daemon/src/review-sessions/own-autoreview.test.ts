@@ -462,4 +462,34 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
       body: 'All settled after fix.',
     });
   });
+
+  it('still notifies Review finished when an unrelated pending review exists and nothing waits to post', async () => {
+    await pr.change({ ownPending: { totalCount: 1 } });
+    await pr.assess({ outcome: 'approve', reason: 'Nothing left to change.' });
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({
+      title: 'acme/widgets #1: Review finished',
+      body: 'Nothing left to change.',
+    });
+  });
+
+  it('reviews the whole PR when enabling autoreview after polling a pre-existing author review', async () => {
+    await pr.world.env.client.request('reviews.setPermission', {
+      sessionId: pr.world.session.id,
+      permission: 'ask',
+    });
+    await pr.addAuthorReview('R_AUTHOR', 'Addressed earlier notes.');
+    expect(pr.world.record().coveredReview).toBe('R_AUTHOR');
+
+    await pr.world.env.client.request('reviews.setPermission', {
+      sessionId: pr.world.session.id,
+      permission: 'autoreview',
+    });
+    await pr.read();
+    expect(pr.world.record().reviewedHead).toBeNull();
+    expect(pr.world.record().coveredReview).toBeNull();
+    expect(sends().at(-1)).toContain('Go through all of its changes');
+    expect(sends().at(-1)).toContain('Addressed earlier notes.');
+    expect(sends().at(-1)).not.toContain('Read these comments of the owner');
+  });
 });
