@@ -323,6 +323,7 @@ export class Daemon {
       sessions: this.sessions,
       reviews: this.reviews,
       notifier: this.notifier,
+      ownerAnswered: (sessionId, commentId) => this.turns.ownerAnswered(sessionId, commentId),
     });
     this.autoFix = new AutoFix({
       store: this.store,

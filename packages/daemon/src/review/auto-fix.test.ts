@@ -125,7 +125,8 @@ async function setup({ read = true } = {}) {
     hosts: new HostRegistry([code]),
     getsAutoFix: (id) => takesAutoFix(store, sessions, id),
   });
-  const threads = new ThreadService({ store, sessions, reviews, notifier });
+  const ownerAnswered = vi.fn();
+  const threads = new ThreadService({ store, sessions, reviews, notifier, ownerAnswered });
   const autoFix = new AutoFix({ store, reviews, threads, sessions, notifier, config });
   if (read) await reviews.poll(false);
   /** Lets the host answer with the read of PR plus `comments`, and reads it again. */
@@ -184,6 +185,7 @@ async function setup({ read = true } = {}) {
     settings,
     reviews,
     threads,
+    ownerAnswered,
     autoFix,
     add,
     addReviews,
@@ -1513,6 +1515,36 @@ describe('AutoFix', () => {
       expect(store.getSession('A')?.state).toBe('idle');
       expect(reviews.autoFixDue().size).toBe(0);
     });
+
+    it.each(['public', 'private'])('is reported once for a %s question', async (kind) => {
+      const { reply, got, threads, threadId, ownerAnswered } = await asked();
+      let id = threadId;
+      if (kind === 'private') {
+        const { messages } = await threads.reply(threadId, 'Explain the cost.');
+        id = -messages.findLast((m) => m.privateReplyPending)!.id;
+        threads.askOwner('A', id, 'Proceed?');
+      }
+      expect(ownerAnswered).not.toHaveBeenCalled();
+      await reply([own('C_1', 'Log only.')]);
+      await got('Log only.');
+      await vi.waitFor(() => expect(ownerAnswered.mock.calls).toEqual([['A', id]]));
+      await threads.agentReply('A', id, 'Done.', true);
+      expect(ownerAnswered).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['its pull request merged', 'the owner dropped it'])(
+      'is not reported without an answer: %s',
+      async (way) => {
+        const { code, reviews, waits, ownerAnswered } = await asked();
+        if (way === 'its pull request merged') {
+          const read = prRead();
+          code.answer = () => ({ ...read, detail: { ...read.detail, state: 'merged' } });
+          await reviews.poll(true);
+        } else reviews.resolveDiscussion(KEY, 'T_a');
+        expect(waits()).toBe(false);
+        expect(ownerAnswered).not.toHaveBeenCalled();
+      },
+    );
 
     it('reaches the session also when the owner resolved the thread', async () => {
       const { reply, got } = await asked();

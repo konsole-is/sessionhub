@@ -170,7 +170,14 @@ function setup(
       }),
     ]),
   });
-  const threads = new ThreadService({ store, sessions: sessionService, reviews: github, notifier });
+  const ownerAnswered = vi.fn();
+  const threads = new ThreadService({
+    store,
+    sessions: sessionService,
+    reviews: github,
+    notifier,
+    ownerAnswered,
+  });
   const changes = new ChangesService(store, (id) => sessionService.agentRunning(id));
   const copyOf = Object.fromEntries(
     copies.map((sessionId) => {
@@ -220,6 +227,7 @@ function setup(
     notifier,
     sessionService,
     threads,
+    ownerAnswered,
     copyOf,
     reopen,
     stop,
@@ -5372,6 +5380,49 @@ describe('ThreadService.ask from the Git tab', () => {
       expect(typed()).toContain('Add a test?');
     },
   );
+
+  describe('the report of an answer to a question of the session', () => {
+    const entry = { key: KEY, sessionId: 'A', entry: { kind: 'thread' as const, id: 'T1' } };
+    const asked = () => {
+      const context = withItem([{ id: 'A' }], ['A']);
+      context.reopen('A');
+      const id = context.copyOf['A']!;
+      context.threads.askOwner('A', id, 'Add a test?');
+      return { ...context, id };
+    };
+
+    it('comes when the owner sends the answer to fix', async () => {
+      const { threads, ownerAnswered, id } = asked();
+      await threads.ask({ ...entry, body: 'Go ahead.', fix: true });
+      expect(ownerAnswered.mock.calls).toEqual([['A', id]]);
+      await threads.agentReply('A', id, 'Added.', true);
+      expect(ownerAnswered).toHaveBeenCalledTimes(1);
+    });
+
+    it('comes for a private answer when the agent settles it', async () => {
+      const { threads, ownerAnswered, store } = asked();
+      const { messages } = await threads.ask({ ...entry, body: 'Go ahead.', fix: false });
+      const id = -messages.findLast((m) => m.privateReplyPending)!.id;
+      expect(ownerAnswered).not.toHaveBeenCalled();
+      await threads.agentReply('A', id, 'Added.', true);
+      expect(store.openHostQuestion(KEY, 'T1')).toBeNull();
+      expect(ownerAnswered.mock.calls).toEqual([['A', id]]);
+    });
+
+    it('does not come when the session settles its own question', async () => {
+      const { threads, ownerAnswered, id } = asked();
+      await threads.agentReply('A', id, 'No longer needed.', true);
+      expect(ownerAnswered).not.toHaveBeenCalled();
+    });
+
+    it('does not come for a request without a question', async () => {
+      const { threads, reopen, ownerAnswered, copyOf } = withItem([{ id: 'A' }], ['A']);
+      reopen('A');
+      await threads.ask({ ...entry, body: 'Rename it.', fix: true });
+      await threads.agentReply('A', copyOf['A']!, 'Renamed.', true);
+      expect(ownerAnswered).not.toHaveBeenCalled();
+    });
+  });
 
   it('keeps the session answer to a question private until the owner posts it', async () => {
     const { threads, reopen, operations } = withItem([{ id: 'A' }], ['A']);

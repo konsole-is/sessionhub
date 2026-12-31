@@ -151,6 +151,11 @@ export interface ThreadServiceOptions {
   sessions: SessionService;
   reviews: ReviewService;
   notifier: Notifier;
+  /**
+   * Called when an answer of the owner closes a question of the session. The agent may not know
+   * the answer yet. It gets it as the comment `commentId`.
+   */
+  ownerAnswered?: (sessionId: string, commentId: number) => void;
 }
 
 /** Comment threads on code: the owner's own and those mirrored from code hosts. */
@@ -161,6 +166,7 @@ export class ThreadService {
   private readonly stagedComments = new Map<number, () => void>();
   private readonly pendingComments = new Map<number, { count: number; provisional: boolean }>();
   private readonly notifier: Notifier;
+  private readonly ownerAnswered: ThreadServiceOptions['ownerAnswered'];
 
   // A new fix can supersede an answer while it posts. Private messages never do.
   private readonly posting = new Map<
@@ -173,6 +179,7 @@ export class ThreadService {
     this.sessions = options.sessions;
     this.reviews = options.reviews;
     this.notifier = options.notifier;
+    this.ownerAnswered = options.ownerAnswered;
   }
 
   /**
@@ -811,7 +818,11 @@ export class ThreadService {
         return;
       this.store.clearHostQuestion(key, ref);
       const message = this.store.getMessage(-commentId);
-      if (message) this.store.setDiscussionWait(key, ref, this.get(message.threadId).sessionId);
+      if (message) {
+        const { sessionId } = this.get(message.threadId);
+        this.store.setDiscussionWait(key, ref, sessionId);
+        this.ownerAnswered?.(sessionId, commentId);
+      }
       this.reviews.touch(key);
     } else {
       this.confirmFix(commentId, pending);
@@ -838,7 +849,10 @@ export class ThreadService {
     this.store.updateThread(threadId, { fix: true, resolved: false });
     const current = this.get(threadId);
     const manual = !auto && this.store.hasDiscussion(key, ref);
-    if (askedAt !== null) this.answerQuestion(key, ref, current, auto?.at ?? askedAt);
+    if (askedAt !== null) {
+      this.answerQuestion(key, ref, current, auto?.at ?? askedAt);
+      this.ownerAnswered?.(current.sessionId, threadId);
+    }
     if (manual) this.store.openDiscussion(key, ref, Date.now(), current.sessionId);
     if (manual || askedAt !== null) this.reviews.touch(key);
     if (!auto) return;
@@ -950,23 +964,26 @@ export class ThreadService {
   }
 
   /**
-   * The session answered the message of the owner from the time `askedAt`. The discussion
-   * closes when the answer settles it, this session owes it and no other message or fix waits
-   * for a reply. An answer that does not settle it gives the owner the turn.
+   * The session answered the comment `commentId`, a message of the owner from the time `askedAt`.
+   * The discussion closes when the answer settles it, this session owes it and no other message
+   * or fix waits for a reply. An answer that does not settle it gives the owner the turn.
    */
   private answered(
     key: string,
     ref: string,
     thread: Thread,
+    commentId: number,
     askedAt: number,
     settles: boolean,
   ): void {
     const wait = this.store.discussionWaits().get(key)?.get(ref);
     if (!wait || (settles && wait.sessionId !== thread.sessionId)) return;
     const pending = this.copiesOf(thread).filter((copy) => copy.fix || hasPendingPrivate(copy));
-    if (settles && pending.length === 0)
+    if (settles && pending.length === 0) {
+      const asked = this.store.openHostQuestion(key, ref) !== null;
       this.store.transaction(() => this.answerQuestion(key, ref, thread, askedAt));
-    else if (!settles || pending.every((copy) => copy.sessionId !== thread.sessionId))
+      if (asked) this.ownerAnswered?.(thread.sessionId, commentId);
+    } else if (!settles || pending.every((copy) => copy.sessionId !== thread.sessionId))
       this.store.setDiscussionWait(key, ref, null);
     this.reviews.touch(key);
   }
@@ -1330,7 +1347,7 @@ export class ThreadService {
     const ref = host && discussionRef(host);
     const discussing = key && ref && this.store.hasDiscussion(key, ref);
     if (commentId < 0 || (discussing && !thread.fix)) {
-      if (commentId < 0 && key && ref) this.answered(key, ref, thread, askedAt, resolve);
+      if (commentId < 0 && key && ref) this.answered(key, ref, thread, commentId, askedAt, resolve);
       this.changed(sessionId);
       return 'Reply recorded.';
     }
@@ -1352,7 +1369,7 @@ export class ThreadService {
     }
     if (thread.fix && host) {
       // Before the post, because a report that settles the fix can overtake this one.
-      if (!resolve && key && ref) this.answered(key, ref, thread, askedAt, false);
+      if (!resolve && key && ref) this.answered(key, ref, thread, commentId, askedAt, false);
       // A request that the owner sends while the answer posts starts a fix of its own.
       const posting = this.posting.get(threadId) ?? {
         pending: 0,
@@ -1403,7 +1420,7 @@ export class ThreadService {
           );
         }
         if (completed || posting.posted === 0) this.store.updateThread(threadId, { fix: false });
-        if (key && ref) this.answered(key, ref, thread, askedAt, completed);
+        if (key && ref) this.answered(key, ref, thread, commentId, askedAt, completed);
       }
     }
     this.changed(sessionId);
