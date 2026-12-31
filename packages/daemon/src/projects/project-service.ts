@@ -289,6 +289,17 @@ export class ProjectService {
     return this.store.projectOfSession(sessionId);
   }
 
+  /**
+   * The newest version of each shared file of the project of the session. Null without a
+   * project, and for a project without a published design.
+   */
+  sharedDocuments(sessionId: string): ProjectFile[] | null {
+    const projectId = this.projectOf(sessionId);
+    const design = projectId === null ? undefined : this.store.projectDesign(projectId);
+    if (!design?.publicationId) return null;
+    return [...new Map(design.files.map((file) => [file.id, file])).values()];
+  }
+
   /** Oldest first. */
   list(): Project[] {
     return this.store.projects();

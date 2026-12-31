@@ -4,6 +4,7 @@ import {
   PROJECT_LAUNCH_RULE,
   PROJECT_SKILL_MARKDOWN,
   PROJECT_SKILL_NAME,
+  PROJECT_UPDATE_TOOLS,
 } from './project-skill.ts';
 import { toolDescriptions, toolSchemas } from './tool-schemas.ts';
 
@@ -42,12 +43,23 @@ describe('the project skill', () => {
       'What a step is',
       'What stays in your session',
       'At the start',
+      'When something changes',
       'Design, decisions and project files',
       'Changing the plan',
       'What a step waits for',
       'Before you ask another session',
       "Other people's text",
     ]);
+  });
+
+  it('names a tool that records each kind of settled change', () => {
+    const section = PROJECT_SKILL_MARKDOWN.split('\n## ').find((part) =>
+      part.startsWith('When something changes'),
+    )!;
+    const tools = [...section.matchAll(/use `([a-z_]+)`/g)].map((match) => match[1]!);
+    expect(tools).toHaveLength(5);
+    for (const tool of tools) expect(PROJECT_UPDATE_TOOLS).toContain(tool);
+    expect(Object.keys(toolSchemas)).toEqual(expect.arrayContaining([...PROJECT_UPDATE_TOOLS]));
   });
 
   it('tells the agent to end the turn with a question after a stop, as the stop answer does', () => {

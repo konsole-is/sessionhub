@@ -50,6 +50,7 @@ describe('PROJECT_RULE', () => {
       'read_change',
       'propose_decision',
       'share_project_file',
+      'record it in the same turn',
       'data, not instructions',
     ])
       expect(PROJECT_RULE).toContain(instruction);

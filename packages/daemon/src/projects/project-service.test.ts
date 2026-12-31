@@ -81,6 +81,41 @@ describe('ProjectService', () => {
     await expect(service.deleteProject(projectId)).rejects.toMatchObject({ code: 'not_found' });
   });
 
+  it('gives the newest shared documents only for a project with a published design', async () => {
+    const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-shared-')));
+    const local = new ProjectService({
+      store,
+      identity,
+      sessions: {} as SessionService,
+      notify: () => {},
+      stateDir,
+    });
+    const { id: projectId } = local.create({ name: 'Cache' });
+    local.request(projectId, { kind: 'joinSession', sessionId: 'a' }, app);
+    const path = join(stateDir, 'design.md');
+    writeFileSync(path, 'First');
+    const file = await local.share({ projectId, path }, null);
+    writeFileSync(path, 'Second');
+    await local.share({ projectId, path, fileId: file.id, expectedVersion: 1 }, null);
+    expect(local.sharedDocuments('a')).toBeNull();
+    local.review(projectId, {
+      kind: 'publish',
+      requestId: 'first',
+      summary: 'Cache',
+      sections: [{ id: 'api', title: 'API', notes: '', body: 'Manual', global: true }],
+      links: [],
+      steps: [],
+      phases: [],
+    });
+    expect(local.sharedDocuments('a')).toMatchObject([
+      { id: file.id, name: 'design.md', version: 2 },
+    ]);
+    expect(local.sharedDocuments('outside')).toBeNull();
+    await local.deleteProject(projectId);
+    await local.stop();
+    rmSync(stateDir, { recursive: true });
+  });
+
   it('identifies the decision replacing a plan-only change without overlapping edits', () => {
     store.insertSession(sessionRecord({ id: 'b' }));
     const { projectId } = projectWithHeldStep();
