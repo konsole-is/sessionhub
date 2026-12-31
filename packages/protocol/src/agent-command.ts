@@ -1466,8 +1466,11 @@ function shellWord(
   }
   for (; i < line.length; i++) {
     const c = line[i]!;
-    const next = line[i + 1];
     const close = closers.at(-1);
+    if (c === '$' && close !== "'") {
+      while (line.startsWith('\\\n', i + 1)) i += 2;
+    }
+    const next = line[i + 1];
     if (!close && (/[ \t\n;|&]/.test(c) || startsRedirect(line, i, shell))) break;
     if (!close) {
       if (c === '{' || c === '}') brace = c === '{' && shell !== 'dash';
