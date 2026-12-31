@@ -479,6 +479,8 @@ const migrations: string[] = [
     due TEXT, told INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (project_id, session_id, decision_id)
   );`,
+  // The ids of the sessions that were archived while in the project, as JSON. Built from project_events.
+  `ALTER TABLE projects ADD COLUMN archived_sessions TEXT;`,
 ];
 
 export type Database = DatabaseSync;

@@ -277,6 +277,7 @@ export class Daemon {
       seeMainCheckout: this.seeMainCheckout,
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
+      forgetFeedback: () => this.reviews.sessionArchived(),
       claimWorktrees: (session) => this.worktrees.claim(session),
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),

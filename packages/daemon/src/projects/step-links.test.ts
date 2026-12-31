@@ -63,6 +63,16 @@ describe('linkPhases', () => {
     expect(step('Parser')).toMatchObject({ sessionId: 'a', state: 'doing', links: [pr] });
   });
 
+  it('gives the done step of an archived session to the session that links it', async () => {
+    const stepId = addStep('Parser', 'b');
+    link('b', [{ title: 'Write parser', state: 'done', stepId }]);
+    await projects.sessionArchived('b');
+    expect(step('Parser')).toMatchObject({ sessionId: 'b', state: 'done' });
+    const result = link('a', [{ title: 'Fix parser', state: 'doing', stepId }]);
+    expect(result.refused).toEqual([]);
+    expect(step('Parser')).toMatchObject({ sessionId: 'a', state: 'doing' });
+  });
+
   it("refuses a link to another session's step and leaves the step as it was", () => {
     const stepId = addStep('Export command', 'b');
     const before = step('Export command');

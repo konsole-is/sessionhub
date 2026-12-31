@@ -234,6 +234,7 @@ describe('ProjectService', () => {
       project,
       steps: [],
       sessionIds: [],
+      archivedSessionIds: [],
       repositories: [],
       pending: [],
       recommended: [],
@@ -398,6 +399,38 @@ describe('ProjectService', () => {
     store.deleteProjectRows(projectId);
     service.rebuild(projectId);
     expect(service.get(projectId)).toEqual(view);
+  });
+
+  it('keeps an archived session on its done step, also when it builds again', async () => {
+    const { projectId, stepId } = projectWithHeldStep();
+    service.request(
+      projectId,
+      { kind: 'reportStep', stepId, state: 'done', links: [] },
+      { sessionId: 'b', confirmed: [] },
+    );
+    await service.sessionArchived('b');
+    const view = service.get(projectId);
+    expect(view.steps[0]).toMatchObject({ state: 'done', sessionId: 'b' });
+    expect(view).toMatchObject({ sessionIds: ['a'], archivedSessionIds: ['b'] });
+    expect(store.projectOfSession('b')).toBeNull();
+    store.deleteProjectRows(projectId);
+    service.rebuild(projectId);
+    expect(service.get(projectId)).toEqual(view);
+  });
+
+  it('takes a removed session off its done step', async () => {
+    const { projectId, stepId } = projectWithHeldStep();
+    service.request(
+      projectId,
+      { kind: 'reportStep', stepId, state: 'done', links: [] },
+      { sessionId: 'b', confirmed: [] },
+    );
+    await service.removeSession('b');
+    expect(service.get(projectId)).toMatchObject({
+      steps: [{ state: 'done', sessionId: null }],
+      sessionIds: ['a'],
+      archivedSessionIds: [],
+    });
   });
 
   it('skips an event of a kind it does not know when it builds again', () => {

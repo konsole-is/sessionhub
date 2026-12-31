@@ -24,7 +24,8 @@ export type ProjectEventBody =
   | { kind: 'file.shared'; file: ProjectFile }
   | { kind: 'project.made'; name: string; ownerId: string }
   | { kind: 'session.joined'; sessionId: string }
-  | { kind: 'session.left'; sessionId: string }
+  // archived: the session left because it was archived, so its finished work stays its own.
+  | { kind: 'session.left'; sessionId: string; archived?: true }
   | { kind: 'repository.added'; name: string; path: string; replaces?: string }
   // changes: as tested, each `add` with the id that the daemon made. reason and touches: of a confirmed stop.
   | {
@@ -62,6 +63,8 @@ export interface ProjectState {
   steps: ProjectStep[];
   /** In join order. */
   sessionIds: string[];
+  /** The sessions that left because they were archived, the first archived first. */
+  archivedSessionIds?: string[];
   repositories: ProjectRepository[];
   /** Oldest first. A step is in one at most. */
   recommended?: StepRecommendation[];
@@ -131,8 +134,13 @@ function applyBody(state: ProjectState, body: ProjectEventBody, by: string | nul
       return {
         ...state,
         sessionIds: state.sessionIds.filter((id) => id !== body.sessionId),
+        ...(body.archived && {
+          archivedSessionIds: [...(state.archivedSessionIds ?? []), body.sessionId],
+        }),
         steps: state.steps.map((step) =>
-          step.sessionId === body.sessionId ? { ...step, sessionId: null } : step,
+          step.sessionId === body.sessionId && !(body.archived && step.state === 'done')
+            ? { ...step, sessionId: null }
+            : step,
         ),
       };
     case 'repository.added': {
