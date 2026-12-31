@@ -84,7 +84,12 @@ import {
   managedCodexHomes,
   uninstallCodex,
 } from './install/codex-install.ts';
-import { geminiAvailability, geminiSearchPath, geminiSetup } from './install/gemini-install.ts';
+import {
+  geminiAvailability,
+  geminiInstallKey,
+  geminiSearchPath,
+  geminiSetup,
+} from './install/gemini-install.ts';
 import { install, installStatus, uninstall } from './install/claude-install.ts';
 import { Launcher } from './launcher/launcher.ts';
 import { setupFolders } from './launcher/setup-folders.ts';
@@ -1630,18 +1635,28 @@ export class Daemon {
     const base = resolve(expandHome(dir ?? '~/.gemini/config', geminiHome(this.env)));
     const folderKey = (folder: string) =>
       process.platform === 'win32' ? folder.toLowerCase() : folder;
-    const byFolder = Map.groupBy(
-      profiles.filter((profile) => profile !== null),
-      (profile) => folderKey(realPathOrSame(profile.configDir)),
+    const installKey = (folder: string) => geminiInstallKey(folder, this.env);
+    const configured = profiles.filter((profile) => profile !== null);
+    const byInstall = Map.groupBy(configured, (profile) => installKey(profile.configDir));
+    const byFolder = Map.groupBy(configured, (profile) =>
+      folderKey(realPathOrSame(profile.configDir)),
     );
-    const folders = new Map([[folderKey(realPathOrSame(base)), base]]);
+    const folders = new Map([[installKey(base), base]]);
     if (dir === undefined)
-      for (const [key, matches] of byFolder) folders.set(key, matches[0]!.configDir);
+      for (const [key, matches] of byInstall) folders.set(key, matches[0]!.configDir);
     const statuses = [];
     for (const [key, configDir] of folders) {
       const status = geminiSetup(configDir, this.geminiCallback, 'status', { env: this.env });
-      const matches = byFolder.get(key);
-      if (dir === undefined && profiles.length && !matches && !status.managed && !status.problem)
+      const configKey = folderKey(realPathOrSame(configDir));
+      const matches =
+        byInstall.get(key) ?? (dir === undefined ? undefined : byFolder.get(configKey));
+      if (
+        dir === undefined &&
+        profiles.length &&
+        !matches &&
+        (!status.managed || byFolder.has(configKey)) &&
+        !status.problem
+      )
         continue;
       const first = matches?.[0];
       const ambiguous =

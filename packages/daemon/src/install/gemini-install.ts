@@ -13,11 +13,16 @@ import { hash, read, skills, update } from './install-files.ts';
 
 const MCP_PERMISSION = 'mcp(sessionhub/*)';
 
+const ownedPermission = z.strictObject({
+  rule: z.string(),
+  target: z.string(),
+});
+
 const registry = z.strictObject({
   hooks: z.record(z.string(), z.array(z.unknown())),
   skills: z.record(z.string(), z.string()),
   mcp: z.record(z.string(), z.unknown()).optional(),
-  permissions: z.record(z.string(), z.string()).optional(),
+  permissions: z.record(z.string(), ownedPermission).optional(),
 });
 
 const nativeJSON = JSON as JSON & {
@@ -97,6 +102,21 @@ function geminiSettingsRoot(configDir: string, home: string, platform: NodeJS.Pl
   const defaultRoot = join(home, '.gemini');
   if (canonicalPath(configDir, platform) === canonicalPath(join(defaultRoot, 'config'), platform))
     return defaultRoot;
+}
+
+export function geminiInstallKey(
+  configDir: string,
+  env = process.env,
+  platform = process.platform,
+) {
+  const home = geminiHome(env, platform);
+  const resolved = resolve(expandHome(configDir, home));
+  const settingsRoot = geminiSettingsRoot(resolved, home, platform);
+  return (
+    canonicalPath(resolved, platform) +
+    '\0' +
+    (settingsRoot ? canonicalPath(settingsRoot, platform) : '')
+  );
 }
 
 const format = (data: unknown) => JSON.stringify(data, null, 2) + '\n';
@@ -243,10 +263,12 @@ export function geminiSetup(
       );
   } else if (action !== 'install' || status.mcp) {
     const settingsFile = join(root, 'antigravity-cli', 'settings.json');
-    const key = canonicalPath(settingsFile, platform);
+    const profilePath = join(canonicalPath(root, platform), 'antigravity-cli', 'settings.json');
+    const profileKey = platform === 'win32' ? profilePath.toLowerCase() : profilePath;
+    const targetKey = canonicalPath(settingsFile, platform);
     const clearOwnedPermission = () => {
       if (!owned.permissions) return;
-      delete owned.permissions[key];
+      delete owned.permissions[profileKey];
       if (!Object.keys(owned.permissions).length) delete owned.permissions;
     };
     permission = inspect(settingsFile, (raw) => {
@@ -266,12 +288,18 @@ export function geminiSetup(
         allow.push(MCP_PERMISSION);
         permissions.allow = allow;
         data.permissions = permissions;
-        owned.permissions = { ...owned.permissions, [key]: MCP_PERMISSION };
+        owned.permissions = {
+          ...owned.permissions,
+          [profileKey]: { rule: MCP_PERMISSION, target: targetKey },
+        };
       } else {
-        const ours = owned.permissions?.[key] === MCP_PERMISSION;
+        const entry = owned.permissions?.[profileKey];
+        const ours =
+          entry?.rule === MCP_PERMISSION &&
+          (entry.target === targetKey || targetKey === profileKey);
         clearOwnedPermission();
         if (!ours || !has) return false;
-        const kept = allow.filter((entry) => entry !== MCP_PERMISSION);
+        const kept = allow.filter((item) => item !== MCP_PERMISSION);
         if (kept.length) permissions.allow = kept;
         else delete permissions.allow;
         if (Object.keys(permissions).length) data.permissions = permissions;

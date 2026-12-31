@@ -698,3 +698,47 @@ it.skipIf(process.platform === 'win32')(
     expect(json(settingsA)).toEqual({});
   },
 );
+
+it.skipIf(process.platform === 'win32')(
+  'cleans up ownership when an installed settings.json symlink is deleted, copied, or retargeted',
+  () => {
+    const dotfiles = join(home, 'dotfiles');
+    mkdirSync(dotfiles, { recursive: true });
+    mkdirSync(join(home, '.gemini', 'antigravity-cli'), { recursive: true });
+
+    const linkedA = join(dotfiles, 'a.json');
+    writeFileSync(linkedA, '{}');
+    symlinkSync(linkedA, settings);
+    expect(geminiSetup(config, cli, 'install')).toMatchObject({ managed: true, mcp: true });
+    expect(json(linkedA)).toEqual({ permissions: { allow: ['mcp(sessionhub/*)'] } });
+    unlinkSync(settings);
+    expect(geminiSetup(config, cli, 'remove')).toMatchObject({ managed: false, mcp: false });
+    expect(existsSync(settings)).toBe(false);
+    expect(existsSync(join(config, '.sessionhub.json'))).toBe(false);
+
+    const linkedB = join(dotfiles, 'b.json');
+    writeFileSync(linkedB, '{}');
+    symlinkSync(linkedB, settings);
+    expect(geminiSetup(config, cli, 'install')).toMatchObject({ managed: true, mcp: true });
+    const copied = read(linkedB);
+    unlinkSync(settings);
+    writeFileSync(settings, copied);
+    expect(geminiSetup(config, cli, 'remove')).toMatchObject({ managed: false, mcp: false });
+    expect(json(settings)).toEqual({});
+    expect(existsSync(join(config, '.sessionhub.json'))).toBe(false);
+
+    unlinkSync(settings);
+    const linkedC = join(dotfiles, 'c.json');
+    const unrelated = join(dotfiles, 'other.json');
+    writeFileSync(linkedC, '{}');
+    const unrelatedBody = JSON.stringify({ permissions: { allow: ['mcp(sessionhub/*)'] } });
+    writeFileSync(unrelated, unrelatedBody);
+    symlinkSync(linkedC, settings);
+    expect(geminiSetup(config, cli, 'install')).toMatchObject({ managed: true, mcp: true });
+    unlinkSync(settings);
+    symlinkSync(unrelated, settings);
+    expect(geminiSetup(config, cli, 'remove')).toMatchObject({ managed: false, mcp: false });
+    expect(read(unrelated)).toBe(unrelatedBody);
+    expect(existsSync(join(config, '.sessionhub.json'))).toBe(false);
+  },
+);
