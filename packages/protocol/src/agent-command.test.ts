@@ -2402,6 +2402,14 @@ it.each([
   ["exec env MODE=test codex --model fast 'Check the parser.' > log", 'Check the parser.'],
   ["codex -c 'model = x' --no-alt-screen Check\\ this # later", 'Check this'],
   ["codex -- 'Read $(id) and $USER literally.' && echo done", 'Read $(id) and $USER literally.'],
+  ['codex -- "Check the \\$TARGET parser."', 'Check the $TARGET parser.'],
+  ['codex -- \\$TARGET', '$TARGET'],
+  ['codex -- "Read *.ts"', 'Read *.ts'],
+  ['codex -- \\*.ts', '*.ts'],
+  ["codex --model $MODEL -- 'Check the parser.'", 'Check the parser.'],
+  ["codex resume $ID -- 'Read $ID'", 'Read $ID'],
+  ['codex --model "$MODEL"', undefined],
+  ['codex resume "$ID"', undefined],
   ['codex resume -m x 0199 -- continue', 'continue'],
   ['codex resume -- 0199 continue', 'continue'],
   ['codex fork --last continue', 'continue'],
@@ -2411,4 +2419,25 @@ it.each([
   ["claude -- 'Check the parser.'", undefined],
 ])('extracts only the Codex prompt from %s', (command, expected) => {
   expect(codexPrompt(command)).toBe(expected);
+});
+
+it.each([
+  ['codex -- "Check the $TARGET parser."', 'bash'],
+  ['codex "$TARGET"', 'sh'],
+  ['codex -- $TARGET', 'sh'],
+  ['codex -- "Check "${TARGET}', 'bash'],
+  ['codex -- "Read $(cat task)"', 'bash'],
+  ['codex -- "Check `hostname`"', 'sh'],
+  ['codex -- $((1+2))', 'bash'],
+  ['codex -- "Check $=TARGET"', 'zsh'],
+  ['codex -- "Check $^TARGET"', 'zsh'],
+  ['codex -- ~/task', 'zsh'],
+  ['codex -- *.ts', 'sh'],
+  ['codex -- {a,b}', 'bash'],
+  ['codex -- (cat task)', 'fish'],
+  ['codex resume 0199 -- "$TASK"', 'bash'],
+  ['codex fork --last "$TASK"', 'bash'],
+])('counts the prompt in %s without replaying a %s expansion', (command, shell) => {
+  expect(codexHasPrompt(command, shell)).toBe(true);
+  expect(codexPrompt(command, shell)).toBeNull();
 });

@@ -686,7 +686,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 interface ProjectPrompt {
   projectId: string;
   stepIds: string[];
-  instructions?: string;
+  instructions?: string | null;
 }
 
 interface SavedProjectPrompt extends ProjectPrompt {
@@ -1249,7 +1249,7 @@ export class SessionService {
           if (params.projectId) {
             const instructions =
               params.prompt || codexPrompt(agentConfig.command, this.shellName());
-            if (instructions) {
+            if (instructions || instructions === null) {
               const task: SavedProjectPrompt = {
                 projectId: params.projectId,
                 stepIds: params.stepIds ?? [],
@@ -2595,13 +2595,13 @@ export class SessionService {
         ? interrupted
         : undefined;
     const configured = first && codexPrompt(resume, this.shellName());
-    if (first && (!agentConfig || (configured && configured !== first.instructions)))
+    if (first && (!agentConfig || (configured !== undefined && configured !== first.instructions)))
       throw new RpcError(
         'Restore the original profile before retrying this assignment.',
         'invalid',
       );
     const prompt =
-      first && !configured
+      first?.instructions && !configured
         ? this.launchPrompt(first.instructions, agentConfig?.prompt, codex, true)
         : undefined;
     // A resumed agent does not keep the model that it started with.
@@ -4513,7 +4513,9 @@ export class SessionService {
           !session.outside &&
           !session.done &&
           (unconfirmed || initial.conversation === session.agentSessionId) &&
-          (fresh || (session.state === 'idle' && this.agentConfig(session.agent)?.resume)) &&
+          (fresh ||
+            (session.state === 'idle' &&
+              (initial.instructions === null || this.agentConfig(session.agent)?.resume))) &&
           this.currentProjectPrompt(session, initial)
         ) {
           // A spooled SessionEnd can name a conversation that never reported SessionStart.
@@ -4523,6 +4525,15 @@ export class SessionService {
               transcriptPath: null,
               hooksSeen: false,
             });
+          if (initial.instructions === null) {
+            this.markStopped(session.id, 'Ended');
+            this.store.addActivity(
+              session.id,
+              'Sessionhub could not recover the task because the shell can change its text. Check the original session and resubmit the task.',
+              'attention',
+            );
+            continue;
+          }
           interrupted.set(session.id, initial);
         } else this.store.setValue(key, null);
       }

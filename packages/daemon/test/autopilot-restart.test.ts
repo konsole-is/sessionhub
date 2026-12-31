@@ -607,11 +607,11 @@ describe('restart before a project session begins its first turn', () => {
     expect(message).not.toContain(fakeAgentCommand);
   });
 
-  const startCodexProject = async (prompt?: string) => {
+  const startCodexProject = async (prompt?: string, task = '"Check the parser."') => {
     const command = `${fakeCodex(home)} ${fakeAgent}`;
     const resume = `${command} --resume {id}`;
     await setConfig({
-      agents: { fake: { command: command + ' -c "model = fast" -- "Check the parser."', resume } },
+      agents: { fake: { command: command + ' -c "model = fast" -- ' + task, resume } },
     });
     const { id: projectId } = daemon.projects.create({ name: 'Parser' });
     const { id } = await client.request('sessions.create', {
@@ -659,6 +659,59 @@ describe('restart before a project session begins its first turn', () => {
     };
     return { id, projectId, open, send, restart, refuse };
   };
+
+  it.each(['SessionEnd', 'SessionStart'])(
+    'asks the owner for a shell-expanded Codex task after only %s',
+    async (event) => {
+      const command = `${fakeCodex(home)} ${fakeAgent}`;
+      await setConfig({
+        agents: {
+          fake: {
+            command: command + ' -- "Check $HOME for changes."',
+            resume: command + ' --resume {id}',
+          },
+        },
+      });
+      const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+      const { id } = await client.request('sessions.create', { cwd: repo, projectId });
+      const args = await waitForAgentArgs(() =>
+        daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id),
+      );
+      expect(args).toContainEqual(expect.stringMatching(/^Check (?!\$HOME).+ for changes\.$/));
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+      await restartDaemon(() => {
+        const hook = hookEvent(
+          event,
+          { session_id: 'original' },
+          { sessionEnv: id, agent: 'codex' },
+        );
+        writeFileSync(paths.spool, JSON.stringify(hook) + '\n');
+      });
+      expect(daemon.sessions.get(id)).toMatchObject({
+        state: 'ended',
+        needsReopen: false,
+        agentSessionId: event === 'SessionStart' ? 'original' : null,
+      });
+      expect(daemon.store.activityOf([id])).toContainEqual(
+        expect.objectContaining({ text: expect.stringMatching(/shell.*resubmit/i) }),
+      );
+      await restartDaemon();
+      expect(daemon.sessions.get(id).state).toBe('ended');
+    },
+  );
+
+  it.each([
+    [undefined, "'Check $HOME for changes.'"],
+    [undefined, '"Check \\$HOME for changes."'],
+    ['Check $HOME for changes.', '"Check $HOME for changes."'],
+  ])('keeps the literal task %j from profile %s when resume expands it', async (prompt, task) => {
+    const { send, restart } = await startCodexProject(prompt, task);
+    await restart(' -- "Check $HOME for changes."');
+    await waitFor(() => send.mock.calls.length > 0);
+    expect(send).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('Check $HOME for changes.'),
+    );
+  });
 
   it.each(['', ' -- "Welcome back"'])(
     'recovers the original Codex profile prompt alone after the profile changes to %j',
