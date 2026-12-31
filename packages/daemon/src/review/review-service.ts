@@ -720,12 +720,12 @@ export class ReviewService {
         this.endedCi.push({ sessionId: member.ownerSessionId, ref: member.ref });
       return;
     }
-    // A rerun on the same commit is news also when it ends the same way.
-    const reran = !!known && known.commit === detail.headRefOid && checksReran(before, detail);
-    if (reran) this.store.removeCiResult(member.key);
     if (!this.config().reviews.ciResults) return;
     if (known?.status === 'due' && known.commit !== detail.headRefOid)
       this.store.setCiResultStatus(member.key, 'dropped');
+    // A rerun on the same commit is news also when it ends the same way.
+    const reran = !!known && known.commit === detail.headRefOid && checksReran(before, detail);
+    if (reran) this.store.removeCiResult(member.key);
     // The next read confirms the result of the rerun.
     const result = reran ? null : ciResultOf(before, detail);
     if (result)

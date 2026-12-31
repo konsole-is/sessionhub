@@ -964,13 +964,13 @@ describe('ReviewService CI results', () => {
   const KEY = 'github:acme/widgets#5';
   const PR5 = 'https://github.com/acme/widgets/pull/5';
 
-  /** A check run of GitHub Actions: running while `conclusion` is null. */
-  const run = (name: string, conclusion: 'SUCCESS' | 'FAILURE' | null) => ({
+  /** A check run of GitHub Actions: running while `conclusion` is null. A rerun has its own `job`. */
+  const run = (name: string, conclusion: 'SUCCESS' | 'FAILURE' | null, job = name) => ({
     __typename: 'CheckRun',
     name,
     status: conclusion ? 'COMPLETED' : 'IN_PROGRESS',
     conclusion,
-    detailsUrl: `https://github.com/acme/widgets/actions/runs/1/job/${name}`,
+    detailsUrl: `https://github.com/acme/widgets/actions/runs/1/job/${job}`,
     databaseId: name.length,
     checkSuite: { app: { slug: 'github-actions' } },
   });
@@ -990,6 +990,11 @@ describe('ReviewService CI results', () => {
   const failing = [run('lint', 'FAILURE'), run('test', 'SUCCESS')];
   const passing = [run('lint', 'SUCCESS'), run('test', 'SUCCESS')];
   const running = [run('lint', null), run('test', 'SUCCESS')];
+  const failedRerun = [run('lint', 'FAILURE', 'lint-2'), run('test', 'SUCCESS')];
+  const otherRerun = [
+    [run('lint', 'FAILURE'), run('test', null, 'test-2')],
+    [run('lint', 'FAILURE'), run('test', 'SUCCESS', 'test-2')],
+  ];
 
   /**
    * Session `own` owns #5; session `other` added it earlier, so it only tracks it. `running`
@@ -1246,7 +1251,8 @@ describe('ReviewService CI results', () => {
 
   it.each([
     { first: failing, reads: [failing], state: 'waiting', name: 'a failure that the agent got' },
-    { first: failing, reads: [running, failing], state: 'needs_you', name: 'a failed rerun' },
+    { first: failing, reads: [running, failedRerun], state: 'needs_you', name: 'a failed rerun' },
+    { first: failing, reads: otherRerun, state: 'waiting', name: 'a rerun of another check' },
     { first: passing, reads: [failing], state: 'needs_you', name: 'a failure after a pass' },
   ])(
     'shows $state for $name before CI results were turned off',
