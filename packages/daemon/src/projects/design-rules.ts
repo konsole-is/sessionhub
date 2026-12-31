@@ -626,7 +626,7 @@ export function applyDesignCommand(
         (step) =>
           step.sessionId === sessionId &&
           step.state !== 'done' &&
-          (alert.endsGlobalScope || alert.stepIds.includes(step.id)),
+          (alert.endsGlobalScope || alert.summary || alert.stepIds.includes(step.id)),
       )
         ? [sessionId]
         : [],

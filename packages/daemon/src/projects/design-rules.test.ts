@@ -248,6 +248,19 @@ describe('review', () => {
       expect(concerned({ global: true })).toEqual(['controller', 'guide', 'upgrade']);
     });
 
+    it('are all sessions with an open step when only the summary changes', () => {
+      const summary = {
+        sections: [],
+        links: [],
+        plan: [{ kind: 'summary' as const, text: 'Run each controller in every region.' }],
+      };
+      expect(concerned(summary)).toEqual(['controller', 'guide', 'upgrade']);
+      expect(concerned(summary, (current) => (current.steps[1]!.state = 'done'))).toEqual([
+        'controller',
+        'upgrade',
+      ]);
+    });
+
     it('are given for a proposal only', () => {
       const { design } = pending();
       expect(applyDesignCommand(view, design, accept, owner).concerned).toBeUndefined();
