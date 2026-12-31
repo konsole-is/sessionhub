@@ -79,6 +79,7 @@ function transcriptIdentity(path: string) {
 
 type Retry = { id: string; transcript: FileIdentity };
 type Listener = { sessionId: string; options: SendOptions; resolve: (sent: boolean) => void };
+type QuestionAnswered = (sessionId: string, submittedAt: number | undefined) => void;
 
 export interface GeminiNews {
   current(entry: PullRequestNews): PullRequestNews | undefined;
@@ -97,7 +98,7 @@ export class GeminiQueue {
   private readonly hasReadItem: ((key: string) => boolean) | undefined;
   private readonly news: GeminiNews | undefined;
   private readonly projectWakes: SessionServiceOptions['projectWakes'];
-  private readonly questionAnswered: ((sessionId: string) => void) | undefined;
+  private readonly questionAnswered: QuestionAnswered | undefined;
   private readonly commentAccepted: ((sessionId: string) => void) | undefined;
   private readonly submit: typeof sendToGemini;
   private readonly listeners = new Map<string, Listener>();
@@ -117,7 +118,7 @@ export class GeminiQueue {
     confirmComment?: (id: number, pending: PendingComment) => void,
     canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait',
     hasReadItem?: (key: string) => boolean,
-    questionAnswered?: (sessionId: string) => void,
+    questionAnswered?: QuestionAnswered,
     commentAccepted?: (sessionId: string) => void,
     news?: GeminiNews,
     projectWakes?: SessionServiceOptions['projectWakes'],
@@ -158,7 +159,7 @@ export class GeminiQueue {
     };
   }
 
-  private confirmAnswer(sessionId: string, message: Message) {
+  private confirmAnswer(sessionId: string, message: Message, submittedAt: number | undefined) {
     const match = this.matchingQuestion(sessionId, message);
     if (!match) return;
     if (match.visible)
@@ -166,7 +167,7 @@ export class GeminiQueue {
         state: match.session.needsReopen ? 'idle' : 'working',
         attention: null,
       });
-    this.questionAnswered?.(sessionId);
+    this.questionAnswered?.(sessionId, submittedAt);
   }
 
   hasQueuedLocal(sessionId: string, threadId: number) {
@@ -819,7 +820,7 @@ export class GeminiQueue {
             else this.store.setPendingComment(id, null);
           }
         } else if (sent) {
-          if (message.questionId) this.confirmAnswer(sessionId, message);
+          if (message.questionId) this.confirmAnswer(sessionId, message, receipt?.at);
           if (message.comment && request && pending())
             this.recordReceipt(message.comment.id, request, deliveredAt);
           if (!listener && message.comment?.pending && pending())

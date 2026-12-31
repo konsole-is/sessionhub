@@ -38,7 +38,7 @@ const statusSchema = launchSchema.extend({
 type ResetTurn = (id: string, startedAt: number | 'canceled') => void;
 
 type Prompt = { text: string; revision: number; at: number };
-type NonIdleStop = { at: number; canceled: boolean };
+type NonIdleStop = { at: number; canceledAt: number | undefined };
 
 interface Launch {
   sessionId: string;
@@ -354,7 +354,7 @@ export class GeminiAdapter {
     const continuesAfterStop =
       !launch.turn &&
       !launch.submittedBetweenTurns &&
-      ((launch.nonIdleStop?.canceled && background) ||
+      ((launch.nonIdleStop?.canceledAt !== undefined && background) ||
         (active && workInProgress(launch) && (launch.savedAttention !== undefined || savedReport)));
     const backgroundInIdleSession = background && session.state === 'idle';
     const continuingBackground =
@@ -512,15 +512,24 @@ export class GeminiAdapter {
     )
       return;
     this.submitted(launch);
-    this.clearSavedQuestion(sessionId);
+    this.questionAnswered(sessionId);
     if (session.attentionKind === 'question')
       this.update(sessionId, { state: 'working', attention: null });
   }
 
-  clearSavedQuestion(sessionId: string) {
-    for (const launch of this.launches.values())
-      if (launch.sessionId === sessionId && launch.savedAttention?.attentionKind === 'question')
-        delete launch.savedAttention;
+  questionAnswered(sessionId: string, submittedAt?: number) {
+    for (const launch of this.launches.values()) {
+      if (launch.sessionId !== sessionId) continue;
+      const canceledAt = launch.nonIdleStop?.canceledAt;
+      if (
+        !launch.turn &&
+        canceledAt !== undefined &&
+        submittedAt !== undefined &&
+        submittedAt > canceledAt
+      )
+        this.submitted(launch);
+      if (launch.savedAttention?.attentionKind === 'question') delete launch.savedAttention;
+    }
   }
 
   async deliver(delivery: GeminiDelivery) {
@@ -651,13 +660,14 @@ export class GeminiAdapter {
 
   private recordNonIdleStop(
     launch: Launch,
-    { at, canceled }: NonIdleStop,
+    { at, canceled }: { at: number; canceled: boolean },
     patch: Partial<SessionRecord>,
     permissionPending: boolean,
   ) {
+    const previous = launch.nonIdleStop;
     launch.nonIdleStop = {
-      at: Math.max(launch.nonIdleStop?.at ?? at, at),
-      canceled: canceled || launch.nonIdleStop?.canceled === true,
+      at: Math.max(previous?.at ?? at, at),
+      canceledAt: canceled ? Math.max(previous?.canceledAt ?? at, at) : previous?.canceledAt,
     };
     if (!launch.turn) launch.activitySinceIdle = false;
     else if (launch.turn.afterIdle === 'awaitingStop') delete launch.turn.afterIdle;

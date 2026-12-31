@@ -5159,6 +5159,68 @@ it.skipIf(process.platform === 'win32').each([
   }
 });
 
+it.each([
+  { timing: 'newer', offset: 1, accepted: true },
+  { timing: 'older', offset: -1, accepted: false },
+  { timing: 'simultaneous', offset: 0, accepted: false },
+  { timing: 'already invoked', offset: 1, accepted: true, invoked: true },
+  { timing: 'before another partial Stop', offset: 1, accepted: true, later: 'NO_TOOL_CALL' },
+  { timing: 'before another cancellation', offset: 1, accepted: false, later: 'ERROR' },
+])(
+  'reconciles an uncertain choice receipt after partial cancellation ($timing)',
+  async ({ offset, accepted, invoked, later }) => {
+    const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+    onTestFinished(() => support.mockRestore());
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { gemini, geminiMessages: queue } = daemon.sessions;
+    const send = vi.spyOn(gemini, 'deliver').mockResolvedValueOnce(false);
+    expect(await chooseOption(a.id, 0)).toBe(true);
+    await queue.settle();
+    expect(queue.pending(a.id)?.state).toBe('uncertain');
+    const [{ text, transcriptPath }] = send.mock.calls[0]!;
+    const canceledAt = Date.now();
+    await hook('a', 'Stop', { fullyIdle: false, terminationReason: 'USER_CANCELED' }, canceledAt);
+    const submittedAt = canceledAt + offset;
+    await waitFor(() => Date.now() > canceledAt + 2);
+    if (later)
+      await hook('a', 'Stop', { fullyIdle: false, terminationReason: later }, canceledAt + 2);
+    if (invoked) {
+      await hook('a', 'PreInvocation', { lastUserInput: text }, submittedAt);
+      await call('a', 'end_turn', completionReport);
+    }
+    writeGeminiTurns(transcriptPath, [
+      {
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+        at: submittedAt,
+      },
+    ]);
+    const running = () => a.status('a', { subagents: [{ status: 'running' }] });
+    await running();
+    await queue.settle();
+    expect(queue.pending(a.id)).toBeUndefined();
+    expect(send).toHaveBeenCalledOnce();
+    await running();
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    if (!accepted)
+      await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({
+        code: 'invalid',
+      });
+    else if (!invoked) await call('a', 'end_turn', completionReport);
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'idle',
+      attention: null,
+      attentionOptions: null,
+      done: accepted ? { summary: 'Finished' } : null,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
 it('preserves a completed reply when the next prompt is only partially written', async () => {
   const a = await start();
   await a.status('a');
