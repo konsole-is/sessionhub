@@ -156,7 +156,13 @@ function assessedAdvice(
     assessment.head !== head || assessment.base !== base || assessment.baseRefName !== baseRefName;
   if (outcome === 'approve') {
     if (review.isOwn) {
-      if (!isAutoreview(following) || review.endedAt !== null || moment.sendsRound) return null;
+      if (
+        !isAutoreview(following) ||
+        review.endedAt !== null ||
+        review.pendingReview ||
+        moment.sendsRound
+      )
+        return null;
       const concerns = concernsOf(review, moment);
       if (concerns.some(({ group }) => group !== 'settled') || !isAssessed(review, concerns))
         return null;

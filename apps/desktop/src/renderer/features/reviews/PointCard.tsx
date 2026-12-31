@@ -221,10 +221,11 @@ export function CommentMarks({ commentId }: { commentId: string }) {
   const { view, agent } = useReviewState();
   const action = useAction();
   const { sessionId } = view;
-  if (!view.points || view.pullRequest.isOwn) return null;
+  if (!view.points) return null;
   const points = view.points.filter((point) => point.commentId === commentId);
   const removed = points.filter((point) => point.removed);
   const unread = view.unreadComments?.includes(commentId);
+  if (view.pullRequest.isOwn && !unread && removed.length === 0) return null;
   const run = (send: () => Promise<unknown>) => {
     if (!action.busy) void action.run(send);
   };
@@ -251,7 +252,7 @@ export function CommentMarks({ commentId }: { commentId: string }) {
           </Button>
         </p>
       ))}
-      {!points.some((point) => !point.removed || point.by === 'you') && (
+      {!view.pullRequest.isOwn && !points.some((point) => !point.removed || point.by === 'you') && (
         <Button
           size="sm"
           variant="ghost"

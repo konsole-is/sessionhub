@@ -437,4 +437,29 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
     });
     expect(pr.resolves()).toEqual(['resolve T_1', 'unresolve T_2']);
   });
+
+  it('waits for pendingReview cleanup before notifying Review finished', async () => {
+    await pr.propose('Check nullability.');
+    await pr.assess(wait);
+    await pr.say('T_1', 'owner', '[Claude]\n\nFixed it.');
+
+    // Simulate a leftover pending review before the finishing reply round goes out.
+    pr.world.env.host.pendingTexts = [`${LABEL}Looks good now.`];
+    await pr.read();
+    pr.world.setFollowing({ leftTexts: [`${LABEL}Looks good now.`] });
+    await pr.world.assess({
+      outcome: 'approve',
+      reason: 'All settled after fix.',
+      concerns: [decide('T_1', { decision: 'settled', suggested_reply: 'Looks good now.' })],
+    });
+    expect(alerts()).toEqual([]);
+
+    // Once the pending review is cleared and the closing reply round goes out, notify once.
+    await pr.settle();
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({
+      title: 'acme/widgets #1: Review finished',
+      body: 'All settled after fix.',
+    });
+  });
 });
