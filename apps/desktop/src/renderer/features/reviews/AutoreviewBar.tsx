@@ -1,4 +1,5 @@
 import { request } from '../../api/bridge.ts';
+import { useFeature } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -10,8 +11,10 @@ import styles from './Concerns.module.css';
 export function AutoreviewBar() {
   const { view, agent } = useReviewState();
   const action = useAction();
+  const canAutoreview = useFeature('autoreview') ?? false;
   const { approval, pullRequest, sessionId } = view;
-  if (approval?.permission !== 'autoreview' || pullRequest.isOwn || isEnded(view)) return null;
+  if (!canAutoreview || approval?.permission !== 'autoreview') return null;
+  if (pullRequest.isOwn || isEnded(view)) return null;
   return (
     <div className={styles.autoreview} role="group" aria-label="Autoreview" data-part>
       <p>{agent} runs this review.</p>
