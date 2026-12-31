@@ -22,14 +22,20 @@ import {
   useDaemon,
 } from './daemon-suite.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine } from './helpers.ts';
-import { fakeClaude, waitFor, waitForAgentArgs, waitForAgentOutput } from './review-daemon.ts';
+import {
+  fakeClaude,
+  fakeCodexAgent,
+  waitFor,
+  waitForAgentArgs,
+  waitForAgentOutput,
+} from './review-daemon.ts';
 
 describe('dependency waits across a daemon restart', () => {
   useDaemon();
 
   async function waiting(
     agent = 'claude',
-    command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand,
+    command = agent === 'codex' ? fakeCodexAgent(home) : fakeAgentCommand,
   ) {
     await setConfig({
       agents: { fake: { command, resume: `${command} --resume {id}` } },
@@ -195,7 +201,11 @@ describe('dependency waits across a daemon restart', () => {
       join(repo, 'queue'),
       `require('node:fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n');`,
     );
-    const { id, docs, complete, set, hook, independent } = await waiting('codex');
+    // Node runs the script with -i. Codex takes the path as an option value, leaving the task empty.
+    const { id, docs, complete, set, hook, independent } = await waiting(
+      'codex',
+      `${fakeCodex(home)} -i ${fakeAgent}`,
+    );
     set(true);
     await restartDaemon();
     complete();
@@ -772,7 +782,7 @@ describe('restart before a project session begins its first turn', () => {
   });
 
   it('passes a manual Codex profile task once before the first check-in', async () => {
-    const command = `${fakeCodex(home)} ${fakeAgent}`;
+    const command = fakeCodexAgent(home);
     const profile = (suffix: string) =>
       setConfig({
         agents: { fake: { command: command + suffix, resume: command + ' --resume {id}' } },
@@ -795,7 +805,7 @@ describe('restart before a project session begins its first turn', () => {
   });
 
   it('refuses a profile task that could become an option before the first check-in', async () => {
-    const command = `${fakeCodex(home)} ${fakeAgent}`;
+    const command = fakeCodexAgent(home);
     const profile = (suffix: string) =>
       setConfig({ agents: { fake: { command: command + suffix, resume: null } } });
     await profile(' -- "--unsafe"');
@@ -836,7 +846,7 @@ describe('restart before a project session begins its first turn', () => {
   };
 
   const startCodexProject = async (prompt?: string, task = '"Check the parser."') => {
-    const command = `${fakeCodex(home)} ${fakeAgent}`;
+    const command = fakeCodexAgent(home);
     const resume = `${command} --resume {id}`;
     await setConfig({
       agents: { fake: { command: command + ' -c "model = fast" -- ' + task, resume } },
@@ -890,36 +900,43 @@ describe('restart before a project session begins its first turn', () => {
     return { id, projectId, open, send, restart, refuse, profile };
   };
 
-  it('requires an explicit retry before launching an assignment with a corrected model variable', async () => {
-    await restartDaemon(undefined, { env: { ...daemonEnv(), MODEL: 'opus summarize' } });
-    const command = fakeClaude(home);
-    const profile = (model: string) =>
-      setConfig({ agents: { fake: { command: command + ' --model ' + model, resume: null } } });
-    const { projectId, view, parser, enable } = plan();
-    daemon.projects.changePlan({
-      projectId,
-      changes: [{ kind: 'remove', stepId: view().steps[1]!.id }],
-    });
-    await profile('$MODEL');
-    enable('Review the parser.');
-    await waitFor(() => !!view().steps[0]!.sessionId || !!view().autopilot!.failures.length);
-    expect(view().sessionIds).toEqual([]);
-    expect(view().steps[0]!.sessionId).toBeNull();
-    expect(view().autopilot!.failures).toEqual([
-      { stepIds: [parser], message: expect.stringMatching(/quote.*retry/i) },
-    ]);
-    await profile('"$MODEL"');
-    expect(view().autopilot!.failures).toHaveLength(1);
-    enable('Review the parser.');
-    await waitFor(() => !!view().steps[0]!.sessionId);
-    const id = view().steps[0]!.sessionId!;
-    await waitFor(() => !!daemon.sessions.agentTerminal(id));
-    const args = await waitForAgentArgs(() =>
-      daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id),
-    );
-    expect(args.slice(0, 2)).toEqual(['--model', 'opus summarize']);
-    expect(args).toContainEqual(expect.stringContaining(parser!));
-  });
+  it.each([
+    ['claude', '--model $MODEL', /quote.*retry/i],
+    ['codex', '-- "Check the parser."', /remove.*task.*retry/i],
+    ['codex', 'summarize', /remove.*task.*retry/i],
+  ] as const)(
+    'requires an explicit retry after correcting the profile task %s %s',
+    async (agent, options, warning) => {
+      await restartDaemon(undefined, { env: { ...daemonEnv(), MODEL: 'opus summarize' } });
+      const command = agent === 'codex' ? fakeCodexAgent(home) : fakeClaude(home);
+      const profile = (args: string) =>
+        setConfig({ agents: { fake: { command: command + ' ' + args, resume: null } } });
+      const { projectId, view, parser, enable } = plan();
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'remove', stepId: view().steps[1]!.id }],
+      });
+      await profile(options);
+      enable('Review the parser.');
+      await waitFor(() => !!view().steps[0]!.sessionId || !!view().autopilot!.failures.length);
+      expect(view().sessionIds).toEqual([]);
+      expect(view().steps[0]!.sessionId).toBeNull();
+      expect(view().autopilot!.failures).toEqual([
+        { stepIds: [parser], message: expect.stringMatching(warning) },
+      ]);
+      await profile('--model "$MODEL"');
+      expect(view().autopilot!.failures).toHaveLength(1);
+      enable('Review the parser.');
+      await waitFor(() => !!view().steps[0]!.sessionId);
+      const id = view().steps[0]!.sessionId!;
+      await waitFor(() => !!daemon.sessions.agentTerminal(id));
+      const args = await waitForAgentArgs(() =>
+        daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id),
+      );
+      expect(args.slice(0, 2)).toEqual(['--model', 'opus summarize']);
+      expect(args).toContainEqual(expect.stringContaining(parser!));
+    },
+  );
 
   const startWithModel = async (model: string, value = '$MODEL') => {
     const env = { ...daemonEnv(), MODEL: model };
@@ -992,7 +1009,7 @@ describe('restart before a project session begins its first turn', () => {
   it.each(['SessionEnd', 'SessionStart'])(
     'asks the owner for a shell-expanded Codex task after only %s',
     async (event) => {
-      const command = `${fakeCodex(home)} ${fakeAgent}`;
+      const command = fakeCodexAgent(home);
       await setConfig({
         agents: {
           fake: {
@@ -1737,7 +1754,7 @@ describe('project capacity during interrupted turn recovery', () => {
   it.each(['accepted', 'uncertain', 'refused', 'cancelled'])(
     'keeps one slot until the continuation ends or is cancelled (%s)',
     async (result) => {
-      const command = result === 'cancelled' ? fakeAgentCommand : `${fakeCodex(home)} ${fakeAgent}`;
+      const command = result === 'cancelled' ? fakeAgentCommand : fakeCodexAgent(home);
       await setConfig({
         agents: {
           fake: { command, resume: `${command} --resume {id}` },

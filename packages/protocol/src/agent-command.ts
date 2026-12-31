@@ -167,6 +167,33 @@ const claudeVariadicOptions = new Set([
   '--tools',
 ]);
 
+const codexSubcommands = new Set([
+  'agents',
+  'app-server',
+  'archive',
+  'completion',
+  'debug',
+  'delete',
+  'doctor',
+  'e',
+  'exec',
+  'exec-server',
+  'features',
+  'help',
+  'login',
+  'logout',
+  'mcp',
+  'migrate-nfs-db',
+  'migrate-rollouts',
+  'plugin',
+  'queue',
+  'remote-control',
+  'review',
+  'sandbox',
+  'unarchive',
+  'update',
+]);
+
 const claudeSubcommands = new Set([
   'accept-program',
   'agents',
@@ -261,9 +288,10 @@ function promptArgument(command: string, shell: string, start: number, agent: 'c
     return task;
   }
   if (splitAt === 0 && (agent === 'claude' || !after.length)) return null;
-  if (agent === 'claude' && first && claudeSubcommands.has(first)) return;
+  const subcommands = agent === 'codex' ? codexSubcommands : claudeSubcommands;
+  if (first && subcommands.has(first)) return;
   if (after.length) return after[0];
-  if (first === null || (first && (agent === 'claude' || /\s/.test(first)))) return first;
+  if (first !== '') return first;
 }
 
 export function claudeCommand(command: string, shell = 'bash') {
@@ -1625,6 +1653,15 @@ function shellWord(
         if (!close && c === '$' && next && /[\w@*{(=]/.test(next))
           maySplit ||= next !== '(' || line[i + 2] !== '(';
         if (!close && c === '`') maySplit = true;
+        if (
+          c === '$' &&
+          closers[0] === '"' &&
+          (next === '@' ||
+            (next === '{' &&
+              /^(?:@|!?[A-Za-z_]\w*\[@\]|![A-Za-z_]\w*@)/.test(line.slice(i + 2)))) &&
+          closers.every((end) => end === '"' || end === '}')
+        )
+          maySplit = true;
       }
       if (c === '$' && (next === '(' || next === '{' || (shell === 'bash' && next === '['))) {
         if (next === '{' && shell !== 'fish' && !expansion && !closers.includes('`')) {

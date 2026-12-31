@@ -1140,11 +1140,16 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
-    if (internal.autopilot && agentPrompt(agentConfig.command, this.shellName()) === null)
-      throw new RpcError(
-        'The shell can change the task in the agent command. Remove the task or quote variables such as "$MODEL", then retry.',
-        'invalid',
-      );
+    if (internal.autopilot) {
+      const task = agentPrompt(agentConfig.command, this.shellName());
+      if (task !== undefined)
+        throw new RpcError(
+          task === null
+            ? 'The shell can change the task in the agent command. Remove the task or quote variables such as "$MODEL", then retry.'
+            : 'Autopilot supplies the project assignment. Remove the task from the agent command, then retry.',
+          'invalid',
+        );
+    }
     const model =
       params.model === undefined ? (agentConfig.defaultModel ?? null) : checkedModel(params.model);
     const template = modelTemplate(agent, agentConfig);

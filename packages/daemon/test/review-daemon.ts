@@ -13,7 +13,15 @@ import { FakeCodeHost } from './fake-code-host.ts';
 import { fakeAgentCommand, oneLine, testDaemonPaths } from './helpers.ts';
 
 export function fakeClaude(home: string): string {
-  const program = join(home, 'claude');
+  return fakeProgram(home, 'claude');
+}
+
+export function fakeCodexAgent(home: string): string {
+  return fakeProgram(home, 'codex');
+}
+
+function fakeProgram(home: string, name: string): string {
+  const program = join(home, name);
   writeFileSync(program, `#!/bin/sh\nexec ${fakeAgentCommand} "$@"\n`, { mode: 0o755 });
   return slashed(program);
 }

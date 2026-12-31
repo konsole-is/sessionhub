@@ -8,8 +8,8 @@ import type { CreateSessionParams, RpcClient } from '@sessionhub/protocol';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
 import { Daemon } from '../daemon.ts';
 import { START_REPORT_MS } from '../sessions/session-service.ts';
-import { fakeAgent, fakeAgentCommand, fakeCodex } from '../../test/helpers.ts';
-import { fakeClaude, waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
+import { fakeAgentCommand } from '../../test/helpers.ts';
+import { fakeClaude, fakeCodexAgent, waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
 import { gitTestEnv } from '../worktrees/test-repo.ts';
 
 describe('a session that starts on steps of a project', () => {
@@ -129,10 +129,10 @@ describe('a session that starts on steps of a project', () => {
         };
         if (agent === 'codex' || suffix[kind]) {
           const config = await client.request('config.get', {});
-          const program = agent === 'codex' ? fakeCodex(home) + ' ' + fakeAgent : fakeClaude(home);
+          const program = agent === 'codex' ? fakeCodexAgent(home) : fakeClaude(home);
           const command = program + (suffix[kind] ?? '');
           await client.request('config.set', {
-            config: { ...config, agents: { fake: { command, resume: null } } },
+            config: { ...config, agents: { ...config.agents, manual: { command, resume: null } } },
           });
         }
         let id: string;
@@ -144,10 +144,11 @@ describe('a session that starts on steps of a project', () => {
         } else {
           const session =
             kind === 'manual steps'
-              ? await start([parser])
+              ? await start([parser], { agent: 'manual' })
               : await client.request('sessions.create', {
                   cwd: folder,
                   projectId,
+                  ...(agent === 'codex' || suffix[kind] ? { agent: 'manual' } : {}),
                   ...(kind === 'manual prompt' && { prompt: 'Check the parser.' }),
                 });
           id = session.id;
