@@ -5,8 +5,11 @@ import type { ReviewRecord } from '../store/store.ts';
 import {
   authorComments,
   commentKey,
+  isOwnAutoreview,
   type Following,
   type Point,
+  type ReviewContext,
+  type ReviewIdentity,
   type ThreadState,
 } from './following.ts';
 
@@ -24,29 +27,51 @@ export interface OwnerComment {
  * The comments of the owner that can ask for something, oldest first. An update cannot. The
  * overall comment of an agent that ran the review counts as one of the owner.
  */
-export function ownerComments(
-  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
-): OwnerComment[] {
+export function ownerComments(review: ReviewIdentity): OwnerComment[] {
   const { viewer, comments, sentReviews } = review.hostData;
   const { updates, approvals, reminders, rounds } = review.following;
-  const withoutOverall = rounds.filter(({ overallAt }) => overallAt === null);
-  const asksNothing = new Set(
-    [...approvals, ...reminders, ...withoutOverall].map(({ reviewId }) => reviewId),
+  if (viewer === null) return [];
+  const withOverall = new Set(
+    rounds.flatMap(({ reviewId, overallAt }) =>
+      reviewId !== null && overallAt !== null ? reviewId : [],
+    ),
   );
-  if (viewer === null || viewer === review.author) return [];
-  const found = [
-    ...sentReviews
-      .filter(({ id }) => !asksNothing.has(id))
-      .map(({ id, body, submittedAt }) => ({
-        id,
-        kind: 'review' as const,
-        body,
-        at: submittedAt,
-      })),
-    ...comments
-      .filter(({ id, author }) => author.login === viewer && !(id in updates))
-      .map(({ id, body, createdAt }) => ({ id, kind: 'comment' as const, body, at: createdAt })),
-  ];
+  const found =
+    viewer === review.author
+      ? isOwnAutoreview(review)
+        ? sentReviews
+            .filter(({ id }) => withOverall.has(id))
+            .map(({ id, body, submittedAt }) => ({
+              id,
+              kind: 'review' as const,
+              body,
+              at: submittedAt,
+            }))
+        : []
+      : (() => {
+          const withoutOverall = rounds.filter(({ overallAt }) => overallAt === null);
+          const asksNothing = new Set(
+            [...approvals, ...reminders, ...withoutOverall].map(({ reviewId }) => reviewId),
+          );
+          return [
+            ...sentReviews
+              .filter(({ id }) => !asksNothing.has(id))
+              .map(({ id, body, submittedAt }) => ({
+                id,
+                kind: 'review' as const,
+                body,
+                at: submittedAt,
+              })),
+            ...comments
+              .filter(({ id, author }) => author.login === viewer && !(id in updates))
+              .map(({ id, body, createdAt }) => ({
+                id,
+                kind: 'comment' as const,
+                body,
+                at: createdAt,
+              })),
+          ];
+        })();
   return found
     .map((each) => ({ ...each, body: each.body.replace(/\r\n?/g, '\n').trim() }))
     .filter(({ body }) => body !== '')
@@ -58,7 +83,7 @@ export function ownerComments(
  * The comments of the owner that the agent did not go through as they are now. A reply about a
  * point belongs to that point. What an agent sent in a review is never one of them.
  */
-export function unreadComments(review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>) {
+export function unreadComments(review: ReviewIdentity) {
   const { read, points, rounds } = review.following;
   const byAgent = new Set(rounds.map(({ reviewId }) => reviewId));
   const matched = new Set(
@@ -73,7 +98,7 @@ export function unreadComments(review: Pick<ReviewRecord, 'author' | 'hostData' 
  * The points whose comment is still there, also a removed one, in the order of the comments. A
  * point that the owner marked has the whole comment as it is now, or as it was at the removal.
  */
-export function pointsOf(review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>): Point[] {
+export function pointsOf(review: ReviewIdentity): Point[] {
   return ownerComments(review).flatMap(({ id, body }) =>
     review.following.points
       .filter(({ commentId }) => commentId === id)
@@ -122,11 +147,11 @@ export function withRoundPoints(following: Following): Following {
 export const newPointId = () => `point-${randomUUID().slice(0, 8)}`;
 
 /** The points that are concerns of the owner. */
-export const openPoints = (review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>) =>
+export const openPoints = (review: ReviewIdentity) =>
   pointsOf(review).filter(({ removed }) => !removed);
 
 /** The state of every point: each comment of the author can belong to it. */
-export const stateOfPoint = (review: Pick<ReviewRecord, 'author' | 'hostData'>): ThreadState => ({
+export const stateOfPoint = (review: ReviewContext): ThreadState => ({
   replies: authorComments(review).map(commentKey),
   resolved: false,
 });

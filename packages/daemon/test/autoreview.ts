@@ -12,10 +12,10 @@ export const LABEL = '[Fake Autoreview]\n\n';
  * `followedReview` of a pull request that nobody reviewed yet and that the agent runs. The host
  * keeps the threads, the replies and the comments of the test between two reads.
  */
-export function autoreview() {
+export function autoreview({ isOwn = false }: { isOwn?: boolean } = {}) {
   const world = followedReview();
   const { comment, ownReviews, record, thread } = world;
-  let talks: Map<string, { nodes: Comment[]; resolvedBy: string | null }>;
+  let talks: Map<string, { nodes: Comment[]; resolvedBy: string | null; reviewId: string | null }>;
   let wide: Comment[];
   /** The answer of the host about each submitted review, by its place. */
   let reviews: ReturnType<typeof ownReviews>;
@@ -43,9 +43,10 @@ export function autoreview() {
       );
     world.answer(
       [
-        ...[...talks].map(([id, { nodes, resolvedBy }]) =>
-          thread(id, [...nodes, ...added(id)], resolvedBy),
-        ),
+        ...[...talks].map(([id, { nodes, resolvedBy, reviewId }]) => ({
+          ...thread(id, [...nodes, ...added(id)], resolvedBy),
+          reviewOf: { nodes: reviewId ? [{ pullRequestReview: { id: reviewId } }] : [] },
+        })),
         ...started.map(({ body }, index) => thread(`TP_${index}`, [pending(`CP_${index}`, body)])),
       ],
       {
@@ -82,11 +83,21 @@ export function autoreview() {
     writes = 0;
     sent = 0;
     world.env.daemon.store.updateReview(world.session.id, {
+      ...(isOwn ? { author: 'owner', isOwn: true } : {}),
       reviewedHead: null,
       reviewedBase: null,
       coveredReview: null,
       following: { ...NOT_FOLLOWED, permission: 'autoreview' },
     });
+    if (isOwn) {
+      const known = world.env.host.reviewable.get('acme/widgets#1')!;
+      world.env.host.reviewable.set('acme/widgets#1', {
+        ...known,
+        author: 'owner',
+        viewerIsAuthor: true,
+      });
+      patch = { author: { login: 'owner', __typename: 'User' } };
+    }
     await read();
   });
 
@@ -102,6 +113,7 @@ export function autoreview() {
     for (let index = sent; index < submitted.length; index += 1) {
       const { body, threads, replies } = submitted[index]!;
       patch = { ...patch, ownRequest: null };
+      const reviewId = made[index]!.id;
       reviews.push({
         ...made[index]!,
         body,
@@ -112,6 +124,7 @@ export function autoreview() {
         talks.set(`T_${talks.size + 1}`, {
           nodes: [written(`C_${talks.size + 1}`, 'owner', each.body)],
           resolvedBy: null,
+          reviewId,
         });
       for (const [at, reply] of replies.entries())
         talks.get(reply.threadId)!.nodes.push(written(`A_${index}_${at}`, 'owner', reply.body));
@@ -223,6 +236,11 @@ export function autoreview() {
       world.setFollowing({ headAt: 0 });
       await read();
       return headRefOid;
+    },
+    /** Adds an existing thread started by `login`, outside autoreview. */
+    addThread: async (id: string, login: string, body: string, reviewId: string | null = null) => {
+      talks.set(id, { nodes: [written(`${id}_0`, login, body)], resolvedBy: null, reviewId });
+      await read();
     },
     concern: async (id: string) =>
       (await world.view()).concerns!.find((concern) => concern.id === id)!,

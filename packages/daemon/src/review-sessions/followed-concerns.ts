@@ -2,8 +2,12 @@ import type { FollowedConcern, HostReviewThread } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { concernThreads } from './concerns.ts';
 import {
+  authorComments,
+  isAutoreviewComment,
+  isOwnAutoreview,
   matchedAnswers,
   published,
+  resolvedByReviewer,
   stateOfThread,
   type Point,
   type ThreadState,
@@ -38,7 +42,7 @@ export const allConcerns = (review: ReviewRecord): OpenConcern[] => [
   ...concernThreads(review).map((thread) => ({
     id: thread.id,
     place: placeOf(thread),
-    state: stateOfThread(thread, review.hostData.viewer!),
+    state: stateOfThread(thread, review),
     thread,
   })),
   ...openPoints(review).map((point) => ({
@@ -59,13 +63,18 @@ export function followed(
   review: ReviewRecord,
 ): FollowedConcern {
   const { viewer, comments: onPullRequest, reviews } = review.hostData;
+  const ownAuto = isOwnAutoreview(review);
   /** The reply of an agent that ran the review about the point `id`, in the review `reviewId`. */
   const replyIn = (reviewId: string, id: string) =>
     review.following.rounds
       .filter((round) => round.reviewId === reviewId)
       .flatMap(({ replies = [] }) => replies.filter((reply) => reply.id === id))
-      .map(({ body }) => ({ author: { login: viewer! }, body }));
+      .map(({ body }) => ({
+        author: ownAuto ? `${viewer!} (autoreview)` : `${viewer!} (the owner)`,
+        body,
+      }));
   const nameOf = (login: string) => (login === viewer ? `${login} (the owner)` : login);
+  const authorTalk = ownAuto ? authorComments(review) : [...onPullRequest, ...reviews];
   const earlier = review.following.concerns[id]?.decision.replace('_', ' ') ?? null;
   if (point) {
     const { text, quote, unmatched } = point;
@@ -76,7 +85,12 @@ export function followed(
     const talk = since.flatMap((match) =>
       match.kind === 'comment'
         ? [
-            ...[...onPullRequest, ...reviews].filter((each) => each.id === match.id),
+            ...authorTalk
+              .filter((each) => each.id === match.id)
+              .map(({ author, body }) => ({
+                author: ownAuto ? `${author.login} (the author)` : nameOf(author.login),
+                body,
+              })),
             ...replyIn(match.id, id),
           ]
         : [],
@@ -93,28 +107,45 @@ export function followed(
       earlier,
       comments: [
         {
-          author: nameOf(viewer!),
+          author: ownAuto ? `${viewer!} (autoreview)` : nameOf(viewer!),
           body: hasQuote(quote, text) ? quote : `${text} The words: "${quote}"`,
         },
-        ...talk.map(({ author, body }) => ({ author: nameOf(author.login), body })),
+        ...talk,
       ],
     };
   }
   const comments = published(thread!).filter(({ author }) => !author.bot);
   const { resolved, resolvedBy } = thread!;
   const answers = matchedAnswers(review, thread!);
-  const talk = [...onPullRequest, ...reviews].filter((each) => answers.includes(each.id));
+  const talk = authorTalk.filter((each) => answers.includes(each.id));
+  const resolvedLabel = resolvedBy
+    ? ownAuto
+      ? `${resolvedBy} (${resolvedByReviewer(thread!, review) ? 'autoreview' : 'the author'})`
+      : resolvedBy
+    : '';
   return {
     id,
     place,
     state: [
-      resolved ? `resolved${resolvedBy ? ` by ${resolvedBy}` : ''}` : 'not resolved',
+      resolved ? `resolved${resolvedLabel ? ` by ${resolvedLabel}` : ''}` : 'not resolved',
       ...(answers.length > 0 ? [`answered on the pull request in ${answers.join(', ')}`] : []),
     ].join(' · '),
     earlier,
-    comments: [...comments, ...talk].map(({ author, body }) => ({
-      author: nameOf(author.login),
-      body,
-    })),
+    comments: [
+      ...comments.map((comment) => ({
+        author: ownAuto
+          ? isAutoreviewComment(comment, thread!, review)
+            ? `${comment.author.login} (autoreview)`
+            : comment.author.login === review.author
+              ? `${comment.author.login} (the author)`
+              : comment.author.login
+          : nameOf(comment.author.login),
+        body: comment.body,
+      })),
+      ...talk.map(({ author, body }) => ({
+        author: ownAuto ? `${author.login} (the author)` : nameOf(author.login),
+        body,
+      })),
+    ],
   };
 }

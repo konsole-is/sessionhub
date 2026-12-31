@@ -11,6 +11,7 @@ import {
   isAbout,
   isAboutPoint,
   isAutoreview,
+  isOwnAutoreview,
   keyedComment,
   lastReviewAt,
   shownAt,
@@ -19,6 +20,7 @@ import {
   type Assessment,
   type Following,
   type Point,
+  type ReviewIdentity,
   type Round,
   type RoundReply,
 } from './following.ts';
@@ -62,7 +64,7 @@ const MAX_REPLIES = 3;
  * one, since the owner last wrote there or answered in the chat.
  */
 export function isReplyLimit(
-  review: Pick<ReviewRecord, 'hostData' | 'following'>,
+  review: ReviewIdentity,
   concern: { id: string; thread?: HostReviewThread; point?: Point } | null,
 ): boolean {
   const { following, hostData } = review;
@@ -74,12 +76,14 @@ export function isReplyLimit(
   const matched = inPoints(concern?.point ? [concern.point] : points);
   const own = concern?.thread
     ? writtenByOwner(concern.thread, review)
-    : hostData.comments.filter(
-        ({ id, author }) =>
-          author.login === hostData.viewer &&
-          !(id in updates) &&
-          matched.has(id) === (concern !== null),
-      );
+    : isOwnAutoreview(review)
+      ? []
+      : hostData.comments.filter(
+          ({ id, author }) =>
+            author.login === hostData.viewer &&
+            !(id in updates) &&
+            matched.has(id) === (concern !== null),
+        );
   const from = Math.max(chatAnswers[concern?.id ?? WIDE] ?? 0, ...own.map(shownAt));
   const replied = rounds.filter(
     ({ assessedAt, replies = [] }) =>

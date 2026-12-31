@@ -13,6 +13,7 @@ import {
   lastReviewAt,
   NO_ANSWER,
   published,
+  resolvedByReviewer,
   sameState,
   shownAt,
   stateOfThread,
@@ -67,7 +68,7 @@ export function heardOf(review: ReviewRecord): Heard {
   const { hostData, head, base, baseRefName } = review;
   const { viewer, sentReviews, reviewRequest } = hostData;
   const states = concernThreads(review).map(
-    (thread) => [thread.id, stateOfThread(thread, viewer!)] as const,
+    (thread) => [thread.id, stateOfThread(thread, review)] as const,
   );
   return {
     head,
@@ -182,7 +183,8 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     (now.head === before.head && now.base !== before.base)
   )
     events.push({ kind: 'base', from: before.baseRefName, to: now.baseRefName });
-  for (const { id, resolvedBy } of concernThreads(review)) {
+  for (const thread of concernThreads(review)) {
+    const { id } = thread;
     const [was, is] = [before.threads[id] ?? NO_ANSWER, now.threads[id] ?? NO_ANSWER];
     const known = new Set(was.replies.map(keyedComment));
     if (is.replies.some((key) => !known.has(keyedComment(key))))
@@ -190,7 +192,7 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     else if (is.replies.some((key) => !was.replies.includes(key)))
       events.push({ kind: 'edited', threadId: id });
     const byOwner = is.resolved
-      ? resolvedBy === review.hostData.viewer
+      ? resolvedByReviewer(thread, review)
       : review.concernMarks[id]?.reopened;
     if (was.resolved !== is.resolved && !byOwner)
       events.push({ kind: is.resolved ? 'resolved' : 'reopened', threadId: id });

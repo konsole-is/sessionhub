@@ -1,0 +1,219 @@
+import { describe, expect, it } from 'vitest';
+import { manyGitCommands } from '../../../../test/timeouts.ts';
+import { autoreview, LABEL } from '../../test/autoreview.ts';
+
+describe('autoreview on the owner’s own pull request', manyGitCommands, () => {
+  const pr = autoreview({ isOwn: true });
+  const { decide, sends, view } = pr.world;
+  const alerts = () => pr.world.alerts;
+  const wait = { outcome: 'wait' as const, reason: 'Waiting for fixes.' };
+  const finish = { outcome: 'approve' as const, reason: 'Every concern is settled.' };
+  const reply = (id: string, text: string) =>
+    decide(id, { decision: 'waiting', note: 'Still missing.', suggested_reply: text });
+  const replies = () => pr.submitted().flatMap((review) => review.replies.map(({ body }) => body));
+
+  it('posts comments as a labelled Comment review and never promises an approval', async () => {
+    expect(sends().at(-1)).toContain('comment, follow the fixes and finish when nothing is left.');
+    expect(sends().at(-1)).toContain('GitHub accepts no approval');
+    expect(sends().at(-1)).toContain('Finish the review when every concern is settled');
+    expect(sends().at(-1)).not.toContain('Approve when every concern is settled');
+
+    await pr.propose('Check the error path.', ['Add a regression test.']);
+    await pr.assess(wait);
+
+    expect(pr.submitted()).toHaveLength(1);
+    expect(pr.submitted()[0]).toMatchObject({
+      event: 'comment',
+      body: `${LABEL}Add a regression test.`,
+      threads: [{ path: 'changed.txt', line: 2, body: `${LABEL}Check the error path.` }],
+    });
+    expect(alerts()).toEqual([]);
+    expect(pr.points()).toHaveLength(1);
+  });
+
+  it('starts a new round on an owner or auto-fix reply, and ignores autoreview text', async () => {
+    await pr.propose('Use a constant.');
+    await pr.assess(wait);
+    const afterFirst = sends().length;
+
+    // A poll after autoreview posted its own labelled comment must not trigger a new round.
+    await pr.read();
+    expect(sends()).toHaveLength(afterFirst);
+
+    // An auto-fix reply from the owner's account starts a new round.
+    await pr.say('T_1', 'owner', '[Claude]\n\nExtracted the constant in the next commit.');
+    expect(sends()).toHaveLength(afterFirst + 1);
+    expect(sends().at(-1)).toContain('owner (autoreview):');
+    expect(sends().at(-1)).toContain('owner (the author): [Claude]');
+
+    await pr.assess({ ...wait, concerns: [reply('T_1', 'Still missing the second call site.')] });
+    expect(replies()).toEqual([`${LABEL}Still missing the second call site.`]);
+    const afterReply = sends().length;
+
+    // Autoreview's own reply must not start another round.
+    await pr.read();
+    expect(sends()).toHaveLength(afterReply);
+
+    // A plain reply from the owner's account starts a new round.
+    await pr.say('T_1', 'owner', 'Updated both sites now.');
+    expect(sends()).toHaveLength(afterReply + 1);
+  });
+
+  it('ignores non-autoreview threads started by the owner and treats PR comments as author text', async () => {
+    await pr.addThread('T_OWN', 'owner', 'Note to self while drafting.');
+    await pr.propose('Handle empty input.');
+    await pr.assess(wait);
+
+    const current = await view();
+    expect(current.concerns!.map(({ id }) => id)).toEqual(['T_2']);
+
+    const beforeComment = sends().length;
+    await pr.comment('IC_1', 'owner', '[Claude]\n\nShould empty input throw or return null?');
+    expect(sends()).toHaveLength(beforeComment + 1);
+    expect(sends().at(-1)).toContain('owner commented on the whole pull request');
+
+    await pr.assess({
+      ...wait,
+      concerns: [decide('T_2', { decision: 'waiting' })],
+      replies: [{ comment_id: 'IC_1', body: 'Return null.' }],
+    });
+    expect(pr.submitted().at(-1)).toMatchObject({
+      event: 'comment',
+      body: `${LABEL}> @owner: [Claude] Should empty input throw or return null?\n\nReturn null.`,
+    });
+  });
+
+  it('resolves settled threads, sends no approval, notifies once, and posts later issues as Comment', async () => {
+    await pr.propose('Fix the boundary check.');
+    await pr.assess(wait);
+    expect(pr.submitted()).toHaveLength(1);
+
+    await pr.push('one\nFIXED\nthree\n');
+    await pr.assess({ ...finish, concerns: [decide('T_1')] });
+
+    expect(pr.resolves()).toEqual(['resolve T_1']);
+    expect(pr.submitted().map(({ event }) => event)).toEqual(['comment']);
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({
+      title: 'acme/widgets #1: Review finished',
+      body: 'Every concern is settled.',
+      advice: 'approve',
+    });
+
+    // Polling again must not send a duplicate notification.
+    await pr.read();
+    expect(alerts()).toHaveLength(1);
+
+    // A later push with a new problem sends a Comment review, never request_changes.
+    await pr.push('one\nBROKEN\nthree\n');
+    await pr.propose('This regressed the boundary check.');
+    await pr.assess({ ...wait, concerns: [decide('T_1')] });
+    expect(pr.submitted().map(({ event }) => event)).toEqual(['comment', 'comment']);
+
+    // Fixing the new problem settles and resolves it, and notifies once for the new head.
+    await pr.push('one\nFIXED_AGAIN\nthree\n');
+    await pr.assess({
+      outcome: 'approve',
+      reason: 'Regression is fixed.',
+      concerns: [decide('T_1'), decide('T_2')],
+    });
+    expect(pr.resolves()).toEqual(['resolve T_1', 'resolve T_2']);
+    expect(pr.submitted().map(({ event }) => event)).toEqual(['comment', 'comment']);
+    expect(alerts()).toHaveLength(2);
+    expect(alerts()[1]).toMatchObject({
+      title: 'acme/widgets #1: Review finished',
+      body: 'Regression is fixed.',
+    });
+  });
+
+  it('notifies once when finished on a draft own pull request', async () => {
+    await pr.change({ isDraft: true });
+    await pr.assess({ outcome: 'approve', reason: 'Draft looks solid.' });
+    expect(pr.submitted()).toEqual([]);
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({
+      title: 'acme/widgets #1: Review finished',
+      body: 'Draft looks solid.',
+    });
+  });
+
+  it('reopens an autoreview thread resolved prematurely by auto-fix or the owner', async () => {
+    await pr.propose('Validate the timeout.');
+    await pr.assess(wait);
+    pr.write('T_1', 'owner', '[Claude]\n\nDone.');
+    await pr.resolve('T_1', 'owner');
+
+    expect(sends().at(-1)).toContain('resolved by owner (the author)');
+    await expect(
+      pr.assess({ ...wait, concerns: [decide('T_1', { decision: 'waiting' })] }),
+    ).rejects.toThrow('suggested_reply');
+
+    await pr.assess({ ...wait, concerns: [reply('T_1', 'Negative timeouts still pass.')] });
+    expect(replies()).toEqual([`${LABEL}Negative timeouts still pass.`]);
+    expect(pr.resolves()).toEqual(['unresolve T_1']);
+  });
+
+  it('stops a loop between autoreview and auto-fix after three replies', async () => {
+    await pr.propose('Use strict parsing.');
+    await pr.assess(wait);
+    for (let index = 1; index <= 3; index += 1) {
+      await pr.say('T_1', 'owner', `[Claude]\n\nAttempt ${index}.`);
+      await pr.assess({ ...wait, concerns: [reply('T_1', `Still missing ${index}.`)] });
+    }
+    expect(replies()).toHaveLength(3);
+    expect(alerts()).toEqual([]);
+
+    await pr.say('T_1', 'owner', '[Claude]\n\nAttempt 4.');
+    const answer = await pr.assess({ ...wait, concerns: [reply('T_1', 'Still missing 4.')] });
+    expect(replies()).toHaveLength(3);
+    expect(answer).toContain('three replies');
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]!.review!.concerns).toEqual(['T_1']);
+    expect(await pr.concern('T_1')).toMatchObject({
+      group: 'needs_you',
+      suggestedReply: 'Still missing 4.',
+    });
+
+    // Answering in chat resets the limit so the agent can reply again.
+    await pr.assess({
+      ...wait,
+      concerns: [reply('T_1', 'Owner confirmed strict parsing.')],
+      owner_answered: ['T_1'],
+    });
+    expect(replies()).toHaveLength(4);
+    expect(replies().at(-1)).toBe(`${LABEL}Owner confirmed strict parsing.`);
+  });
+
+  it('stops PR-level comment loops between autoreview and auto-fix after three replies', async () => {
+    await pr.propose('Check nullability.');
+    await pr.assess(wait);
+    for (let index = 1; index <= 4; index += 1) {
+      await pr.comment(`IC_${index}`, 'owner', `[Claude]\n\nQuestion ${index}?`);
+      await pr.assess({
+        ...wait,
+        concerns: [decide('T_1', { decision: 'waiting' })],
+        replies: [{ comment_id: `IC_${index}`, body: `Answer ${index}.` }],
+      });
+    }
+    expect(pr.submitted()).toHaveLength(4);
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({ advice: 'ask_owner' });
+  });
+
+  it('stops at once when the owner takes over', async () => {
+    await pr.propose('Check bounds.');
+    await pr.assess(wait);
+    expect(pr.submitted()).toHaveLength(1);
+
+    await pr.say('T_1', 'owner', '[Claude]\n\nFixed.');
+    await pr.world.assess({ ...wait, concerns: [reply('T_1', 'Still missing a test.')] });
+    await pr.world.env.client.request('reviews.setPermission', {
+      sessionId: pr.world.session.id,
+      permission: 'ask',
+    });
+    await pr.settle();
+    expect(pr.submitted()).toHaveLength(1);
+    expect(pr.resolves()).toEqual([]);
+    expect((await pr.concern('T_1')).suggestedReply).toBe('Still missing a test.');
+  });
+});

@@ -67,7 +67,7 @@ import {
 import { endOf, newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
 import { afterSubmit, approvalWait, permissionOf, type Moment } from './approval.ts';
-import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attention.ts';
+import { adviceOf, adviceText, attentionOf, commentsForOwner } from './attention.ts';
 import { withMatches } from './assessed-points.ts';
 import {
   concernsForUpdate,
@@ -345,7 +345,7 @@ export class ReviewSessionService {
       state: found.state,
       isOwn: found.viewerIsAuthor,
     };
-    const permission = pr.isOwn && chosen === 'autoreview' ? null : chosen;
+    const permission = chosen;
     const session = await this.sessions.create(
       {
         cwd: mainCheckout,
@@ -548,8 +548,6 @@ export class ReviewSessionService {
         throw new RpcError(`unknown permission ${String(permission)}`, 'invalid');
       const review = this.reviewOf(sessionId);
       const { following } = review;
-      if (permission === 'autoreview' && review.isOwn)
-        throw new RpcError('sessionhub cannot review your own pull request for you', 'invalid');
       const patch =
         permission === 'autoreview' && !isAutoreview(following)
           ? this.handedOver(review)
@@ -901,7 +899,7 @@ export class ReviewSessionService {
     const isTold = review.endedAt !== null || advice?.outcome === 'finish_review';
     const suggestions = isTold ? 0 : at.unsent.suggestions;
     const parts = [
-      ...(advice ? [ADVICE_TEXT[advice.outcome]] : []),
+      ...(advice ? [adviceText(advice.outcome, review.isOwn)] : []),
       ...(concerns > 0
         ? [`${concerns} ${concerns === 1 ? 'concern needs' : 'concerns need'} you`]
         : []),
@@ -1371,16 +1369,22 @@ export class ReviewSessionService {
 
   /** The change that stores what the owner decided about the concern in `thread`. */
   private marked(
-    { hostData: { viewer }, hostThreads, concernMarks, following }: ReviewRecord,
+    review: ReviewRecord,
     thread: HostReviewThread,
     group: ConcernMark['group'],
   ): Partial<ReviewRecord> {
-    if (viewer === null || !isConcern(thread, viewer)) return {};
+    const {
+      hostData: { viewer },
+      hostThreads,
+      concernMarks,
+      following,
+    } = review;
+    if (viewer === null || !isConcern(thread, review)) return {};
     const { id, resolved } = thread;
     const wasResolved = hostThreads.find((each) => each.id === id)?.resolved;
     const reopened = !resolved && (wasResolved || concernMarks[id]?.reopened);
     const mark = {
-      ...markOf(thread, viewer, group, following.code),
+      ...markOf(thread, review, group, following.code),
       ...(reopened ? { reopened: true as const } : {}),
     };
     return { concernMarks: { ...concernMarks, [id]: mark } };
@@ -1541,7 +1545,8 @@ export class ReviewSessionService {
     const host = this.hostOf(this.reviewOf(sessionId));
     try {
       await this.setResolved(host, sessionId, threadId, resolved);
-      const { hostThreads, hostData, following } = this.reviewOf(sessionId);
+      const current = this.reviewOf(sessionId);
+      const { hostThreads, hostData, following } = current;
       const viewer = hostData.viewer ?? host.viewer();
       const now = hostThreads.map((thread) =>
         thread.id === threadId
@@ -1552,7 +1557,10 @@ export class ReviewSessionService {
       const { closed: _, ...found } = { ...concerns[threadId]! };
       const state = stateOfThread(
         now.find(({ id }) => id === threadId)!,
-        viewer ?? '',
+        {
+          ...current,
+          hostData: { ...hostData, viewer },
+        },
       );
       this.store.updateReview(sessionId, {
         hostThreads: now,
@@ -1584,7 +1592,7 @@ export class ReviewSessionService {
     return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const thread = review.hostThreads.find((each) => each.id === id);
-      if (thread && isConcern(thread, review.hostData.viewer)) {
+      if (thread && isConcern(thread, review)) {
         this.decided(review, thread, settled);
         return null;
       }

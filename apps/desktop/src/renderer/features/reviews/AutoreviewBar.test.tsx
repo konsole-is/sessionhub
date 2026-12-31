@@ -69,12 +69,26 @@ describe('the line that says who runs the review', () => {
     expect(takeOver()).toBeVisible();
   });
 
+  it('shows on a pull request that the owner wrote, and Take over hands it back', async () => {
+    const { client, request, user } = show(
+      reviewView({ approval: runs, pullRequest: reviewPullRequest({ isOwn: true }) }),
+    );
+    expect(await screen.findByText('Claude runs this review.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Take over' }));
+    expect(request).toHaveBeenCalledWith('reviews.setPermission', {
+      sessionId: 's1',
+      permission: 'ask',
+    });
+    await client.invalidateQueries({ queryKey: keys.review('s1') });
+    expect(await screen.findByText('You review it yourself')).toBeVisible();
+    expect(takeOver()).not.toBeInTheDocument();
+  });
+
   it.each([
     ['the owner runs', { approval: approval() }],
     ['an older daemon reads', {}],
     ['merged', { approval: runs, pullRequest: reviewPullRequest({ state: 'merged' }) }],
     ['closed', { approval: runs, pullRequest: reviewPullRequest({ state: 'closed' }) }],
-    ['the owner wrote', { approval: runs, pullRequest: reviewPullRequest({ isOwn: true }) }],
   ] as const)('is not there for a review or a pull request that %s', async (_, patch) => {
     const { client } = show(reviewView(patch));
     await screen.findByRole('tab', { name: 'Your concerns' });

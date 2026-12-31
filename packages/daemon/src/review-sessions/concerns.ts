@@ -22,6 +22,7 @@ import {
   isFollowed,
   isKnown,
   isReplySent,
+  isReviewerComment,
   isRewritten,
   isSameThread,
   keyedComment,
@@ -29,6 +30,7 @@ import {
   ownKey,
   published,
   requestedAt,
+  resolvedByReviewer,
   sameState,
   saidReadyAt,
   saysReady,
@@ -38,6 +40,8 @@ import {
   type Following,
   type Heard,
   type Point,
+  type ReviewContext,
+  type ReviewIdentity,
   type ThreadState,
 } from './following.ts';
 import { openPoints, pointKey, stateOfPoint } from './points.ts';
@@ -77,20 +81,20 @@ export function isChangedSince(
 /** The mark for `thread` as it is now, at the changes `code` of the pull request. */
 export const markOf = (
   thread: HostReviewThread,
-  viewer: string,
+  review: ReviewIdentity,
   group: ConcernMark['group'],
   code = '',
 ): ConcernMark => ({
   group,
   resolved: thread.resolved,
-  known: byOthers(thread, viewer).map(commentKey),
+  known: byOthers(thread, review).map(commentKey),
   at: Date.now(),
   code,
 });
 
 /** The mark for `point` of `review` as it is now. */
 export const markOfPoint = (
-  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
+  review: ReviewContext,
   point: Point,
   group: ConcernMark['group'],
 ): ConcernMark => ({
@@ -105,14 +109,14 @@ export const markOfPoint = (
 /** The group of `thread` by its comments, its state on the host and the last decision `mark`. */
 function plainGroup(
   thread: HostReviewThread,
-  viewer: string,
+  review: ReviewIdentity & Pick<ReviewRecord, 'concernMarks'>,
   mark: ConcernMark | undefined,
 ): ConcernGroup {
-  const answers = newAnswers(thread, viewer);
+  const answers = newAnswers(thread, review);
   if (thread.resolved) {
     // Data from before sessionhub read who resolved a thread. The next read of the host adds it.
     if (thread.resolvedBy === undefined) return 'settled';
-    if (thread.resolvedBy !== viewer) return 'needs_you';
+    if (!resolvedByReviewer(thread, review)) return 'needs_you';
     // Without a mark of the resolved thread, nothing says if a comment came after the resolve.
     const isLater = mark?.resolved && answers.some((answer) => !isKnown(mark, answer));
     return isLater ? 'needs_you' : 'settled';
@@ -135,9 +139,15 @@ function assessedGroup(found: ConcernAssessment, done: boolean, reopens: boolean
 const knew = (found: ThreadState, id: string) =>
   found.replies.some((key) => keyedComment(key) === id);
 
-/** Whether the owner `viewer` started `thread`, and others can see it. */
-export const isConcern = (thread: HostReviewThread, viewer: string | null) =>
-  viewer !== null && published(thread)[0]?.author.login === viewer;
+/** Whether the reviewer started `thread`, and others can see it. */
+export const isConcern = (thread: HostReviewThread, review: ReviewIdentity) => {
+  const first = published(thread)[0];
+  return (
+    review.hostData.viewer !== null &&
+    first !== undefined &&
+    isReviewerComment(first, thread, review)
+  );
+};
 
 /**
  * The marks of a review whose host threads become `threads`. A mark of a resolved thread goes when
@@ -145,7 +155,7 @@ export const isConcern = (thread: HostReviewThread, viewer: string | null) =>
  * resolved gets a mark when the owner answered in it on the host since the stored threads.
  */
 export function marksAfterRead(
-  review: Pick<ReviewRecord, 'hostData' | 'hostThreads' | 'concernMarks' | 'following'>,
+  review: ReviewIdentity & Pick<ReviewRecord, 'hostThreads' | 'concernMarks'>,
   threads: HostReviewThread[],
 ): ConcernMarks {
   const { viewer } = review.hostData;
@@ -163,15 +173,15 @@ export function marksAfterRead(
       const { reopened: _, ...mark } = marks[thread.id]!;
       marks[thread.id] = mark;
     }
-    if (reopened || !before?.resolved || !isConcern(thread, viewer)) continue;
+    if (reopened || !before?.resolved || !isConcern(thread, review)) continue;
     const mark = marks[thread.id];
-    if (mark && holds(mark, thread, viewer)) continue;
-    if (plainGroup(thread, viewer, mark) !== 'needs_you') continue;
-    const last = aroundLastOwn(thread, viewer);
+    if (mark && holds(mark, thread, review)) continue;
+    if (plainGroup(thread, review, mark) !== 'needs_you') continue;
+    const last = aroundLastOwn(thread, review);
     if (!last.own || published(before).some(({ id }) => id === last.own?.id)) continue;
     if (!writtenByOwner(thread, review).some(({ id }) => id === last.own?.id)) continue;
     const then = { ...thread, comments: last.before };
-    marks[thread.id] = markOf(then, viewer, 'waiting', review.following.code);
+    marks[thread.id] = markOf(then, review, 'waiting', review.following.code);
   }
   return marks;
 }
@@ -189,12 +199,9 @@ export function withReopened(
   return entries.length > 0 ? { ...concerns, ...Object.fromEntries(entries) } : concerns;
 }
 
-/** The threads of `review` that the owner started, in the order of the host. */
-export const concernThreads = ({
-  hostData: { viewer },
-  hostThreads,
-}: Pick<ReviewRecord, 'hostData' | 'hostThreads'>) =>
-  hostThreads.filter((thread) => isConcern(thread, viewer));
+/** The threads of `review` that the reviewer started, in the order of the host. */
+export const concernThreads = (review: ReviewIdentity & Pick<ReviewRecord, 'hostThreads'>) =>
+  review.hostThreads.filter((thread) => isConcern(thread, review));
 
 /** What `concernsOf` needs to know about a thread or a point. */
 interface Subject {
@@ -226,26 +233,26 @@ interface Subject {
 }
 
 function threadSubject(thread: HostReviewThread, review: ReviewRecord): Subject {
-  const viewer = review.hostData.viewer ?? '';
-  const byViewer = thread.resolved && thread.resolvedBy === viewer;
-  const byAgent = byViewer && review.following.concerns[thread.id]?.closed === true;
+  const byReviewer = resolvedByReviewer(thread, review);
+  const byAgent = byReviewer && review.following.concerns[thread.id]?.closed === true;
+  const last = published(thread).at(-1);
   return {
     concern: { id: thread.id, kind: 'thread' },
-    state: stateOfThread(thread, viewer),
-    closed: byViewer && !byAgent,
+    state: stateOfThread(thread, review),
+    closed: byReviewer && !byAgent,
     own: ownKey(thread, review),
-    answered: published(thread).at(-1)?.author.login === viewer,
+    answered: last !== undefined && isReviewerComment(last, thread, review),
     approved: isApprovedThread(thread, review),
     isUnchanged: (found) => isSameThread(found, thread, review),
     isAbout: (found) => isAbout(found, thread, review),
-    holds: (mark) => holds(mark, thread, viewer),
+    holds: (mark) => holds(mark, thread, review),
     isAnswered: (found, mark) =>
       // The host does not say when someone resolved it, but the mark of a reply does.
-      (found.resolved && thread.resolvedBy !== viewer && !mark?.resolved) ||
-      newAnswers(thread, viewer).some(({ id }) => knew(found, id)),
-    askedMoreAt: (mark) => askedMoreAt(thread, mark, viewer),
+      (found.resolved && !byReviewer && !mark?.resolved) ||
+      newAnswers(thread, review).some(({ id }) => knew(found, id)),
+    askedMoreAt: (mark) => askedMoreAt(thread, mark, review),
     // The host names the owner for it, and the owner decided nothing.
-    plain: (mark) => plainGroup(byAgent ? { ...thread, resolved: false } : thread, viewer, mark),
+    plain: (mark) => plainGroup(byAgent ? { ...thread, resolved: false } : thread, review, mark),
   };
 }
 

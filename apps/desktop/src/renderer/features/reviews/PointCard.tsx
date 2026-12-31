@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ReviewConcern, ReviewPoint } from '@sessionhub/protocol';
+import { isAutoreviewText, type ReviewConcern, type ReviewPoint } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
@@ -70,6 +70,7 @@ function SinceThen({ point }: { point: ReviewPoint }) {
           const comment = commentOf(view, match.id);
           if (!comment) return null;
           const own = comment.author.login === viewer;
+          const canUnmatch = !own || (view.pullRequest.isOwn && !isAutoreviewText(comment.body));
           return (
             <li key={match.id}>
               <div className={styles.sinceHead}>
@@ -77,7 +78,7 @@ function SinceThen({ point }: { point: ReviewPoint }) {
                   <b>{own ? 'You' : comment.author.login} commented on the pull request</b>{' '}
                   <small>{when(comment.at)}</small> <NewMark id={match.id} />
                 </span>
-                {!own && <Unmatch point={point} commentId={match.id} />}
+                {canUnmatch && <Unmatch point={point} commentId={match.id} />}
               </div>
               <Markdown breaks text={comment.body} />
             </li>
@@ -278,7 +279,10 @@ export function AboutConcerns({
   onOpen: (id: string) => void;
 }) {
   const { view } = useReviewState();
-  const own = commentOf(view, commentId)?.author.login === view.host?.viewer;
+  const comment = commentOf(view, commentId);
+  const own = comment?.author.login === view.host?.viewer;
+  const canUnmatch =
+    !own || (view.pullRequest.isOwn && !!comment && !isAutoreviewText(comment.body));
   const points = (view.points ?? []).filter(
     ({ removed, since }) =>
       !removed && since.some((match) => match.kind === 'comment' && match.id === commentId),
@@ -289,7 +293,7 @@ export function AboutConcerns({
       <button type="button" onClick={() => onOpen(point.id)}>
         {point.text}
       </button>
-      {!own && <Unmatch point={point} commentId={commentId} />}
+      {canUnmatch && <Unmatch point={point} commentId={commentId} />}
     </div>
   ));
 }

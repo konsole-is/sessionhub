@@ -1,7 +1,7 @@
 import type { HostComment, ReviewAdvice, ReviewConcern, SessionAlert } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvalWait, finishReason, type Moment } from './approval.ts';
+import { approvalWait, finishReason, isAssessed, type Moment } from './approval.ts';
 import { concernParts, concernsOf, concernThreads, ownInConcerns } from './concerns.ts';
 import {
   ASSESS_MS,
@@ -9,7 +9,9 @@ import {
   awaitsAgent,
   awaitsRequest,
   commentKey,
+  isAutoreview,
   isFollowed,
+  isOwnAutoreview,
   lastReviewAt,
   openRequest,
   ownKey,
@@ -32,6 +34,10 @@ export const ADVICE_TEXT: Record<ReviewAdvice['outcome'], string> = {
   ask_owner: 'Your decision',
   finish_review: 'Finish your review',
 };
+
+/** What the owner must do, without promising an approval on their own pull request. */
+export const adviceText = (outcome: ReviewAdvice['outcome'], isOwn = false): string =>
+  outcome === 'approve' && isOwn ? 'Review finished' : ADVICE_TEXT[outcome];
 
 /** Whether the agent hears of `comment`, so that the owner does not hear of it first. */
 export function awaitsAssessment(comment: NewComment, review: ReviewRecord): boolean {
@@ -60,7 +66,7 @@ function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number
     !ownReplies.includes(commentKey(each)) &&
     !(each.id in following.updates) &&
     !matched.has(each.id);
-  if (hostData.comments.some(isAnswer)) return true;
+  if (!isOwnAutoreview(review) && hostData.comments.some(isAnswer)) return true;
   if (authorAsks || asked.length === 0) return false;
   const open = new Set([...threads, ...points].map(({ id }) => id));
   const own = ownInConcerns(review);
@@ -147,6 +153,13 @@ function assessedAdvice(
   const isMoved =
     assessment.head !== head || assessment.base !== base || assessment.baseRefName !== baseRefName;
   if (outcome === 'approve') {
+    if (review.isOwn) {
+      if (!isAutoreview(following) || review.endedAt !== null || moment.sendsRound) return null;
+      const concerns = concernsOf(review, moment);
+      if (concerns.some(({ group }) => group !== 'settled') || !isAssessed(review, concerns))
+        return null;
+      return { outcome, reason, at };
+    }
     const wait = approvalWait(review, moment);
     if (wait === 'unfinished' || wait === 'pending')
       return { outcome: 'finish_review', reason: finishReason(review, moment.unsent), at };
@@ -182,8 +195,10 @@ export interface Attention {
 
 /** Names what the owner asks for in `point` and what belongs to it. An edit makes another key. */
 function pointCallKey(point: Point, review: ReviewRecord): string {
-  const { comments, reviews } = review.hostData;
-  const keys = new Map([...comments, ...reviews].map((each) => [each.id, commentKey(each)]));
+  const { comments, reviews, sentReviews } = review.hostData;
+  const keys = new Map(
+    [...comments, ...reviews, ...sentReviews].map((each) => [each.id, commentKey(each)]),
+  );
   const matches = point.since.map((match) =>
     match.kind === 'commit' ? match.oid : (keys.get(match.id) ?? match.id),
   );
@@ -195,7 +210,7 @@ function pointCallKey(point: Point, review: ReviewRecord): string {
 /** What the agent found that needs the owner now. */
 export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   if (!isFollowed(review)) return [];
-  const { following, hostData } = review;
+  const { following } = review;
   const threads = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
   const points = new Map(openPoints(review).map((point) => [point.id, point]));
   const calls: Attention[] = concernsOf(review, moment)
@@ -204,7 +219,7 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
       const { id } = concern;
       const thread = threads.get(id);
       if (!thread) return { key: pointCallKey(points.get(id)!, review), concern };
-      const { replies, resolved } = stateOfThread(thread, hostData.viewer!);
+      const { replies, resolved } = stateOfThread(thread, review);
       const own = ownKey(thread, review);
       const answers = following.concerns[id]?.answers ?? [];
       const outside = answers.length > 0 ? [[...answers].sort()] : [];
@@ -278,7 +293,7 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
     const { outcome, reason } = advice!;
     return {
       sessionId,
-      title: `${label}: ${ADVICE_TEXT[outcome]}`,
+      title: `${label}: ${adviceText(outcome, review.isOwn)}`,
       body: firstLine(reason),
       tab: outcome === 'review_again' || outcome === 'finish_review' ? 'changes' : 'reviews',
       advice: outcome,

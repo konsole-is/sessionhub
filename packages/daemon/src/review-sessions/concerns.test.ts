@@ -32,6 +32,9 @@ const thread = (
 
 const asked = comment('owner', 1);
 const answer = comment('mona', 2);
+const ownerReview = reviewRecord({
+  hostData: { viewer: 'owner', comments: [], reviews: [], sentReviews: [] },
+});
 
 const group = (
   hostThread: HostReviewThread,
@@ -82,7 +85,7 @@ describe('concernsOf', () => {
   });
 
   it('keeps a decision of an older version, which has the ids of the comments only', () => {
-    const mark = { ...markOf(thread([asked, answer]), 'owner', 'settled'), known: [answer.id] };
+    const mark = { ...markOf(thread([asked, answer]), ownerReview, 'settled'), known: [answer.id] };
     expect(group(thread([asked, answer]), { T1: mark })).toBe('settled');
     expect(group(thread([asked, answer, comment('mona', 3)]), { T1: mark })).toBe('needs_you');
   });
@@ -94,7 +97,7 @@ describe('concernsOf', () => {
   });
 
   describe('a concern that the owner settled', () => {
-    const settled = (at: HostReviewThread) => ({ T1: markOf(at, 'owner', 'settled') });
+    const settled = (at: HostReviewThread) => ({ T1: markOf(at, ownerReview, 'settled') });
 
     it('stays settled until someone else writes in it', () => {
       const before = thread([asked, answer]);
@@ -124,7 +127,7 @@ describe('concernsOf', () => {
 
   it('waits after the owner answered in a resolved thread, until it changes again', () => {
     const resolved = thread([asked], { resolved: true, resolvedBy: 'mona' });
-    const marks = { T1: markOf(resolved, 'owner', 'waiting') };
+    const marks = { T1: markOf(resolved, ownerReview, 'waiting') };
     expect(group(resolved, marks)).toBe('waiting');
     expect(group(thread([asked, answer], { resolved: true, resolvedBy: 'mona' }), marks)).toBe(
       'needs_you',
@@ -157,7 +160,7 @@ describe('marksAfterRead', () => {
   });
 
   it('forgets that the owner reopened a thread once it is resolved again', () => {
-    const mark = { ...markOf(thread([asked]), 'owner', 'waiting'), reopened: true as const };
+    const mark = { ...markOf(thread([asked]), ownerReview, 'waiting'), reopened: true as const };
     const open = thread([asked]);
     expect(after(open, open, { T1: mark })).toEqual({ T1: mark });
     const { reopened: _, ...plain } = mark;
@@ -178,7 +181,7 @@ describe('marksAfterRead', () => {
     'needs the owner when a %s concern is reopened and resolved again',
     (decision) => {
       const resolved = thread([asked], byMona);
-      const marks = { T1: markOf(resolved, 'owner', decision) };
+      const marks = { T1: markOf(resolved, ownerReview, decision) };
       const reopened = after(resolved, thread([asked]), marks);
       expect(group(resolved, after(thread([asked]), resolved, reopened))).toBe('needs_you');
       const byLee = thread([asked], { resolved: true, resolvedBy: 'lee' });
@@ -188,13 +191,13 @@ describe('marksAfterRead', () => {
 
   it('keeps a decision about data that did not say who resolved the thread', () => {
     const { resolvedBy: _, ...old } = thread([asked], { resolved: true });
-    const marks = { T1: markOf(old, 'owner', 'settled') };
+    const marks = { T1: markOf(old, ownerReview, 'settled') };
     expect(after(old, thread([asked], byMona), marks)).toEqual(marks);
   });
 
   it('keeps a decision of the owner', () => {
     const before = thread([asked], byMona);
-    const marks = { T1: markOf(before, 'owner', 'settled') };
+    const marks = { T1: markOf(before, ownerReview, 'settled') };
     expect(after(before, thread([asked, comment('owner', 3)], byMona), marks)).toEqual(marks);
   });
 });
