@@ -521,12 +521,13 @@ export class GeminiAdapter {
   questionAnswered(sessionId: string, submittedAt?: number) {
     for (const launch of this.launches.values()) {
       if (launch.sessionId !== sessionId) continue;
-      const canceledAt = launch.nonIdleStop?.canceledAt;
+      const stop = launch.nonIdleStop;
       if (
         !launch.turn &&
-        canceledAt !== undefined &&
+        stop &&
         submittedAt !== undefined &&
-        submittedAt > canceledAt
+        Number.isFinite(submittedAt) &&
+        (stop.canceledAt === undefined || submittedAt > stop.canceledAt)
       )
         this.submitted(launch, submittedAt);
       if (launch.savedAttention?.attentionKind === 'question') delete launch.savedAttention;

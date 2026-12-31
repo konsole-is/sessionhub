@@ -5205,6 +5205,7 @@ it.skipIf(process.platform === 'win32').each([
 });
 
 it.each([
+  { timing: 'after an ordinary Stop', offset: 2, accepted: true, ordinary: true },
   { timing: 'newer', offset: 1, accepted: true },
   { timing: 'older', offset: -1, accepted: false },
   { timing: 'simultaneous', offset: 0, accepted: false },
@@ -5212,8 +5213,8 @@ it.each([
   { timing: 'before another partial Stop', offset: 1, accepted: true, later: 'NO_TOOL_CALL' },
   { timing: 'before another cancellation', offset: 1, accepted: false, later: 'ERROR' },
 ])(
-  'reconciles an uncertain choice receipt after partial cancellation ($timing)',
-  async ({ offset, accepted, invoked, later }) => {
+  'reconciles an uncertain choice receipt after a partial Stop ($timing)',
+  async ({ offset, accepted, invoked, later, ordinary }) => {
     const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
     onTestFinished(() => support.mockRestore());
     const a = await start();
@@ -5225,12 +5226,12 @@ it.each([
     await queue.settle();
     expect(queue.pending(a.id)?.state).toBe('uncertain');
     const [{ text, transcriptPath }] = send.mock.calls[0]!;
-    const canceledAt = Date.now();
-    await hook('a', 'Stop', { fullyIdle: false, terminationReason: 'USER_CANCELED' }, canceledAt);
-    const submittedAt = canceledAt + offset;
-    await waitFor(() => Date.now() > canceledAt + 2);
-    if (later)
-      await hook('a', 'Stop', { fullyIdle: false, terminationReason: later }, canceledAt + 2);
+    const stopAt = Date.now();
+    const terminationReason = ordinary ? 'NO_TOOL_CALL' : 'USER_CANCELED';
+    await hook('a', 'Stop', { fullyIdle: false, terminationReason }, stopAt);
+    const submittedAt = stopAt + offset;
+    await waitFor(() => Date.now() > stopAt + 2);
+    if (later) await hook('a', 'Stop', { fullyIdle: false, terminationReason: later }, stopAt + 2);
     if (invoked) {
       await hook('a', 'PreInvocation', { lastUserInput: text }, submittedAt);
       await call('a', 'end_turn', completionReport);
@@ -5244,10 +5245,16 @@ it.each([
       },
     ]);
     const running = () => a.status('a', { subagents: [{ status: 'running' }] });
-    await running();
+    if (ordinary) await a.status('a', { agent_state: 'unknown' });
+    else await running();
     await queue.settle();
     expect(queue.pending(a.id)).toBeUndefined();
     expect(send).toHaveBeenCalledOnce();
+    if (ordinary) {
+      await hook('a', 'Stop', { fullyIdle: true }, stopAt + 1);
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      expect(a.session().state).toBe('working');
+    }
     await running();
     expect((await daemon.sessions.restartStatus()).safe).toBe(false);
     if (!accepted)
