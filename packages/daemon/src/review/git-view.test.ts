@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Config, type Notifications } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
-import { HostUnavailableError, RateLimitError } from '../hosts/code-host.ts';
+import { HostUnavailableError, RateLimitError, type ItemRead } from '../hosts/code-host.ts';
 import { HostRegistry } from '../hosts/registry.ts';
 import { ReviewService } from './review-service.ts';
 import { FakeCodeHost, issueRead, prRead } from '../../test/fake-code-host.ts';
@@ -200,6 +200,47 @@ describe('ReviewService items', () => {
       store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
       await reviews.poll(true);
       expect(reviews.gitView('other').items[0]).toMatchObject({ url: ISSUE, waiting: [] });
+    });
+
+    /** Archives the session while the host answers the next read. */
+    const archiveDuringRead = (
+      { store, host, reviews }: Awaited<ReturnType<typeof inProject>>,
+      read: ItemRead,
+    ) => {
+      store.updateSession('child', { state: 'idle' });
+      host.answer = () => {
+        store.updateSession('child', { state: 'archived' });
+        reviews.sessionArchived();
+        return read;
+      };
+    };
+
+    it.each([
+      ['a poll', (reviews: ReviewService) => reviews.poll(true)],
+      [
+        'the read after a reply',
+        (reviews: ReviewService) =>
+          reviews.reply('github:acme/widgets#12', { kind: 'item' }, 'Thanks'),
+      ],
+    ])('lets nothing old wait when the archive comes during %s', async (_name, readAgain) => {
+      const world = await inProject(ISSUE, 'issue');
+      const { store, host, reviews } = world;
+      archiveDuringRead(world, issueRead());
+      await readAgain(reviews);
+      store.addArtifact('other', { kind: 'issue', title: '#12', url: ISSUE });
+      host.answer = commented;
+      await reviews.poll(true);
+      expect(reviews.gitView('other').items[0]).toMatchObject({ url: ISSUE, waiting: [] });
+    });
+
+    it('shows a merge that a read finds during the archive, and writes no activity', async () => {
+      const world = await inProject(PR, 'pr');
+      const { store, reviews } = world;
+      const before = store.activityOf(['child']);
+      archiveDuringRead(world, prRead({ state: 'MERGED' }));
+      await reviews.poll(true);
+      expect(reviews.gitView('child').items[0]).toMatchObject({ pullRequest: { state: 'merged' } });
+      expect(store.activityOf(['child'])).toEqual(before);
     });
 
     it('tells its project of a read that a session outside the project caused', async () => {

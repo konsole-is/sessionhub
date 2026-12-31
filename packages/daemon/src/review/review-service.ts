@@ -365,6 +365,19 @@ export class ReviewService {
     this.currentItems(this.store.hostItems());
   }
 
+  /**
+   * The item as it is now, when a session that registered it was archived after `member` was
+   * made. Null when no session has it any more.
+   */
+  private afterArchives(member: ItemMember): ItemMember | null {
+    const archived = (id: string) => this.store.getSession(id)?.state === 'archived';
+    if (member.linkedOnly || ![...member.sessions.keys()].some(archived)) return member;
+    const items = this.currentItems(this.store.hostItems());
+    return (
+      items.tracked.get(member.key) ?? items.archived.find(({ key }) => key === member.key) ?? null
+    );
+  }
+
   /** The sessions that work on a pull request or an issue of the host. */
   private sessionsOn(hostId: string): Set<string> {
     const { members } = itemMembers(this.store.trackedItems(), this.store.hostItems(), (url) =>
@@ -495,11 +508,14 @@ export class ReviewService {
    */
   private async keepRead(
     host: CodeHost,
-    member: ItemMember,
+    asked: ItemMember,
     read: ItemRead | undefined,
     start: ReadStart,
     fetches: Map<string, BaseFetch>,
   ): Promise<boolean> {
+    // A session can be archived while the host answers.
+    const member = this.afterArchives(asked);
+    if (!member) return false;
     // Reads can overlap, and one that started earlier can end later.
     if (start.order < (this.readThisRun.get(member.key)?.order ?? 0)) return false;
     const previous = this.store.hostItems().get(member.key);
