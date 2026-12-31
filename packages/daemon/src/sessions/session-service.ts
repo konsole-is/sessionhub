@@ -702,6 +702,13 @@ interface SavedProjectPrompt {
 
 type Interrupted = string | SavedProjectPrompt;
 
+interface ShellLaunch {
+  command: string;
+  hosted: HostedLaunch | undefined;
+  gemini: boolean;
+  beforeSubmit?: () => void;
+}
+
 interface Continuation {
   conversation: string;
   queued: boolean;
@@ -2617,8 +2624,7 @@ export class SessionService {
         : (agentConfig?.command ?? session.agent);
     const codex = this.isCodex(session.agent) || this.isCodexCommand(resume);
     if (session.needsReopen && !interrupted) interrupted = this.savedInitialPrompt(sessionId);
-    const initial =
-      session.needsReopen && typeof interrupted === 'object' ? interrupted : undefined;
+    let initial = session.needsReopen && typeof interrupted === 'object' ? interrupted : undefined;
     if (!initial && typeof interrupted === 'object' && interrupted.automatic)
       return publicSession(session);
     const checkAssignment = () => {
@@ -2761,14 +2767,21 @@ export class SessionService {
       }
       if (sibling) this.startingSiblings.set(sessionId, sibling);
       try {
+        const command = this.launchCommand(
+          sessionId,
+          resume,
+          model !== null && template !== undefined ? modelArgs(template) : '',
+          prompt ? promptArgs(agentConfig?.prompt) : '',
+        );
+        if (initial && agentSessionId && configured !== undefined) {
+          const { projectId, stepIds } = initial;
+          command.beforeSubmit = () => {
+            initial = this.markPromptSubmitted(sessionId, projectId, agentSessionId, stepIds);
+          };
+        }
         const launched = await this.startAgentTerminal(
           this.get(sessionId),
-          this.launchCommand(
-            sessionId,
-            resume,
-            model !== null && template !== undefined ? modelArgs(template) : '',
-            prompt ? promptArgs(agentConfig?.prompt) : '',
-          ),
+          command,
           {
             ...(prompt ? this.promptEnv(prompt) : {}),
             ...(model !== null ? { SESSIONHUB_MODEL: model } : {}),
@@ -2808,7 +2821,7 @@ export class SessionService {
           conversation,
           ...(initial && { initial }),
           ...(initial?.refused && { retry: { delay: 0 } }),
-          queued: !!initial?.submitted || configured !== undefined,
+          queued: !!initial?.submitted,
           ...(this.gemini.has(terminal.id) && {
             geminiReady: this.gemini.restartCheck(session, !!initial),
           }),
@@ -3146,6 +3159,17 @@ export class SessionService {
   hasSubmittedPrompt(session: SessionRecord): boolean {
     const saved = this.savedInitialPrompt(session.id);
     return !!saved?.submitted && this.currentProjectPrompt(session, saved);
+  }
+
+  private markPromptSubmitted(
+    sessionId: string,
+    projectId: string,
+    conversation: string,
+    stepIds: string[],
+  ): SavedProjectPrompt {
+    const marker: SavedProjectPrompt = { projectId, stepIds, conversation, submitted: true };
+    this.store.setValue(initialPromptKey(sessionId), JSON.stringify(marker));
+    return marker;
   }
 
   rememberInitialPrompt(session: SessionRecord, conversation: unknown): void {
@@ -4850,14 +4874,12 @@ export class SessionService {
               inboxOnly,
               returnOnInboxRejection: inboxOnly || this.queueOpen(sessionId),
               beforeSubmit: () => {
-                const marker: SavedProjectPrompt = {
+                pending.initial = this.markPromptSubmitted(
+                  sessionId,
                   projectId,
-                  stepIds: initial?.stepIds ?? [],
-                  conversation: pending.conversation,
-                  submitted: true,
-                };
-                this.store.setValue(initialPromptKey(sessionId), JSON.stringify(marker));
-                pending.initial = marker;
+                  pending.conversation,
+                  initial?.stepIds ?? [],
+                );
                 delete pending.retry;
               },
               onInboxRejected: () => {
@@ -5263,7 +5285,12 @@ export class SessionService {
     return prompt;
   }
 
-  private launchCommand(sessionId: string, command: string, model: string, prompt = '') {
+  private launchCommand(
+    sessionId: string,
+    command: string,
+    model: string,
+    prompt = '',
+  ): ShellLaunch {
     const instructions = this.instructionArgs(sessionId, command);
     const shell = this.shellName();
     const session = this.get(sessionId);
@@ -5418,7 +5445,7 @@ export class SessionService {
 
   private async startAgentTerminal(
     session: SessionRecord,
-    launch: { command: string; hosted: HostedLaunch | undefined; gemini: boolean },
+    launch: ShellLaunch,
     extraEnv: Record<string, string> = {},
     mayStart = () => this.mayLaunch(session.id),
     trust?: SessionWorktree['trust'],
@@ -5483,11 +5510,7 @@ export class SessionService {
 
   private async launchInShell(
     record: TerminalRecord,
-    {
-      command,
-      hosted,
-      gemini,
-    }: { command: string; hosted: HostedLaunch | undefined; gemini: boolean },
+    { command, hosted, gemini, beforeSubmit }: ShellLaunch,
     extraEnv: Record<string, string>,
     mayStart: () => boolean,
     trust?: SessionWorktree['trust'],
@@ -5605,6 +5628,7 @@ export class SessionService {
           input = `${cd} ${folder} || exit 1; ${input}`;
         }
       }
+      const restoredCodexPrompt = codex && !!this.savedInitialPrompt(record.sessionId)?.submitted;
       try {
         if (gemini) {
           rejectControlCharacters(resolve(this.shellStateDir), 'runtime folder');
@@ -5628,6 +5652,7 @@ export class SessionService {
           this.geminiExits.set(record.id, exit);
           input += csh ? exit.suffix.replaceAll('!', '\\!') : exit.suffix;
         }
+        beforeSubmit?.();
         this.host.write(record.id, input + '\r');
         if (gemini) this.store.setValue(geminiKey(record.sessionId), 'active');
       } catch (error) {
@@ -5646,7 +5671,6 @@ export class SessionService {
       const reports = codex
         ? initialPromptPending
         : instructionsFor(launchedCommand, this.shellName())?.tracksTurns;
-      const restoredCodexPrompt = codex && !!this.savedInitialPrompt(record.sessionId)?.submitted;
       if (reports || onFailure || restoredCodexPrompt)
         this.unreported.set(record.sessionId, {
           terminalId: record.id,

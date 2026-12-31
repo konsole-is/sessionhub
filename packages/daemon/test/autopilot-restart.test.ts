@@ -812,9 +812,28 @@ describe('restart before a project session begins its first turn', () => {
     await setImmediate();
     expect(send).not.toHaveBeenCalled();
     expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    const shown = () => daemon.sessions.asShown([daemon.sessions.get(id)])[0]!;
+    await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+    expect(shown().attention ?? '').not.toMatch(/holds a project slot/i);
     await restart();
-    await waitFor(() => send.mock.calls.length > 0);
-    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the parser.'));
+    await daemon.sessions.refreshAgents();
+    await setImmediate();
+    expect(send).not.toHaveBeenCalled();
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+    expect(shown().attention).toMatch(/holds a project slot/i);
+  });
+
+  it('blocks another task-bearing resume after the shell submitted a refused Codex assignment', async () => {
+    const { id, send, restart } = await startCodexProject();
+    send.mockResolvedValueOnce(false);
+    await restart();
+    await waitFor(() => send.mock.calls.length > 0 && !daemon.sessions.hasPendingPrompt(id));
+    await restart(' -- "Check the parser."');
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    await blockedRestart(id);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+    expect(send).toHaveBeenCalledOnce();
   });
 
   it('releases a refused first assignment and retries it in a manual project', async () => {
@@ -898,7 +917,16 @@ describe('restart before a project session begins its first turn', () => {
     const output = TerminalHost.prototype.waitForOutput;
     const ready = vi.spyOn(TerminalHost.prototype, 'waitForOutput');
     const resume = vi.spyOn(SessionService.prototype, 'resumeAfterStart');
-    const write = vi.spyOn(TerminalHost.prototype, 'write');
+    const submittedAtWrite: boolean[] = [];
+    const original = TerminalHost.prototype.write;
+    const write = vi.spyOn(TerminalHost.prototype, 'write').mockImplementation(function (
+      this: TerminalHost,
+      ...args
+    ) {
+      if (args[1].includes('Original owner instructions'))
+        submittedAtWrite.push(daemon.sessions.hasSubmittedPrompt(daemon.sessions.get(id)));
+      return original.call(this, ...args);
+    });
     onTestFinished(() => write.mockRestore());
     try {
       if (duringLaunch)
@@ -923,18 +951,17 @@ describe('restart before a project session begins its first turn', () => {
       ready.mockRestore();
       resume.mockRestore();
     }
-    const commands = () =>
-      write.mock.calls.filter(([, text]) => text.includes('Original owner instructions'));
-    expect(commands()).toHaveLength(0);
+    expect(submittedAtWrite).toHaveLength(0);
+    expect(daemon.sessions.hasSubmittedPrompt(daemon.sessions.get(id))).toBe(false);
     expect(daemon.sessions.get(id)).toMatchObject({ state: 'idle', needsReopen: true });
     expect(daemon.sessions.launchOf(id)).toBeUndefined();
-    return { ...task, commands, restart };
+    return { ...task, submittedAtWrite, restart };
   };
 
   it.each(['pause', 'late pause', 'missing declaration'] as const)(
     'defers a matching automatic resume task until ready with a slot (%s)',
     async (block) => {
-      const { id, projectId, view, enable, output, assignment, commands, hook } =
+      const { id, projectId, view, enable, output, assignment, submittedAtWrite, hook } =
         await deferredProfile(block);
       const release = daemon.projects.reserveStart(projectId);
       const reopen = vi.spyOn(daemon.sessions, 'reopen');
@@ -961,14 +988,14 @@ describe('restart before a project session begins its first turn', () => {
       await daemon.sessions.refreshAgents();
       await setImmediate();
       expect(reopen).toHaveBeenCalledOnce();
-      expect(commands()).toHaveLength(1);
+      expect(submittedAtWrite).toEqual([true]);
       expect(send).not.toHaveBeenCalled();
       expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
     },
   );
 
   it('drops a deferred automatic resume when the session loses its assignment', async () => {
-    const { view, projectId, enable, commands, restart } = await deferredProfile('pause');
+    const { view, projectId, enable, submittedAtWrite, restart } = await deferredProfile('pause');
     const change = daemon.projects.changePlan({
       projectId,
       changes: [{ kind: 'remove', stepId: view().steps[0]!.id }],
@@ -979,7 +1006,7 @@ describe('restart before a project session begins its first turn', () => {
     await setImmediate();
     await setImmediate();
     expect(reopen).not.toHaveBeenCalled();
-    expect(commands()).toHaveLength(0);
+    expect(submittedAtWrite).toHaveLength(0);
     const resume = vi.spyOn(SessionService.prototype, 'resumeAfterStart');
     try {
       await restart();
@@ -987,7 +1014,7 @@ describe('restart before a project session begins its first turn', () => {
     } finally {
       resume.mockRestore();
     }
-    expect(commands()).toHaveLength(0);
+    expect(submittedAtWrite).toHaveLength(0);
   });
 
   const finishDocsTurn = async (docs: string) => {
@@ -1130,7 +1157,7 @@ describe('restart before a project session begins its first turn', () => {
     [' -- "Check the parser."', 'Check the parser.'],
     [' summarize', 'summarize'],
   ])(
-    'recovers a Claude profile task %s once when the resume command stops supplying it',
+    'does not repeat a Claude profile task %s when the resume command stops supplying it',
     async (suffix, task) => {
       const program = fakeClaude(home);
       const profile = (resume: string) =>
@@ -1171,12 +1198,9 @@ describe('restart before a project session begins its first turn', () => {
         await checkIn();
         await Promise.all(continuations.mock.results.map(({ value }) => value));
         expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
-        if (supplied) {
-          expect(send).not.toHaveBeenCalled();
-          await profile('');
-        }
+        expect(send).not.toHaveBeenCalled();
+        if (supplied) await profile('');
       }
-      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(task));
     },
   );
 
