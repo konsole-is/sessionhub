@@ -605,6 +605,33 @@ describe('the project part of a reminder', () => {
       expect(first ?? '').not.toContain(question);
     });
 
+    it('keeps an earlier answer for the newer turn when the older turn is ready first', async () => {
+      const { dir } = repo();
+      const release: (() => void)[] = [];
+      const turns = new TurnReports({
+        roots: async () => [dir],
+        covered: () => new Set(['restore.go']),
+        linkedTests: () => new Set(),
+        sharedDocuments: () => [],
+        earlierWork: () => new Promise((resolve) => release.push(() => resolve(new Map()))),
+        earlierWorkMs: 60_000,
+      });
+      const asked = ask(turns);
+      await vi.waitFor(() => expect(release).toHaveLength(1));
+      release.shift()!();
+      await asked;
+      change(dir);
+      const older = turns.end('s1', false);
+      await turns.start('s1', Date.now());
+      change(dir, 'package app\n\nfunc restore() error { return nil }\n');
+      const newer = turns.end('s1', false);
+      const [releaseOlder, releaseNewer] = release;
+      releaseOlder!();
+      expect((await older) ?? '').not.toContain(question);
+      releaseNewer!();
+      expect(await newer).toContain(`Does the answer of the owner ${question}`);
+    });
+
     it('keeps the answer when a prompt arrives during the comparison of the documents', async () => {
       const { dir } = repo();
       let prompt = () => {};

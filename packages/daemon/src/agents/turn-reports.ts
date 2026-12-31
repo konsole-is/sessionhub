@@ -20,8 +20,6 @@ const TEST_FILE = /(\.(test|spec)\.[cm]?[jt]sx?|_test\.(go|py))$|(^|\/)test_[^/]
 /** What one turn of a session did, from its prompt to its stop. */
 interface Turn {
   startedAt: number;
-  /** Counts the turns of all sessions, so a later turn has a higher number. */
-  order: number;
   /** The git repositories of the session, each as it was when the turn started. */
   roots: Promise<Map<string, RootStart>>;
   /** Absolute paths of the files that edit tools wrote, also those that git does not list. */
@@ -115,10 +113,11 @@ export class TurnReports {
   private readonly ends = new Map<string, TurnEnd>();
   /**
    * The sessions whose question the owner answered, while no turn since then changed files
-   * or recorded a change in the project. The value is the order of the turn with the answer.
+   * or recorded a change in the project.
    */
-  private readonly answered = new Map<string, number>();
-  private started = 0;
+  private readonly answered = new Set<string>();
+  /** The turn of each session that started last, also after it ended. */
+  private readonly latest = new Map<string, Turn>();
   private readonly options: TurnReportsOptions;
 
   constructor(options: TurnReportsOptions) {
@@ -138,18 +137,18 @@ export class TurnReports {
     });
     // A failure leaves the turn with nothing to compare; it must not reject unseen.
     roots.catch(() => {});
-    const order = ++this.started;
-    if (this.ends.get(sessionId)?.waitingFor === 'answer') this.answered.set(sessionId, order);
+    if (this.ends.get(sessionId)?.waitingFor === 'answer') this.answered.add(sessionId);
     this.ends.delete(sessionId);
-    this.turns.set(sessionId, {
+    const turn: Turn = {
       startedAt: at,
-      order,
       roots,
       edited: new Set(),
       calls: new Set(),
       coverage: false,
       pullRequests: new Set(),
-    });
+    };
+    this.turns.set(sessionId, turn);
+    this.latest.set(sessionId, turn);
     return roots.then(
       () => {},
       () => {},
@@ -168,6 +167,7 @@ export class TurnReports {
   /** Forgets the turn of a session that ended without a stop. */
   forget(sessionId: string): void {
     this.turns.delete(sessionId);
+    this.latest.delete(sessionId);
     this.named.delete(sessionId);
     this.ends.delete(sessionId);
   }
@@ -242,8 +242,7 @@ export class TurnReports {
     const turn = this.turns.get(sessionId);
     if (!turn) return;
     turn.calls.add(tool);
-    if (tool === 'resolve_owner_question' && !recorded(turn))
-      this.answered.set(sessionId, turn.order);
+    if (tool === 'resolve_owner_question' && !recorded(turn)) this.answered.add(sessionId);
     const file = (args ?? {}) as { coverage_file?: unknown };
     if (tool === 'report_coverage' || (tool === 'link_tests' && file.coverage_file))
       turn.coverage = true;
@@ -370,11 +369,8 @@ export class TurnReports {
     const differing = documents ? await changedDocuments(paths, documents) : [];
     // The daemon drops the reminder of a turn when a newer one started before it was ready.
     // This comes after the last wait, so that a dropped reminder does not use up the answer.
-    if (this.turns.has(sessionId)) return [];
-    // The owner can answer while this turn still ends. That answer belongs to a later turn.
-    const answered =
-      changedPaths.length > 0 && (this.answered.get(sessionId) ?? Infinity) <= turn.order;
-    if (answered) this.answered.delete(sessionId);
+    if (this.latest.get(sessionId) !== turn) return [];
+    const answered = changedPaths.length > 0 && this.answered.delete(sessionId);
     if (!documents) return [];
     const reasons: string[] = [];
     const opened = turn.pullRequests.size > 0 && !recorded(turn);
