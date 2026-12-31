@@ -97,6 +97,7 @@ import {
   runsBackgroundCommands,
   type ProcessRow,
 } from '../pty/background-commands.ts';
+import type { Autopilot } from '../projects/autopilot.ts';
 import type { ProjectService, StepReservation } from '../projects/project-service.ts';
 import { findGitBash } from '../pty/git-bash.ts';
 import { isCodexOrClaude, ProcessFamily, trackSessionPrograms } from '../pty/session-programs.ts';
@@ -150,6 +151,7 @@ export interface SessionServiceOptions {
   hasReadItem?: (key: string) => boolean;
   geminiNews?: GeminiNews;
   canRetryFeedback?: (sessionId: string, requests: PendingComment[]) => boolean | 'wait';
+  projectWakes?: () => Pick<Autopilot, 'canWake' | 'reserveWake'>;
   recordPermissionAnswer?: (
     session: SessionRecord,
     allow: boolean,
@@ -606,6 +608,7 @@ export interface SendOptions {
   pendingPrompt?: () => Promise<void> | undefined;
   manualFixBody?: string;
   autoFixRequests?: () => Array<{ id: number; pending: PendingComment }>;
+  feedbackBatch?: string;
   discussion?: { key: string; ref: string };
   expireOnRestart?: boolean;
   ciResult?: { key: string; version: string; foundAt: number };
@@ -735,6 +738,7 @@ export class SessionService {
   private readonly codexReconnected: SessionServiceOptions['codexReconnected'];
   readonly gemini: GeminiAdapter;
   readonly geminiMessages: GeminiQueue;
+  readonly projectWakes: SessionServiceOptions['projectWakes'];
   /** How the agent of each agent terminal was started, by terminal id. */
   private readonly launches = new Map<
     string,
@@ -840,6 +844,7 @@ export class SessionService {
     });
     this.config = options.config;
     this.env = options.env ?? process.env;
+    this.projectWakes = options.projectWakes;
     this.geminiMessages = new GeminiQueue(
       this.store,
       (id) => this.geminiDeliveryStatus(id),
@@ -858,6 +863,7 @@ export class SessionService {
       () => this.notifier.changed('sessions'),
       options.geminiCommentAccepted,
       options.geminiNews,
+      options.projectWakes,
     );
     this.readProcesses = options.readProcesses ?? readProcesses;
     this.gitHooksDir = options.gitHooksDir ?? null;

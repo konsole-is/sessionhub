@@ -268,6 +268,7 @@ export class Daemon {
         confirm: (news) => this.ciSender.confirmNews(news),
       },
       canRetryFeedback: (id, requests) => this.reviews.canRetryFeedback(id, requests),
+      projectWakes: () => this.autopilot,
       mcpUrl: () => this.hostedMcp.url,
       recordPermissionAnswer: (session, allow) =>
         this.claude.recordPermissionAnswer(session, allow),
@@ -1064,6 +1065,7 @@ export class Daemon {
       if (!this.pendingStops.has(session.id)) {
         this.ciSender.release(session.id);
         this.changeNotes.release(session.id);
+        if (!this.stopping) this.autoFix.wake();
         this.autopilot.wake();
       }
     }

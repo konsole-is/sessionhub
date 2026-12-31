@@ -115,6 +115,7 @@ export class Autopilot {
       turns.hasSubmittedWake(session) ||
       state === 'working' ||
       state === 'starting' ||
+      (state === 'needs_you' && session.attentionKind === 'permission') ||
       // SessionStart can report idle before the agent begins its first turn.
       (state === 'idle' && sessions.hasPendingPrompt(id)) ||
       (state === 'waiting' && ((!!end && this.resuming.has(end)) || turns.hasSubmittedResume(id)))
@@ -131,19 +132,21 @@ export class Autopilot {
     return slots;
   }
 
-  canWake(session: SessionRecord, retry = false): boolean {
+  canWake(session: SessionRecord, retry: boolean | string = false): boolean {
     if (!session.projectId || session.state === 'working') return true;
     const view = this.enabled(session.projectId);
     if (!view) return true;
-    if (retry && this.options.turns.hasSubmittedWake(session)) return this.capacity(view) >= 0;
+    if (retry && this.options.turns.hasSubmittedWake(session, retry === true ? null : retry))
+      return this.capacity(view) >= 0;
     return !this.occupiesSlot(session) && this.capacity(view) > 0;
   }
 
-  reserveWake(sessionId: string): (() => void) | undefined {
+  reserveWake(sessionId: string, feedbackBatch?: string): (() => void) | undefined {
     const session = this.options.store.getSession(sessionId);
     if (!session?.projectId || session.state === 'working' || !this.enabled(session.projectId))
       return;
-    const undo = this.options.turns.reserveWake(session);
+    if (this.options.turns.hasSubmittedWake(session)) return;
+    const undo = this.options.turns.reserveWake(session, feedbackBatch);
     return () => {
       undo();
       this.wake();

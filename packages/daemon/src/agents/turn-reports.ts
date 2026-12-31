@@ -195,29 +195,34 @@ export class TurnReports {
   }
 
   /** Call the returned function on a definite refusal. A lost reply can still start a turn. */
-  reserveWake(session: SessionRecord): () => void {
+  reserveWake(session: SessionRecord, feedbackBatch?: string): () => void {
     const { store } = this.options;
     const { id, agentSessionId, waitingSince } = session;
     const key = wakeKey(id);
-    const marker = JSON.stringify({ attempt: randomUUID(), agentSessionId, waitingSince });
+    const marker = JSON.stringify({
+      attempt: randomUUID(),
+      agentSessionId,
+      waitingSince,
+      feedbackBatch,
+    });
     store?.setValue(key, marker);
     return () => {
       if (store?.value(key) === marker) store.setValue(key, null);
     };
   }
 
-  hasSubmittedWake(session: SessionRecord): boolean {
+  hasSubmittedWake(session: SessionRecord, batch?: string | null): boolean {
     const { store } = this.options;
     const key = wakeKey(session.id);
     const saved = store?.value(key);
     if (!saved) return false;
-    const { agentSessionId, waitingSince } = JSON.parse(saved);
+    const { agentSessionId, waitingSince, feedbackBatch = null } = JSON.parse(saved);
     if (
       agentSessionId === session.agentSessionId &&
       waitingSince === session.waitingSince &&
       (session.state === 'idle' || session.state === 'waiting' || session.state === 'needs_you')
     )
-      return true;
+      return batch === undefined || batch === feedbackBatch;
     store?.setValue(key, null);
     return false;
   }

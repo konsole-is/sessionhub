@@ -150,6 +150,31 @@ describe('project autopilot', () => {
     manual.cancel();
   });
 
+  it('holds a slot during a permission request and frees it for an owner question', async () => {
+    const { sessions, store, projects, projectId, repo, set, plan, declare, parser, autopilot } =
+      context;
+    store.insertSession(
+      sessionRecord({
+        id: 's',
+        state: 'needs_you',
+        attentionKind: 'permission',
+        attention: 'Allow this?',
+      }),
+    );
+    projects.request(projectId, { kind: 'joinSession', sessionId: 's' }, app);
+    const starts = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('No terminal'));
+    repo('/a');
+    plan(declare(parser));
+    set(true, 1);
+    autopilot.start();
+    await settle();
+    expect(starts).not.toHaveBeenCalled();
+    store.updateSession('s', { attentionKind: 'question', attention: 'Which file?' });
+    autopilot.wake();
+    await settle();
+    expect(starts).toHaveBeenCalledOnce();
+  });
+
   it('holds a slot while a Stop can still return a session to work', async () => {
     const {
       sessions,

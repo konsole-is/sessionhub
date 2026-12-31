@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { aborted, isDeepStrictEqual } from 'node:util';
 import { RpcError, type Overview } from '@sessionhub/protocol';
 import { sameNews, type PullRequestNews } from '../review/review-service.ts';
-import type { SendOptions } from '../sessions/session-service.ts';
+import type { SendOptions, SessionServiceOptions } from '../sessions/session-service.ts';
 import type { PendingComment, Store } from '../store/store.ts';
 import { entryRevision } from '../review/waiting.ts';
 import { noteDelivery } from '../projects/change-notes.ts';
@@ -26,6 +26,7 @@ interface Message {
   prNews?: SendOptions['prNews'];
   projectNote?: ReturnType<NonNullable<SendOptions['projectNote']>>;
   autoFix?: Array<{ id: number; pending: PendingComment; head: string | null | undefined }>;
+  feedbackBatch?: string | undefined;
   comment?: {
     id: number;
     pending: PendingComment | null;
@@ -95,6 +96,7 @@ export class GeminiQueue {
     ((sessionId: string, requests: PendingComment[]) => boolean | 'wait') | undefined;
   private readonly hasReadItem: ((key: string) => boolean) | undefined;
   private readonly news: GeminiNews | undefined;
+  private readonly projectWakes: SessionServiceOptions['projectWakes'];
   private readonly questionAnswered: (() => void) | undefined;
   private readonly commentAccepted: ((sessionId: string) => void) | undefined;
   private readonly submit: typeof sendToGemini;
@@ -118,6 +120,7 @@ export class GeminiQueue {
     questionAnswered?: () => void,
     commentAccepted?: (sessionId: string) => void,
     news?: GeminiNews,
+    projectWakes?: SessionServiceOptions['projectWakes'],
   ) {
     this.store = store;
     this.binding = binding;
@@ -128,6 +131,7 @@ export class GeminiQueue {
     this.canRetryFeedback = canRetryFeedback;
     this.hasReadItem = hasReadItem;
     this.news = news;
+    this.projectWakes = projectWakes;
     this.questionAnswered = questionAnswered;
     this.commentAccepted = commentAccepted;
   }
@@ -397,6 +401,7 @@ export class GeminiQueue {
         questionId,
         expireOnRestart: options.expireOnRestart,
         ciResult: options.ciResult,
+        feedbackBatch: options.feedbackBatch,
         prNews,
         conversationId: session.agentSessionId,
         attempted: false,
@@ -680,7 +685,12 @@ export class GeminiQueue {
               sessionId,
               feedback.map((entry) => entry.pending),
             );
-          if (eligible === 'wait' || (note && noteDelivery(session, this.store, true) === 'keep')) {
+          const batch = message.feedbackBatch ?? id;
+          if (
+            eligible === 'wait' ||
+            (feedback && this.projectWakes?.().canWake(session, batch) === false) ||
+            (note && noteDelivery(session, this.store, true) === 'keep')
+          ) {
             message.deferred = true;
             this.write(sessionId, queue);
             retry = undefined;
@@ -725,6 +735,7 @@ export class GeminiQueue {
                 throw new Error('The transcript changed during retry.');
               message.transcript = latest;
               if (message.ciResult || message.prNews) options?.beforeSubmit?.();
+              if (feedback) this.projectWakes?.().reserveWake(sessionId, batch);
               const request = comment?.pending;
               if (comment && request && 'key' in request && !request.auto) {
                 request.at = Date.now();
