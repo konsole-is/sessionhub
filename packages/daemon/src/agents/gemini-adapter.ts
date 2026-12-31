@@ -634,7 +634,8 @@ export class GeminiAdapter {
     patch.done = null;
     const session = this.store.getSession(launch.sessionId)!;
     saveAttention(launch, session);
-    if (permissionPending) this.showPermission(session, patch);
+    if (permissionPending || session.attentionKind === 'permission')
+      this.showPermission(session, patch);
     else {
       patch.state = 'working';
       patch.attention = null;
@@ -774,20 +775,20 @@ export class GeminiAdapter {
         break;
       }
       case 'Stop': {
-        if (payload.fullyIdle === false && (!canceled || !launch.turn)) {
-          if (stale || (launch.idleAt !== undefined && at < launch.idleAt)) return;
-          const claim = visible?.claim ?? this.pendingClaim(launch);
-          this.recordNonIdleStop(
-            launch,
-            at,
-            patch,
-            !!claim?.toolConfirmationPending ||
-              this.store.getSession(id)?.attentionKind === 'permission',
-          );
-          this.update(id, patch);
-          return;
-        }
-        if (!canceled && payload.fullyIdle !== true) return;
+        const partial = payload.fullyIdle === false;
+        if (partial) {
+          if (stale) return;
+          const newerIdle = launch.idleAt !== undefined && at < launch.idleAt;
+          if (newerIdle && (!canceled || launch.turn?.afterIdle !== 'awaitingStop')) return;
+          if (!newerIdle) {
+            const claim = visible?.claim ?? this.pendingClaim(launch);
+            this.recordNonIdleStop(launch, at, patch, !!claim?.toolConfirmationPending);
+          }
+          if (!canceled || !launch.turn) {
+            this.update(id, patch);
+            return;
+          }
+        } else if (!canceled && payload.fullyIdle !== true) return;
         if (stale || !launch.turn) {
           if (this.current(id) !== launch) return;
           if (!stale && payload.fullyIdle === true) {
@@ -803,22 +804,17 @@ export class GeminiAdapter {
           };
         }
         if (canceled) {
-          const claim = visible?.claim;
-          const stillWorking = payload.fullyIdle === false;
           resetTurn(id, 'canceled');
-          if (payload.fullyIdle === true) this.finishIdle(launch, at);
-          else {
-            this.advanceTurn(launch, stillWorking ? backgroundAt : undefined);
+          if (partial) {
+            launch.turnRevision = ++this.revision;
+            launch.activitySinceIdle = false;
             delete launch.turn;
-          }
-          if (stillWorking) {
-            this.recordNonIdleStop(
-              launch,
-              at,
-              patch,
-              claim?.backgroundAt !== undefined && claim.toolConfirmationPending,
-            );
           } else {
+            if (payload.fullyIdle === true) this.finishIdle(launch, at);
+            else {
+              this.advanceTurn(launch);
+              delete launch.turn;
+            }
             patch.state = 'idle';
             patch.attention = null;
             patch.done = null;

@@ -6378,6 +6378,67 @@ it.each(['idle status', 'final Stop'])(
   },
 );
 
+it.each(
+  ['USER_CANCELED', 'ERROR'].flatMap((terminationReason) =>
+    ['accepted', 'pending'].map((timing) => ({ terminationReason, timing })),
+  ),
+)(
+  'keeps a newer $timing idle report when a partial $terminationReason Stop ends a turn',
+  async ({ terminationReason, timing }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    const at = Date.now();
+    await waitFor(() => Date.now() > at);
+    const cancel = () => hook('a', 'Stop', { terminationReason, fullyIdle: false }, at);
+    if (timing === 'pending') await delayRefresh(() => a.status('a'), cancel);
+    else {
+      await a.status('a');
+      await cancel();
+    }
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    expect(daemon.sessions.gemini.stopCheck(a.id)()?.agentState).toBe('idle');
+    await stop('a');
+    expect(a.session().done).toBeNull();
+  },
+);
+
+it.each(
+  ['USER_CANCELED', 'ERROR'].flatMap((terminationReason) =>
+    ['shown', 'pending', 'newer pending'].map((timing) => ({ terminationReason, timing })),
+  ),
+)(
+  'keeps a $timing approval without a subagent list on a partial $terminationReason Stop',
+  async ({ terminationReason, timing }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const at = Date.now();
+    if (timing === 'newer pending') await waitFor(() => Date.now() > at);
+    const approval = () => a.status('a', { tool_confirmation_pending: true });
+    const cancel = async () => {
+      await hook(
+        'a',
+        'Stop',
+        { terminationReason, fullyIdle: false },
+        timing === 'newer pending' ? at : Date.now(),
+      );
+      expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    };
+    if (timing === 'shown') {
+      await approval();
+      await cancel();
+    } else await delayRefresh(approval, cancel);
+    expect(a.session().attentionKind).toBe('permission');
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
 it.each(['repeated', 'out of order', 'fork'])(
   'keeps the newest partial cancellation after the turn ends (%s)',
   async (timing) => {
