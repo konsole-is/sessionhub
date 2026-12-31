@@ -2560,6 +2560,8 @@ it('keeps literal brace arguments under dash', () => {
   const shell = 'dash';
   expect(agentPrompt('codex -- TASK={1..3}', shell)).toBe('TASK={1..3}');
   expect(agentPrompt('claude --resume original -- {one,two}', shell)).toBe('{one,two}');
+  expect(agentPrompt('claude --model {opus,summarize}', shell)).toBeUndefined();
+  expect(agentPrompt('codex resume 0199 -m model*', shell)).toBeNull();
   expect(agentPrompt('codex -- {a,b}*', shell)).toBeNull();
 });
 
@@ -2576,6 +2578,14 @@ it.each([
   'claude --model $MODEL summarize',
   'claude --resume original --model=${MODEL}',
   'claude --model "prefix-"$MODEL',
+  'claude --model {opus,summarize}',
+  'claude --model {{opus},summarize}',
+  'codex --model }{opus,summarize}',
+  'claude --resume original --model model* -- summarize',
+  'claude --model model?',
+  'codex --model model[12]',
+  'codex resume 0199 -m model{1..2}',
+  'codex fork --last --model=model*',
   'codex --model $MODEL',
   'codex --model=$MODEL',
   'codex resume 0199 -m$MODEL',
@@ -2603,6 +2613,13 @@ it.each([
   ['claude --model "$MODEL" -- summarize', 'summarize'],
   ['claude summarize --model $MODEL', 'summarize'],
   ['claude --add-dir $DIRS', undefined],
+  ['claude --add-dir src/* docs/{a,b}', undefined],
+  ['claude --model "{opus,summarize}"', undefined],
+  ['claude --resume original --model model\\*', undefined],
+  ['claude summarize --model model?', 'summarize'],
+  ["codex --model 'model[12]'", undefined],
+  ['codex resume 0199 -m model\\? -- continue', 'continue'],
+  ['codex --model model* -- review', 'review'],
   ['codex --model=\\$MODEL', undefined],
   ['codex resume 0199 -m"$MODEL"', undefined],
   ['codex --model "$(cat model)"', undefined],

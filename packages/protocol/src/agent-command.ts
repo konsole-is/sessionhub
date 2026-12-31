@@ -1482,7 +1482,7 @@ function shellWord(
   let maySplit = false;
   let bashAssignment: boolean | undefined;
   let zshEquals = false;
-  let brace = false;
+  let braceDepth = 0;
   let i = start;
   if (mode === 'command' && bashOrZsh(shell) && /^\[\[(?=\s)/.test(line.slice(start))) {
     closers.push(']]');
@@ -1498,9 +1498,11 @@ function shellWord(
     const next = line[i + 1];
     if (!close && (/[ \t\n;|&]/.test(c) || startsRedirect(line, i, shell))) break;
     if (!close) {
-      if (c === '{' || c === '}') brace = c === '{' && shell !== 'dash';
-      if ('*?['.includes(c) || (brace && (c === ',' || (c === '.' && next === '.')))) {
+      if (c === '{' && shell !== 'dash') braceDepth++;
+      if (c === '}' && braceDepth > 0) braceDepth--;
+      if ('*?['.includes(c) || (braceDepth > 0 && (c === ',' || (c === '.' && next === '.')))) {
         expands = true;
+        maySplit = true;
         if (shell === 'bash') pattern = true;
       }
       if ((c === '~' && i === start) || c === '(') expands = true;
