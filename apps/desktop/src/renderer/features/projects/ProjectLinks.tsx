@@ -8,7 +8,9 @@ import type {
   ProjectFile,
   StepLinks,
 } from '@sessionhub/protocol';
+import { Badge } from '../../components/Badge.tsx';
 import { StepLinkRow } from '../overview/StepLinkRow.tsx';
+import type { ReviewTag } from './openedRevisions.ts';
 import styles from './ProjectReview.module.css';
 
 export interface ProjectContext {
@@ -17,6 +19,7 @@ export interface ProjectContext {
   sessionName: (id: string) => string;
   openSession: (id: string) => void;
   inProject: (sessionId: string) => boolean;
+  reviewTag: (decision: ProjectDecision) => ReviewTag | null;
   author: (by: { memberId: string; sessionId: string | null }) => string;
   openFile: (file: ProjectFile) => void;
   openSection: (id: string) => void;
@@ -48,6 +51,24 @@ export function ancestors(proposal: ReviewProposal, decisions: ProjectDecision[]
     id = parent?.amends ?? parent?.replaces;
   }
   return prior;
+}
+
+/** Marks a decision that waits for the owner. */
+export function DecisionTag({
+  decision,
+  context,
+}: {
+  decision: ProjectDecision;
+  context: ProjectContext;
+}) {
+  const tag = context.reviewTag(decision);
+  return (
+    tag && (
+      <Badge small tone={tag === 'New' ? 'attention' : 'neutral'}>
+        {tag}
+      </Badge>
+    )
+  );
 }
 
 export const number = (n: number) => String(n).padStart(2, '0');

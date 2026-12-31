@@ -52,6 +52,8 @@ import { focusFirstPart, useParts } from '../../keys/useParts.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { SharedFile } from './ProjectArtifacts.tsx';
 import { useDetailPage } from './ProjectFilePage.tsx';
+import { Count } from '../reviews/ReviewsView.tsx';
+import { reviewTag, useOpenedRevisions } from './openedRevisions.ts';
 import { DesignSectionView, DesignReferences } from './DesignSections.tsx';
 import { type ProjectContext, StepReferences, linksForStep } from './ProjectLinks.tsx';
 import { DecisionList, Decisions, DecisionImpact } from './Decisions.tsx';
@@ -131,6 +133,7 @@ export function ProjectView({
   const tabId = useId();
   const [tab, setTab] = useState<Tab>('Overview');
   const [section, setSection] = useState<string | null>(null);
+  const { openedRevisions, markOpened } = useOpenedRevisions(projectId);
   const [phaseChoices, setPhaseChoices] = useState(new Map<string, boolean>());
   const repositoryChoices = useState<RepositorySelection>(initialRepositories);
   const [step, setStep] = useState<string | null>(null);
@@ -185,7 +188,7 @@ export function ProjectView({
   useArrowList(bar, {
     items: '[role="tab"]',
     orientation: 'horizontal',
-    onStep: (el) => switchTab(el.textContent as Tab),
+    onStep: (el) => switchTab(el.dataset.tab as Tab),
   });
   useLayoutEffect(() => {
     if (tab === 'Overview' && step) {
@@ -252,6 +255,28 @@ export function ProjectView({
     };
   }, [reading, tab, shownRevision?.id, shownRevision?.revision, opened]);
   useEffect(() => reportHeld(), [view, error]);
+  // A clicked alert can name a revision that the app did not load yet.
+  const readRevision =
+    shownRevision &&
+    view &&
+    !error &&
+    !reading &&
+    holdsItem(view, {
+      kind: 'decision',
+      decisionId: shownRevision.id,
+      revision: shownRevision.revision,
+    })
+      ? shownRevision
+      : null;
+  const keepOpened = useEffectEvent(() => {
+    if (!readRevision || (target && target !== opened)) return;
+    markOpened(readRevision.id, readRevision.revision, view?.design?.decisions ?? []);
+  });
+  useEffect(() => {
+    // Back restores the tab after the first render, whose decision the owner never sees.
+    const timer = setTimeout(() => keepOpened());
+    return () => clearTimeout(timer);
+  }, [readRevision?.id, readRevision?.revision, opened]);
   if (error) return <p className={styles.failed}>{error.message}</p>;
   if (!view) return null;
   const { project, steps, repositories, pending } = view;
@@ -295,6 +320,7 @@ export function ProjectView({
     sessionName,
     openSession: onOpenSession,
     inProject: (id) => view.sessionIds.includes(id),
+    reviewTag: (d) => reviewTag(d, openedRevisions[d.id]),
     openFile: (value) => {
       dropTarget();
       if (!file) remember?.();
@@ -374,11 +400,20 @@ export function ProjectView({
                     key={name}
                     id={tabId + name}
                     role="tab"
+                    data-tab={name}
                     aria-selected={tab === name}
                     aria-controls={tabId + 'panel'}
                     onClick={() => switchTab(name)}
                   >
                     {name}
+                    {name === 'Decisions' && (
+                      <Count
+                        count={waiting.length}
+                        label={
+                          count(waiting.length, 'decision waits', 'decisions wait') + ' for you'
+                        }
+                      />
+                    )}
                   </button>
                 ))}
               </div>

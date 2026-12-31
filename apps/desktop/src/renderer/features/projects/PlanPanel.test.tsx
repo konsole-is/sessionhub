@@ -71,20 +71,23 @@ async function show(view: ProjectData = plan) {
   await screen.findByRole('tab', { name: 'Overview' });
   return userEvent.setup();
 }
-const tab = (name: string) => screen.getByRole('tab', { name });
+const tab = (name: string | RegExp) => screen.getByRole('tab', { name });
 const panel = () => within(screen.getByRole('region', { name: 'Plan' }));
 const toggle = (name: RegExp) => panel().getByRole('button', { name });
 
-it.each(['Design', 'Decisions'])('has a Plan tab on %s, and none on the Overview', async (page) => {
-  const user = await show();
-  expect(screen.queryByRole('tab', { name: 'Plan' })).toBeNull();
-  await user.click(tab(page));
-  await user.click(tab('Plan'));
-  expect(toggle(/Build/)).toBeVisible();
-  await user.click(tab('Overview'));
-  expect(screen.queryByRole('tab', { name: 'Plan' })).toBeNull();
-  expect(tab('Repositories')).toHaveAttribute('aria-selected', 'true');
-});
+it.each(['Design', /^Decisions/])(
+  'has a Plan tab on %s, and none on the Overview',
+  async (page) => {
+    const user = await show();
+    expect(screen.queryByRole('tab', { name: 'Plan' })).toBeNull();
+    await user.click(tab(page));
+    await user.click(tab('Plan'));
+    expect(toggle(/Build/)).toBeVisible();
+    await user.click(tab('Overview'));
+    expect(screen.queryByRole('tab', { name: 'Plan' })).toBeNull();
+    expect(tab('Repositories')).toHaveAttribute('aria-selected', 'true');
+  },
+);
 
 it('shows the phases with their state and progress, and the steps of a phase in progress', async () => {
   const user = await show();
@@ -105,7 +108,7 @@ it('keeps the plan and its open phases between Design and Decisions', async () =
   await user.click(tab('Plan'));
   await user.click(toggle(/Format/));
   await user.click(toggle(/Build/));
-  await user.click(tab('Decisions'));
+  await user.click(tab(/^Decisions/));
   expect(tab('Plan')).toHaveAttribute('aria-selected', 'true');
   expect(toggle(/Format/)).toHaveAttribute('aria-expanded', 'true');
   expect(toggle(/Build/)).toHaveAttribute('aria-expanded', 'false');
