@@ -422,6 +422,31 @@ describe('Sidebar projects', () => {
     expect(screen.getByRole('button', { name: /^Done 1/ })).toHaveFocus();
   });
 
+  it('gives the focus to the Done group outside the projects when the focused session is in none', () => {
+    installBridge();
+    const props = {
+      selectedId: null,
+      onSelect: vi.fn(),
+      onOpenProject: vi.fn(),
+      onOpenLauncher: vi.fn(),
+      onOpenRestart: vi.fn(),
+      onOpenSettings: vi.fn(),
+      width: 280,
+    };
+    const alone = { ...doneSession, id: 'alone', title: 'Fix typos', projectId: null };
+    const { done: _done, ...working } = alone;
+    const view = renderWithQueries(
+      <Sidebar grouped={groupSessions([doneSession, working], [exportProject])} {...props} />,
+    );
+    act(() => screen.getByRole('button', { name: /Fix typos/ }).focus());
+    view.rerender(
+      <Sidebar grouped={groupSessions([doneSession, alone], [exportProject])} {...props} />,
+    );
+    const project = screen.getByRole('group', { name: exportProject.name });
+    expect(within(project).getByRole('button', { name: /^Done 1/ })).not.toHaveFocus();
+    expect(screen.getAllByRole('button', { name: /^Done 1/ }).at(-1)).toHaveFocus();
+  });
+
   it('still counts an open done session in the line of its project', () => {
     installBridge();
     show([...projectSessions, doneSession], vi.fn(), { projects: [exportProject] });

@@ -513,7 +513,9 @@ export function Sidebar({
     );
     if (moved) moved.focus();
     else if (grouped.done.some((session) => session.id === last.id))
-      zone.current?.querySelector<HTMLElement>('[data-group="done"]')?.focus();
+      zone.current
+        ?.querySelector<HTMLElement>('[data-group="done"]:not([data-project-id])')
+        ?.focus();
     else {
       const isLast = (session: Session) => session.id === last.id;
       const group = grouped.projects.find(({ active, done, stopped }) =>
