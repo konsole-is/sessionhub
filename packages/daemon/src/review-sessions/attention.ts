@@ -12,7 +12,9 @@ import {
   isAutoreview,
   isFollowed,
   isOwnAutoreview,
+  isSentReply,
   lastReviewAt,
+  lastRoundAt,
   openRequest,
   ownKey,
   requestKey,
@@ -61,12 +63,13 @@ function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number
   const matched = new Set(
     points.flatMap(({ since }) => since.map((each) => (each.kind === 'comment' ? each.id : ''))),
   );
+  const ownAuto = isOwnAutoreview(review);
   const isAnswer = (each: HostComment) =>
-    each.author.login === hostData.viewer &&
+    (ownAuto ? isSentReply(each.id, following) : each.author.login === hostData.viewer) &&
     !ownReplies.includes(commentKey(each)) &&
     !(each.id in following.updates) &&
     !matched.has(each.id);
-  if (!isOwnAutoreview(review) && hostData.comments.some(isAnswer)) return true;
+  if (hostData.comments.some(isAnswer)) return true;
   if (authorAsks || asked.length === 0) return false;
   const open = new Set([...threads, ...points].map(({ id }) => id));
   const own = ownInConcerns(review);
@@ -232,7 +235,12 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   // The questions on the concerns say it already, but not a question outside them.
   if (outcome === 'ask_owner' && !moment.round && !assessment!.authorAsks && calls.length > 0)
     return calls;
-  const about = outcome === 'ask_owner' ? assessment!.comments : review.head;
+  const about =
+    outcome === 'ask_owner'
+      ? assessment!.comments
+      : outcome === 'approve' && review.isOwn
+        ? [review.head, lastRoundAt(review)]
+        : review.head;
   const key = JSON.stringify([
     outcome,
     lastReviewAt(review),

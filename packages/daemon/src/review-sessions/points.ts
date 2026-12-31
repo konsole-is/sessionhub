@@ -6,9 +6,9 @@ import {
   authorComments,
   commentKey,
   isOwnAutoreview,
+  isSubmittedReview,
   type Following,
   type Point,
-  type ReviewContext,
   type ReviewIdentity,
   type ThreadState,
 } from './following.ts';
@@ -40,7 +40,7 @@ export function ownerComments(review: ReviewIdentity): OwnerComment[] {
     viewer === review.author
       ? isOwnAutoreview(review)
         ? sentReviews
-            .filter(({ id }) => withOverall.has(id))
+            .filter(({ id }) => withOverall.has(id) || isSubmittedReview(id, review))
             .map(({ id, body, submittedAt }) => ({
               id,
               kind: 'review' as const,
@@ -151,7 +151,7 @@ export const openPoints = (review: ReviewIdentity) =>
   pointsOf(review).filter(({ removed }) => !removed);
 
 /** The state of every point: each comment of the author can belong to it. */
-export const stateOfPoint = (review: ReviewContext): ThreadState => ({
+export const stateOfPoint = (review: ReviewIdentity): ThreadState => ({
   replies: authorComments(review).map(commentKey),
   resolved: false,
 });

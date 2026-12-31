@@ -40,7 +40,6 @@ import {
   type Following,
   type Heard,
   type Point,
-  type ReviewContext,
   type ReviewIdentity,
   type ThreadState,
 } from './following.ts';
@@ -94,7 +93,7 @@ export const markOf = (
 
 /** The mark for `point` of `review` as it is now. */
 export const markOfPoint = (
-  review: ReviewContext,
+  review: ReviewIdentity,
   point: Point,
   group: ConcernMark['group'],
 ): ConcernMark => ({

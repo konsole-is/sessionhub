@@ -14,7 +14,7 @@ import { approvalsAfter } from './approval.ts';
 import type { AutomaticReviewer } from './automatic-review.ts';
 import { marksAfterRead, withReopened } from './concerns.ts';
 import { withFoundUpdates } from './author-update.ts';
-import { afterReview, isAutoreview, isOwnReview, type Following } from './following.ts';
+import { afterReview, isOwnAutoreview, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
 import { withRoundPoints } from './points.ts';
@@ -573,7 +573,7 @@ const automaticReviews = ({ following }: ReviewRecord, listed: HostReview[]) => 
 
 /** The newest review in the read `read` that the owner sent, and not sessionhub on its own. */
 function newestReview(review: ReviewRecord, { detail }: PullRequestSnapshot) {
-  if (isOwnReview(review) && isAutoreview(review.following)) return undefined;
+  if (isOwnAutoreview(review)) return undefined;
   const listed = detail.viewerReviews ?? [];
   const { approvals, reminders, rounds } = automaticReviews(review, listed);
   const automatic = new Set(

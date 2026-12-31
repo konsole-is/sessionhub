@@ -1307,12 +1307,15 @@ export class ReviewSessionService {
             (sent) => host.reply(thread.id, sent),
           );
           // An app can report comments as seen while the reply is on its way.
-          const { seenComments } = this.reviewOf(sessionId);
+          const { seenComments, following } = this.reviewOf(sessionId);
+          const sentReplies = [...new Set([...(following.sentReplies ?? []), comment.id])];
           const answered = { ...thread, comments: withComment(thread.comments, comment) };
+          const next = { ...review, following: { ...following, sentReplies } };
           this.store.updateReview(sessionId, {
             seenComments: [...new Set([...seenComments, ...answered.comments.map(({ id }) => id)])],
             hostThreads: hostThreads.map((each) => (each === thread ? answered : each)),
-            ...this.marked(review, answered, group),
+            following: next.following,
+            ...this.marked(next, answered, group),
           });
         } else if (target.kind === 'point') {
           const point = this.pointOf(review, target.id);
@@ -1324,14 +1327,19 @@ export class ReviewSessionService {
               host.findOwnComment({ ...ref, kind: 'pr' }, sent, since, held),
             (sent) => host.addComment({ ...ref, kind: 'pr' }, sent),
           );
+          const { following } = this.reviewOf(sessionId);
+          const sentReplies = [...new Set([...(following.sentReplies ?? []), comment.id])];
           const answered = {
             ...review,
             hostData: { ...hostData, comments: withComment(hostData.comments, comment) },
+            following: { ...following, sentReplies },
           };
           const since = withMatches(point.since, [{ kind: 'comment', id: comment.id }], answered);
+          const marked = this.pointMarked(answered, { ...point, since }, group);
           this.store.updateReview(sessionId, {
             hostData: answered.hostData,
-            ...this.pointMarked(answered, { ...point, since }, group),
+            ...marked,
+            following: { ...marked.following!, sentReplies },
           });
         } else {
           const answered =
@@ -1349,14 +1357,13 @@ export class ReviewSessionService {
             ({ sent, since, held }) => host.findOwnComment(item, sent, since, held),
             (sent) => host.addComment(item, sent),
           );
+          const current = this.reviewOf(sessionId);
+          const sentReplies = [...new Set([...(current.following.sentReplies ?? []), comment.id])];
           this.store.updateReview(sessionId, {
             hostData: { ...hostData, comments: withComment(hostData.comments, comment) },
+            following: { ...current.following, sentReplies },
             // The owner can post it without a look at the other comments.
-            seenComments: [
-              ...this.reviewOf(sessionId).seenComments,
-              ...(answered ? [answered.id] : []),
-              comment.id,
-            ],
+            seenComments: [...current.seenComments, ...(answered ? [answered.id] : []), comment.id],
           });
         }
       } finally {
@@ -2108,6 +2115,7 @@ export class ReviewSessionService {
       event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
     // A turn of the agent can open or close the request while the host takes the review.
     const { suggestions, following } = this.reviewOf(sessionId);
+    const ownReviews = [...new Set([...(following.ownReviews ?? []), reviewId])];
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
@@ -2118,6 +2126,7 @@ export class ReviewSessionService {
           reviewedCode: following.code,
           reviewedBaseRef: review.baseRefName,
         }),
+        ownReviews,
         permission: afterSubmit(following.permission, approveWhenSettled),
         remind: remindEarly ?? following.remind,
       },

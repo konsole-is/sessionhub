@@ -216,4 +216,113 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
     expect(pr.resolves()).toEqual([]);
     expect((await pr.concern('T_1')).suggestedReply).toBe('Still missing a test.');
   });
+
+  it('treats owner replies from the Reviews tab as reviewer replies and resets the 3-reply limit', async () => {
+    await pr.propose('Use strict parsing.');
+    await pr.assess(wait);
+    for (let index = 1; index <= 3; index += 1) {
+      await pr.say('T_1', 'owner', `[Claude]\n\nAttempt ${index}.`);
+      await pr.assess({ ...wait, concerns: [reply('T_1', `Still missing ${index}.`)] });
+    }
+    await pr.say('T_1', 'owner', '[Claude]\n\nAttempt 4.');
+    await pr.assess({ ...wait, concerns: [reply('T_1', 'Still missing 4.')] });
+    expect(replies()).toHaveLength(3);
+
+    // Owner clicks "Post on GitHub" from the Reviews tab (unlabelled reply).
+    await pr.world.env.client.request('reviews.reply', {
+      sessionId: pr.world.session.id,
+      target: { kind: 'thread', threadId: 'T_1' },
+      body: 'Please enforce strict mode.',
+    });
+    const stored = pr.world.record().hostThreads.find((t) => t.id === 'T_1')!;
+    const posted = stored.comments.at(-1)!;
+    await pr.syncReply('T_1', posted.id, posted.body);
+    expect(sends().at(-1)).toContain('The owner replied in the thread T_1');
+    expect(sends().at(-1)).toContain('owner (the owner): Please enforce strict mode.');
+
+    await pr.assess({
+      ...wait,
+      concerns: [decide('T_1', { decision: 'waiting', note: 'Owner wants strict mode.' })],
+    });
+    await pr.say('T_1', 'owner', '[Claude]\n\nDone now?');
+    await pr.assess({ ...wait, concerns: [reply('T_1', 'Missing the fallback test.')] });
+    expect(replies()).toHaveLength(4);
+    expect(replies().at(-1)).toBe(`${LABEL}Missing the fallback test.`);
+  });
+
+  it('keeps manual concerns submitted after Take over and preserves assessments despite prior author reviews', async () => {
+    await pr.propose('Check nullability.');
+    await pr.assess(wait);
+    await pr.addAuthorReview('R_AUTHOR', 'Context notes from the author.');
+    await pr.world.assess({
+      outcome: 'ask_owner',
+      reason: 'Need owner decision.',
+      concerns: [decide('T_1', { decision: 'waiting', answers: ['R_AUTHOR'] })],
+    });
+
+    // Taking over with a prior GitHub author review must not clear the assessment.
+    await pr.world.env.client.request('reviews.setPermission', {
+      sessionId: pr.world.session.id,
+      permission: 'ask',
+    });
+    await pr.read();
+    expect(pr.world.record().following.assessment?.outcome).toBe('ask_owner');
+
+    // Submitting a manual review via reviews.submit after Take over keeps its thread as a concern.
+    const head = pr.world.record().head;
+    const base = pr.world.record().base;
+    await pr.world.env.client.request('reviews.addDraft', {
+      sessionId: pr.world.session.id,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      head,
+      body: 'Fix the null check.',
+      origin: 'you',
+    });
+    await pr.world.env.client.request('reviews.submit', {
+      sessionId: pr.world.session.id,
+      event: 'comment',
+      body: '',
+      head,
+      base,
+    });
+    await pr.read();
+    const concernIds = (await view()).concerns!.map(({ id }) => id);
+    expect(concernIds).toEqual(['T_1', 'T_2']);
+  });
+
+  it('does not label a collaborator resolver as the author and notifies again after a second finish on the same head', async () => {
+    await pr.propose('Check edge case.');
+    await pr.assess(wait);
+    await pr.resolve('T_1', 'bob');
+    expect(sends().at(-1)).toContain('resolved by bob');
+    expect(sends().at(-1)).not.toContain('bob (the author)');
+
+    await pr.assess({ ...finish, concerns: [decide('T_1')] });
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({ title: 'acme/widgets #1: Review finished' });
+
+    // Without pushing a new commit, an author comment triggers a new concern and a second finish.
+    await pr.comment('IC_SAME', 'owner', 'Also check line 2.');
+    await pr.propose('Handle empty string too.');
+    await pr.assess({ ...wait, concerns: [decide('T_1')] });
+    await pr.say('T_2', 'owner', 'Already handled by caller.');
+    await pr.assess({
+      outcome: 'approve',
+      reason: 'Second round settled on same head.',
+      concerns: [decide('T_1'), decide('T_2')],
+    });
+    expect(alerts()).toHaveLength(2);
+    expect(alerts()[1]).toMatchObject({
+      title: 'acme/widgets #1: Review finished',
+      body: 'Second round settled on same head.',
+    });
+  });
+
+  it('includes an existing author review body in the first message when autoreview starts', async () => {
+    pr.world.setFollowing({ heard: null, askedAt: null, owedSince: Date.now() });
+    await pr.addAuthorReview('R_BEFORE', 'Author context written before autoreview.');
+    expect(sends().at(-1)).toContain('Author context written before autoreview.');
+  });
 });

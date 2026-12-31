@@ -12,6 +12,7 @@ import {
   isAboutPoint,
   isAutoreview,
   isOwnAutoreview,
+  isSentReply,
   keyedComment,
   lastReviewAt,
   shownAt,
@@ -74,16 +75,15 @@ export function isReplyLimit(
       ids.flatMap(({ since }) => since.map((each) => (each.kind === 'comment' ? each.id : ''))),
     );
   const matched = inPoints(concern?.point ? [concern.point] : points);
+  const ownAuto = isOwnAutoreview(review);
   const own = concern?.thread
     ? writtenByOwner(concern.thread, review)
-    : isOwnAutoreview(review)
-      ? []
-      : hostData.comments.filter(
-          ({ id, author }) =>
-            author.login === hostData.viewer &&
-            !(id in updates) &&
-            matched.has(id) === (concern !== null),
-        );
+    : hostData.comments.filter(
+        ({ id, author }) =>
+          (ownAuto ? isSentReply(id, following) : author.login === hostData.viewer) &&
+          !(id in updates) &&
+          matched.has(id) === (concern !== null),
+      );
   const from = Math.max(chatAnswers[concern?.id ?? WIDE] ?? 0, ...own.map(shownAt));
   const replied = rounds.filter(
     ({ assessedAt, replies = [] }) =>

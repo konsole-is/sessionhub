@@ -237,6 +237,20 @@ export function autoreview({ isOwn = false }: { isOwn?: boolean } = {}) {
       await read();
       return headRefOid;
     },
+    /** Adds a GitHub review submitted by the owner outside sessionhub. */
+    addAuthorReview: async (id: string, body: string) => {
+      const at = new Date().toISOString();
+      reviews.push({
+        ...world.ownReview(id, 'COMMENTED', world.env.repo.head, at),
+        body,
+      } as (typeof reviews)[number]);
+      await read();
+    },
+    /** Records an already-posted reply from `reviews.reply` on the fake host. */
+    syncReply: async (threadId: string, id: string, body: string) => {
+      talks.get(threadId)!.nodes.push(written(id, 'owner', body));
+      await read();
+    },
     /** Adds an existing thread started by `login`, outside autoreview. */
     addThread: async (id: string, login: string, body: string, reviewId: string | null = null) => {
       talks.set(id, { nodes: [written(`${id}_0`, login, body)], resolvedBy: null, reviewId });

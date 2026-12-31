@@ -116,6 +116,7 @@ export function heardAtReview(review: ReviewRecord): Heard {
       ...hostData,
       comments: known(comments),
       reviews: reviews.filter(({ submittedAt }) => submittedAt <= at),
+      sentReviews: sentReviews.filter(({ submittedAt }) => submittedAt <= at),
     },
   });
   const last = sentReviews.find(({ submittedAt }) => submittedAt === at);

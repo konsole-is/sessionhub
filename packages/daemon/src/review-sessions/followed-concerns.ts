@@ -5,6 +5,7 @@ import {
   authorComments,
   isAutoreviewComment,
   isOwnAutoreview,
+  isReviewerComment,
   matchedAnswers,
   published,
   resolvedByReviewer,
@@ -120,7 +121,11 @@ export function followed(
   const talk = authorTalk.filter((each) => answers.includes(each.id));
   const resolvedLabel = resolvedBy
     ? ownAuto
-      ? `${resolvedBy} (${resolvedByReviewer(thread!, review) ? 'autoreview' : 'the author'})`
+      ? resolvedByReviewer(thread!, review)
+        ? `${resolvedBy} (${review.following.concerns[thread!.id]?.closed ? 'autoreview' : 'the owner'})`
+        : resolvedBy === review.author
+          ? `${resolvedBy} (the author)`
+          : resolvedBy
       : resolvedBy
     : '';
   return {
@@ -136,9 +141,11 @@ export function followed(
         author: ownAuto
           ? isAutoreviewComment(comment, thread!, review)
             ? `${comment.author.login} (autoreview)`
-            : comment.author.login === review.author
-              ? `${comment.author.login} (the author)`
-              : comment.author.login
+            : isReviewerComment(comment, thread!, review)
+              ? `${comment.author.login} (the owner)`
+              : comment.author.login === review.author
+                ? `${comment.author.login} (the author)`
+                : comment.author.login
           : nameOf(comment.author.login),
         body: comment.body,
       })),
