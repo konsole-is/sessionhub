@@ -49,6 +49,7 @@ interface Launch {
   status?: GeminiStatus;
   staleIdle?: GeminiStatus;
   activitySinceIdle?: boolean;
+  backgroundAfterCancelAt?: number;
   instructed?: boolean;
   turn?: {
     reminder?: 'pending' | 'continued';
@@ -268,6 +269,7 @@ export class GeminiAdapter {
       toolConfirmationPending;
     const active = parentActive || background;
     const idle = agentState === 'idle' && !active;
+    if (active || idle) delete launch.backgroundAfterCancelAt;
     const backgroundInIdleSession = background && session.state === 'idle' && !session.done;
     const firstStatus = launch.activitySinceIdle === undefined;
     const newWork = launch.turn
@@ -459,6 +461,7 @@ export class GeminiAdapter {
   }
 
   private advanceTurn(launch: Launch) {
+    delete launch.backgroundAfterCancelAt;
     launch.turnRevision = ++this.revision;
     invalidateIdle(launch);
   }
@@ -567,7 +570,18 @@ export class GeminiAdapter {
       case 'Stop': {
         if (!canceled && payload.fullyIdle !== true) return;
         if (stale || !launch.turn) {
-          if (canceled || this.current(id) !== launch) return;
+          if (this.current(id) !== launch) return;
+          if (
+            !stale &&
+            payload.fullyIdle === true &&
+            launch.backgroundAfterCancelAt !== undefined &&
+            at >= launch.backgroundAfterCancelAt
+          ) {
+            this.advanceTurn(launch);
+            launch.activitySinceIdle = true;
+            this.update(id, { state: 'idle', attention: null });
+          }
+          if (canceled) return;
           return {
             session: this.store.getSession(id)!,
             turn: undefined,
@@ -585,7 +599,10 @@ export class GeminiAdapter {
           resetTurn(id, 'canceled');
           this.advanceTurn(launch);
           delete launch.turn;
-          if (background) launch.activitySinceIdle = false;
+          if (background) {
+            launch.backgroundAfterCancelAt = at;
+            launch.activitySinceIdle = false;
+          }
           if (!background || !status.toolConfirmationPending) {
             patch.state = background ? 'working' : 'idle';
             patch.attention = null;

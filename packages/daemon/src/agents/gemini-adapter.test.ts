@@ -415,6 +415,21 @@ it('keeps a subagent permission prompt when only the parent stops', async () => 
   expect(a.session()).toMatchObject({ state: 'working', attention: null });
 });
 
+it('ends surviving work on a final Stop without reviving the canceled question', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+  await a.status('a', { subagents: [{ status: 'running' }] });
+  const canceledAt = Date.now();
+  await hook('a', 'Stop', { terminationReason: 'USER_CANCELED', fullyIdle: false }, canceledAt);
+  await hook('a', 'Stop', { fullyIdle: true }, canceledAt - 1);
+  expect(a.session().state).toBe('working');
+  await stop('a');
+  expect(a.session()).toMatchObject({ state: 'idle', attention: null });
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+});
+
 it('clears an old Done report when a reconnect finds a running subagent', async () => {
   const a = await start();
   await a.status('a');
