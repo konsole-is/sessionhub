@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { Project } from '@sessionhub/protocol';
 import { session } from '../../stories/fixtures.ts';
-import { AddToProjectDialog, NewProjectDialog } from './ProjectDialogs.tsx';
+import { AddToProjectDialog, NewProjectDialog, RenameProjectDialog } from './ProjectDialogs.tsx';
 
 const project = (id: string, name: string): Project => ({
   id,
@@ -22,6 +22,7 @@ const meta = {
       handlers: {
         'projects.addSession': () => null,
         'projects.create': () => projects[0]!,
+        'projects.rename': () => null,
       },
     },
   },
@@ -42,4 +43,8 @@ export const NewProjectFromSession: Story = {
 
 export const NewEmptyProject: Story = {
   render: () => <NewProjectDialog onClose={() => {}} />,
+};
+
+export const RenameProject: Story = {
+  render: () => <RenameProjectDialog project={projects[0]!} onClose={() => {}} />,
 };

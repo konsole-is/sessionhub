@@ -10,6 +10,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { isLive } from '../../../shared/session-state.ts';
+import { menuStep } from '../../components/menuKeys.ts';
 import { isDone, statusText } from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
@@ -41,6 +42,7 @@ interface SidebarProps {
   onSelect: (sessionId: string) => void;
   /** The open project, whose row shows as the current one. */
   selectedProjectId?: string | null;
+  onRenameProject?: (project: Project) => void;
   onDeleteProject?: (project: Project) => void;
   onOpenProject: (projectId: string) => void;
   /** False for a daemon without projects, which hides the Projects section. */
@@ -156,8 +158,10 @@ function ProjectRow({
   switchTarget,
   onOpen,
   onToggle,
+  onRename,
   onDelete,
 }: {
+  onRename: ((project: Project) => void) | undefined;
   onDelete: ((project: Project) => void) | undefined;
   group: ProjectGroup;
   /** The starts that join this project. */
@@ -175,6 +179,10 @@ function ProjectRow({
   const meta = projectMeta(group, starts);
   const menu = useRef<HTMLDivElement>(null);
   const row = useSwitchTarget(switchTarget);
+  const choose = (act: (project: Project) => void) => {
+    menu.current?.hidePopover();
+    act(project);
+  };
   return (
     <div className={styles.projectRow}>
       <button
@@ -219,7 +227,7 @@ function ProjectRow({
       >
         <Icon name={folded ? 'chevron' : 'down'} size={12} />
       </button>
-      {onDelete && (
+      {onRename && onDelete && (
         <div
           ref={menu}
           data-section="dialogs"
@@ -229,17 +237,20 @@ function ProjectRow({
             if (!event.currentTarget.contains(event.relatedTarget))
               event.currentTarget.hidePopover();
           }}
+          onKeyDown={(event) => {
+            const items = [...event.currentTarget.querySelectorAll('button')];
+            const step = menuStep(event.key, items, event.target as HTMLButtonElement);
+            if (!step) return;
+            event.preventDefault();
+            step.focus();
+          }}
           role="menu"
           aria-label={project.name}
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              menu.current?.hidePopover();
-              onDelete(project);
-            }}
-          >
+          <button type="button" role="menuitem" onClick={() => choose(onRename)}>
+            Rename project
+          </button>
+          <button type="button" role="menuitem" data-danger onClick={() => choose(onDelete)}>
             Delete project
           </button>
         </div>
@@ -449,6 +460,7 @@ export function Sidebar({
   onSelect,
   selectedProjectId = null,
   onOpenProject,
+  onRenameProject,
   onDeleteProject,
   projectsSupported = true,
   onOpenNotice,
@@ -680,6 +692,7 @@ export function Sidebar({
                     )
                   }
                   onOpen={(opened) => onOpenProject(opened.id)}
+                  onRename={onRenameProject}
                   onDelete={onDeleteProject}
                   onToggle={() => folds.toggleProject(project.id)}
                 />
