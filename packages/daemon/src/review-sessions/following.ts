@@ -151,6 +151,8 @@ export interface AutomaticReview {
   /** Null until the host answered. */
   reviewId: string | null;
   head: string;
+  /** How many comments on lines it has. Missing for none. */
+  commentCount?: number;
   /** The ids of the reviews of the owner before it. */
   known: string[];
 }
@@ -159,6 +161,8 @@ export interface AutomaticReview {
 export interface Approval extends AutomaticReview {
   reason: string;
   assessedAt: number;
+  /** Missing for an approval without a text. */
+  body?: string;
 }
 
 /** A reminder of open concerns, after the assessment of `assessedAt`. */
@@ -167,6 +171,18 @@ export interface Reminder extends AutomaticReview {
   /** When the author made the review request that it answers. */
   requestAt: number;
   assessedAt: number;
+}
+
+/** A review with the comments of an agent that runs the review, after the assessment of `assessedAt`. */
+export interface Round extends AutomaticReview {
+  body: string;
+  /** How many comments on lines it has. */
+  commentCount: number;
+  assessedAt: number;
+  /** The ids of the review comments of the session that it sends. */
+  comments: number[];
+  /** The `at` of the proposed overall comment that it sends, or null without one. */
+  overallAt: number | null;
 }
 
 /** A comment that tells the author what is open, before the owner posts it. */
@@ -214,6 +230,17 @@ export interface Following {
   reminders: Reminder[];
   /** How often the host refused the reminder after the request of `requestAt`. */
   reminderRefused: { requestAt: number; tries: number } | null;
+  /** The reviews of an agent that ran the review, oldest first. */
+  rounds: Round[];
+  /**
+   * What the agent proposed for its next review: the ids of the comments, whether the proposed
+   * overall comment belongs to it, and the assessment that ended it, or null before that one.
+   */
+  round: { comments: number[]; overall: boolean; assessedAt: number | null };
+  /** How often the host refused the review after the assessment of `assessedAt`. */
+  roundRefused: { assessedAt: number; tries: number; error: string } | null;
+  /** The ids of the suggestions that the owner had a say in, by an edit or in a discussion. */
+  editedSuggestions: number[];
   update: UpdateDraft | null;
   /** The updates on their way to the host, and the ones for which its answer got lost. */
   sentUpdates: SentUpdate[];
@@ -249,6 +276,8 @@ export interface Following {
   notified: string[];
 }
 
+export const NO_ROUND: Following['round'] = { comments: [], overall: false, assessedAt: null };
+
 export const NOT_FOLLOWED: Following = {
   permission: null,
   approvals: [],
@@ -256,6 +285,10 @@ export const NOT_FOLLOWED: Following = {
   remind: null,
   reminders: [],
   reminderRefused: null,
+  rounds: [],
+  round: NO_ROUND,
+  roundRefused: null,
+  editedSuggestions: [],
   update: null,
   sentUpdates: [],
   updates: {},
@@ -276,6 +309,9 @@ export const NOT_FOLLOWED: Following = {
   notified: [],
 };
 
+/** Whether the agent proposed comments that did not go out. */
+const hasOpenRound = ({ round }: Following) => round.comments.length > 0 || round.overall;
+
 /**
  * `following` after a new review of the owner that covers `covered`. The agent did not know that
  * review, so what it did not answer yet is due again.
@@ -288,7 +324,8 @@ export const afterReview = (
   ...covered,
   assessment: null,
   askedAt: null,
-  owedSince: following.owedSince === null ? null : Date.now(),
+  // The comments of the agent that did not go out need another message too.
+  owedSince: following.owedSince === null && !hasOpenRound(following) ? null : Date.now(),
 });
 
 /** Whether the owner submitted another review since `heard`. */
@@ -516,29 +553,47 @@ export function holdsForPoint(
   );
 }
 
+/** Whether the agent runs the review, and sessionhub sends its comments. */
+export const isAutoreview = ({ permission }: Following) => permission === 'autoreview';
+
 /**
  * Whether the agent assesses each change of the pull request: from the first review on, or from
- * the start when the owner allows an approval without it.
+ * the start when the owner allows an approval without it or lets the agent run the review.
  */
 export const isFollowed = ({ reviewedHead, endedAt, following }: ReviewRecord) =>
   endedAt === null &&
   (reviewedHead !== null ||
     following.permission === 'without_review' ||
+    isAutoreview(following) ||
+    following.rounds.length > 0 ||
     following.approvals.length > 0);
 
-/** The reviews of the owner on the host, without the reminders. */
-export const withoutReminders = ({
+/** The reviews on the host from the account of the owner, without the reminders and the rounds. */
+export const reviewsOfOwner = ({
   hostData: { sentReviews },
-  following: { reminders },
+  following: { reminders, rounds },
 }: Pick<ReviewRecord, 'hostData' | 'following'>) =>
-  sentReviews.filter(({ id }) => !reminders.some(({ reviewId }) => reviewId === id));
+  sentReviews.filter(
+    ({ id }) => ![...reminders, ...rounds].some(({ reviewId }) => reviewId === id),
+  );
 
-/** When the owner last submitted a review, or 0. A reminder is none. */
+/** When the owner last submitted a review, or 0. A reminder is none, and neither is a round. */
 export const lastReviewAt = (review: Pick<ReviewRecord, 'hostData' | 'following'>) =>
-  Math.max(0, ...withoutReminders(review).map(({ submittedAt }) => submittedAt));
+  Math.max(0, ...reviewsOfOwner(review).map(({ submittedAt }) => submittedAt));
+
+/** When the author last got a review of the owner or of an agent that ran the review, or 0. */
+export const lastRoundAt = (review: Pick<ReviewRecord, 'hostData' | 'following'>) => {
+  const ids = new Set(review.following.rounds.map(({ reviewId }) => reviewId));
+  return Math.max(
+    lastReviewAt(review),
+    ...review.hostData.sentReviews
+      .filter(({ id }) => ids.has(id))
+      .map(({ submittedAt }) => submittedAt),
+  );
+};
 
 /**
- * When the author last requested a review after the last one of the owner, or null. A reminder
+ * When the author last requested a review after the last one that they got, or null. A reminder
  * ends the request on the host, but not here.
  */
 export function requestedAt(
@@ -549,7 +604,7 @@ export function requestedAt(
     reviewRequest?.by === review.author ? reviewRequest.at : 0,
     review.following.reminders.at(-1)?.requestAt ?? 0,
   );
-  return at > lastReviewAt(review) ? at : null;
+  return at > lastRoundAt(review) ? at : null;
 }
 
 /** Whether a reminder answered the review request of `requestAt`. */
@@ -708,9 +763,10 @@ export function saysReady(
   now: number,
 ): boolean {
   const { following, hostData } = review;
-  if (review.reviewedHead === null && following.approvals.length === 0) return true;
+  const { approvals, rounds } = following;
+  if (review.reviewedHead === null && approvals.length + rounds.length === 0) return true;
   if (openRequest(review) !== null && !awaitsRequest(review, now)) return true;
-  return (hostData.readyAt ?? 0) > lastReviewAt(review) || !!following.assessment?.authorDone;
+  return (hostData.readyAt ?? 0) > lastRoundAt(review) || !!following.assessment?.authorDone;
 }
 
 /**

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { RpcError, type PointMatch } from '@sessionhub/protocol';
 import { commitsBetween } from '../git/git.ts';
 import type { ReviewRecord } from '../store/store.ts';
@@ -11,7 +10,7 @@ import {
   type Heard,
   type Point,
 } from './following.ts';
-import { hasQuote, isOnlyIn, ownerComments, unreadComments } from './points.ts';
+import { hasQuote, isOnlyIn, newPointId, ownerComments, unreadComments } from './points.ts';
 
 /** What the agent found about one concern. */
 export interface FindingInput {
@@ -90,7 +89,7 @@ export function readComments(review: ReviewRecord, input: ReadComment[], heard: 
       const point: Point = same
         ? { ...same, text }
         : {
-            id: `point-${randomUUID().slice(0, 8)}`,
+            id: newPointId(),
             commentId,
             text,
             quote,

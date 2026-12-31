@@ -156,6 +156,8 @@ export interface ThreadServiceOptions {
    * answer yet. It gets it as the comment `commentId`.
    */
   ownerAnswered?: (sessionId: string, commentId: number) => void;
+  /** Holds back what sessionhub sends on its own for a review, as `ReviewSessionService.holdBack`. */
+  holdBack?: (sessionId: string) => () => void;
 }
 
 /** Comment threads on code: the owner's own and those mirrored from code hosts. */
@@ -169,6 +171,7 @@ export class ThreadService {
   private readonly ownerAnswered: ThreadServiceOptions['ownerAnswered'];
   /** For each discussion, the time of the last question whose private answer was reported. */
   private readonly answeredPrivately = new Map<string, number>();
+  private readonly holdBack: (sessionId: string) => () => void;
 
   // A new fix can supersede an answer while it posts. Private messages never do.
   private readonly posting = new Map<
@@ -182,6 +185,7 @@ export class ThreadService {
     this.reviews = options.reviews;
     this.notifier = options.notifier;
     this.ownerAnswered = options.ownerAnswered;
+    this.holdBack = options.holdBack ?? (() => () => {});
   }
 
   /**
@@ -193,8 +197,19 @@ export class ThreadService {
   async create(params: CreateThreadParams): Promise<Thread> {
     if (!params.body.trim()) throw new RpcError('the comment is empty', 'invalid');
     this.sessions.get(params.sessionId);
+    if (params.about) {
+      const isStored = this.holdBack(params.sessionId);
+      let discussion: Promise<Thread>;
+      try {
+        await this.sessions.refreshAgents();
+        // The call stores the discussion at once, and the promise is about the delivery.
+        discussion = this.discuss(params.sessionId, params.about, params.body);
+      } finally {
+        isStored();
+      }
+      return discussion;
+    }
     await this.sessions.refreshAgents();
-    if (params.about) return this.discuss(params.sessionId, params.about, params.body);
     // A new head can move the pins during the await above, so the check comes after it.
     const review = this.store.review(params.sessionId);
     if (review && params.head !== undefined && params.head !== review.head)

@@ -23,11 +23,27 @@ function reference(pr: ReviewPullRequest): string {
   return reviewReference(pr.slug, pr.number);
 }
 
+/** Marks a text that the agent `agent` wrote and nobody checked, such as `[Claude Autoreview]`. */
+export const autoreviewLabel = (agent: string): string =>
+  `[${agent.charAt(0).toUpperCase()}${agent.slice(1)} Autoreview]`;
+
+/** `text` with the label of autoreview on a line of its own before it, one time. */
+export function withAutoreviewLabel(agent: string, text: string): string {
+  const label = autoreviewLabel(agent);
+  const plain = text.trimStart();
+  const own = plain.startsWith(label) ? plain.slice(label.length).trimStart() : text;
+  return `${label}\n\n${own}`;
+}
+
 /**
  * The first prompt of a review session for the pull request `pr`. It ends with the owner's
- * `instructions`, unless they are blank.
+ * `instructions`, unless they are blank. With `autoreview`, the agent runs the review.
  */
-export function reviewStartPrompt(pr: ReviewPullRequest, instructions: string): string {
+export function reviewStartPrompt(
+  pr: ReviewPullRequest,
+  instructions: string,
+  autoreview = false,
+): string {
   const own = instructions.trim();
   return [
     `${reference(pr)} This is a review session for the pull request "${pr.title}" by ${pr.author}`,
@@ -45,8 +61,15 @@ export function reviewStartPrompt(pr: ReviewPullRequest, instructions: string): 
     'A message that starts with [sessionhub comment N ...] is a private question of the owner',
     'about lines of the pull request. Answer it with reply_to_comment.',
     '',
-    'Propose review comments only with propose_review_comments, and only when the owner asks',
-    'for them. The owner accepts, edits or rejects each one before it goes out.',
+    ...(autoreview
+      ? [
+          'You run this review for the owner. After this turn, a message asks you to comment on the',
+          'pull request and to assess it. Do not propose review comments before that message.',
+        ]
+      : [
+          'Propose review comments only with propose_review_comments, and only when the owner asks',
+          'for them. The owner accepts, edits or rejects each one before it goes out.',
+        ]),
     ...(own ? ['', "The owner's instructions:", own] : []),
   ].join('\n');
 }
@@ -140,6 +163,16 @@ export const DEFAULT_FOLLOW_INSTRUCTIONS = [
   'does more than answer my concerns, and when the author followed my request for a different',
   'approach.',
   'Approve when every concern is settled and nothing new needs a look.',
+].join(' ');
+
+/** What ends each message about the pull request while the agent runs the review, until a change. */
+export const DEFAULT_AUTOREVIEW_INSTRUCTIONS = [
+  'Comment on bugs, risks, unclear code and open questions that the author must answer.',
+  'Leave out what is only a matter of taste.',
+  'Settle a concern when the code or the answer of the author does what the comment asked for,',
+  'and when the author gives a good reason against it.',
+  'Ask me only what I alone can know, such as a decision about the product.',
+  'Approve when every concern is settled and nothing must change.',
 ].join(' ');
 
 /** Stands for the list of the open concerns in the text of a reminder. */
@@ -274,6 +307,15 @@ export interface FollowUp {
   comments: Array<{ id: string; author: string; body: string }>;
   /** The last update that the owner posted, which a new comment can answer. */
   update?: string;
+  /** Given while the agent runs the review. */
+  autoreview?: {
+    /** What marks each text, as `autoreviewLabel` gives it. */
+    label: string;
+    /** Whether a review of the owner or of the agent went out already. */
+    started: boolean;
+    /** The comments that did not go out. The overall comment has no place. */
+    unsent: Array<{ place: string | null; body: string }>;
+  };
 }
 
 /** The most characters of the owner's instructions, so that a message has room for the rest. */
@@ -330,6 +372,36 @@ function quoted({ author, body }: { author: string; body: string }, most: number
   return `  ${author}: ${text.replaceAll('\n', '\n  ')}`;
 }
 
+/** What the agent must do for its next review of the pull request, and which comments wait for it. */
+function roundLines(
+  { label, started, unsent }: NonNullable<FollowUp['autoreview']>,
+  cut: Cut,
+): string[] {
+  return [
+    started
+      ? 'Go through what changed and through the open concerns.'
+      : 'Go through all of its changes, and through the consequences and the open questions of your briefing.',
+    'Write each thing that the author must change or answer as a comment to the author, and give',
+    'all of them in one call of propose_review_comments: on the lines that it is about, or in the',
+    'overall comment when it has none. Do not repeat what an open thread says.',
+    ...(unsent.length > 0
+      ? [
+          'These comments did not go out. Propose again the ones that still hold:',
+          ...limited(
+            unsent,
+            cut.rows,
+            ({ place, body }) => [quoted({ author: place ?? 'overall comment', body }, cut.most)],
+            (count) => `  and ${count} more comments. Find them in the code again.`,
+          ),
+        ]
+      : []),
+    `Then call assess_review. After it, sessionhub posts your comments with ${label} before each`,
+    'one, and nobody reads them first. Use the outcome approve only when you propose nothing and no',
+    'concern is open, wait when the author must act, and ask_owner only for what the owner alone',
+    'can know. Do not use review_again.',
+  ];
+}
+
 /**
  * The message that asks the review session to assess what changed after the owner's review. It
  * ends with the owner's `instructions` in full, unless they are blank. When the rest does not fit
@@ -337,13 +409,15 @@ function quoted({ author, body }: { author: string; body: string }, most: number
  */
 export function reviewFollowMessage(follow: FollowUp, instructions: string): string {
   const { message, pullRequest: pr, events, head, base, newHead, sameChanges } = follow;
-  const { concerns, toRead, comments, reviewed, approved } = follow;
+  const { concerns, toRead, comments, reviewed, approved, autoreview } = follow;
   const own = instructions.trim();
   const write = (cut: Cut) =>
     [
-      reviewed
-        ? `${reference(pr)} The pull request changed after the owner's review:`
-        : `${reference(pr)} The owner did not review this pull request:`,
+      autoreview
+        ? `${reference(pr)} You run this review for the owner:`
+        : reviewed
+          ? `${reference(pr)} The pull request changed after the owner's review:`
+          : `${reference(pr)} The owner did not review this pull request:`,
       ...limited(
         events,
         cut.rows,
@@ -355,15 +429,20 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
         : []),
       ...(approved ? [`sessionhub approved the commit ${approved} for the owner.`] : []),
       '',
-      ...(reviewed
+      ...(reviewed || autoreview
         ? []
         : [
             'Go through all of its changes first. Use the outcome approve only when you have no',
             'suggestion and no question for the owner. Otherwise use ask_owner, and say what you found.',
           ]),
       ...(newHead ? [`Run git checkout --detach ${head} in your worktree first.`] : []),
-      'Find out what this means for the concerns of the owner, and answer with assess_review',
-      `before you do anything else. Give it message ${message}, head ${head},`,
+      ...(autoreview
+        ? roundLines(autoreview, cut)
+        : [
+            'Find out what this means for the concerns of the owner, and answer with assess_review',
+            'before you do anything else.',
+          ]),
+      `Give it message ${message}, head ${head},`,
       `base_branch ${pr.baseRefName} and base ${base}.`,
       ...(concerns.length > 0
         ? ['It needs one decision for each of these concerns:']
