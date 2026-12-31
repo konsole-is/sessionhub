@@ -104,7 +104,9 @@ export function afterSubmit(
 ): ReviewPermission | null {
   if (approves === undefined) return permission;
   if (!approves) return 'ask';
-  return permission === 'without_review' ? permission : 'after_review';
+  return permission === 'without_review' || permission === 'autoreview'
+    ? permission
+    : 'after_review';
 }
 
 /**
@@ -120,8 +122,7 @@ export function confirmed<T extends AutomaticReview>(
     if (each.reviewId !== null) return each;
     const made = listed.find(
       (review) =>
-        // sessionhub comments on no line.
-        !review.commentCount &&
+        (review.commentCount ?? 0) === (each.commentCount ?? 0) &&
         review.commitOid === each.head &&
         !each.known.includes(review.id) &&
         isLike(review, each),
@@ -135,9 +136,10 @@ export const approvalsAfter = (approvals: Approval[], listed: HostReview[]) =>
   confirmed(
     approvals,
     listed,
-    ({ state, body }) =>
-      // A push can dismiss it before this read. A review with a text is one of the owner.
-      (state === 'approved' || state === 'dismissed') && body.trim() === '',
+    ({ state, body }, approval) =>
+      // A push can dismiss it before this read. A review with another text is one of the owner.
+      (state === 'approved' || state === 'dismissed') &&
+      body.trim() === (approval.body ?? '').trim(),
   );
 
 const counted = (count: number, one: string, more = `${one}s`) =>

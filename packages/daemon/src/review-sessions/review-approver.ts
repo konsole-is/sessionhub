@@ -1,7 +1,9 @@
+import { withAutoreviewLabel } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, MAX_TRIES, permissionWait } from './approval.ts';
 import { answered, AutomaticReviewer, withoutOpen, type Outgoing } from './automatic-review.ts';
 import { concernsOf } from './concerns.ts';
+import { isAutoreview } from './following.ts';
 
 /**
  * Approves a pull request for the owner when nothing holds the approval back, and resolves the
@@ -22,12 +24,13 @@ export class ReviewApprover extends AutomaticReviewer {
   protected due(review: ReviewRecord): Outgoing | null {
     if (approvalWait(review, this.deps.reviews.momentOf(review.sessionId)) !== null) return null;
     const { reason, at: assessedAt } = review.following.assessment!;
+    const body = this.textFor(review);
     return {
       event: 'approve',
       state: 'approved',
-      body: '',
+      body,
       start: ({ approvals }, kept) => ({
-        approvals: [...approvals, { ...kept, reason, assessedAt }],
+        approvals: [...approvals, { ...kept, reason, assessedAt, body }],
       }),
       sent: ({ approvals }, reviewId) => ({
         approvals: answered(approvals, reviewId),
@@ -46,6 +49,17 @@ export class ReviewApprover extends AutomaticReviewer {
             }),
       }),
     };
+  }
+
+  /** The text of the approval. Only the approval of an agent that runs the review has one. */
+  private textFor(review: ReviewRecord): string {
+    if (!isAutoreview(review.following)) return '';
+    const { agent } = this.deps.store.getSession(review.sessionId)!;
+    const why =
+      concernsOf(review).length > 0
+        ? 'Every discussion is settled.'
+        : 'I found nothing that must change.';
+    return withAutoreviewLabel(agent, `Approved. ${why}`);
   }
 
   /** Resolves each open thread that the agent settled, also with `ask`. It never rejects. */

@@ -1403,9 +1403,10 @@ export interface ReviewView {
 /**
  * What sessionhub can do on the host on its own in a review: nothing with `ask`, and approve and
  * resolve settled threads from the owner's first review on with `after_review`. With
- * `without_review` it can also approve before that.
+ * `without_review` it can also approve before that. With `autoreview` it also posts the comments
+ * of the agent, which nobody reads first.
  */
-export type ReviewPermission = 'ask' | 'after_review' | 'without_review';
+export type ReviewPermission = 'ask' | 'after_review' | 'without_review' | 'autoreview';
 
 /** The first thing that an approval by sessionhub waits on. */
 export type ApprovalWait =
