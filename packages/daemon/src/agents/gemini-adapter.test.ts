@@ -17,8 +17,9 @@ import { HostRegistry } from '../hosts/registry.ts';
 import { writeProgram } from '../../test/fake-program.ts';
 import { fakeAgentCommand, isAlive, reviewRecord, testDaemonPaths } from '../../test/helpers.ts';
 import { waitFor, waitForAgentArgs } from '../../test/review-daemon.ts';
-import { testRepo } from '../worktrees/test-repo.ts';
+import { gitTestEnv, testRepo } from '../worktrees/test-repo.ts';
 import * as geminiInbox from './gemini-inbox.ts';
+import * as geminiExit from './gemini-exit.ts';
 import { GeminiQueue } from './gemini-queue.ts';
 import { labelled } from './message-label.ts';
 import { geminiSettings } from './gemini-status.ts';
@@ -344,6 +345,104 @@ it.each(['working', 'permission', 'missed Stop'])(
     expect((await daemon.sessions.restartStatus()).midTurn).toHaveLength(0);
     await a.status('a', { agent_state: 'working' });
     expect(a.session().state).toBe('working');
+  },
+);
+
+it.each([
+  'failed',
+  'paused',
+  'reassigned',
+  'live client',
+  'unknown client',
+  'saved conversation',
+  'uncertain status',
+  'normal exit',
+])(
+  'releases an automatic Gemini start only on a confirmed failure before a conversation (%s)',
+  async (exit) => {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: cwd(), env: gitTestEnv });
+    git('init', '-q', '-b', 'main');
+    git('commit', '-q', '--allow-empty', '-m', 'Initial commit');
+    const program = join(home, 'agy');
+    const original = readFileSync(program, 'utf8');
+    if (exit !== 'normal exit')
+      writeFileSync(
+        program,
+        original.replace('exec ' + fakeAgentCommand, fakeAgentCommand) + '\nexit 1\n',
+      );
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    daemon.projects.request(
+      projectId,
+      { kind: 'addRepository', path: cwd(), name: 'parser' },
+      { sessionId: null, confirmed: [] },
+    );
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'add', title: 'Docs', after: null, sessionId: null }],
+    });
+    const view = () => daemon.projects.get(projectId);
+    const step = () => view().steps[0]!;
+    const stepId = step().id;
+    daemon.projects.changePlan({
+      projectId,
+      changes: [{ kind: 'declare', stepId, waitsFor: [], repository: null }],
+    });
+    const enable = () =>
+      daemon.projects.setAutopilot({ projectId, enabled: true, prompt: null, limit: 1 });
+    const starts = vi.spyOn(daemon.sessions, 'create');
+    const watch = vi.spyOn(geminiExit, 'watchGeminiExit');
+    onTestFinished(() => watch.mockRestore());
+    const agent = async () => {
+      await waitFor(() => !!step().sessionId && !!daemon.sessions.agentTerminal(step().sessionId!));
+      return waitForLaunch(step().sessionId!);
+    };
+    enable();
+    const first = await agent();
+    await daemon.sessions.expireStarts(Date.now() + 60_000);
+    expect(step().sessionId).toBe(first.id);
+    expect(daemon.host.isAlive(first.terminal.id)).toBe(true);
+    if (exit === 'saved conversation') await first.status('first', { agent_state: 'working' });
+    if (exit === 'uncertain status') await first.status('');
+    if (exit === 'paused')
+      daemon.projects.setAutopilot({ projectId, enabled: false, prompt: null, limit: 1 });
+    if (exit === 'reassigned') {
+      const { id } = await rpc.request('sessions.create', { cwd: cwd(), projectId });
+      const change = daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'assign', stepId, sessionId: id }],
+      });
+      if (!change.applied) await daemon.projects.confirmChange(change.pending.id, 'Reassign Docs');
+      expect(step().sessionId).toBe(id);
+    }
+    const holder = step().sessionId;
+    if (exit === 'live client' || exit === 'unknown client') {
+      if (exit === 'unknown client') vi.spyOn(daemon.host, 'runsJob').mockReturnValue(null);
+      writeFileSync(join(watch.mock.calls[0]![0], first.terminal.id + '.agy'), 'failed\n');
+    } else daemon.host.write(first.terminal.id, 'quit\r');
+    await waitFor(() => first.session().needsReopen);
+    await daemon.sessions.settleStops();
+    if (exit !== 'failed' && exit !== 'paused') {
+      expect(step().sessionId).toBe(holder);
+      expect(view().autopilot!.failures).toEqual([]);
+      return;
+    }
+    expect(step().sessionId).toBeNull();
+    expect(first.session().state).toBe('idle');
+    expect(daemon.sessions.hasPendingPrompt(first.id)).toBe(false);
+    expect(existsSync(join(first.session().cwd, '.git'))).toBe(true);
+    expect(view().autopilot!.failures).toEqual(
+      exit === 'paused'
+        ? []
+        : [{ stepIds: [stepId], message: expect.stringMatching(/gemini.*command/i) }],
+    );
+    writeFileSync(program, original);
+    daemon.notifier.changed('projects');
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(starts).toHaveBeenCalledOnce();
+    enable();
+    expect((await agent()).id).not.toBe(first.id);
+    expect(view().autopilot!.failures).toEqual([]);
   },
 );
 

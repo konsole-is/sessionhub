@@ -161,6 +161,11 @@ export class GeminiAdapter {
     return this.launches.has(terminalId);
   }
 
+  /** Even an incomplete status or owner input can mean the server started work. */
+  untouched(terminalId: string): boolean {
+    return this.launches.get(terminalId)?.generation === 0;
+  }
+
   /** A fork can request permission without changing the original session's attention. */
   awaitsPermission(terminalId: string) {
     const launch = this.launches.get(terminalId);

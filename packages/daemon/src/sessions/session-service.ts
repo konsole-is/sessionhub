@@ -1370,6 +1370,7 @@ export class SessionService {
         model !== null && template !== undefined ? modelArgs(template) : '',
         prompt ? ` ${promptArgs}` : '',
       );
+      const { autopilot, steps } = internal;
       const launched = await this.startAgentTerminal(
         now,
         command,
@@ -1379,7 +1380,12 @@ export class SessionService {
         },
         mayStart,
         trust,
-        internal.autopilot?.onFailure,
+        command.gemini && autopilot && steps
+          ? (message) => {
+              steps.cancel();
+              autopilot.onFailure(message);
+            }
+          : autopilot?.onFailure,
       ).catch(async (error: unknown) => {
         // The owner sees the failure where they started the session. The start of an agent has
         // no such place, so its ended session stays in the list.
@@ -1797,6 +1803,47 @@ export class SessionService {
         : {}),
     });
     this.store.addActivity(id, 'Detached from Antigravity. Reconnect to check the conversation.');
+    this.notifier.changed('sessions');
+  }
+
+  private async releaseFailedGeminiStart(
+    record: TerminalRecord,
+    onFailure: (message: string) => void,
+  ) {
+    const { id, sessionId } = record;
+    const pid = this.host.pid(id);
+    if (!pid) return;
+    using handles = new DisposableStack();
+    const { pin, pinned } = pinWindowsClients(handles);
+    const rows = await this.terminalRows(
+      record,
+      pid,
+      await this.readProcesses(true, pin),
+      pinned,
+      true,
+    );
+    await this.refreshAgents();
+    const session = this.get(sessionId);
+    if (
+      this.stopping ||
+      this.queues.has(sessionId) ||
+      !session.needsReopen ||
+      session.state !== 'idle' ||
+      session.hooksSeen ||
+      session.agentSessionId ||
+      session.transcriptPath ||
+      !this.gemini.untouched(id) ||
+      this.agentTerminal(sessionId)?.id !== id ||
+      this.host.pid(id) !== pid ||
+      this.host.runsJob(id) !== false ||
+      this.checkGeminiJob(sessionId, rows, pid).blocked !== false
+    )
+      return;
+    // A failed client cannot tell us whether the server still uses its worktree.
+    this.clearInitialPrompt(sessionId);
+    onFailure(
+      'Gemini exited before checking in. Check its command and arguments in Settings, then retry.',
+    );
     this.notifier.changed('sessions');
   }
 
@@ -5266,8 +5313,15 @@ export class SessionService {
             if (
               this.agentTerminal(record.sessionId)?.id === record.id &&
               !this.isStopping(record.sessionId)
-            )
+            ) {
+              const failed = exit.failed && this.get(record.sessionId).state === 'starting';
               this.detachGemini(record.sessionId);
+              if (failed && onFailure)
+                void this.trackStop(() => this.releaseFailedGeminiStart(record, onFailure)).catch(
+                  (error: Error) =>
+                    process.stderr.write(`could not check Gemini startup: ${error.message}\n`),
+                );
+            }
             this.notifier.changed('terminals', record.sessionId);
           });
           this.geminiExits.set(record.id, exit);
