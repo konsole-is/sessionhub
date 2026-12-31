@@ -541,9 +541,13 @@ it('keeps a final question when a delayed working update includes a subagent', a
   expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
 });
 
-it.each(['terminal', 'saved prompt', ...(process.platform === 'win32' ? [] : ['follow-up'])])(
-  'drops the old report after a missed Stop when background work follows new input via %s',
-  async (source) => {
+it.each(
+  ['terminal', 'saved prompt', ...(process.platform === 'win32' ? [] : ['follow-up'])].flatMap(
+    (source) => ['before', 'after'].map((timing) => ({ source, timing })),
+  ),
+)(
+  'drops the old report after a missed Stop when a subagent starts $timing new input via $source',
+  async ({ source, timing }) => {
     const a = await start();
     await a.status('a');
     await invoke('a');
@@ -554,7 +558,8 @@ it.each(['terminal', 'saved prompt', ...(process.platform === 'win32' ? [] : ['f
         ? completionReport
         : { waiting_for: 'answer', question: 'Old question?' },
     );
-    await a.status('a');
+    const running = { subagents: [{ status: 'running' }] };
+    await a.status('a', timing === 'before' ? running : {});
     if (source === 'terminal') daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
     else if (source === 'saved prompt')
       expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(true);
@@ -564,7 +569,7 @@ it.each(['terminal', 'saved prompt', ...(process.platform === 'win32' ? [] : ['f
           label: { from: 'owner', purpose: 'comment' },
         }),
       ).toBe(true);
-    await a.status('a', { subagents: [{ status: 'running' }] });
+    await a.status('a', running);
     expect(a.session().state).toBe('working');
     await stop('a', { continuationActive: true });
     expect(a.session()).toMatchObject({ state: 'idle', attention: null, done: null });
@@ -2895,6 +2900,57 @@ it.skipIf(process.platform === 'win32').each(['accepted', 'failed', 'aborted'])(
     expect((await daemon.sessions.restartStatus()).safe).toBe(false);
     await a.status('a', { subagents: [{ status: 'completed' }] });
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['fork', 'duplicate', 'invalid'])(
+  'keeps restart blocked when routing hides confirmed background work (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    const other = mode === 'duplicate' ? await start() : undefined;
+    if (other) await other.status('a');
+    else if (mode === 'fork') await a.status('fork');
+    else await a.status('a', { subagents: null });
+    expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    if (other) await other.status('b');
+    await a.status('a');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    expect(a.session().attention).toBe('Which branch?');
+  },
+);
+
+it.each(['confirmed', 'overlapping', 'approval', 'delayed'])(
+  'retires background work on a final Stop after a saved question (%s)',
+  async (mode) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    const running = { subagents: [{ status: 'running' }] };
+    const earlier = Date.now() - 1;
+    await a.status('a', { ...running, tool_confirmation_pending: mode === 'approval' });
+    if (mode === 'delayed') await hook('a', 'Stop', { fullyIdle: true }, earlier);
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    const finish = async () => {
+      await stop('a');
+      expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    };
+    if (mode === 'overlapping') await delayRefresh(() => a.status('a', running), finish);
+    else await finish();
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    expect(daemon.overview(a.id).session).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions,
+      questionId,
+    });
+    daemon.sessions.ownerTypes(a.terminal.id, 'Use main\r');
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
   },
 );
 

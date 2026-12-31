@@ -50,11 +50,11 @@ interface Launch {
     conversationId: string;
     pending: boolean;
     toolConfirmationPending: boolean;
-    background: boolean;
+    backgroundAt?: number;
   };
   status?: GeminiStatus;
   staleStatus?: GeminiStatus;
-  backgroundActive?: boolean;
+  backgroundAt?: number;
   activitySinceIdle?: boolean;
   submittedBetweenTurns?: boolean;
   backgroundAfterCancelAt?: number;
@@ -263,7 +263,12 @@ export class GeminiAdapter {
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
     if (launch.status?.conversationId !== conversationId) delete launch.status;
     const background = hasGeminiBackgroundWork(status);
-    const claim = { conversationId, pending: true, toolConfirmationPending, background };
+    const claim = {
+      conversationId,
+      pending: true,
+      toolConfirmationPending,
+      backgroundAt: background ? Date.now() : undefined,
+    };
     launch.claim = claim;
     for (const [terminalId, other] of this.launches) {
       if (
@@ -295,7 +300,7 @@ export class GeminiAdapter {
     const known = this.store.findSessionByAgentId('gemini', conversationId);
     if (known && known.id !== id) return null;
     launch.status = status;
-    launch.backgroundActive = background;
+    launch.backgroundAt = claim.backgroundAt;
     const patch: Partial<SessionRecord> = {};
     if (!session.agentSessionId) patch.agentSessionId = conversationId;
     if (transcriptPath && session.transcriptPath !== transcriptPath) {
@@ -418,9 +423,14 @@ export class GeminiAdapter {
 
   hasBackgroundWork(session: Session) {
     if (!session.agentSessionId) return false;
-    const launch = this.soleClaim(session.agentSessionId);
-    if (launch?.sessionId !== session.id) return false;
-    return !!launch.backgroundActive || !!(launch.claim?.pending && launch.claim.background);
+    const launch = this.running(session.id);
+    if (launch?.backgroundAt !== undefined) return true;
+    const claim = launch?.claim;
+    return (
+      !!claim?.pending &&
+      claim.conversationId === session.agentSessionId &&
+      claim.backgroundAt !== undefined
+    );
   }
 
   resumeReminder(launch: Launch) {
@@ -432,8 +442,12 @@ export class GeminiAdapter {
 
   private submitted(launch: Launch) {
     delete launch.backgroundAfterCancelAt;
-    if (launch.turn?.afterIdle) launch.turn.afterIdle = 'submitted';
-    else if (!launch.turn) launch.submittedBetweenTurns = true;
+    if (!launch.turn) launch.submittedBetweenTurns = true;
+    else if (
+      launch.turn.afterIdle ||
+      (launch.backgroundAt !== undefined && launch.status?.agentState === 'idle')
+    )
+      launch.turn.afterIdle = 'submitted';
   }
 
   /** For a saved prompt, pass the question ID from before the first wait. */
@@ -538,7 +552,9 @@ export class GeminiAdapter {
 
   private running(id: string) {
     const terminal = this.sessions.agentTerminal(id);
-    return terminal && this.live(terminal.id, id) ? this.launches.get(terminal.id) : undefined;
+    if (!terminal) return;
+    const launch = this.launches.get(terminal.id);
+    if (launch?.sessionId === id && this.live(terminal.id, id)) return launch;
   }
 
   activeTurn(id: string) {
@@ -560,12 +576,32 @@ export class GeminiAdapter {
   }
 
   private advanceTurn(launch: Launch) {
-    delete launch.backgroundActive;
+    delete launch.backgroundAt;
     delete launch.backgroundAfterCancelAt;
     delete launch.beforePermission;
-    delete launch.submittedBetweenTurns;
     launch.turnRevision = ++this.revision;
     invalidateStatus(launch);
+  }
+
+  private finishBackground(launch: Launch, at: number) {
+    const { sessionId, backgroundAfterCancelAt, beforePermission, claim } = launch;
+    const backgroundAt =
+      backgroundAfterCancelAt ??
+      (claim?.pending ? claim.backgroundAt : undefined) ??
+      launch.backgroundAt;
+    if (backgroundAt === undefined || at < backgroundAt) return;
+    if (claim) {
+      claim.pending = false;
+      claim.toolConfirmationPending = false;
+    }
+    if (launch.status?.toolConfirmationPending)
+      launch.status = { ...launch.status, toolConfirmationPending: false };
+    this.advanceTurn(launch);
+    launch.activitySinceIdle = true;
+    if (backgroundAfterCancelAt !== undefined)
+      this.update(sessionId, { state: 'idle', attention: null });
+    else if (beforePermission && this.store.getSession(sessionId)?.attentionKind === 'permission')
+      this.update(sessionId, beforePermission);
   }
 
   async handle(
@@ -643,6 +679,7 @@ export class GeminiAdapter {
         if (!launch.turn || newPrompt) {
           if (!launch.turn && event.event === 'PostToolUse') return;
           this.advanceTurn(launch);
+          delete launch.submittedBetweenTurns;
           launch.activitySinceIdle = true;
           launch.turn = { hooksSeen: true };
           resetTurn(id, at);
@@ -672,16 +709,7 @@ export class GeminiAdapter {
         if (!canceled && payload.fullyIdle !== true) return;
         if (stale || !launch.turn) {
           if (this.current(id) !== launch) return;
-          if (
-            !stale &&
-            payload.fullyIdle === true &&
-            launch.backgroundAfterCancelAt !== undefined &&
-            at >= launch.backgroundAfterCancelAt
-          ) {
-            this.advanceTurn(launch);
-            launch.activitySinceIdle = true;
-            this.update(id, { state: 'idle', attention: null });
-          }
+          if (!stale && payload.fullyIdle === true) this.finishBackground(launch, at);
           if (canceled) return;
           return {
             session: this.store.getSession(id)!,
@@ -700,7 +728,7 @@ export class GeminiAdapter {
             launch.backgroundAfterCancelAt = at;
             launch.activitySinceIdle = false;
           }
-          if (stillWorking && claim?.background && claim.toolConfirmationPending) {
+          if (stillWorking && claim?.backgroundAt !== undefined && claim.toolConfirmationPending) {
             this.showPermission(this.store.getSession(id)!, patch);
           } else {
             patch.state = stillWorking ? 'working' : 'idle';
