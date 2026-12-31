@@ -2252,8 +2252,10 @@ it.each(['NO_TOOL_CALL', 'USER_CANCELED', 'ERROR'])(
     await expect(daemon.sessions.stop(a.id)).rejects.toThrow(/Antigravity/);
     await a.status('a', { task_count: 1 });
     await expect(daemon.sessions.archive(a.id, 'archive')).rejects.toThrow(/Antigravity/);
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    await expect(daemon.sessions.archive(a.id, 'archive')).rejects.toThrow(/Antigravity/);
     expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
-    await a.status('a');
+    await a.status('a', { subagents: [{ status: 'completed' }] });
     await daemon.sessions.archive(a.id, 'archive');
     expect(a.session().state).toBe('archived');
   },
