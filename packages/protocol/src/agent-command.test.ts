@@ -2474,6 +2474,33 @@ it.each(['sh', 'dash', 'zsh', 'fish'])('keeps assignment arguments literal in %s
   expect(agentPrompt('codex resume 0199 -- TASK=src:~/repo', shell)).toBe('TASK=src:~/repo');
 });
 
+it.each([
+  'claude -- "Review !!"',
+  'claude --resume original "Review !$"',
+  'codex -- !!',
+  'codex resume 0199 -- "Review !-2"',
+  'claude -- !echo',
+  'codex -- "Review !?parser?"',
+  'claude -- !#',
+])('counts the task in %s without replaying Bash history', (command) => {
+  expect(agentPrompt(command, 'bash')).toBeNull();
+});
+
+it.each([
+  ["claude -- 'Review !!'", 'Review !!'],
+  ['codex -- \\!\\!', '!!'],
+  ['claude -- "Review \\!\\!"', 'Review \\!\\!'],
+  ['codex resume 0199 -- "Done!"', 'Done!'],
+  ['claude -- "Check! A!=B"', 'Check! A!=B'],
+])('keeps literal exclamation marks in the Bash task %s', (command, expected) => {
+  expect(agentPrompt(command, 'bash')).toBe(expected);
+});
+
+it('keeps history references literal under dash', () => {
+  expect(agentPrompt('claude -- "Review !!"', 'dash')).toBe('Review !!');
+  expect(agentPrompt('codex resume 0199 -- !$', 'dash')).toBe('!$');
+});
+
 it('keeps literal brace arguments under dash', () => {
   const shell = 'dash';
   expect(agentPrompt('codex -- TASK={1..3}', shell)).toBe('TASK={1..3}');
