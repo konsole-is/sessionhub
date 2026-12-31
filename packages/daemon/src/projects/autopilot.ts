@@ -9,7 +9,7 @@ import {
 import type { TurnEnd, TurnReports } from '../agents/turn-reports.ts';
 import type { Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
-import type { Store } from '../store/store.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
 import type { ProjectService } from './project-service.ts';
 
 interface Group {
@@ -105,22 +105,47 @@ export class Autopilot {
       .finally(() => this.pending.delete(work));
   }
 
+  private occupiesSlot(session: SessionRecord): boolean {
+    const { sessions, turns } = this.options;
+    const { id, state } = session;
+    const end = turns.turnEnd(id);
+    return (
+      turns.hasSubmittedWake(session) ||
+      state === 'working' ||
+      state === 'starting' ||
+      // SessionStart can report idle before the agent begins its first turn.
+      (state === 'idle' && sessions.hasPendingPrompt(id)) ||
+      (state === 'waiting' && ((!!end && this.resuming.has(end)) || turns.hasSubmittedResume(id)))
+    );
+  }
+
   private capacity(view: ProjectView): number {
-    const { projects, sessions, store, turns } = this.options;
+    const { projects, store } = this.options;
     let slots = (view.autopilot?.limit ?? 0) - projects.startingSessions(view.project.id);
     for (const id of view.sessionIds) {
-      const state = store.getSession(id)?.state;
-      const end = turns.turnEnd(id);
-      if (
-        state === 'working' ||
-        state === 'starting' ||
-        // SessionStart can report idle before the agent begins its first turn.
-        (state === 'idle' && sessions.hasPendingPrompt(id)) ||
-        (state === 'waiting' && ((end && this.resuming.has(end)) || turns.hasSubmittedResume(id)))
-      )
-        slots--;
+      const session = store.getSession(id);
+      if (session && this.occupiesSlot(session)) slots--;
     }
     return slots;
+  }
+
+  canWake(session: SessionRecord, retry = false): boolean {
+    if (!session.projectId || session.state === 'working') return true;
+    const view = this.enabled(session.projectId);
+    if (!view) return true;
+    if (retry && this.options.turns.hasSubmittedWake(session)) return this.capacity(view) >= 0;
+    return !this.occupiesSlot(session) && this.capacity(view) > 0;
+  }
+
+  reserveWake(sessionId: string): (() => void) | undefined {
+    const session = this.options.store.getSession(sessionId);
+    if (!session?.projectId || session.state === 'working' || !this.enabled(session.projectId))
+      return;
+    const undo = this.options.turns.reserveWake(session);
+    return () => {
+      undo();
+      this.wake();
+    };
   }
 
   private reconcile(view: ProjectView, tried = new Set<TurnEnd>()): void {
@@ -219,6 +244,7 @@ export class Autopilot {
     const session = store.getSession(sessionId);
     return (
       session?.state === 'waiting' &&
+      !this.options.turns.hasSubmittedWake(session) &&
       !session.outside &&
       !session.needsReopen &&
       (!end.dependencyWait ||

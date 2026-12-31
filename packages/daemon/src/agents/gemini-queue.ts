@@ -360,7 +360,7 @@ export class GeminiQueue {
     // A restarted producer must supply fresh checks. Its new notification supersedes stale work.
     const orphan = (m: Message) =>
       guarded &&
-      !(m.attempted && options.beforeSubmit) &&
+      !(m.attempted && options.beforeSubmit && !m.ciResult && !m.prNews) &&
       this.needsProducer(m) &&
       (!m.ciResult || m.ciResult.key === options.ciResult?.key) &&
       (!m.prNews || m.prNews.some(includes)) &&
@@ -724,6 +724,7 @@ export class GeminiQueue {
               if (!expected || latest?.file !== expected.file || latest.size !== expected.size)
                 throw new Error('The transcript changed during retry.');
               message.transcript = latest;
+              if (message.ciResult || message.prNews) options?.beforeSubmit?.();
               const request = comment?.pending;
               if (comment && request && 'key' in request && !request.auto) {
                 request.at = Date.now();

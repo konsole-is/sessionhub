@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { filesCommittedSince, headCommit, uncommittedFiles, withGitSignal } from '../git/git.ts';
 import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
-import type { Store } from '../store/store.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
 import { PROJECT_UPDATE_TOOLS } from './project-skill.ts';
 import { END_TURN_CHOICES } from './skill.ts';
 
@@ -16,6 +17,7 @@ const NAMED_FILES = 5;
 const EARLIER_WORK_MS = 1200;
 
 const dependencyWaitKey = (sessionId: string) => 'dependency-wait:' + sessionId;
+const wakeKey = (sessionId: string) => 'project-wake:' + sessionId;
 
 /** Test files by the usual names: `x.test.ts`, `x.spec.js`, `x_test.go`, `test_x.py`, `x_test.py`. */
 const TEST_FILE = /(\.(test|spec)\.[cm]?[jt]sx?|_test\.(go|py))$|(^|\/)test_[^/]*\.py$/;
@@ -184,7 +186,36 @@ export class TurnReports {
 
   clearEnd(sessionId: string): void {
     this.options.store?.setValue(dependencyWaitKey(sessionId), null);
+    this.options.store?.setValue(wakeKey(sessionId), null);
     this.ends.delete(sessionId);
+  }
+
+  /** Call the returned function on a definite refusal. A lost reply can still start a turn. */
+  reserveWake(session: SessionRecord): () => void {
+    const { store } = this.options;
+    const { id, agentSessionId, waitingSince } = session;
+    const key = wakeKey(id);
+    const marker = JSON.stringify({ attempt: randomUUID(), agentSessionId, waitingSince });
+    store?.setValue(key, marker);
+    return () => {
+      if (store?.value(key) === marker) store.setValue(key, null);
+    };
+  }
+
+  hasSubmittedWake(session: SessionRecord): boolean {
+    const { store } = this.options;
+    const key = wakeKey(session.id);
+    const saved = store?.value(key);
+    if (!saved) return false;
+    const { agentSessionId, waitingSince } = JSON.parse(saved);
+    if (
+      agentSessionId === session.agentSessionId &&
+      waitingSince === session.waitingSince &&
+      (session.state === 'idle' || session.state === 'waiting' || session.state === 'needs_you')
+    )
+      return true;
+    store?.setValue(key, null);
+    return false;
   }
 
   /** Only a Stop that ends the turn can establish a wait across restarts. */

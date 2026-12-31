@@ -336,14 +336,6 @@ export class Daemon {
       notifier: this.notifier,
       config: () => this.config,
     });
-    this.ciSender = new CiSender({
-      store: this.store,
-      reviews: this.reviews,
-      sessions: this.sessions,
-      notifier: this.notifier,
-      config: () => this.config,
-      hosts,
-    });
     this.alerts = new Alerts({
       store: this.store,
       reviews: this.reviews,
@@ -451,6 +443,15 @@ export class Daemon {
       turns: this.turns,
       config,
       pendingStop: (id) => this.pendingStops.has(id),
+    });
+    this.ciSender = new CiSender({
+      store: this.store,
+      reviews: this.reviews,
+      sessions: this.sessions,
+      notifier: this.notifier,
+      config,
+      hosts,
+      autopilot: this.autopilot,
     });
     this.claude = new ClaudeAdapter({
       turns: this.turns,
