@@ -191,9 +191,10 @@ export function ownReviewEntries(
     });
   }
   for (const thread of waits.threads ? detail.threads : []) {
-    const [first] = thread.comments;
-    const last = thread.comments.at(-1);
-    if (thread.resolved || !first || !last || last.pending || !own(first.author.login)) continue;
+    const comments = thread.comments.filter((comment) => !comment.pending);
+    const [first] = comments;
+    const last = comments.at(-1);
+    if (thread.resolved || !first || !last || !own(first.author.login)) continue;
     const byOwner = (comment: HostComment) =>
       own(comment.author.login) && !bySession(thread.id, comment);
     const submittedAt = (comment: HostComment) => comment.publishedAt ?? comment.createdAt;
@@ -203,8 +204,8 @@ export function ownReviewEntries(
       isRead(marks, last.id, Math.max(submittedAt(last), last.editedAt ?? 0))
     )
       continue;
-    const since = thread.comments
-      .slice(thread.comments.findLastIndex((comment) => !byOwner(comment)) + 1)
+    const since = comments
+      .slice(comments.findLastIndex((comment) => !byOwner(comment)) + 1)
       .filter((comment) => submittedAt(comment) >= from);
     entries.push({
       kind: 'thread',

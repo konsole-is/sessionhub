@@ -722,7 +722,7 @@ export class ThreadService {
               (detail.state === 'open' || detail.state === 'draft')
             );
           if (!comment) return true;
-          if (comment.current && !comment.current()) return false;
+          if (comment.current) return comment.current();
           if (comment.review) {
             const review =
               detail && 'reviews' in detail

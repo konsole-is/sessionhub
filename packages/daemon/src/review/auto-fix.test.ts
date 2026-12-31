@@ -1500,6 +1500,32 @@ describe('AutoFix', () => {
       expect(typed()).not.toContain('Rename this.');
     });
 
+    it('sends what the owner submitted while they write a draft in the same thread', async () => {
+      const { submit, sessions, store, reviews } = await reviewed();
+      const send = vi.fn(async () => {
+        throw new Error('lost acknowledgment');
+      });
+      sessions.setInbox('A', { open: async () => ({ send, close: vi.fn() }) });
+      const draft = { ...own('C_2', 'Maybe drop it?'), pending: true };
+      await submit({
+        threads: [ownThread('T_own', 'R_own', [own('C_1', 'Rename this.'), draft])],
+      });
+      const sent = JSON.stringify(send.mock.calls);
+      expect(sent).toContain('Rename this.');
+      expect(sent).not.toContain('Maybe drop it?');
+      const pending = store.pendingComment(store.findHostThread('A', 'T_own')!)!;
+      expect(reviews.canRetryFeedback('A', [pending])).toBe(true);
+    });
+
+    it('leaves a draft out of the text when a submitted comment follows it', async () => {
+      const { submit, typed } = await reviewed();
+      const draft = { ...own('C_2', 'Maybe drop it?'), pending: true };
+      const comments = [own('C_1', 'Rename this.'), draft, own('C_3', 'Add a test.')];
+      await submit({ threads: [ownThread('T_own', 'R_own', comments)] });
+      expect(typed()).toContain(lines('> Rename this.', '> ', '> Add a test.'));
+      expect(typed()).not.toContain('Maybe drop it?');
+    });
+
     it('sends the thread again after the owner edits an earlier comment of it', async () => {
       const { submit, typed, terminals } = await reviewed();
       const [first, last] = [own('C_1', 'Rename this.'), own('C_2', 'Add a test.')];

@@ -1216,6 +1216,7 @@ export class ReviewService {
                 entry.id === auto.id &&
                 entry.at === auto.at &&
                 (entry.answer ||
+                  entry.own ||
                   entry.kind === 'conflict' ||
                   ('quote' in auto &&
                     entrySnapshot(detail, target.ref)?.body === auto.quote.text)) &&
