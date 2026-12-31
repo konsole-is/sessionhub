@@ -26,6 +26,7 @@ import {
   attentionAlert,
   attentionOf,
   commentsForOwner,
+  problemAlert,
   requestCall,
 } from './attention.ts';
 import { answeredConcerns, concernsOf, concernThreads, isChangedSince } from './concerns.ts';
@@ -41,17 +42,22 @@ import {
   laterAnswers,
   NO_ANSWER,
   NO_ROUND,
+  openRequest,
   progressAtOf,
   sameState,
+  saysReady,
+  WIDE,
   type Following,
   type Heard,
+  type Point,
   type ThreadState,
 } from './following.ts';
 import { allConcerns, followed, namesOf, placeOf, type OpenConcern } from './followed-concerns.ts';
 import { commentAlert, newComments } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf } from './pinned-diff.ts';
 import { pointsOf, unreadComments, type OwnerComment } from './points.ts';
-import { atPins, dueRound, isEmptyRound, type UnsentRound } from './rounds.ts';
+import { untouched } from './reminder.ts';
+import { atPins, isEmptyRound, isReplyLimit, type UnsentRound } from './rounds.ts';
 import {
   heardAtReview,
   heardOf,
@@ -81,6 +87,8 @@ export interface AssessmentInput {
   author_done: boolean;
   /** The ids of the concerns and of the comments that the owner answered in the chat. */
   owner_answered?: string[];
+  /** The answers of an agent that runs the review to comments of the author outside the concerns. */
+  replies?: Array<{ comment_id: string; body: string }>;
 }
 
 export interface ReviewFollowerDeps {
@@ -138,7 +146,7 @@ export class ReviewFollower {
             now.base === base &&
             now.baseRefName === baseRefName &&
             isAutoreview(now.following) === isAutoreview(review.following) &&
-            !this.sendsRound(now) &&
+            !this.deps.reviews.sendsRound(now) &&
             (!isFollowed(review) || now.coveredReview === review.coveredReview)
           );
         },
@@ -185,7 +193,7 @@ export class ReviewFollower {
     const found = this.openReview(sessionId);
     if (!found) return null;
     if (!isFollowed(found)) return found.notifiedHead === found.head ? null : found;
-    if (this.sendsRound(found)) return null;
+    if (this.deps.reviews.sendsRound(found)) return null;
     const before = found.following.heard;
     const heard = before && withSettledReplies(before, found);
     if (JSON.stringify(heard?.own) !== JSON.stringify(before?.own))
@@ -217,12 +225,6 @@ export class ReviewFollower {
       if (changed?.size !== 0) return null;
     }
     return this.openReview(sessionId);
-  }
-
-  /** Whether comments of the agent go out now, so that the next message must come after them. */
-  private sendsRound(review: ReviewRecord): boolean {
-    const isOpen = review.following.rounds.some(({ reviewId }) => reviewId === null);
-    return isOpen || dueRound(review, this.deps.reviews.unsentRound(review)) !== null;
   }
 
   private update(sessionId: string, patch: Partial<Following>): void {
@@ -355,6 +357,18 @@ export class ReviewFollower {
           `The last message has no concern or comment ${unanswerable.join(', ')}. Name only those in owner_answered.`,
           'invalid',
         );
+      const { replies = [] } = input;
+      if (replies.length > 0 && !runs)
+        throw new RpcError(
+          'Give replies only when you run the review. The owner answers the author otherwise.',
+          'invalid',
+        );
+      const unanswered = replies.filter(({ comment_id }) => !comments.has(comment_id));
+      if (unanswered.length > 0)
+        throw new RpcError(
+          `The last message has no comment ${unanswered.map(({ comment_id }) => comment_id).join(', ')} of the author on the whole pull request. Answer in a thread with suggested_reply of its concern.`,
+          'invalid',
+        );
       const toldState = ({ id, thread }: OpenConcern): ThreadState =>
         thread ? (heard.threads[id] ?? NO_ANSWER) : { replies: heard.comments, resolved: false };
       // The agent did not know what the owner did with a concern after the message.
@@ -370,6 +384,16 @@ export class ReviewFollower {
         );
       const decided = current.filter(({ id }) => decisions.has(id));
       const unsettled = decided.filter(({ id }) => decisions.get(id)!.decision !== 'settled');
+      const closed = unsettled.filter(({ id, thread }) => {
+        const { decision, suggested_reply } = decisions.get(id)!;
+        const byOther = thread?.resolved && thread.resolvedBy !== review.hostData.viewer;
+        return byOther && decision === 'waiting' && !suggested_reply;
+      });
+      if (runs && closed.length > 0)
+        throw new RpcError(
+          `The author resolved ${namesOf(closed)}. Say in suggested_reply what is still missing, and sessionhub opens it again.`,
+          'invalid',
+        );
       if (input.outcome === 'approve' && unsettled.length > 0)
         throw new RpcError(
           `The outcome cannot be "approve" while a concern is not settled: ${unsettled.map(({ id, point }) => (point ? `${id} (${point.text})` : id)).join(', ')}.`,
@@ -450,6 +474,10 @@ export class ReviewFollower {
         round: runs ? { ...following.round, assessedAt: at } : following.round,
         points: points.map((point) => ({ ...point, since: matched.get(point.id) ?? point.since })),
         read,
+        chatAnswers: {
+          ...following.chatAnswers,
+          ...Object.fromEntries([...answeredIds].map((id) => [all.has(id) ? id : WIDE, at])),
+        },
         assessment: {
           head,
           base,
@@ -463,6 +491,14 @@ export class ReviewFollower {
           ),
           comments: heard.comments,
           ownReplies: heard.ownReplies,
+          ...(replies.length > 0
+            ? {
+                replies: replies.map(({ comment_id, body }) => ({
+                  comment: heardKeys.get(comment_id)!,
+                  body,
+                })),
+              }
+            : {}),
           at,
         },
         handled: [...new Set([...following.handled, ...covered])],
@@ -480,6 +516,19 @@ export class ReviewFollower {
         );
         concerns[id] = { ...found, progressAt };
       }
+      const notes = runs ? limitReplies(review, next, decided) : [];
+      const proposes = !isEmptyRound(atPins(this.deps.reviews.unsentRound(review), review));
+      if (
+        runs &&
+        heard.request === openRequest(review) &&
+        !proposes &&
+        !this.deps.reviews.hasOpenRound(sessionId) &&
+        isSilent({ ...review, following: next }, this.deps.reviews.momentOf(sessionId))
+      )
+        throw new RpcError(
+          'The author requested a review, and this answer tells them nothing. Say in suggested_reply of a concern what is still missing, or propose a comment. If nothing is missing, use the outcome approve. If only the owner can know the answer, use ask_owner.',
+          'invalid',
+        );
       if (reviewEvents(next.heard, { ...review, following: next }).length > 0) next.owedSince = at;
       const assessed = new Set(covered.map(keyedComment));
       const seen = new Set([
@@ -504,9 +553,15 @@ export class ReviewFollower {
       });
       notifier.changed('reviews', sessionId);
       this.announce(sessionId);
-      return next.owedSince === null
-        ? 'Recorded the assessment.'
-        : 'Recorded the assessment. Something new happened on the pull request since the message: another message follows.';
+      return [
+        'Recorded the assessment.',
+        ...notes,
+        ...(next.owedSince === null
+          ? []
+          : [
+              'Something new happened on the pull request since the message: another message follows.',
+            ]),
+      ].join(' ');
     });
   }
 
@@ -543,10 +598,15 @@ export class ReviewFollower {
     const approved = following.approvals.filter(
       ({ reviewId }) => reviewId !== null && !following.notified.includes(reviewId),
     );
+    const problems = following.rounds.filter(
+      ({ reviewId, problem }) =>
+        problem && reviewId !== null && !following.notified.includes(reviewId),
+    );
     const changed =
       due.length > 0 ||
       newCalls.length > 0 ||
       approved.length > 0 ||
+      problems.length > 0 ||
       JSON.stringify(held) !== JSON.stringify(following.held);
     if (changed)
       store.updateReview(sessionId, {
@@ -559,12 +619,13 @@ export class ReviewFollower {
           notified: [
             ...new Set([...following.notified, ...newCalls.map(({ key }) => key)]),
             ...(isNewRequest && newCalls.length > 0 ? [request.key] : []),
-            ...approved.map(({ reviewId }) => reviewId!),
+            ...[...approved, ...problems].map(({ reviewId }) => reviewId!),
           ],
         },
       });
     const alerts = [
       ...approved.map((approval) => approvedAlert(review, approval)),
+      ...problems.map((round) => problemAlert(review, round)),
       attentionAlert(review, newCalls),
       commentAlert(review, due),
     ];
@@ -584,6 +645,88 @@ export class ReviewFollower {
     if (before !== undefined && before !== shows)
       this.deps.notifier.changed('reviews', review.sessionId);
   }
+}
+
+/**
+ * Whether the assessment `next` opens `concern` again after the agent settled it, and the author
+ * wrote nothing about it since then.
+ */
+function isBrokenBy({ following }: ReviewRecord, next: Following, concern: OpenConcern): boolean {
+  const { id, point } = concern;
+  const before = following.concerns[id];
+  const now = next.concerns[id]!;
+  if (before?.decision !== 'settled' || now.decision !== 'waiting') return false;
+  const isNew = (earlier: string[] = [], later: string[] = []) =>
+    later.some((key) => !earlier.includes(key));
+  if (!point) return !isNew(before.replies, now.replies) && !isNew(before.answers, now.answers);
+  const comments = ({ since }: Point) =>
+    since.flatMap((match) => (match.kind === 'comment' ? match.id : []));
+  return !isNew(comments(point), comments(next.points.find((each) => each.id === id)!));
+}
+
+/**
+ * Whether the author of `review` waits for a review that they requested, and the last assessment
+ * gives neither them nor the owner anything: no reply, no reminder and no question.
+ */
+function isSilent(review: ReviewRecord, moment: Moment): boolean {
+  const { assessment, concerns } = review.following;
+  const { outcome, asked, replies, at } = assessment!;
+  return (
+    openRequest(review) !== null &&
+    outcome === 'wait' &&
+    asked.length === 0 &&
+    !replies &&
+    !Object.values(concerns).some((found) => found.at === at && found.sends) &&
+    untouched(review, moment).length === 0
+  );
+}
+
+/**
+ * Marks in the assessment `next` of an agent that runs the review the replies about `decided` that
+ * go out, and answers what the agent must know about the others. A reply after a push alone does
+ * not go out: the author can still be working. After the limit of replies, the owner decides.
+ */
+function limitReplies(review: ReviewRecord, next: Following, decided: OpenConcern[]): string[] {
+  const { concerns } = next;
+  const assessment = next.assessment!;
+  const now = { ...review, following: next };
+  const isReady = openRequest(review) !== null || saysReady(now, assessment.at);
+  const early: OpenConcern[] = [];
+  const limited: string[] = [];
+  for (const concern of decided) {
+    const { id } = concern;
+    const found = concerns[id]!;
+    if (found.decision === 'ask_owner' || !found.suggestedReply) continue;
+    const isBroken = isBrokenBy(review, next, concern);
+    if (isBroken) concerns[id] = { ...found, broken: true };
+    const isEarly = !isReady && !found.answered && !found.resolved && !isBroken;
+    if (isEarly) early.push(concern);
+    else if (!isReplyLimit(now, concern)) concerns[id] = { ...concerns[id]!, sends: true };
+    else {
+      limited.push(namesOf([concern]));
+      if (found.decision === 'settled') continue;
+      concerns[id] = { ...found, decision: 'ask_owner', authorAsks: true };
+      assessment.asked.push(id);
+    }
+  }
+  if (assessment.replies && isReplyLimit(now, null)) {
+    limited.push('the comments on the whole pull request');
+    delete assessment.replies;
+    assessment.outcome = 'ask_owner';
+    assessment.authorAsks = true;
+  }
+  return [
+    ...(early.length > 0
+      ? [
+          `These replies do not go out, because the author did nothing there since the last comment: ${namesOf(early)}.`,
+        ]
+      : []),
+    ...(limited.length > 0
+      ? [
+          `The author already got three replies, so no more go out until the owner answers: ${limited.join(', ')}.`,
+        ]
+      : []),
+  ];
 }
 
 /** The files that the pull request changes in another way than at `then`, or null without an answer. */

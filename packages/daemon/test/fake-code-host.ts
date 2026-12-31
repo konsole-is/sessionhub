@@ -189,6 +189,17 @@ export class FakeCodeHost implements CodeHost {
     if (this.requestedFail) throw this.requestedFail;
     return { rows: this.requested, incomplete: this.requestedIncomplete };
   }
+  /** The texts of the review of the owner that nobody submitted, or null without one. */
+  pendingTexts: string[] | null = null;
+  async discardPending(
+    _slug: string,
+    _number: number,
+    isOurs: (texts: string[]) => boolean,
+  ): Promise<boolean> {
+    if (this.pendingTexts && !isOurs(this.pendingTexts)) return false;
+    this.pendingTexts = null;
+    return true;
+  }
   /** The reviews that `submitReview` sent, in order. */
   readonly submitted: SubmitReviewInput[] = [];
   /** The error that `submitReview` rejects with, or null. */

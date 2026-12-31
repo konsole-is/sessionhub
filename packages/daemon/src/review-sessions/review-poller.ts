@@ -17,7 +17,7 @@ import { withFoundUpdates } from './author-update.ts';
 import { afterReview, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
-import { withOverallPoints } from './points.ts';
+import { withRoundPoints } from './points.ts';
 import { roundsAfter } from './rounds.ts';
 import type { ReviewFollower } from './review-follower.ts';
 import { REVIEW_FETCH_TIMEOUT_MS, type ReviewSessionService } from './review-session-service.ts';
@@ -358,7 +358,7 @@ export class ReviewPoller {
       const automatic = [...approvals, ...reminders, ...rounds];
       if (readIsNewer && automatic.some(({ reviewId }) => reviewId === null)) {
         const following = patch.following ?? this.followingOf(review.sessionId);
-        patch.following = withOverallPoints({
+        patch.following = withRoundPoints({
           ...following,
           ...automaticReviews(current, listed),
         });

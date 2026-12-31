@@ -5,6 +5,7 @@ import { concernsOf, concernThreads } from './concerns.ts';
 import {
   aroundLastOwnIn,
   isAnswered,
+  isAutoreview,
   isReminded,
   lastReviewAt,
   matchedAnswers,
@@ -28,7 +29,7 @@ export function untouched(review: ReviewRecord, moment: Moment): OpenPoint[] {
     if (group !== 'waiting' || found?.decision !== 'waiting' || found.fix) return [];
     const thread = threads.get(id);
     if (thread) {
-      if (thread.resolved || isAnswered(thread, viewer) || ownKey(thread, viewer) !== found.own)
+      if (thread.resolved || isAnswered(thread, viewer) || ownKey(thread, review) !== found.own)
         return [];
       if (matchedAnswers(review, thread).length > 0) return [];
       const [first] = thread.comments;
@@ -61,9 +62,9 @@ export function dueReminder(review: ReviewRecord, moment: Moment): DueReminder |
   const { assessment, remind, reminderRefused: refused } = following;
   const requestAt = requestedAt(review);
   if (
-    !remind ||
+    !(remind || isAutoreview(following)) ||
     review.isOwn ||
-    reviewedHead === null ||
+    (reviewedHead === null && following.rounds.every(({ reviewId }) => reviewId === null)) ||
     state !== 'open' ||
     review.pendingReview ||
     requestAt === null ||

@@ -545,6 +545,61 @@ describe('GithubHost.pullRequestForReview', () => {
   });
 });
 
+describe('GithubHost.discardPending', () => {
+  /** A host with the pending review `review`, and the ids of the reviews that it deleted. */
+  function pendingHost(review: { body: string; comments: string[]; total?: number } | null) {
+    const deleted: string[] = [];
+    const host = new GithubHost(async (query, variables = {}) => {
+      if (query.includes('deletePullRequestReview')) {
+        deleted.push(variables.review!);
+        return {};
+      }
+      const nodes = review
+        ? [
+            {
+              id: 'PRR_1',
+              body: review.body,
+              comments: {
+                totalCount: review.total ?? review.comments.length,
+                nodes: review.comments.map((body) => ({ body })),
+              },
+            },
+          ]
+        : [];
+      return { repository: { pullRequest: { reviews: { nodes } } } };
+    });
+    return { host, deleted };
+  }
+
+  it('deletes the review when all of its texts are ours', async () => {
+    const { host, deleted } = pendingHost({ body: '', comments: ['One', 'Two'] });
+    const seen: string[][] = [];
+    const isOurs = (texts: string[]) => seen.push(texts) > 0;
+    expect(await host.discardPending('acme/widgets', 7, isOurs)).toBe(true);
+    expect(seen).toEqual([['One', 'Two']]);
+    expect(deleted).toEqual(['PRR_1']);
+  });
+
+  it('keeps a review with another text, also in its overall comment', async () => {
+    const { host, deleted } = pendingHost({ body: 'Mine', comments: ['One'] });
+    const isOurs = (texts: string[]) => texts.every((text) => text === 'One');
+    expect(await host.discardPending('acme/widgets', 7, isOurs)).toBe(false);
+    expect(deleted).toEqual([]);
+  });
+
+  it('keeps a review with more comments than one read gives', async () => {
+    const { host, deleted } = pendingHost({ body: '', comments: ['One'], total: 101 });
+    expect(await host.discardPending('acme/widgets', 7, () => true)).toBe(false);
+    expect(deleted).toEqual([]);
+  });
+
+  it('is done when nothing is pending', async () => {
+    const { host, deleted } = pendingHost(null);
+    expect(await host.discardPending('acme/widgets', 7, () => false)).toBe(true);
+    expect(deleted).toEqual([]);
+  });
+});
+
 describe('GithubHost.submitReview', () => {
   const input = (patch: Partial<SubmitReviewInput> = {}): SubmitReviewInput => ({
     slug: 'acme/widgets',

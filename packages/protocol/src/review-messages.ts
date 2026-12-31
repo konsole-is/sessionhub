@@ -382,8 +382,8 @@ function roundLines(
       ? 'Go through what changed and through the open concerns.'
       : 'Go through all of its changes, and through the consequences and the open questions of your briefing.',
     'Write each thing that the author must change or answer as a comment to the author, and give',
-    'all of them in one call of propose_review_comments: on the lines that it is about, or in the',
-    'overall comment when it has none. Do not repeat what an open thread says.',
+    'all of them in one call of propose_review_comments: on the lines that it is about, or in',
+    'points when it has none. Do not repeat what an open thread says.',
     ...(unsent.length > 0
       ? [
           'These comments did not go out. Propose again the ones that still hold:',
@@ -395,8 +395,11 @@ function roundLines(
           ),
         ]
       : []),
-    `Then call assess_review. After it, sessionhub posts your comments with ${label} before each`,
-    'one, and nobody reads them first. Use the outcome approve only when you propose nothing and no',
+    'Then call assess_review. Say in suggested_reply what is still missing for a concern that the',
+    'author answered or resolved, and answer their other comments in replies. After it, sessionhub',
+    `posts all of this with ${label} before each text, and nobody reads it first. The author gets at`,
+    'most three replies for each concern: use ask_owner with author_asks earlier when they still',
+    'refuse and you see a real problem. Use the outcome approve only when you propose nothing and no',
     'concern is open, wait when the author must act, and ask_owner only for what the owner alone',
     'can know. Do not use review_again.',
   ];

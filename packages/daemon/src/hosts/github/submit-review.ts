@@ -184,6 +184,41 @@ async function deleteNewPending(
   }
 }
 
+/** Deletes the pending review of the owner, as `CodeHost.discardPending` says. */
+export async function discardPending(
+  graphql: GraphqlRunner,
+  slug: string,
+  number: number,
+  isOurs: (texts: string[]) => boolean,
+): Promise<boolean> {
+  const [owner, name] = slug.split('/');
+  // GitHub shows a pending review only to its author, and keeps one for each pull request.
+  const data = (await graphql(
+    `query { repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { pullRequest(number: ${number}) { reviews(first: 1, states: [PENDING]) { nodes { id body comments(first: 100) { totalCount nodes { body } } } } } } }`,
+  )) as {
+    repository: {
+      pullRequest: {
+        reviews: {
+          nodes: Array<{
+            id: string;
+            body: string;
+            comments: { totalCount: number; nodes: Array<{ body: string }> };
+          }>;
+        };
+      } | null;
+    } | null;
+  };
+  const reviews = data.repository?.pullRequest?.reviews.nodes;
+  if (!reviews) throw new Error(`GitHub has no pull request #${number} of ${slug}`);
+  const [review] = reviews;
+  if (!review) return true;
+  const { totalCount, nodes } = review.comments;
+  const texts = [review.body, ...nodes.map(({ body }) => body)].filter((text) => text !== '');
+  if (totalCount > nodes.length || !isOurs(texts)) return false;
+  await deleteReview(graphql, review.id);
+  return true;
+}
+
 /**
  * The reviews of the owner among the last 100 reviews of the pull request of `input`. Rejects
  * when the read fails.

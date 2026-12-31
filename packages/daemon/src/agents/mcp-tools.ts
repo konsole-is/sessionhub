@@ -80,6 +80,7 @@ export interface McpToolsOptions {
     sessionId: string,
     rows: ProposalRow[],
     overall: ProposedReview | null,
+    points?: string[],
   ) => Promise<boolean>;
   /** Runs `update_review_comment`, and answers the agent. */
   updateDiscussed?: (

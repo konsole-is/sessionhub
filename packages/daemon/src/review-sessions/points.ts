@@ -84,29 +84,37 @@ export function pointsOf(review: Pick<ReviewRecord, 'author' | 'hostData' | 'fol
 }
 
 /**
- * `following` with a point for each overall comment that an agent sent in a review, so that it is
- * a concern like a comment on a line. Call it when the host gave a round its id.
+ * `following` with the points of each overall comment that an agent sent in a review, so that they
+ * are concerns like a comment on a line, and with each reply of the agent about a point. Call it
+ * when the host gave a round its id.
  */
-export function withOverallPoints(following: Following): Following {
+export function withRoundPoints(following: Following): Following {
   const known = new Set(following.points.map(({ commentId }) => commentId));
-  const added = following.rounds.flatMap(({ reviewId, overallAt, body }): Point[] => {
-    if (reviewId === null || overallAt === null || known.has(reviewId)) return [];
-    // The label has the first line.
-    const text = body.slice(body.indexOf('\n')).trim();
-    return [
-      {
-        id: newPointId(),
-        commentId: reviewId,
-        text,
-        quote: text,
-        by: 'agent',
-        since: [],
-        unmatched: [],
-        changedAt: null,
-      },
-    ];
+  const sent = following.rounds.filter(({ reviewId }) => reviewId !== null);
+  const added = sent.flatMap(({ reviewId, overallAt, overall, points }): Point[] =>
+    overallAt === null || known.has(reviewId!)
+      ? []
+      : (points ?? [overall!]).map((text) => ({
+          id: newPointId(),
+          commentId: reviewId!,
+          text,
+          quote: text,
+          by: 'agent',
+          since: [],
+          unmatched: [],
+          changedAt: null,
+        })),
+  );
+  const points = following.points.map((point) => {
+    const has = new Set(point.since.map((match) => (match.kind === 'comment' ? match.id : '')));
+    const replies = sent.flatMap(({ reviewId, replies = [] }): PointMatch[] =>
+      !has.has(reviewId!) && replies.some(({ id }) => id === point.id)
+        ? [{ kind: 'comment', id: reviewId! }]
+        : [],
+    );
+    return replies.length > 0 ? { ...point, since: [...point.since, ...replies] } : point;
   });
-  return added.length > 0 ? { ...following, points: [...following.points, ...added] } : following;
+  return { ...following, points: [...points, ...added] };
 }
 
 export const newPointId = () => `point-${randomUUID().slice(0, 8)}`;
@@ -139,9 +147,9 @@ export const pointKey = ({ id, changedAt }: Point) => `${id}@${changedAt}`;
 /** What belongs to a point, without a comment that is gone. */
 export function matchesNow(
   { since }: Point,
-  { hostData: { comments, reviews } }: Pick<ReviewRecord, 'hostData'>,
+  { hostData: { comments, reviews, sentReviews } }: Pick<ReviewRecord, 'hostData'>,
 ): PointMatch[] {
-  const ids = new Set([...comments, ...reviews].map(({ id }) => id));
+  const ids = new Set([...comments, ...reviews, ...sentReviews].map(({ id }) => id));
   return since.filter((match) => match.kind === 'commit' || ids.has(match.id));
 }
 

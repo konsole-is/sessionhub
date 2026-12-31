@@ -307,6 +307,16 @@ export interface CodeHost extends HostLinks {
    */
   reviewRequested(): Promise<{ rows: HostPullRequestRow[]; incomplete: string | null }>;
   /**
+   * Deletes the review of the owner on the pull request `number` of `slug` that is not submitted,
+   * when `isOurs` is true for its texts. Answers whether none is left. Rejects when it cannot find
+   * out.
+   */
+  discardPending(
+    slug: string,
+    number: number,
+    isOurs: (texts: string[]) => boolean,
+  ): Promise<boolean>;
+  /**
    * Sends one review of the owner, with its threads and replies, and resolves with its id.
    * Unless it rejects with `MAY_HAVE_PUBLISHED_TEXT`, a rejection means that the host did not
    * publish the review.

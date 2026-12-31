@@ -8,6 +8,8 @@ import type { ReviewRecord } from '../store/store.ts';
 import { concernsOf } from './concerns.ts';
 import {
   approvalCounts,
+  approvedBy,
+  isAutoreview,
   isFollowed,
   lastReviewAt,
   type Approval,
@@ -31,6 +33,10 @@ export interface Moment {
   agentRuns: boolean;
   now: number;
   unsent: Unsent;
+  /** What holds back the review of an agent that runs the review, as `roundWait` says. */
+  round?: 'failed' | 'pending' | null;
+  /** Whether a review of an agent that runs the review goes out now, as `sendsRound` says. */
+  sendsRound?: boolean;
 }
 
 export const permissionOf = ({ permission }: Following): ReviewPermission => permission ?? 'ask';
@@ -77,10 +83,15 @@ export function approvalWait(
   const { assessment, approvals, refused } = following;
   if (review.isOwn) return 'own';
   if (review.endedAt !== null) return 'ended';
-  if (approvalCounts(review)) return 'approved';
+  const concerns = concernsOf(review, { agentRuns, now });
+  // An approval of the agent does not say that a concern of later is settled.
+  const isOutdated =
+    isAutoreview(following) &&
+    approvedBy(review) === 'agent' &&
+    concerns.some(({ group }) => group !== 'settled');
+  if (approvalCounts(review) && !isOutdated) return 'approved';
   if (!isFollowed(review)) return 'review';
   if (review.state === 'draft') return 'draft';
-  const concerns = concernsOf(review, { agentRuns, now });
   if (concerns.some(({ group }) => group !== 'settled')) return 'concerns';
   if (!isAssessed(review, concerns)) return agentRuns ? 'agent' : 'stopped';
   if (!assessment || assessment.at <= lastReviewAt(review)) return 'author';

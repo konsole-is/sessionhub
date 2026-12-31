@@ -31,6 +31,8 @@ export interface Outgoing {
   body: string;
   /** Its comments on lines. */
   threads?: SubmitReviewInput['threads'];
+  /** Its replies in threads. */
+  replies?: SubmitReviewInput['replies'];
   /** Whether the pull request, as the host shows it last, still allows the review. */
   allowedBy?: (now: PullRequestForReview) => boolean;
   /** Adds the review before it goes out, as `kept`. */
@@ -118,7 +120,7 @@ export abstract class AutomaticReviewer {
     if (!outgoing) return false;
     const review = store.review(sessionId)!;
     const { slug, number, head, baseRefName, hostData } = review;
-    const { event, state, body, threads = [] } = outgoing;
+    const { event, state, body, threads = [], replies = [] } = outgoing;
     const host = reviews.hostOf(review);
     const update = (change: (following: Following) => Partial<Following>) => {
       const current = store.review(sessionId)!.following;
@@ -141,7 +143,9 @@ export abstract class AutomaticReviewer {
         outgoing.allowedBy?.(now) === false ||
         // The owner can start to type, or to discuss a comment, during that read.
         due?.body !== body ||
-        !isDeepStrictEqual(due.threads ?? [], threads)
+        due.event !== event ||
+        !isDeepStrictEqual(due.threads ?? [], threads) ||
+        !isDeepStrictEqual(due.replies ?? [], replies)
       )
         throw new Error(CHANGED);
       // Stored first, so that a daemon that stops here finds out later if the review went out.
@@ -156,7 +160,7 @@ export abstract class AutomaticReviewer {
         event,
         body,
         threads,
-        replies: [],
+        replies,
         beforeWrite,
       });
       update((following) => outgoing.sent(following, reviewId));
@@ -172,7 +176,7 @@ export abstract class AutomaticReviewer {
               body,
               submittedAt: Date.now(),
               commitOid: head,
-              commentCount: threads.length,
+              commentCount: threads.length + replies.length,
             },
           ],
           reviewRequest: null,
