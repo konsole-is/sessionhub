@@ -270,13 +270,13 @@ export class GeminiAdapter {
     const idle = agentState === 'idle' && !active;
     const backgroundInIdleSession = background && session.state === 'idle' && !session.done;
     const firstStatus = launch.activitySinceIdle === undefined;
-    const newWork =
-      parentActive &&
-      (launch.turn ? launch.turn.sawIdle : !launch.activitySinceIdle || backgroundInIdleSession);
-    if (parentActive) launch.activitySinceIdle = true;
-    else if (agentState === 'idle') {
-      if (!launch.turn) launch.activitySinceIdle = false;
-      else if (!background) launch.turn.sawIdle = true;
+    const newWork = launch.turn
+      ? parentActive && launch.turn.sawIdle
+      : active && (!launch.activitySinceIdle || backgroundInIdleSession);
+    if (active) launch.activitySinceIdle = true;
+    else if (idle) {
+      if (launch.turn) launch.turn.sawIdle = true;
+      else launch.activitySinceIdle = false;
     }
     if (active && launch.turn?.reminder === 'pending') {
       launch.turn.reminder = 'continued';
@@ -576,10 +576,16 @@ export class GeminiAdapter {
           };
         }
         if (canceled) {
+          const background =
+            payload.fullyIdle === false &&
+            visible?.status &&
+            visible.status !== visible.staleIdle &&
+            hasGeminiBackgroundWork(visible.status);
           resetTurn(id, 'canceled');
           this.advanceTurn(launch);
           delete launch.turn;
-          patch.state = 'idle';
+          if (background) launch.activitySinceIdle = false;
+          patch.state = background ? 'working' : 'idle';
           patch.done = null;
           patch.attention = null;
           this.store.addActivity(
