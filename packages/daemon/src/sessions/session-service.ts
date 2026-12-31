@@ -204,8 +204,8 @@ export interface SessionServiceOptions {
 /** A slow start with many MCP servers takes seconds, and a prompt can wait forever. */
 export const START_REPORT_MS = 60_000;
 const START_NOTICE = 'The agent has not checked in. Its terminal can show a login or trust prompt.';
-const CODEX_RESUME_NOTICE =
-  'Codex has not confirmed a turn since restart. This session holds a project slot. Check Codex in this terminal. Send a prompt only if Codex is running, idle and has no queued work.';
+const resumeNotice = (agent: 'Claude' | 'Codex') =>
+  `${agent} has not confirmed a turn since restart. This session holds a project slot. Check ${agent} in this terminal. Send a prompt only if ${agent} is running, idle and has no queued work.`;
 
 /**
  * Whether no hook of the agent arrived since its start. A session that the daemon reopens after
@@ -222,7 +222,7 @@ const awaitsReport = ({ hooksSeen, state, attentionKind }: Session): boolean =>
 /** An agent that must report after its start. */
 interface UnreportedStart {
   terminalId: string;
-  restoredCodexPrompt: string | undefined;
+  restoredPrompt: string | undefined;
   onFailure: ((message: string) => void) | undefined;
   at: number;
   overdue: boolean;
@@ -942,19 +942,19 @@ export class SessionService {
     });
   }
 
-  private codexSubmission(session: SessionRecord | null): string | undefined {
+  private projectSubmission(session: SessionRecord | null): string | undefined {
     if (!session?.projectId || !session.agentSessionId) return;
     if (this.hasSubmittedPrompt(session)) return 'continuation';
     return this.projectWakes?.().reservedWake(session);
   }
 
   private startNotice(session: Session, start: UnreportedStart): string | undefined {
-    if (!start.restoredCodexPrompt) return awaitsReport(session) ? START_NOTICE : undefined;
+    if (!start.restoredPrompt) return awaitsReport(session) ? START_NOTICE : undefined;
     if (
       (session.state === 'waiting' || (session.state === 'idle' && session.attention === null)) &&
-      this.codexSubmission(this.store.getSession(session.id)) === start.restoredCodexPrompt
+      this.projectSubmission(this.store.getSession(session.id)) === start.restoredPrompt
     )
-      return CODEX_RESUME_NOTICE;
+      return resumeNotice(this.isCodexSession(session) ? 'Codex' : 'Claude');
   }
 
   /**
@@ -1003,15 +1003,15 @@ export class SessionService {
       const due = now - start.at >= START_REPORT_MS;
       const ended =
         !session ||
-        (start.restoredCodexPrompt
-          ? this.codexSubmission(session) !== start.restoredCodexPrompt
+        (start.restoredPrompt
+          ? this.projectSubmission(session) !== start.restoredPrompt
           : session.hooksSeen || this.agentExited(start, due));
       if (ended) {
         this.unreported.delete(sessionId);
         const failure = session && this.archiveFailedAutomaticStart(session, start);
         if (failure) failures.push(failure);
       } else if (start.overdue || !due || !this.startNotice(session, start)) continue;
-      else if (!start.restoredCodexPrompt)
+      else if (!start.restoredPrompt)
         this.store.addActivity(sessionId, START_NOTICE, 'attention', now);
       if (ended && !start.overdue) continue;
       start.overdue = true;
@@ -4709,6 +4709,12 @@ export class SessionService {
     return interrupted;
   }
 
+  failUnsentReopen(session: SessionRecord): void {
+    if (this.closing.has(session.id) || !this.hasUnsentContinuation(session)) return;
+    const initial = this.savedInitialPrompt(session.id);
+    if (initial?.automatic) this.failInterruptedStart(session, initial);
+  }
+
   private failInterruptedStart(session: SessionRecord, initial: SavedProjectPrompt): void {
     this.store.transaction(() => {
       this.markStopped(session.id, 'Ended');
@@ -4735,8 +4741,9 @@ export class SessionService {
           {
             kind: 'recordStartFailure',
             stepIds,
-            message:
-              'Sessionhub restarted before the agent checked in. Check the original worktree, then retry.',
+            message: initial.conversation
+              ? 'Claude ended before it received the assignment on resume. Check the original worktree, then retry.'
+              : 'Sessionhub restarted before the agent checked in. Check the original worktree, then retry.',
           },
           { sessionId: null, confirmed: [] },
         );
@@ -5668,9 +5675,10 @@ export class SessionService {
           input = `${cd} ${folder} || exit 1; ${input}`;
         }
       }
-      const restoredCodexPrompt =
-        codex && session.needsReopen && !initialPromptPending
-          ? this.codexSubmission(this.store.getSession(record.sessionId))
+      const claude = claudeCommand(launchedCommand, this.shellName());
+      const restoredPrompt =
+        (codex || claude.matches) && session.needsReopen && !initialPromptPending
+          ? this.projectSubmission(this.store.getSession(record.sessionId))
           : undefined;
       try {
         if (gemini) {
@@ -5714,14 +5722,14 @@ export class SessionService {
       const reports = codex
         ? initialPromptPending
         : instructionsFor(launchedCommand, this.shellName())?.tracksTurns;
-      if (reports || onFailure || restoredCodexPrompt)
+      if (reports || onFailure || restoredPrompt)
         this.unreported.set(record.sessionId, {
           terminalId: record.id,
-          restoredCodexPrompt,
+          restoredPrompt,
           onFailure,
           at: Date.now(),
           overdue: false,
-          execs: claudeCommand(launchedCommand, this.shellName()).exec,
+          execs: claude.exec,
           ran: false,
           group: null,
         });

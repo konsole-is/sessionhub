@@ -27,8 +27,10 @@ import { fakeClaude, waitFor, waitForAgentArgs, waitForAgentOutput } from './rev
 describe('dependency waits across a daemon restart', () => {
   useDaemon();
 
-  async function waiting(agent = 'claude') {
-    const command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand;
+  async function waiting(
+    agent = 'claude',
+    command = agent === 'codex' ? `${fakeCodex(home)} ${fakeAgent}` : fakeAgentCommand,
+  ) {
     await setConfig({
       agents: { fake: { command, resume: `${command} --resume {id}` } },
       remindToReport: false,
@@ -275,6 +277,56 @@ describe('dependency waits across a daemon restart', () => {
     await hook('SessionStart');
     await afterDelivery();
   });
+
+  it.each(['feedback', 'dependency'])(
+    'warns about a restored Claude %s submission after a lost reply',
+    async (kind) => {
+      const { id, hook, output, independent, complete, set } = await waiting(
+        'claude',
+        fakeClaude(home),
+      );
+      if (kind === 'feedback') {
+        await hook('Interrupt');
+        await daemon.sessions.refreshAgents();
+      }
+      const send = vi.fn(async () => {
+        throw new Error('Inbox acknowledgement lost');
+      });
+      daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+      const delivery = vi.spyOn(daemon.sessions, 'deliverToAgent');
+      if (kind === 'feedback')
+        await daemon.sessions.deliverToAgent(id, 'Check this review', {
+          label: { from: 'sessionhub', purpose: 'feedback' },
+          beforeSubmit: () => {
+            daemon.sessions.projectWakes!().reserveWake(id, 'feedback');
+          },
+        });
+      else complete();
+      set(true);
+      await waitFor(() => delivery.mock.calls.length > 0);
+      expect(await delivery.mock.results[0]!.value).toBe(false);
+      expect(send).toHaveBeenCalledOnce();
+      const step = independent();
+      await restartDaemon();
+      await waitFor(() => !daemon.sessions.get(id).needsReopen);
+      await waitForAgentArgs(output);
+      daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+      await hook('SessionStart');
+      await daemon.sessions.expireStarts(Date.now());
+      expect(daemon.sessions.overdueStarts()).toEqual([]);
+      await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+      const { session } = await client.request('overview.get', { sessionId: id });
+      expect(session).toMatchObject({ state: 'needs_you', attentionKind: 'startup' });
+      expect(session.attention).toMatch(/holds a project slot.*Check Claude in this terminal/);
+      expect(session.attention).toContain('only if Claude is running, idle and has no queued work');
+      expect(daemon.sessions.get(id).state).toBe(kind === 'feedback' ? 'idle' : 'waiting');
+      expect(step().sessionId).toBeNull();
+      expect(send).toHaveBeenCalledOnce();
+      await hook('Interrupt');
+      expect(daemon.sessions.overdueStarts()).toEqual([]);
+      await waitFor(() => !!step().sessionId);
+    },
+  );
 
   it('keeps project notes out of an open inbox while a paused dependency wait reconnects', async () => {
     const { id, restart } = await waiting();
@@ -565,6 +617,52 @@ describe('restart before a project session begins its first turn', () => {
         daemon.host.buffer(daemon.sessions.agentTerminal(retry)!.id),
       );
       expect(args[0]).toContain('Retry instructions');
+    },
+  );
+
+  it.each(['unsent', 'submitted', 'cancelled'])(
+    'requires explicit retry only if Claude ends a reopen before receiving its assignment (%s)',
+    async (state) => {
+      const { id, view, hook, projectId, enable, restart } = await start();
+      const stepId = view().steps[0]!.id;
+      daemon.projects.changePlan({
+        projectId,
+        changes: [{ kind: 'remove', stepId: view().steps[1]!.id }],
+      });
+      const checkout = daemon.sessions.get(id).cwd;
+      const { send, settle } = await restart();
+      expect(view().steps[0]!.sessionId).toBe(id);
+      if (state === 'submitted') {
+        await hook('SessionStart');
+        await settle();
+        expect(send).toHaveBeenCalledOnce();
+      } else if (state === 'cancelled') await hook('Interrupt');
+      await client.request(
+        'hooks.event',
+        hookEvent(
+          'SessionEnd',
+          { session_id: 'original', reason: 'other' },
+          { sessionEnv: id, ...agentChain(id) },
+        ),
+      );
+      expect(daemon.sessions.get(id).state).toBe('ended');
+      expect(existsSync(join(checkout, '.git'))).toBe(true);
+      if (state !== 'unsent') {
+        expect(view().steps[0]!.sessionId).toBe(id);
+        expect(view().autopilot!.failures).toEqual([]);
+        return;
+      }
+      expect(send).not.toHaveBeenCalled();
+      expect(view().steps[0]!.sessionId).toBeNull();
+      expect(view().autopilot!.failures).toEqual([
+        { stepIds: [stepId], message: expect.stringMatching(/resume.*retry/i) },
+      ]);
+      await settle();
+      expect(view().starting).toBeUndefined();
+      expect(view().steps[0]!.sessionId).toBeNull();
+      enable('Retry instructions');
+      await waitFor(() => !!view().steps[0]!.sessionId);
+      expect(view().steps[0]!.sessionId).not.toBe(id);
     },
   );
 
@@ -1363,6 +1461,9 @@ describe('restart before a project session begins its first turn', () => {
         await Promise.all(continuations.mock.results.map(({ value }) => value));
         expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
         expect(send).not.toHaveBeenCalled();
+        await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+        if (supplied) expect(daemon.sessions.overdueStarts()).toEqual([]);
+        else expect(daemon.sessions.overdueStarts()[0]?.attention).toContain('Check Claude');
         if (supplied) await profile('');
       }
     },
@@ -1450,6 +1551,8 @@ describe('restart before a project session begins its first turn', () => {
       await hook('SessionStart');
       await third.settle();
       expect(third.send).not.toHaveBeenCalled();
+      await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
+      expect(daemon.sessions.overdueStarts()).toEqual([]);
       const terminal = daemon.sessions.agentTerminal(id)!;
       daemon.sessions.ownerTypes(terminal.id, 'owner input\r');
       await waitForAgentOutput(() => daemon.host.buffer(terminal.id), 'got: owner input');

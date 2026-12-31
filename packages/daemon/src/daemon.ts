@@ -1134,6 +1134,15 @@ export class Daemon {
         (recovering || !spooled || event.at >= this.startedAt) &&
         this.sessions.rememberInitialPrompt(session, event.payload.session_id);
       if (
+        !spooled &&
+        event.agent === 'claude' &&
+        event.event === 'SessionEnd' &&
+        event.payload.reason === 'other' &&
+        event.payload.session_id === session.agentSessionId &&
+        session.state === 'ended'
+      )
+        this.sessions.failUnsentReopen(session);
+      if (
         ['UserPromptSubmit', 'Stop', 'Interrupt'].includes(event.event) ||
         (event.event === 'SessionEnd' &&
           (!spooled || event.at > this.startedAt || event.payload.reason === 'clear')) ||
