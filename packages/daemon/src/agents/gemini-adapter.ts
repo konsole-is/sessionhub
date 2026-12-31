@@ -49,6 +49,7 @@ interface Launch {
   claim?: {
     conversationId: string;
     pending: boolean;
+    parentIdle: boolean;
     toolConfirmationPending: boolean;
     backgroundAt?: number;
   };
@@ -266,6 +267,7 @@ export class GeminiAdapter {
     const claim = {
       conversationId,
       pending: true,
+      parentIdle: agentState === 'idle',
       toolConfirmationPending,
       backgroundAt: background ? Date.now() : undefined,
     };
@@ -427,16 +429,24 @@ export class GeminiAdapter {
     return launch?.sessionId === id ? launch : undefined;
   }
 
+  private pendingClaim(launch: Launch) {
+    const { claim, sessionId } = launch;
+    if (claim?.pending && claim.conversationId === this.store.getSession(sessionId)?.agentSessionId)
+      return claim;
+  }
+
+  private latestBackgroundAt(launch: Launch) {
+    const pendingAt = this.pendingClaim(launch)?.backgroundAt;
+    const timestamps = [launch.backgroundAfterCancelAt, launch.backgroundAt, pendingAt].filter(
+      (time) => time !== undefined,
+    );
+    return timestamps.length ? Math.max(...timestamps) : undefined;
+  }
+
   hasBackgroundWork(session: Session) {
     if (!session.agentSessionId) return false;
     const launch = this.running(session.id);
-    if (launch?.backgroundAt !== undefined) return true;
-    const claim = launch?.claim;
-    return (
-      !!claim?.pending &&
-      claim.conversationId === session.agentSessionId &&
-      claim.backgroundAt !== undefined
-    );
+    return !!launch && this.latestBackgroundAt(launch) !== undefined;
   }
 
   resumeReminder(launch: Launch) {
@@ -448,12 +458,14 @@ export class GeminiAdapter {
 
   private submitted(launch: Launch) {
     delete launch.backgroundAfterCancelAt;
-    if (!launch.turn) launch.submittedBetweenTurns = true;
-    else if (
-      launch.turn.afterIdle ||
-      (launch.backgroundAt !== undefined && launch.status?.agentState === 'idle')
-    )
-      launch.turn.afterIdle = 'submitted';
+    if (!launch.turn) {
+      launch.submittedBetweenTurns = true;
+      return;
+    }
+    const parentIdle =
+      this.pendingClaim(launch)?.parentIdle ??
+      (launch.backgroundAt !== undefined && launch.status?.agentState === 'idle');
+    if (launch.turn.afterIdle || parentIdle) launch.turn.afterIdle = 'submitted';
   }
 
   /** For a saved prompt, pass the question ID from before the first wait. */
@@ -567,6 +579,13 @@ export class GeminiAdapter {
     return this.running(id)?.turn;
   }
 
+  canFinish(id: string, turn: Launch['turn'], at: number) {
+    const launch = this.running(id);
+    if (!launch?.turn || launch.turn !== turn) return false;
+    const backgroundAt = this.latestBackgroundAt(launch);
+    return backgroundAt === undefined || at >= backgroundAt;
+  }
+
   private update(id: string, patch: Partial<SessionRecord>) {
     this.store.updateSession(id, patch);
     this.notifier.changed('sessions');
@@ -589,20 +608,22 @@ export class GeminiAdapter {
     invalidateStatus(launch);
   }
 
-  private finishBackground(launch: Launch, at: number) {
-    const { sessionId, backgroundAfterCancelAt, beforePermission, claim } = launch;
-    const pendingAt = claim?.pending ? claim.backgroundAt : undefined;
-    const timestamps = [backgroundAfterCancelAt, launch.backgroundAt, pendingAt].filter(
-      (time) => time !== undefined,
-    );
-    if (!timestamps.length || at < Math.max(...timestamps)) return;
-    if (claim) {
+  private finishIdle(launch: Launch) {
+    const { sessionId, claim } = launch;
+    if (claim && claim.conversationId === this.store.getSession(sessionId)?.agentSessionId) {
       claim.pending = false;
       claim.toolConfirmationPending = false;
+      delete claim.backgroundAt;
     }
     if (launch.status?.toolConfirmationPending)
       launch.status = { ...launch.status, toolConfirmationPending: false };
     this.advanceTurn(launch);
+    delete launch.turn;
+  }
+
+  private finishBackground(launch: Launch) {
+    const { sessionId, backgroundAfterCancelAt, beforePermission } = launch;
+    this.finishIdle(launch);
     launch.activitySinceIdle = true;
     if (backgroundAfterCancelAt !== undefined)
       this.update(sessionId, { state: 'idle', attention: null });
@@ -640,9 +661,14 @@ export class GeminiAdapter {
         ? this.store.findSessionByAgentId('gemini', rootConversationId)
         : undefined;
     const launch = visible ?? (original && this.running(original.id));
+    const backgroundAt =
+      launch && event.event === 'Stop' && payload.fullyIdle === true
+        ? this.latestBackgroundAt(launch)
+        : undefined;
     const stale =
       !launch ||
       launch.turnRevision > revision ||
+      (backgroundAt !== undefined && at < backgroundAt) ||
       (launch.turn?.prompt && at < launch.turn.prompt.at) ||
       (event.event !== 'SessionStart' &&
         event.event !== 'PreInvocation' &&
@@ -715,7 +741,7 @@ export class GeminiAdapter {
         if (!canceled && payload.fullyIdle !== true) return;
         if (stale || !launch.turn) {
           if (this.current(id) !== launch) return;
-          if (!stale && payload.fullyIdle === true) this.finishBackground(launch, at);
+          if (!stale && backgroundAt !== undefined) this.finishBackground(launch);
           if (canceled) return;
           return {
             session: this.store.getSession(id)!,
@@ -728,8 +754,11 @@ export class GeminiAdapter {
           const claim = visible?.claim;
           const stillWorking = payload.fullyIdle === false;
           resetTurn(id, 'canceled');
-          this.advanceTurn(launch);
-          delete launch.turn;
+          if (payload.fullyIdle === true) this.finishIdle(launch);
+          else {
+            this.advanceTurn(launch);
+            delete launch.turn;
+          }
           if (stillWorking) {
             launch.backgroundAfterCancelAt = at;
             launch.activitySinceIdle = false;
@@ -779,8 +808,7 @@ export class GeminiAdapter {
       patch.attention = said.waitingOn.slice(0, 160);
       patch.attentionKind = null;
     }
-    this.advanceTurn(launch);
-    delete launch.turn;
+    this.finishIdle(launch);
     this.update(id, patch);
   }
 }

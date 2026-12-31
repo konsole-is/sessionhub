@@ -558,7 +558,7 @@ it('keeps a final question when a delayed working update includes a subagent', a
 
 it.each(
   ['terminal', 'saved prompt', ...(process.platform === 'win32' ? [] : ['follow-up'])].flatMap(
-    (source) => ['before', 'after'].map((timing) => ({ source, timing })),
+    (source) => ['before', 'during', 'after'].map((timing) => ({ source, timing })),
   ),
 )(
   'drops the old report after a missed Stop when a subagent starts $timing new input via $source',
@@ -574,16 +574,24 @@ it.each(
         : { waiting_for: 'answer', question: 'Old question?' },
     );
     const running = { subagents: [{ status: 'running' }] };
-    await a.status('a', timing === 'before' ? running : {});
-    if (source === 'terminal') daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
-    else if (source === 'saved prompt')
-      expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(true);
-    else
-      expect(
-        await daemon.sessions.deliverToAgent(a.id, 'Run the tests', {
-          label: { from: 'owner', purpose: 'comment' },
-        }),
-      ).toBe(true);
+    const submit = async () => {
+      if (source === 'terminal') daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+      else if (source === 'saved prompt')
+        expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(true);
+      else
+        expect(
+          await daemon.sessions.deliverToAgent(a.id, 'Run the tests', {
+            label: { from: 'owner', purpose: 'comment' },
+          }),
+        ).toBe(true);
+    };
+    if (timing === 'during') {
+      await a.status('a', { agent_state: 'working' });
+      await delayRefresh(() => a.status('a', running), submit);
+    } else {
+      await a.status('a', timing === 'before' ? running : {});
+      await submit();
+    }
     await a.status('a', running);
     expect(a.session().state).toBe('working');
     await stop('a', { continuationActive: true });
@@ -4108,6 +4116,76 @@ it('ignores a delayed Stop when a later status starts new work', async () => {
   );
   expect(a.session().state).toBe('working');
 });
+
+it.each(['fork', 'working parent'])(
+  'keeps the existing report when input overlaps a pending status for a %s',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+    await a.status('a', { agent_state: 'working' });
+    const running = { subagents: [{ status: 'running' }] };
+    await delayRefresh(
+      () =>
+        source === 'fork'
+          ? a.status('fork', running)
+          : a.status('a', { ...running, agent_state: 'working' }),
+      async () => daemon.sessions.ownerTypes(a.terminal.id, 'More detail\r'),
+    );
+    await a.status('a', running);
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+  },
+);
+
+it.each(['refresh', 'pending report', 'checkout', 'cancellation'])(
+  'ignores a delayed Stop when the same turn reports newer background work (%s)',
+  async (timing) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    const at = Date.now();
+    const terminationReason = timing === 'cancellation' ? 'USER_CANCELED' : 'NO_TOOL_CALL';
+    const delayed = () => hook('a', 'Stop', { fullyIdle: true, terminationReason }, at);
+    const running = () => a.status('a', { subagents: [{ status: 'running' }] });
+    await waitFor(() => Date.now() > at);
+    if (timing === 'checkout') {
+      vi.spyOn(daemon['checkoutWatch'], 'check').mockImplementationOnce(async () => {
+        await running();
+        return null;
+      });
+      await delayed();
+    } else if (timing === 'pending report') await delayRefresh(running, delayed);
+    else await delayRefresh(delayed, running);
+    expect(a.session()).toMatchObject({ state: 'working', done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['NO_TOOL_CALL', 'USER_CANCELED'])(
+  'retires an older pending subagent report when a fresh Stop ends the turn (%s)',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    await delayRefresh(
+      () => a.status('a', { subagents: [{ status: 'running' }], tool_confirmation_pending: true }),
+      async () => {
+        await stop('a', { terminationReason });
+        expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+        expect(daemon.sessions.gemini.blocksInput(a.terminal.id)).toBe(false);
+      },
+    );
+    expect(a.session().state).toBe('idle');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
 
 it('accepts a delayed Stop across a status update for the same turn', async () => {
   const a = await start();

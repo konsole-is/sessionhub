@@ -1010,7 +1010,7 @@ export class Daemon {
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (
         this.pendingStops.get(session.id) !== event ||
-        (gemini && this.sessions.gemini.activeTurn(session.id) !== gemini.turn) ||
+        (gemini && !this.sessions.gemini.canFinish(session.id, gemini.turn, event.at)) ||
         agentRun() !== run ||
         this.sessions.isStopping(session.id)
       ) {
