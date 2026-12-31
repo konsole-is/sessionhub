@@ -447,6 +447,44 @@ describe('restart before a project session begins its first turn', () => {
     expect(message).not.toContain(fakeAgentCommand);
   });
 
+  it('releases an initial project prompt refused by the reconnected Codex queue', async () => {
+    const command = `${fakeCodex(home)} ${fakeAgent}`;
+    await setConfig({ agents: { fake: { command, resume: `${command} --resume {id}` } } });
+    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+    const { id } = await client.request('sessions.create', {
+      cwd: repo,
+      projectId,
+      prompt: 'Check the examples',
+    });
+    await waitForAgentArgs(() => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id));
+    await client.request(
+      'hooks.event',
+      hookEvent(
+        'SessionStart',
+        { session_id: 'original' },
+        {
+          sessionEnv: id,
+          agent: 'codex',
+          searchPath: process.env.PATH,
+        },
+      ),
+    );
+    const send = vi.fn(async (_text: string) => false);
+    const open = vi
+      .spyOn(CodexInbox.prototype, 'open')
+      .mockResolvedValue({ send, close: () => {} });
+    onTestFinished(() => open.mockRestore());
+    await restartDaemon();
+    await waitFor(() => send.mock.calls.length > 0);
+    expect(daemon.sessions.queueOpen(id)).toBe(true);
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the examples'));
+    await setImmediate();
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+    expect(oneLine(daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id))).not.toContain(
+      'Check the examples',
+    );
+  });
+
   it.each(['accepted', 'uncertain'])(
     'holds the slot across restarts after one %s assignment',
     async (result) => {

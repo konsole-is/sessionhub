@@ -4605,7 +4605,7 @@ export class SessionService {
             ready,
             canSubmit: ready,
             ...(projectId && {
-              returnOnInboxRejection: !initial && this.queueOpen(sessionId),
+              returnOnInboxRejection: this.queueOpen(sessionId),
               beforeSubmit: () => {
                 const marker: SavedProjectPrompt = {
                   projectId,
