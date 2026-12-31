@@ -5409,6 +5409,30 @@ describe('ThreadService.ask from the Git tab', () => {
       expect(ownerAnswered.mock.calls).toEqual([['A', id]]);
     });
 
+    it('comes once for the message that answers, while another message still waits', async () => {
+      const { threads, ownerAnswered } = asked();
+      const ids: number[] = [];
+      for (const body of ['Go ahead.', 'Rename it too.']) {
+        const { messages } = await threads.ask({ ...entry, body, fix: false });
+        ids.push(-messages.findLast((m) => m.privateReplyPending)!.id);
+      }
+      await threads.agentReply('A', ids[0]!, 'Added.', true);
+      expect(ownerAnswered.mock.calls).toEqual([['A', ids[0]]]);
+      await threads.agentReply('A', ids[1]!, 'Renamed.', true);
+      expect(ownerAnswered).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not come for a message from before the question', async () => {
+      const { threads, reopen, ownerAnswered, copyOf } = withItem([{ id: 'A' }], ['A']);
+      reopen('A');
+      const { messages } = await threads.ask({ ...entry, body: 'Why this name?', fix: false });
+      const id = -messages.findLast((m) => m.privateReplyPending)!.id;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      threads.askOwner('A', copyOf['A']!, 'Add a test?');
+      await threads.agentReply('A', id, 'It is short.', true);
+      expect(ownerAnswered).not.toHaveBeenCalled();
+    });
+
     it('does not come when the session settles its own question', async () => {
       const { threads, ownerAnswered, id } = asked();
       await threads.agentReply('A', id, 'No longer needed.', true);

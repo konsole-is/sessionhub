@@ -740,6 +740,28 @@ describe('the project part of a reminder', () => {
       change(dir);
       expect(await end(turns)).toBeNull();
     });
+
+    it.each([
+      ['asks later without a record', [], true],
+      ['stays silent with a record after the reply', ['reply', 'propose_decision'], false],
+      ['stays silent with a record before the reply', ['propose_decision', 'reply'], false],
+    ])('in the work after a reminder: %s', async (_name, calls, asks) => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      await turns.start('s1', Date.now());
+      change(dir);
+      await end(turns);
+      turns.ownerAnswered('s1', 7);
+      for (const tool of calls.length > 0 ? calls : ['reply'])
+        if (tool === 'reply') reply(turns, 7);
+        else turns.noteCall('s1', tool, {});
+      expect(await turns.end('s1', true)).toBeNull();
+      await turns.start('s1', Date.now());
+      change(dir, 'package app\n\nfunc restore() error { return nil }\n');
+      const reminder = (await end(turns)) ?? '';
+      if (asks) expect(reminder).toContain(`Does the answer of the owner ${question}`);
+      else expect(reminder).not.toContain(question);
+    });
   });
 
   it('asks after the turn opened a pull request', async () => {

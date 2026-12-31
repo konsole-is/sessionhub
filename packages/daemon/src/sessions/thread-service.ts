@@ -152,8 +152,8 @@ export interface ThreadServiceOptions {
   reviews: ReviewService;
   notifier: Notifier;
   /**
-   * Called when an answer of the owner closes a question of the session. The agent may not know
-   * the answer yet. It gets it as the comment `commentId`.
+   * Called once when the owner answered a question of the session. The agent may not know the
+   * answer yet. It gets it as the comment `commentId`.
    */
   ownerAnswered?: (sessionId: string, commentId: number) => void;
 }
@@ -167,6 +167,8 @@ export class ThreadService {
   private readonly pendingComments = new Map<number, { count: number; provisional: boolean }>();
   private readonly notifier: Notifier;
   private readonly ownerAnswered: ThreadServiceOptions['ownerAnswered'];
+  /** For each discussion, the time of the last question whose private answer was reported. */
+  private readonly answeredPrivately = new Map<string, number>();
 
   // A new fix can supersede an answer while it posts. Private messages never do.
   private readonly posting = new Map<
@@ -978,12 +980,22 @@ export class ThreadService {
   ): void {
     const wait = this.store.discussionWaits().get(key)?.get(ref);
     if (!wait || (settles && wait.sessionId !== thread.sessionId)) return;
+    const question = this.store.openHostQuestion(key, ref);
+    const discussion = `${key} ${ref}`;
+    // The question stays open while another message waits, so it does not show what was answered.
+    if (
+      settles &&
+      question &&
+      question.askedAt <= askedAt &&
+      this.answeredPrivately.get(discussion) !== question.askedAt
+    ) {
+      this.answeredPrivately.set(discussion, question.askedAt);
+      this.ownerAnswered?.(thread.sessionId, commentId);
+    }
     const pending = this.copiesOf(thread).filter((copy) => copy.fix || hasPendingPrivate(copy));
-    if (settles && pending.length === 0) {
-      const asked = this.store.openHostQuestion(key, ref) !== null;
+    if (settles && pending.length === 0)
       this.store.transaction(() => this.answerQuestion(key, ref, thread, askedAt));
-      if (asked) this.ownerAnswered?.(thread.sessionId, commentId);
-    } else if (!settles || pending.every((copy) => copy.sessionId !== thread.sessionId))
+    else if (!settles || pending.every((copy) => copy.sessionId !== thread.sessionId))
       this.store.setDiscussionWait(key, ref, null);
     this.reviews.touch(key);
   }

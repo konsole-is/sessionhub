@@ -254,7 +254,8 @@ export class TurnReports {
       });
     }
     if (PROJECT_UPDATE_TOOLS.has(tool)) this.answered.delete(sessionId);
-    const turn = this.turns.get(sessionId);
+    // After a reminder, the agent goes on in a turn that already ended here.
+    const turn = this.latest.get(sessionId);
     if (!turn) return;
     turn.calls.add(tool);
     const input = (args ?? {}) as { coverage_file?: unknown; comment_id?: unknown };
