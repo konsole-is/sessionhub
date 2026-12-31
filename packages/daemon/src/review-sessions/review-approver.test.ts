@@ -281,6 +281,27 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     });
   });
 
+  it('does not go out when the owner reopens a thread during the last look', async () => {
+    await poll([thread('T_1', [asked()], 'owner')]);
+    const { host, client } = world.env;
+    const read = host.pullRequestForReview.bind(host);
+    let reopened: Promise<unknown> | null = null;
+    host.pullRequestForReview = async (...params) => {
+      reopened ??= client.request('reviews.resolveThread', {
+        sessionId: world.session.id,
+        threadId: 'T_1',
+        resolved: false,
+      });
+      await client.request('config.get', {});
+      return read(...params);
+    };
+    await assess(approve);
+    await settle();
+    expect(reopened).not.toBeNull();
+    await reopened;
+    expect(approvals()).toEqual([]);
+  });
+
   it('comes after the owner settled the last concern, once the agent agrees', async () => {
     const threads = [thread('T_1', [asked()])];
     await poll(threads);

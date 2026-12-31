@@ -1,5 +1,10 @@
+import { isDeepStrictEqual } from 'node:util';
 import { RpcError, type HostReview, type ReviewEvent } from '@sessionhub/protocol';
-import { MAY_HAVE_PUBLISHED_TEXT, type PullRequestForReview } from '../hosts/code-host.ts';
+import {
+  MAY_HAVE_PUBLISHED_TEXT,
+  type PullRequestForReview,
+  type SubmitReviewInput,
+} from '../hosts/code-host.ts';
 import type { Notifier } from '../notifier.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import type { AutomaticReview, Following } from './following.ts';
@@ -24,6 +29,8 @@ export interface Outgoing {
   event: ReviewEvent;
   state: HostReview['state'];
   body: string;
+  /** Its comments on lines. */
+  threads?: SubmitReviewInput['threads'];
   /** Whether the pull request, as the host shows it last, still allows the review. */
   allowedBy?: (now: PullRequestForReview) => boolean;
   /** Adds the review before it goes out, as `kept`. */
@@ -84,12 +91,15 @@ export abstract class AutomaticReviewer {
   }
 
   protected async runNow(sessionId: string): Promise<void> {
-    if (!this.dueNow(sessionId)) return;
-    const baseTip = await this.deps.refresh(sessionId);
-    if (baseTip === null) return;
-    const { reviews, announce } = this.deps;
-    await reviews.inTurn(sessionId, () => this.send(sessionId, baseTip));
-    announce(sessionId);
+    const { reviews, refresh, announce } = this.deps;
+    let isHeldBack = true;
+    while (isHeldBack && !this.stopped && this.dueNow(sessionId)) {
+      const baseTip = await refresh(sessionId);
+      if (baseTip === null) return;
+      isHeldBack = await reviews.inTurn(sessionId, () => this.send(sessionId, baseTip));
+      announce(sessionId);
+      if (isHeldBack) await reviews.ownerRequestsEnd(sessionId);
+    }
   }
 
   private dueNow(sessionId: string): Outgoing | null {
@@ -99,15 +109,16 @@ export abstract class AutomaticReviewer {
 
   /**
    * Sends what is due at the pinned head, unless something changed. `baseTip` is the tip of the
-   * base branch.
+   * base branch. Answers whether it sent nothing because a request of the owner waits, so that
+   * something can still be due after that request.
    */
-  private async send(sessionId: string, baseTip: string): Promise<void> {
+  private async send(sessionId: string, baseTip: string): Promise<boolean> {
     const { store, reviews, notifier } = this.deps;
     const outgoing = this.dueNow(sessionId);
-    if (!outgoing) return;
+    if (!outgoing) return false;
     const review = store.review(sessionId)!;
     const { slug, number, head, baseRefName, hostData } = review;
-    const { event, state, body } = outgoing;
+    const { event, state, body, threads = [] } = outgoing;
     const host = reviews.hostOf(review);
     const update = (change: (following: Following) => Partial<Following>) => {
       const current = store.review(sessionId)!.following;
@@ -115,17 +126,22 @@ export abstract class AutomaticReviewer {
     };
     const known = hostData.sentReviews.map(({ id }) => id);
     let isStored = false;
+    let isHeldBack = false;
     const beforeWrite = async () => {
       // The host refuses no review because of the base branch, so this is the last thing to read.
       const now = await host.pullRequestForReview(slug, number);
+      const due = this.dueNow(sessionId);
+      isHeldBack = reviews.isHeldBack(sessionId);
       if (
-        now?.state !== 'open' ||
+        isHeldBack ||
+        now?.state !== review.state ||
         now.headRefOid !== head ||
         now.baseRefName !== baseRefName ||
         now.baseRefOid !== baseTip ||
         outgoing.allowedBy?.(now) === false ||
-        // The owner can start to type during that read.
-        !this.dueNow(sessionId)
+        // The owner can start to type, or to discuss a comment, during that read.
+        due?.body !== body ||
+        !isDeepStrictEqual(due.threads ?? [], threads)
       )
         throw new Error(CHANGED);
       // Stored first, so that a daemon that stops here finds out later if the review went out.
@@ -139,7 +155,7 @@ export abstract class AutomaticReviewer {
         commit: head,
         event,
         body,
-        threads: [],
+        threads,
         replies: [],
         beforeWrite,
       });
@@ -156,6 +172,7 @@ export abstract class AutomaticReviewer {
               body,
               submittedAt: Date.now(),
               commitOid: head,
+              commentCount: threads.length,
             },
           ],
           reviewRequest: null,
@@ -163,7 +180,7 @@ export abstract class AutomaticReviewer {
       });
     } catch (error) {
       const { message } = error as Error;
-      if (message === CHANGED) return;
+      if (message === CHANGED) return isHeldBack;
       // The host did not refuse the review, because it did not get one.
       if (!isStored) throw error;
       // The next read of the host finds out.
@@ -178,6 +195,7 @@ export abstract class AutomaticReviewer {
         notifier.changed('reviews', sessionId);
       }
     }
+    return false;
   }
 }
 

@@ -17,6 +17,8 @@ import { withFoundUpdates } from './author-update.ts';
 import { afterReview, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
+import { withOverallPoints } from './points.ts';
+import { roundsAfter } from './rounds.ts';
 import type { ReviewFollower } from './review-follower.ts';
 import { REVIEW_FETCH_TIMEOUT_MS, type ReviewSessionService } from './review-session-service.ts';
 
@@ -352,16 +354,21 @@ export class ReviewPoller {
         const reviewedBaseRef = sameBranch ? current.baseRefName : null;
         patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
       }
-      const { approvals, reminders } = current.following;
-      if (readIsNewer && [...approvals, ...reminders].some(({ reviewId }) => reviewId === null)) {
+      const { approvals, reminders, rounds } = current.following;
+      const automatic = [...approvals, ...reminders, ...rounds];
+      if (readIsNewer && automatic.some(({ reviewId }) => reviewId === null)) {
         const following = patch.following ?? this.followingOf(review.sessionId);
-        patch.following = { ...following, ...automaticReviews(current, listed) };
+        patch.following = withOverallPoints({
+          ...following,
+          ...automaticReviews(current, listed),
+        });
       }
       if (patch.hostData && current.following.sentUpdates.length > 0) {
         const following = patch.following ?? this.followingOf(review.sessionId);
         patch.following = withFoundUpdates(following, patch.hostData);
       }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
+      this.reviews.closeRounds(review.sessionId);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
       if (Object.keys(patch).length === 0 && !tied) return;
       this.notifier.changed('reviews', review.sessionId);
@@ -561,13 +568,16 @@ function coveredBy({ coveredReview, hostData }: ReviewRecord, viewer: string | n
 const automaticReviews = ({ following }: ReviewRecord, listed: HostReview[]) => ({
   approvals: approvalsAfter(following.approvals, listed),
   reminders: remindersAfter(following.reminders, listed),
+  rounds: roundsAfter(following.rounds, listed),
 });
 
 /** The newest review in the read `read` that the owner sent, and not sessionhub on its own. */
 function newestReview(review: ReviewRecord, { detail }: PullRequestSnapshot) {
   const listed = detail.viewerReviews ?? [];
-  const { approvals, reminders } = automaticReviews(review, listed);
-  const automatic = new Set([...approvals, ...reminders].map(({ reviewId }) => reviewId));
+  const { approvals, reminders, rounds } = automaticReviews(review, listed);
+  const automatic = new Set(
+    [...approvals, ...reminders, ...rounds].map(({ reviewId }) => reviewId),
+  );
   return listed.findLast(({ id }) => !automatic.has(id));
 }
 

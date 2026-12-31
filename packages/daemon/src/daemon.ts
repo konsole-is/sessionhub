@@ -75,6 +75,7 @@ import { ReviewApprover } from './review-sessions/review-approver.ts';
 import { ReviewFollower } from './review-sessions/review-follower.ts';
 import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewReminder } from './review-sessions/review-reminder.ts';
+import { RoundSender } from './review-sessions/round-sender.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
@@ -182,6 +183,7 @@ export class Daemon {
   readonly reviewPoller: ReviewPoller;
   readonly reviewApprover: ReviewApprover;
   readonly reviewReminder: ReviewReminder;
+  readonly roundSender: RoundSender;
   readonly projects: ProjectService;
   private readonly changeNotes: ChangeNotes;
   private readonly autopilot: Autopilot;
@@ -327,6 +329,8 @@ export class Daemon {
       sessions: this.sessions,
       reviews: this.reviews,
       notifier: this.notifier,
+      ownerAnswered: (sessionId, commentId) => this.turns.ownerAnswered(sessionId, commentId),
+      holdBack: (id) => this.reviewSessions.holdBack(id),
     });
     this.autoFix = new AutoFix({
       store: this.store,
@@ -516,6 +520,7 @@ export class Daemon {
       refresh: (sessionId) => this.reviewPoller.refresh(sessionId),
       announce: (sessionId) => this.reviewFollower.announce(sessionId),
     };
+    this.roundSender = new RoundSender(automatic);
     this.reviewApprover = new ReviewApprover(automatic);
     this.reviewReminder = new ReviewReminder(automatic, () => this.config.reviews.follow.reminder);
     this.reviewPoller = new ReviewPoller({
@@ -525,7 +530,7 @@ export class Daemon {
       hosts,
       reviews: this.reviewSessions,
       follower: this.reviewFollower,
-      senders: [this.reviewApprover, this.reviewReminder],
+      senders: [this.roundSender, this.reviewApprover, this.reviewReminder],
       config,
     });
     this.server = new SocketServer(this.handlers());
@@ -542,6 +547,7 @@ export class Daemon {
         this.sessions.geminiMessages.wake(event.sessionId);
       if (event.topic === 'reviews' && event.sessionId) {
         this.reviewSessions.reviewChanged(event.sessionId);
+        void this.roundSender.run(event.sessionId);
         void this.reviewApprover.run(event.sessionId);
         void this.reviewReminder.run(event.sessionId);
       }
@@ -681,6 +687,7 @@ export class Daemon {
         const polling = Promise.all([
           this.autopilot.stop(),
           this.reviewPoller.stop(),
+          this.roundSender.stop(),
           this.reviewApprover.stop(),
           this.reviewReminder.stop(),
         ]);
@@ -1404,10 +1411,19 @@ export class Daemon {
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
       'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
-      'reviews.setPermission': (params) => this.reviewSessions.setPermission(params),
+      'reviews.setPermission': async (params) => {
+        const result = await this.reviewSessions.setPermission(params);
+        // The next poll tries again when the agent does not take the message now.
+        if (params.permission === 'autoreview')
+          void this.reviewFollower.tell(params.sessionId).catch(() => {});
+        return result;
+      },
       'reviews.setReminder': (params) => this.reviewSessions.setReminder(params),
       'reviews.setWriting': (params) => this.reviewSessions.setWriting(params),
       'reviews.submit': async (params) => {
+        // What the agent sent already must not go out again with the comments of the owner.
+        if (this.reviewSessions.hasOpenRound(params.sessionId))
+          await this.reviewPoller.refresh(params.sessionId);
         const sent = await this.reviewSessions.submit(params);
         this.keepSubmitChoices(params);
         // The owner allows it with an approval of their own.

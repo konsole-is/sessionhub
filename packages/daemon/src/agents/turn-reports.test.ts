@@ -743,6 +743,90 @@ describe('the project part of a reminder', () => {
     expect(await end(turns)).toBeNull();
   });
 
+  describe('an answer of the owner in the app', () => {
+    const reply = (turns: TurnReports, id: number) =>
+      turns.noteCall('s1', 'reply_to_comment', { comment_id: id, text: 'Done.', resolved: true });
+
+    it('counts for the turn that answers its comment', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      await turns.start('s1', Date.now());
+      turns.ownerAnswered('s1', 7);
+      reply(turns, 7);
+      change(dir);
+      expect(await end(turns)).toContain(`Does the answer of the owner ${question}`);
+    });
+
+    it('counts for the turn that asks a new question on its comment', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      await turns.start('s1', Date.now());
+      turns.ownerAnswered('s1', 7);
+      turns.noteCall('s1', 'ask_owner', { comment_id: 7, question: 'Which name?' });
+      change(dir);
+      expect(await end(turns)).toContain(`Does the answer of the owner ${question}`);
+    });
+
+    it('counts for the next turn when the agent did not read it in this one', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      await turns.start('s1', Date.now());
+      turns.ownerAnswered('s1', 7);
+      reply(turns, 8);
+      change(dir);
+      expect((await end(turns)) ?? '').not.toContain(question);
+      await turns.start('s1', Date.now());
+      change(dir, 'package app\n\nfunc restore() error { return nil }\n');
+      expect(await end(turns)).toContain(`Does the answer of the owner ${question}`);
+    });
+
+    it('counts one time', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      await turns.start('s1', Date.now());
+      turns.ownerAnswered('s1', 7);
+      reply(turns, 7);
+      change(dir);
+      await end(turns);
+      await turns.start('s1', Date.now());
+      change(dir, 'package app\n\nfunc restore() error { return nil }\n');
+      expect((await end(turns)) ?? '').not.toContain(question);
+    });
+
+    it('stays silent when the agent recorded the change in the same turn', async () => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      await turns.start('s1', Date.now());
+      turns.ownerAnswered('s1', 7);
+      turns.noteCall('s1', 'propose_decision', {});
+      reply(turns, 7);
+      change(dir);
+      expect(await end(turns)).toBeNull();
+    });
+
+    it.each([
+      ['asks later without a record', [], true],
+      ['stays silent with a record after the reply', ['reply', 'propose_decision'], false],
+      ['stays silent with a record before the reply', ['propose_decision', 'reply'], false],
+    ])('in the work after a reminder: %s', async (_name, calls, asks) => {
+      const { dir } = repo();
+      const turns = inProject(dir);
+      await turns.start('s1', Date.now());
+      change(dir);
+      await end(turns);
+      turns.ownerAnswered('s1', 7);
+      for (const tool of calls.length > 0 ? calls : ['reply'])
+        if (tool === 'reply') reply(turns, 7);
+        else turns.noteCall('s1', tool, {});
+      expect(await turns.end('s1', true)).toBeNull();
+      await turns.start('s1', Date.now());
+      change(dir, 'package app\n\nfunc restore() error { return nil }\n');
+      const reminder = (await end(turns)) ?? '';
+      if (asks) expect(reminder).toContain(`Does the answer of the owner ${question}`);
+      else expect(reminder).not.toContain(question);
+    });
+  });
+
   it('asks after the turn opened a pull request', async () => {
     const { dir } = repo();
     const turns = inProject(dir);

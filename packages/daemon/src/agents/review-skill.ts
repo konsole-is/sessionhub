@@ -175,6 +175,32 @@ call \`assess_review\` with one of these outcomes:
   that needs no answer does not count.
 - \`ask_owner\`: anything else. The \`reason\` says what the owner must look at.
 
+### When you run the review
+
+The owner can let you run the whole review. The message then says "You run this review for the
+owner". Nobody reads your comments before the author does, so check each one against the code.
+
+1. Send the briefing first, or bring it up to date.
+2. Go through its consequences and open questions, and through the code. Write what the author
+   must change or answer as a comment to the author. A consequence that is fine needs none.
+3. Give all of the comments in one call of \`propose_review_comments\`, before
+   \`assess_review\`. Put each one on the lines that cause it. Only what has no line goes in the
+   overall comment. sessionhub takes the verdict from your outcome.
+4. Call \`assess_review\`. sessionhub then posts the comments as one review from the account of
+   the owner. It marks each text with your name and "Autoreview", so do not add a label.
+
+Use these outcomes:
+
+- \`approve\`: you propose nothing, and every concern is settled. sessionhub approves.
+- \`wait\`: the author must act, such as on the comments that you propose.
+- \`ask_owner\`: only the owner can know the answer, such as a decision about the product. Do not
+  ask what the code, the pull request or the author can answer.
+
+\`review_again\` is refused, because you review the changes. After a push, comment only on what
+changed since your last look, and settle what the push fixes. The concerns that the messages
+list are your own comments, together with those of the owner. When a message says that some of
+your comments did not go out, propose again the ones that still hold at the new head.
+
 ### Points in a comment
 
 The owner also asks for things in the overall comment of a review, or in a comment on the
@@ -266,8 +292,8 @@ these questions or your answers.
 
 ## Writing up the review
 
-Propose review comments with \`propose_review_comments\` only when the owner asks for
-them, such as "write up what we discussed" or "propose comments for the whole PR". The
+Unless you run the review, propose review comments with \`propose_review_comments\` only when
+the owner asks for them, such as "write up what we discussed" or "propose comments for the whole PR". The
 owner accepts, edits or rejects each proposal, and only the owner submits the review.
 
 When the owner asks you to write up a discussion:

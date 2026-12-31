@@ -14,6 +14,7 @@ import {
 } from '@sessionhub/protocol/agent-instructions';
 import { DEFAULT_REVIEW_INSTRUCTIONS } from '@sessionhub/protocol/auto-fix';
 import {
+  DEFAULT_AUTOREVIEW_INSTRUCTIONS,
   DEFAULT_FOLLOW_INSTRUCTIONS,
   DEFAULT_REMINDER,
 } from '@sessionhub/protocol/review-messages';
@@ -103,6 +104,8 @@ export function configFromOlderDaemon(
         instructions: DEFAULT_FOLLOW_INSTRUCTIONS,
         approve: true,
         approveWithoutReview: false,
+        autoreview: false,
+        autoreviewInstructions: DEFAULT_AUTOREVIEW_INSTRUCTIONS,
         remind: true,
         reminder: DEFAULT_REMINDER,
         ...reviews.follow,
