@@ -51,6 +51,7 @@ function toVersion3(db: Database): void {
 function dropProjectTables(db: Database): void {
   db.exec(`
     DROP TABLE project_designs; DROP TABLE project_updates; DROP TABLE project_discussions;
+    DROP TABLE IF EXISTS project_proposal_notes;
     DROP TABLE projects;
     DROP TABLE project_events;
     DROP TABLE project_steps;
@@ -974,7 +975,12 @@ describe('Store projects', () => {
     expect(store.pendingChanges('p2')).toHaveLength(1);
   });
 
-  it.each(['main', 'autopilot preview'])('keeps data from schema 50 on %s', (source) => {
+  it.each([
+    [50, 'main'],
+    [50, 'autopilot preview'],
+    [51, 'main'],
+    [51, 'autopilot preview'],
+  ] as const)('keeps data from schema %i on %s', (version, source) => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const old = new Store(openDatabase(file));
     const autopilot = { enabled: true, limit: 3, prompt: 'Run lint', failures: [] };
@@ -982,12 +988,14 @@ describe('Store projects', () => {
     old.saveProjectState({ ...state, autopilot }, () => 1);
     old.recordCiResult('pr', 'c1', 'failed', 'due', 10);
     old.setCiResultStatus('pr', 'sent', { commit: 'c1', outcome: 'failed' }, told);
-    old.db.exec(
-      source === 'main'
-        ? 'ALTER TABLE projects DROP COLUMN autopilot'
-        : 'ALTER TABLE ci_results DROP COLUMN told',
-    );
-    old.db.exec('PRAGMA user_version = 50');
+    const hasTold = source === 'main' || version === 51;
+    const hasNotes = source === 'main' && version === 51;
+    if (source === 'main') old.db.exec('ALTER TABLE projects DROP COLUMN autopilot');
+    if (!hasTold) old.db.exec('ALTER TABLE ci_results DROP COLUMN told');
+    if (hasNotes)
+      old.db.exec("INSERT INTO project_proposal_notes VALUES ('p1','a','d1','rejected',1)");
+    else old.db.exec('DROP TABLE project_proposal_notes');
+    old.db.exec(`PRAGMA user_version = ${version}`);
     old.db.close();
 
     const store = new Store(openDatabase(file));
@@ -997,8 +1005,13 @@ describe('Store projects', () => {
     );
     expect(store.ciResult('pr')).toMatchObject({
       commit: 'c1',
-      told: source === 'main' ? told : null,
+      told: hasTold ? told : null,
     });
+    expect(store.db.prepare('SELECT * FROM project_proposal_notes').all()).toEqual(
+      hasNotes
+        ? [{ project_id: 'p1', session_id: 'a', decision_id: 'd1', due: 'rejected', told: 1 }]
+        : [],
+    );
     store.setCiResultStatus('pr', 'sent', { commit: 'c1', outcome: 'failed' }, told);
     expect(store.ciResult('pr')?.told).toEqual(told);
     store.db.close();

@@ -5,7 +5,6 @@ import { isFromOwner } from '@sessionhub/protocol';
 import { makePrivateDir } from '../private-dir.ts';
 
 const addReviewFollowing = 'ALTER TABLE reviews ADD COLUMN following TEXT;';
-const addCiResultTold = 'ALTER TABLE ci_results ADD COLUMN told TEXT;';
 
 /**
  * Each entry moves the schema one version forward. Never edit an entry that has
@@ -473,7 +472,13 @@ const migrations: string[] = [
   `ALTER TABLE project_steps ADD COLUMN dependencies_declared INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE project_steps ADD COLUMN repository TEXT;`,
   // The session whose agent got the CI result, and the failed checks that it named, as JSON.
-  addCiResultTold,
+  `ALTER TABLE ci_results ADD COLUMN told TEXT;`,
+  // due is 'proposed' or 'rejected' while a note waits. told is 1 once the session got one.
+  `CREATE TABLE project_proposal_notes (
+    project_id TEXT NOT NULL, session_id TEXT NOT NULL, decision_id TEXT NOT NULL,
+    due TEXT, told INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (project_id, session_id, decision_id)
+  );`,
   `ALTER TABLE projects ADD COLUMN autopilot TEXT;`,
 ];
 
@@ -515,15 +520,10 @@ function missingReviewFollowing(db: Database, version: number): boolean {
     .get();
 }
 
-function missingCiResultTold(db: Database, version: number): boolean {
-  // Autopilot previews used version 50 before main added ci_results.told at 50.
-  if (version !== 50) return false;
-  return !!db
-    .prepare(
-      `SELECT 1 FROM pragma_table_info('projects') WHERE name = 'autopilot'
-       AND NOT EXISTS (SELECT 1 FROM pragma_table_info('ci_results') WHERE name = 'told')`,
-    )
-    .get();
+function autopilotPreview(db: Database, version: number): boolean {
+  // Previews counted autopilot in versions 50 and 51, so they lack one migration from main.
+  if (version !== 50 && version !== 51) return false;
+  return !!db.prepare("SELECT 1 FROM pragma_table_info('projects') WHERE name = 'autopilot'").get();
 }
 
 function migrate(db: Database): void {
@@ -538,7 +538,7 @@ function migrate(db: Database): void {
     db.exec('BEGIN');
     try {
       if (missingReviewFollowing(db, version)) db.exec(addReviewFollowing);
-      else if (missingCiResultTold(db, version)) db.exec(addCiResultTold);
+      else if (autopilotPreview(db, version)) db.exec(migrations[version - 1]!);
       else db.exec(migrations[version]!);
       db.exec(`PRAGMA user_version = ${version + 1}`);
       db.exec('COMMIT');

@@ -2779,6 +2779,7 @@ export class Store {
   deleteProject(projectId: string): void {
     this.transaction(() => {
       this.db.prepare('DELETE FROM project_updates WHERE project_id = ?').run(projectId);
+      this.db.prepare('DELETE FROM project_proposal_notes WHERE project_id = ?').run(projectId);
       this.db.prepare('DELETE FROM project_discussions WHERE project_id = ?').run(projectId);
       this.db.prepare('DELETE FROM project_pending_changes WHERE project_id = ?').run(projectId);
       this.db.prepare('DELETE FROM project_events WHERE project_id = ?').run(projectId);

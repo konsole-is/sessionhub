@@ -81,6 +81,10 @@ fetch only that change with \`read_change\`. For example, when decision 017 affe
 your guide, read change 42. Check your examples against the new default before you
 continue. Follow any superseding change IDs. This leaves other updates unread.
 
+A note that a decision is proposed comes before the owner decides. Read it with
+\`read_decision\`. Keep to the current design, and leave work that the proposal would
+replace for later. A second note tells you what the owner decided.
+
 ## When something changes
 
 When you and the owner settle a change to a rule, a dependency or a step, record it in
