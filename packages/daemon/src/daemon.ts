@@ -1121,24 +1121,27 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
-    const keepSubmission =
-      session?.state === 'needs_you' &&
-      session.attentionKind === 'review' &&
-      event.event === 'SessionStart' &&
-      event.payload.session_id === session.agentSessionId &&
-      this.sessions.hasSubmittedPrompt(session);
     if (session && !session.outside) {
+      if (
+        event.event === 'Notification' &&
+        event.payload.notification_type === 'idle_prompt' &&
+        session.state === 'idle' &&
+        this.sessions.hasUnsentContinuation(session)
+      )
+        return session;
+      const keepPrompt =
+        event.event === 'SessionStart' &&
+        (recovering || !spooled || event.at >= this.startedAt) &&
+        this.sessions.rememberInitialPrompt(session, event.payload.session_id);
       if (
         ['UserPromptSubmit', 'Stop', 'Interrupt'].includes(event.event) ||
         (event.event === 'SessionEnd' &&
           (!spooled || event.at > this.startedAt || event.payload.reason === 'clear')) ||
         (event.event === 'PreToolUse' && session.state === 'working') ||
-        (session.state === 'needs_you' && !keepSubmission) ||
+        (session.state === 'needs_you' && event.event !== 'SessionEnd' && !keepPrompt) ||
         (event.event === 'Notification' && event.payload.notification_type === 'idle_prompt')
       )
         this.sessions.clearInitialPrompt(session.id);
-      if (event.event === 'SessionStart' && (recovering || !spooled || event.at >= this.startedAt))
-        this.sessions.rememberInitialPrompt(session, event.payload.session_id);
       if (event.event === 'SessionStart' && (!spooled || event.at >= this.startedAt)) {
         this.turns.restoreDependencyWait(session.id, event.payload.session_id);
       }
@@ -1192,7 +1195,7 @@ export class Daemon {
       const shell = this.sessions.agentShellPid(session.id);
       if (recovering || shell === null || !event.ancestors.includes(shell)) return session;
     }
-    if (session && !keepSubmission && (!spooled || event.at >= this.startedAt))
+    if (session && (!spooled || event.at >= this.startedAt))
       void this.sessions.continueAfterRestart(session, event).catch((error: Error) => {
         process.stderr.write(`could not continue session ${session.id}: ${error.message}\n`);
       });

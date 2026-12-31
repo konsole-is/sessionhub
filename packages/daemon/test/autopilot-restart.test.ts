@@ -498,6 +498,36 @@ describe('restart before a project session begins its first turn', () => {
     return { id, projectId, view, hook, assignment, restart, enable };
   };
 
+  const askOwner = (id: string) => {
+    daemon.store.setHostQuestion('pr', 'thread', 'Keep the old parser?', Date.now(), {
+      sessionId: id,
+      commentId: 1,
+    });
+    daemon.store.updateSession(id, {
+      state: 'needs_you',
+      attentionKind: 'review',
+      attention: 'Keep the old parser?',
+    });
+    daemon.notifier.changed('git');
+  };
+
+  const resolveQuestion = (id: string) => {
+    daemon.store.clearHostQuestion('pr', 'thread');
+    daemon.store.updateSession(id, { state: 'idle', attention: null });
+    daemon.notifier.changed('git');
+  };
+
+  const propose = (projectId: string, requestedBy: string) =>
+    daemon.store.insertPendingChange({
+      id: 'change',
+      projectId,
+      changes: [{ kind: 'remove', stepId: 'old-step' }],
+      reason: 'Obsolete',
+      touches: [],
+      requestedBy,
+      at: Date.now(),
+    });
+
   it.each(['no event', 'SessionEnd'])(
     'requires explicit retry when an automatic start never checked in (%s)',
     async (event) => {
@@ -583,6 +613,30 @@ describe('restart before a project session begins its first turn', () => {
       expect(daemon.sessions.launchOf(id)!.command).not.toContain(prompt);
       expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
     }
+  });
+
+  it('defers a manual launch before its first check-in until a Git question closes', async () => {
+    const { id, output, assignment } = await launch('Check the examples');
+    askOwner(id);
+    const resume = vi.spyOn(SessionService.prototype, 'resumeAfterStart');
+    try {
+      await restartDaemon();
+      await resume.mock.results[0]!.value;
+    } finally {
+      resume.mockRestore();
+    }
+    const shown = (await client.request('sessions.list', {})).find((session) => session.id === id);
+    expect(shown).toMatchObject({
+      needsReopen: true,
+      state: 'needs_you',
+      attentionKind: 'review',
+      attention: 'Keep the old parser?',
+    });
+    expect(daemon.sessions.launchOf(id)).toBeUndefined();
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+    resolveQuestion(id);
+    await waitFor(() => !daemon.sessions.get(id).needsReopen);
+    expect(await waitForAgentArgs(output)).toEqual([assignment]);
   });
 
   it('keeps manual steps when only SessionEnd was spooled before the first check-in', async () => {
@@ -817,15 +871,7 @@ describe('restart before a project session begins its first turn', () => {
     await waitFor(() => send.mock.calls.length > 0);
     await profile(' -- "Check the parser."');
     await blockedRestart(id);
-    daemon.store.insertPendingChange({
-      id: 'change',
-      projectId,
-      changes: [{ kind: 'remove', stepId: 'old-step' }],
-      reason: 'Obsolete',
-      touches: [],
-      requestedBy: id,
-      at: Date.now(),
-    });
+    propose(projectId, id);
     expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
     await profile();
     await client.request('sessions.reopen', { sessionId: id });
@@ -945,7 +991,9 @@ describe('restart before a project session begins its first turn', () => {
     expect(send).toHaveBeenCalledOnce();
   });
 
-  const deferredProfile = async (block: 'pause' | 'late pause' | 'missing declaration') => {
+  const deferredProfile = async (
+    block: 'pause' | 'late pause' | 'missing declaration' | 'pending proposal',
+  ) => {
     const task = await launch();
     const { id, view, hook, projectId, assignment } = task;
     await hook('SessionStart');
@@ -995,6 +1043,7 @@ describe('restart before a project session begins its first turn', () => {
                 { kind: 'remove', stepId: on },
               ],
             });
+          else if (block === 'pending proposal') propose(projectId, id);
           else pause();
         });
       else pause();
@@ -1013,7 +1062,7 @@ describe('restart before a project session begins its first turn', () => {
     return { ...task, submittedAtWrite, restart };
   };
 
-  it.each(['pause', 'late pause', 'missing declaration'] as const)(
+  it.each(['pause', 'late pause', 'missing declaration', 'pending proposal'] as const)(
     'defers a matching automatic resume task until ready with a slot (%s)',
     async (block) => {
       const { id, projectId, view, enable, output, assignment, submittedAtWrite, hook } =
@@ -1028,7 +1077,10 @@ describe('restart before a project session begins its first turn', () => {
             { kind: 'declare', stepId: view().steps[0]!.id, waitsFor: [], repository: null },
           ],
         });
-      else enable('Changed instructions');
+      else if (block === 'pending proposal') {
+        daemon.store.deletePendingChange('change');
+        daemon.notifier.changed('projects');
+      } else enable('Changed instructions');
       await setImmediate();
       await setImmediate();
       expect(reopen).not.toHaveBeenCalled();
@@ -1082,6 +1134,63 @@ describe('restart before a project session begins its first turn', () => {
         hookEvent(event, { session_id: 'docs' }, { sessionEnv: docs, ...agentChain(docs) }),
       );
   };
+
+  it.each(['before restart', 'while the inbox opens'])(
+    'keeps the automatic assignment through a Git question asked %s',
+    async (when) => {
+      const { id, view, hook, assignment, restart } = await start();
+      if (when === 'before restart') askOwner(id);
+      const { send, settle } = await restart();
+      const inbox = { send, close: () => {} };
+      const open = vi.fn(async () => inbox);
+      if (when === 'before restart') askOwner(id);
+      else
+        open.mockImplementationOnce(async () => {
+          askOwner(id);
+          return inbox;
+        });
+      daemon.sessions.setInbox(id, { open });
+      await hook('SessionStart');
+      await settle();
+      expect(send).not.toHaveBeenCalled();
+      expect(daemon.sessions.hasPendingPrompt(id, true)).toBe(true);
+      expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+      if (when === 'before restart') {
+        await client.request(
+          'hooks.event',
+          hookEvent(
+            'Notification',
+            { session_id: 'original', notification_type: 'idle_prompt' },
+            { sessionEnv: id, ...agentChain(id) },
+          ),
+        );
+        await settle();
+        expect(daemon.sessions.hasPendingPrompt(id, true)).toBe(true);
+      }
+      await waitFor(() => !!view().steps[1]!.sessionId);
+      await finishDocsTurn(view().steps[1]!.sessionId!);
+      await settle();
+      expect(send).not.toHaveBeenCalled();
+      resolveQuestion(id);
+      await waitFor(() => send.mock.calls.length > 0);
+      await settle();
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(assignment));
+    },
+  );
+
+  it('retries a manual Codex assignment on a reconnected queue after a pending proposal closes', async () => {
+    const { id, projectId, send, restart } = await startCodexProject();
+    propose(projectId, id);
+    await restart();
+    await daemon.sessions.refreshAgents();
+    expect(send).not.toHaveBeenCalled();
+    expect(daemon.sessions.hasPendingPrompt(id, true)).toBe(true);
+    expect(daemon.sessions.hasPendingPrompt(id)).toBe(false);
+    daemon.store.deletePendingChange('change');
+    daemon.notifier.changed('projects');
+    await waitFor(() => send.mock.calls.length > 0);
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the parser.'));
+  });
 
   it.each(['automatic', 'manual'])(
     'rechecks the limit only for automatic recovery when another session starts during inbox open (%s)',

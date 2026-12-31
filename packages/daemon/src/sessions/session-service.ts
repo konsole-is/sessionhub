@@ -705,6 +705,9 @@ interface SavedProjectPrompt {
 
 type Interrupted = string | SavedProjectPrompt;
 
+const awaitingPrompt = ({ state, attentionKind }: Session) =>
+  state === 'idle' || (state === 'needs_you' && attentionKind === 'review');
+
 interface ShellLaunch {
   command: string;
   hosted: HostedLaunch | undefined;
@@ -2657,9 +2660,10 @@ export class SessionService {
       );
     const defer = () => {
       if (
-        !initial?.automatic ||
-        configured === undefined ||
-        (this.promptEnabled(initial) && this.projectWakes?.().canReopenPrompt(session) !== false)
+        !initial ||
+        (agentSessionId && configured === undefined) ||
+        (this.promptEnabled(this.get(sessionId), initial) &&
+          (!initial.automatic || this.projectWakes?.().canReopenPrompt(session) !== false))
       )
         return false;
       this.deferredReopens.set(sessionId, initial);
@@ -3140,6 +3144,14 @@ export class SessionService {
     const terminal = this.agentTerminal(sessionId);
     const pending = terminal && this.continuations.get(terminal.id);
     if (
+      pending?.initial &&
+      !includeRefused &&
+      !pending.queued &&
+      !pending.retry &&
+      !this.promptEnabled(this.get(sessionId), pending.initial)
+    )
+      return false;
+    if (
       !!terminal &&
       ((!!pending && (includeRefused || !pending.retry)) ||
         !!this.launches.get(terminal.id)?.initialPromptPending)
@@ -3166,6 +3178,17 @@ export class SessionService {
     return !!saved?.submitted && this.currentProjectPrompt(session, saved);
   }
 
+  hasUnsentContinuation(session: SessionRecord): boolean {
+    const terminal = this.agentTerminal(session.id);
+    const pending = terminal && this.continuations.get(terminal.id);
+    return (
+      !!pending?.initial &&
+      !pending.initial.submitted &&
+      pending.conversation === session.agentSessionId &&
+      this.currentProjectPrompt(session, pending.initial)
+    );
+  }
+
   private markPromptSubmitted(
     sessionId: string,
     projectId: string,
@@ -3177,15 +3200,18 @@ export class SessionService {
     return marker;
   }
 
-  rememberInitialPrompt(session: SessionRecord, conversation: unknown): void {
-    if (session.state !== 'idle' || !conversation || conversation !== session.agentSessionId)
-      return;
+  rememberInitialPrompt(session: SessionRecord, conversation: unknown): boolean {
+    if (!awaitingPrompt(session) || !conversation || conversation !== session.agentSessionId)
+      return false;
     const initial = this.savedInitialPrompt(session.id);
-    if (initial?.conversation === null)
+    if (!initial || (initial.conversation !== null && initial.conversation !== conversation))
+      return false;
+    if (initial.conversation === null)
       this.store.setValue(
         initialPromptKey(session.id),
         JSON.stringify({ ...initial, conversation }),
       );
+    return this.currentProjectPrompt(session, initial);
   }
 
   clearInitialPrompt(sessionId: string): void {
@@ -4609,7 +4635,7 @@ export class SessionService {
       if (initial) {
         const fresh =
           initial.conversation === null &&
-          (session.state === 'starting' || session.state === 'idle');
+          (session.state === 'starting' || awaitingPrompt(session));
         const unconfirmed = fresh && !this.geminiConversation(session);
         if (unconfirmed && initial.automatic && !session.outside && !session.done) {
           this.failInterruptedStart(session, initial);
@@ -4619,11 +4645,7 @@ export class SessionService {
           !session.outside &&
           !session.done &&
           (unconfirmed || initial.conversation === session.agentSessionId) &&
-          (fresh ||
-            session.state === 'idle' ||
-            (initial.submitted &&
-              session.state === 'needs_you' &&
-              session.attentionKind === 'review')) &&
+          (fresh || awaitingPrompt(session)) &&
           (this.currentProjectPrompt(session, initial) ||
             (initial.automatic &&
               agentPrompt(this.agentConfig(session.agent)?.resume ?? '', this.shellName()) !==
@@ -4664,12 +4686,20 @@ export class SessionService {
       }
       if (session.state === 'working' && session.agentSessionId)
         interrupted.set(session.id, session.agentSessionId);
+      const keepQuestion =
+        initial &&
+        !initial.submitted &&
+        interrupted.has(session.id) &&
+        session.state === 'needs_you' &&
+        session.attentionKind === 'review' &&
+        this.store.pendingQuestions(session.id).length > 0;
       // Keep the wait when the same conversation can resume.
       if (
-        (session.state === 'waiting' ||
+        keepQuestion ||
+        ((session.state === 'waiting' ||
           (native && session.state === 'needs_you' && session.attentionKind === 'question')) &&
-        session.agentSessionId &&
-        this.agentConfig(session.agent)?.resume
+          session.agentSessionId &&
+          this.agentConfig(session.agent)?.resume)
       ) {
         this.store.updateSession(session.id, { needsReopen: true });
         continue;
@@ -4717,13 +4747,6 @@ export class SessionService {
     if (initial.projectId !== session.projectId) return false;
     if (initial.submitted)
       return !!initial.conversation && initial.conversation === session.agentSessionId;
-    if (
-      this.store.pendingQuestions(session.id).length ||
-      this.store
-        .pendingChanges(initial.projectId)
-        .some((change) => change.requestedBy === session.id)
-    )
-      return false;
     const steps = this.store.projectSteps(initial.projectId);
     return initial.stepIds.every((id) =>
       steps.some(
@@ -4745,12 +4768,12 @@ export class SessionService {
       (session.state === 'idle' || session.state === 'starting')
     )
       return;
-    if (!event && session.state === 'idle' && pending.initial?.submitted) return;
+    if (!event && awaitingPrompt(session) && pending.initial?.submitted) return;
     const ready = event
       ? event.event === 'SessionStart' && event.payload.session_id === pending.conversation
       : pending.geminiReady?.();
     if (
-      session.state !== 'idle' ||
+      (pending.initial ? !awaitingPrompt(session) : session.state !== 'idle') ||
       !ready ||
       (!event && !pending.queued && !!this.geminiMessages.pending(session.id))
     ) {
@@ -4761,8 +4784,17 @@ export class SessionService {
       await this.sendContinuation(session.id, terminal.id, pending);
   }
 
-  private promptEnabled(initial: SavedProjectPrompt | undefined): boolean {
-    if (!initial?.automatic) return true;
+  private promptEnabled(session: SessionRecord, initial: SavedProjectPrompt | undefined): boolean {
+    if (!initial || initial.submitted) return true;
+    if (
+      session.state !== 'idle' ||
+      this.store.pendingQuestions(session.id).length ||
+      this.store
+        .pendingChanges(initial.projectId)
+        .some((change) => change.requestedBy === session.id)
+    )
+      return false;
+    if (!initial.automatic) return true;
     if (!this.store.projectAutopilot(initial.projectId).enabled) return false;
     const steps = this.store.projectSteps(initial.projectId);
     return initial.stepIds.every((id) =>
@@ -4777,14 +4809,14 @@ export class SessionService {
       const session = this.store.getSession(id);
       if (
         !session?.needsReopen ||
-        session.state !== 'idle' ||
+        !awaitingPrompt(session) ||
         session.agentSessionId !== initial.conversation ||
         !this.currentProjectPrompt(session, initial)
       ) {
         this.deferredReopens.delete(id);
         continue;
       }
-      if (!this.promptEnabled(initial) || !canWake(session)) continue;
+      if (!this.promptEnabled(session, initial) || !canWake(session)) continue;
       this.deferredReopens.delete(id);
       this.recovering.add(id);
       void this.recover(id, initial);
@@ -4795,7 +4827,7 @@ export class SessionService {
       const session = terminal && this.store.getSession(terminal.sessionId);
       if (
         !session ||
-        session.state !== 'idle' ||
+        !awaitingPrompt(session) ||
         session.agentSessionId !== pending.conversation ||
         !this.currentProjectPrompt(session, pending.initial)
       ) {
@@ -4805,7 +4837,7 @@ export class SessionService {
       if (
         pending.queued ||
         (pending.initial.refused && !this.inboxes.has(terminalId)) ||
-        !this.promptEnabled(pending.initial) ||
+        !this.promptEnabled(session, pending.initial) ||
         !canWake(session)
       )
         continue;
@@ -4835,7 +4867,8 @@ export class SessionService {
       const current = this.store.getSession(sessionId);
       if (
         this.continuations.get(terminalId) === pending &&
-        current?.state === 'idle' &&
+        current &&
+        (initial ? awaitingPrompt(current) : current.state === 'idle') &&
         current.agentSessionId === pending.conversation &&
         (!initial ||
           (!!this.store.value(initialPromptKey(sessionId)) &&
@@ -4848,7 +4881,7 @@ export class SessionService {
       const current = currentSession();
       return (
         !!current &&
-        this.promptEnabled(initial) &&
+        this.promptEnabled(current, initial) &&
         (canWake
           ? canWake(current)
           : !initial?.automatic || this.projectWakes?.().canReopenPrompt(current) !== false) &&
@@ -4856,7 +4889,7 @@ export class SessionService {
       );
     };
     try {
-      if (!this.promptEnabled(initial)) return;
+      if (!this.promptEnabled(this.get(sessionId), initial)) return;
       // The hook can still be in the terminal's foreground job until it gets our reply.
       if (initial && !pending.geminiReady && !this.inboxes.has(terminalId)) {
         await pause(RESUME_CHECK_MS);
@@ -4906,7 +4939,8 @@ export class SessionService {
       }
     } finally {
       if (this.continuations.get(terminalId) === pending && !pending.initial?.submitted) {
-        if (!initial?.instructions || !currentSession() || pending.geminiReady?.() === false)
+        const current = currentSession();
+        if (!initial?.instructions || !current || pending.geminiReady?.() === false)
           this.clearContinuation(terminalId);
         else {
           if (inboxOnly && !pending.initial?.refused) {
@@ -4915,7 +4949,7 @@ export class SessionService {
           }
           pending.retry = retry ?? { delay: 0 };
           if (!retry) this.notifier.changed('sessions');
-          if (!this.promptEnabled(initial)) pending.queued = false;
+          if (!this.promptEnabled(current, initial)) pending.queued = false;
           else {
             pending.retry.delay = Math.min((pending.retry.delay || 500) * 2, 30_000);
             setTimeout(() => {
