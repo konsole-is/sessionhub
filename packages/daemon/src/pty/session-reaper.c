@@ -31,9 +31,18 @@ int main(int argc, char **argv) {
     sigaddset(&signals, SIGUSR1);
     if (sigprocmask(SIG_BLOCK, &signals, &previous) < 0) fail("sigprocmask");
 
+    // The daemon can stop the terminal as soon as the shell prints its prompt.
+    // Let the shell run only after the daemon can read its PID in /proc.
+    int ready[2];
+    if (pipe(ready) < 0) fail("pipe");
     pid_t shell = fork();
     if (shell < 0) fail("fork");
     if (shell == 0) {
+        close(ready[1]);
+        char byte;
+        if (read(ready[0], &byte, 1) != 1) _exit(127);
+        close(ready[0]);
+
         // Interactive shells need their own foreground group for job control.
         signal(SIGTTOU, SIG_IGN);
         if (setpgid(0, 0) || tcsetpgrp(STDIN_FILENO, getpid())) fail("foreground group");
@@ -43,9 +52,13 @@ int main(int argc, char **argv) {
         fail(argv[1]);
     }
 
+    report("shell", shell);
     // The worktree check can count the reaper as a process using the checkout.
     if (chdir("/") != 0) perror("chdir");
-    report("shell", shell);
+    close(ready[0]);
+    if (write(ready[1], "1", 1) != 1) fail("write");
+    close(ready[1]);
+
     int result = 0;
     for (;;) {
         int status;
