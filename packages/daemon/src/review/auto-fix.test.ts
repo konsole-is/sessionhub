@@ -240,8 +240,8 @@ describe('AutoFix', () => {
     const ctx = await setup();
     const { projects, store, settings, autoFix } = ctx;
     const { id: projectId } = projects.create({ name: 'Parser', fromSessionId: 'A' });
-    const set = (enabled: boolean) =>
-      projects.setAutopilot({ projectId, enabled, prompt: null, limit: 1 });
+    const set = (enabled: boolean, limit = 1) =>
+      projects.setAutopilot({ projectId, enabled, prompt: null, limit });
     set(true);
     store.insertSession(sessionRecord({ id: 'B', state: 'idle' }));
     projects.request(
@@ -297,6 +297,71 @@ describe('AutoFix', () => {
       expect(canStart()).toBe(result === 'refused');
       await next.turns.start('A', 20);
       expect(canStart()).toBe(true);
+    },
+  );
+
+  async function feedbackDuringTurn(result: string) {
+    const ctx = await projectFeedback();
+    const { settings, store, sessions, add, autoFix, turns } = ctx;
+    settings.reviews.sendWhen = 'now';
+    store.updateSession('A', {
+      state: 'working',
+      agentSessionId: 'original',
+      usesCodex: result !== 'Claude',
+      hooksSeen: result !== 'refused',
+    });
+    await turns.start('A', 10);
+    const send = vi.fn(async () => {
+      if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+      return result !== 'refused' && result !== 'fallback';
+    });
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await add(comment('IC_new', 'erin', 'Rename it.'));
+    await autoFix.run();
+    expect(send).toHaveBeenCalledOnce();
+    expect(ctx.typed().includes('Rename it.')).toBe(result === 'fallback');
+    return ctx;
+  }
+
+  it.each(['accepted', 'uncertain'])(
+    'counts feedback queued during a Codex turn once across Stop and restart (%s)',
+    async (result) => {
+      const { autopilot, store, turns, set, reopen } = await feedbackDuringTurn(result);
+      const other = store.getSession('B')!;
+      expect(autopilot.canWake(other)).toBe(false);
+      set(true, 2);
+      expect(autopilot.canWake(other)).toBe(true);
+      set(true);
+      turns.noteCall('A', 'end_turn', { waiting_for: 'external', waiting_on: 'CI' });
+      store.updateSession('A', { state: 'waiting', waitingSince: 20 });
+      const next = reopen();
+      expect(next.autopilot.canWake(other)).toBe(false);
+      await next.turns.start('A', 30);
+      store.updateSession('A', { state: 'idle' });
+      expect(next.autopilot.canWake(other)).toBe(true);
+    },
+  );
+
+  it.each(['interrupt', 'new conversation'])(
+    'releases feedback queued during a Codex turn on %s',
+    async (change) => {
+      const { store, reopen } = await feedbackDuringTurn('accepted');
+      store.updateSession('A', { state: 'idle' });
+      const { autopilot, turns } = reopen();
+      const other = store.getSession('B')!;
+      expect(autopilot.canWake(other)).toBe(false);
+      if (change === 'interrupt') turns.forget('A');
+      else store.updateSession('A', { agentSessionId: 'replacement' });
+      expect(autopilot.canWake(other)).toBe(true);
+    },
+  );
+
+  it.each(['Claude', 'refused', 'fallback'])(
+    'releases the slot at Stop when no next turn was queued (%s)',
+    async (result) => {
+      const { store, autopilot } = await feedbackDuringTurn(result);
+      store.updateSession('A', { state: 'idle' });
+      expect(autopilot.canWake(store.getSession('B')!)).toBe(true);
     },
   );
 

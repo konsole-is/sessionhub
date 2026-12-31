@@ -760,11 +760,11 @@ export class ThreadService {
         autoFixRequests: () => requests,
         ready: current,
         canSubmit: current,
-        beforeSubmit: () => {
+        beforeSubmit: (viaInbox) => {
           attempt = Date.now();
           requests = [];
           this.store.transaction(() => {
-            undo = wakes?.reserveWake(sessionId, feedbackBatch);
+            undo = wakes?.reserveWake(sessionId, feedbackBatch, viaInbox);
             for (const { target } of parts[0]!) {
               if (target) this.store.reserveHostSend(target.key, target.id, attempt);
             }

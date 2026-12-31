@@ -620,7 +620,7 @@ export interface SendOptions {
   ready?: () => boolean;
   canSubmit?: () => boolean;
   /** Stages private Gemini replies at enqueue and other requests just before submission. */
-  beforeSubmit?: () => void;
+  beforeSubmit?: (viaInbox?: boolean) => void;
   /** Rolls back staging when the inbox refuses a send or the terminal withholds Enter. */
   onInboxRejected?: () => void;
   /** Let the caller try other work instead of waiting for terminal input. */
@@ -3683,7 +3683,7 @@ export class SessionService {
         }
         const message = labelled(text, label, this.messageCodes.get(sessionId) ?? null);
         try {
-          beforeSubmit?.();
+          beforeSubmit?.(true);
         } catch (error) {
           open.close();
           throw error;

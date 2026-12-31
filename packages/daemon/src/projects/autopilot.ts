@@ -147,9 +147,15 @@ export class Autopilot {
     return !this.occupiesSlot(session) && this.capacity(view) > 0;
   }
 
-  reserveWake(sessionId: string, feedbackBatch?: string): (() => void) | undefined {
+  reserveWake(
+    sessionId: string,
+    feedbackBatch?: string,
+    viaInbox = false,
+  ): (() => void) | undefined {
     const session = this.options.store.getSession(sessionId);
-    if (!session?.projectId || session.state === 'working') return;
+    if (!session?.projectId) return;
+    if (session.state === 'working' && !(viaInbox && this.options.sessions.isCodexSession(session)))
+      return;
     if (this.options.turns.hasSubmittedWake(session)) return;
     const undo = this.options.turns.reserveWake(session, feedbackBatch);
     return () => {

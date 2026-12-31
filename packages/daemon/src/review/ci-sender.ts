@@ -271,8 +271,8 @@ export class CiSender {
       ...(projectId && {
         returnOnInboxRejection:
           store.projectAutopilot(projectId).enabled && sessions.queueOpen(sessionId),
-        beforeSubmit: () => {
-          undo = autopilot.reserveWake(sessionId);
+        beforeSubmit: (viaInbox?: boolean) => {
+          undo = autopilot.reserveWake(sessionId, undefined, viaInbox);
         },
       }),
       onInboxRejected: () => {

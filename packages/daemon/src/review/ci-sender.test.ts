@@ -213,6 +213,21 @@ describe('CiSender', () => {
     expect(due()).toBe(false);
   });
 
+  it('counts CI queued for the next turn of a working Codex without a hook', async () => {
+    const { sender, settings, sessions, store, due, autopilot, turns } = await waitingProject('CI');
+    settings.reviews.sendWhen = 'now';
+    store.updateSession('A', { state: 'working', hooksSeen: false, usesCodex: true });
+    const send = vi.fn(async () => true);
+    sessions.setInbox('A', { open: async () => ({ send, close: () => {} }) });
+    await sender.run();
+    await vi.waitFor(() => expect(due()).toBe(false), 3000);
+    expect(send).toHaveBeenCalledOnce();
+    store.updateSession('A', { state: 'idle' });
+    expect(autopilot.canWake(store.getSession('A')!)).toBe(false);
+    await turns.start('A', 20);
+    expect(autopilot.canWake(store.getSession('A')!)).toBe(true);
+  });
+
   it('sends a kept result during a pause and counts the wake when autopilot resumes', async () => {
     const { sender, store, typed, due, projects, projectId, autopilot, turns } =
       await waitingProject('CI');

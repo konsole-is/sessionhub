@@ -188,9 +188,10 @@ export class TurnReports {
     this.clearEnd(sessionId);
   }
 
-  clearEnd(sessionId: string): void {
+  clearEnd(sessionId: string, keepNextTurn = false): void {
     this.options.store?.setValue(dependencyWaitKey(sessionId), null);
-    this.options.store?.setValue(wakeKey(sessionId), null);
+    const wake = keepNextTurn && this.options.store?.value(wakeKey(sessionId));
+    if (!wake || !JSON.parse(wake).nextTurn) this.options.store?.setValue(wakeKey(sessionId), null);
     this.ends.delete(sessionId);
   }
 
@@ -204,6 +205,7 @@ export class TurnReports {
       agentSessionId,
       waitingSince,
       feedbackBatch,
+      nextTurn: session.state === 'working',
     });
     store?.setValue(key, marker);
     return () => {
@@ -216,11 +218,15 @@ export class TurnReports {
     const key = wakeKey(session.id);
     const saved = store?.value(key);
     if (!saved) return false;
-    const { agentSessionId, waitingSince, feedbackBatch = null } = JSON.parse(saved);
+    const { agentSessionId, waitingSince, feedbackBatch = null, nextTurn } = JSON.parse(saved);
     if (
       agentSessionId === session.agentSessionId &&
-      waitingSince === session.waitingSince &&
-      (session.state === 'idle' || session.state === 'waiting' || session.state === 'needs_you')
+      (nextTurn
+        ? session.state !== 'ended' && session.state !== 'archived'
+        : waitingSince === session.waitingSince &&
+          (session.state === 'idle' ||
+            session.state === 'waiting' ||
+            session.state === 'needs_you'))
     )
       return batch === undefined || batch === feedbackBatch;
     store?.setValue(key, null);
@@ -265,7 +271,7 @@ export class TurnReports {
       session.agentSessionId !== end.dependencyWait.conversationId ||
       session.waitingSince !== end.dependencyWait.waitingSince
     ) {
-      this.clearEnd(sessionId);
+      this.clearEnd(sessionId, true);
       return null;
     }
     return end;
@@ -343,7 +349,7 @@ export class TurnReports {
   /** Notes a sessionhub tool that the agent called, with its arguments. */
   noteCall(sessionId: string, tool: string, args?: unknown): void {
     if (tool === 'end_turn') {
-      this.clearEnd(sessionId);
+      this.clearEnd(sessionId, true);
       const said = (args ?? {}) as {
         waiting_for?: unknown;
         question?: unknown;
