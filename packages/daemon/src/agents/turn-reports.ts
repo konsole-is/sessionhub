@@ -116,6 +116,8 @@ export class TurnReports {
    * or recorded a change in the project.
    */
   private readonly answered = new Set<string>();
+  /** The comments of each session with an answer of the owner that the agent may not know yet. */
+  private readonly unread = new Map<string, Set<number>>();
   /** The sessions whose last reminder asks about the answer of the owner. */
   private readonly asking = new Set<string>();
   /** The turn of each session that started last, also after it ended. */
@@ -139,7 +141,9 @@ export class TurnReports {
     });
     // A failure leaves the turn with nothing to compare; it must not reject unseen.
     roots.catch(() => {});
-    if (this.ends.get(sessionId)?.waitingFor === 'answer') this.answered.add(sessionId);
+    const unread = this.unread.get(sessionId)?.size;
+    if (unread || this.ends.get(sessionId)?.waitingFor === 'answer') this.answered.add(sessionId);
+    this.unread.delete(sessionId);
     this.ends.delete(sessionId);
     const turn: Turn = {
       startedAt: at,
@@ -215,6 +219,16 @@ export class TurnReports {
     this.turns.get(sessionId)?.pullRequests.add(url);
   }
 
+  /**
+   * Notes that the owner answered a question of the session on the comment `commentId`. The
+   * answer counts for the turn in which the agent replies or asks on that comment, or else for the
+   * next one.
+   */
+  ownerAnswered(sessionId: string, commentId: number): void {
+    const unread = this.unread.get(sessionId) ?? new Set();
+    this.unread.set(sessionId, unread.add(commentId));
+  }
+
   /** Notes a sessionhub tool that the agent called, with its arguments. */
   noteCall(sessionId: string, tool: string, args?: unknown): void {
     if (tool === 'end_turn') {
@@ -241,12 +255,17 @@ export class TurnReports {
       });
     }
     if (PROJECT_UPDATE_TOOLS.has(tool)) this.answered.delete(sessionId);
-    const turn = this.turns.get(sessionId);
+    // After a reminder, the agent goes on in a turn that already ended here.
+    const turn = this.latest.get(sessionId);
     if (!turn) return;
     turn.calls.add(tool);
-    if (tool === 'resolve_owner_question' && !recorded(turn)) this.answered.add(sessionId);
-    const file = (args ?? {}) as { coverage_file?: unknown };
-    if (tool === 'report_coverage' || (tool === 'link_tests' && file.coverage_file))
+    const input = (args ?? {}) as { coverage_file?: unknown; comment_id?: unknown };
+    const read =
+      tool === 'resolve_owner_question' ||
+      ((tool === 'reply_to_comment' || tool === 'ask_owner') &&
+        this.unread.get(sessionId)?.delete(Number(input.comment_id)));
+    if (read && !recorded(turn)) this.answered.add(sessionId);
+    if (tool === 'report_coverage' || (tool === 'link_tests' && input.coverage_file))
       turn.coverage = true;
   }
 
