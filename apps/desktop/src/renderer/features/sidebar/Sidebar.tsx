@@ -309,6 +309,8 @@ interface GroupHeadingProps {
   onToggle: () => void;
   /** Why a session of the group needs the owner, when one does. */
   alert?: string | false;
+  /** Whether the session switcher marked a session that the fold hides. */
+  switchTarget?: boolean;
   clearLabel: string;
   clearTitle: string;
   busy?: boolean;
@@ -325,18 +327,22 @@ function GroupHeading({
   folded,
   onToggle,
   alert,
+  switchTarget = false,
   clearLabel,
   clearTitle,
   busy = false,
   onClear,
 }: GroupHeadingProps) {
+  const heading = useSwitchTarget(switchTarget);
   return (
     <div className={styles.sectionRow}>
       <button
+        ref={heading}
         type="button"
         className={project ? styles.projectGroup : styles.section}
         data-group={group}
         data-project-id={project?.id}
+        data-switch-target={switchTarget ? 'true' : undefined}
         aria-expanded={!folded}
         onClick={onToggle}
       >
@@ -358,18 +364,22 @@ function GroupHeading({
   );
 }
 
-/** Stops or clears done sessions, also with a daemon whose `sessions.clearDone` needs a report. */
+/**
+ * Stops or clears done sessions. With a daemon that is too old to clear every review whose pull
+ * request ended, it leaves those reviews open and rejects after it cleared the others.
+ */
 async function clearDone(sessions: Session[]): Promise<void> {
   const feature: Feature = 'clear-ended-reviews';
   const isEndedReview = (session: Session) => !!session.review?.ended && isLive(session);
-  const stopsEach =
+  const isTooOld =
     sessions.some(isEndedReview) && !(await bridge().daemonInfo()).features.includes(feature);
-  const toStop = stopsEach ? sessions.filter(isEndedReview) : [];
-  const sessionIds = sessions.filter((each) => !toStop.includes(each)).map(({ id }) => id);
-  await Promise.all([
-    ...toStop.map(({ id }) => request('sessions.stop', { sessionId: id })),
-    ...(sessionIds.length > 0 ? [request('sessions.clearDone', { sessionIds })] : []),
-  ]);
+  const left = isTooOld ? sessions.filter(isEndedReview) : [];
+  const sessionIds = sessions.filter((each) => !left.includes(each)).map(({ id }) => id);
+  if (sessionIds.length > 0) await request('sessions.clearDone', { sessionIds });
+  if (left.length > 0)
+    throw new Error(
+      'Restart the daemon to clear the reviews whose pull request ended, or stop each one from its row.',
+    );
 }
 
 /** A Done group. Clear stops its sessions, which moves them to the group of the ended ones. */
@@ -881,6 +891,9 @@ export function Sidebar({
                   folded={!showStoppedReviews}
                   onToggle={() => setShowStoppedReviews(!showStoppedReviews)}
                   alert={reviews.stopped.some(needsYou) && 'A stopped review needs you'}
+                  switchTarget={
+                    !showStoppedReviews && reviews.stopped.some(({ id }) => id === switchTargetId)
+                  }
                   clearLabel="Clear the stopped reviews"
                   clearTitle="Archive every stopped review"
                   onClear={(button) => {
