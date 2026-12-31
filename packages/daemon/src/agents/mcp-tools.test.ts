@@ -3568,6 +3568,30 @@ describe('project design across sessions', () => {
     expect(store.getSession('docs')!.done).not.toBeNull();
   });
 
+  it('refuses done when the session got its first step while the check ran', async () => {
+    let take = () => {};
+    const { call, id, projects, store } = projectSetup(undefined, folder(), {
+      pullRequestStates: async () => {
+        take();
+        return new Map();
+      },
+    });
+    await call('api', 'publish_project', { ...first, steps: [{ id: 'guide', title: 'Guide' }] });
+    const stepId = projects.get(id).steps[0]!.id;
+    take = () => {
+      take = () => {};
+      projects.changePlan({
+        projectId: id,
+        changes: [{ kind: 'assign', stepId, sessionId: 'docs' }],
+      });
+    };
+    await expect(call('docs', 'end_turn', finished)).rejects.toThrow(
+      'the project of the session changed while the check ran. Call end_turn again',
+    );
+    expect(store.getSession('docs')!.done).toBeNull();
+    await expect(call('docs', 'end_turn', finished)).rejects.toThrow('item "undescribed"');
+  });
+
   it('names the open work and the project items of done in one refusal', async () => {
     const { call, store } = projectSetup();
     await call('api', 'publish_project', first);

@@ -415,14 +415,24 @@ export class McpTools {
     }
   }
 
-  /** The shared documents of the project that the session changed and did not share. */
+  /** The project of the session, and whether the session holds a step of it. */
+  private projectWork(sessionId: string): { projectId: string | null; holdsSteps: boolean } {
+    const projectId = this.projects.projectOf(sessionId);
+    const steps = projectId === null ? [] : this.projects.get(projectId).steps;
+    return { projectId, holdsSteps: steps.some((step) => step.sessionId === sessionId) };
+  }
+
+  /**
+   * The shared documents of the project that the session changed and did not share. Empty for
+   * a session without a step, which accounts for nothing at Done.
+   */
   private async unsharedDocuments(
     sessionId: string,
     roots: RootRef[],
     states: Promise<ReadonlyMap<string, PullRequestHead>>,
   ): Promise<SharedDocument[]> {
     const documents = this.projects.sharedDocuments(sessionId);
-    if (!documents || documents.length === 0) return [];
+    if (!documents || documents.length === 0 || !this.projectWork(sessionId).holdsSteps) return [];
     const current = await states;
     const changed: SharedDocument[] = [];
     for (const { root, isGit } of roots) {
@@ -496,7 +506,7 @@ export class McpTools {
     const folders = (record: SessionRecord | null) =>
       record ? JSON.stringify([record.cwd, ...record.workspaces]) : null;
     const leftOut = args.left_out ?? [];
-    const projectId = this.projects.projectOf(session.id);
+    const { projectId, holdsSteps } = this.projectWork(session.id);
     const check = this.blockersOf(session).then(({ blockers, documents, current }) => ({
       blockers,
       documents,
@@ -526,7 +536,8 @@ export class McpTools {
         'the folders of the session changed while the check ran. Call end_turn again',
         'invalid',
       );
-    if (this.projects.projectOf(session.id) !== projectId)
+    const work = this.projectWork(session.id);
+    if (work.projectId !== projectId || work.holdsSteps !== holdsSteps)
       throw new RpcError(
         'the project of the session changed while the check ran. Call end_turn again',
         'invalid',

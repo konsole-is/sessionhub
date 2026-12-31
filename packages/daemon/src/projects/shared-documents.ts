@@ -31,6 +31,15 @@ export async function changedDocuments<T extends SharedDocument>(
   return changed;
 }
 
+/** The digests that a checkout of the git content `bytes` can have. */
+function checkoutDigests(bytes: Buffer): string[] {
+  // Like git, take a file with a NUL byte as binary, which gets no other line endings.
+  if (bytes.includes(0)) return [digestOf(bytes)];
+  // Git can store LF for a file that has CRLF in the checkout that it was shared from.
+  const windows = Buffer.from(bytes.toString('latin1').replaceAll('\n', '\r\n'), 'latin1');
+  return [digestOf(bytes), digestOf(windows)];
+}
+
 /**
  * The shared documents that `files` changed. Each file gives the paths that it had, and `read`
  * gives its content from git. A file whose content cannot be read counts as changed.
@@ -45,14 +54,11 @@ export async function documentsChangedInGit<
     const sameName = documents.filter((document) => names.has(document.name));
     if (sameName.length === 0) continue;
     const bytes = await read(file);
-    // Git can store LF for a file that has CRLF in the checkout that it was shared from.
-    const digests = bytes
-      ? [bytes, Buffer.from(bytes.toString('latin1').replaceAll('\n', '\r\n'), 'latin1')].map(
-          digestOf,
-        )
-      : [];
-    if (sameName.some((document) => digests.includes(document.digest))) continue;
-    for (const document of sameName) changed.add(document);
+    const digests = bytes ? checkoutDigests(bytes) : [];
+    const held = new Set(
+      sameName.filter(({ digest }) => digests.includes(digest)).map(({ name }) => name),
+    );
+    for (const document of sameName) if (!held.has(document.name)) changed.add(document);
   }
   return [...changed];
 }

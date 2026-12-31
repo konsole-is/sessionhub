@@ -89,12 +89,19 @@ describe('documentsChangedInGit', () => {
     expect(await changed('New', 'docs/other.md')).toEqual([]);
   });
 
-  it('leaves out content that one of these documents holds', async () => {
+  it('leaves out content that one document of that name holds', async () => {
     expect(await changed('Other', 'design.md')).toEqual([]);
+    expect(await changed('Other', 'design.md', 'notes.md')).toEqual([documents[1]]);
   });
 
   it('takes the line endings of git and of a Windows checkout as the same', async () => {
     expect(await changed('Old\nText\n', 'design.md')).toEqual([]);
+  });
+
+  it('compares the bytes of a binary file', async () => {
+    const image = document('4', 'image.png', '\0Old\r\n');
+    const read = async () => Buffer.from('\0Old\n');
+    expect(await documentsChangedInGit([{ names: ['image.png'] }], read, [image])).toEqual([image]);
   });
 
   it('counts a file that git cannot give as changed', async () => {
