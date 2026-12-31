@@ -362,13 +362,15 @@ export class McpTools {
       return ` sessionhub cannot tell this session when a pull request merges. If you wait for a merge ${askInstead}`;
     const others = this.toldToOthers(session.id);
     // Only a direct child can send this session a message.
-    const reports = (id: string) => {
+    const reports = ({ sessionId: id, hears }: (typeof others)[number]) => {
       const owner = this.store.getSession(id);
-      return owner?.parentId === session.id && hearsOfMerges(this.store, this.sessions, owner);
+      return (
+        hears && owner?.parentId === session.id && hearsOfMerges(this.store, this.sessions, owner)
+      );
     };
     const labels = (ofChild: boolean) =>
       others
-        .filter((other) => reports(other.sessionId) === ofChild)
+        .filter((other) => reports(other) === ofChild)
         .map(({ label }) => label)
         .join(', ');
     const [children, rest] = [labels(true), labels(false)];

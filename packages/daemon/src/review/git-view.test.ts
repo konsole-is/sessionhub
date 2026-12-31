@@ -463,6 +463,23 @@ describe('ReviewService items', () => {
     expect(store.getSession('child')).toMatchObject({ state: 'idle', attention: null });
   });
 
+  it('does not ask the owner in a parent when a check of its child fails', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    store.addArtifact('parent', { kind: 'pr', title: '#5', url: PR });
+    const lint = (conclusion: string) => {
+      const node = { __typename: 'CheckRun', name: 'lint', status: 'COMPLETED', conclusion };
+      const commit = { oid: 'c1', statusCheckRollup: { contexts: { nodes: [node] } } };
+      return prRead({ commits: { nodes: [{ commit }] } } as never);
+    };
+    host.answer = (ref) => (ref.kind === 'pr' ? lint('SUCCESS') : issueRead());
+    await reviews.poll(false);
+    host.answer = (ref) => (ref.kind === 'pr' ? lint('FAILURE') : issueRead());
+    await reviews.poll(true);
+    expect(store.getSession('child')).toMatchObject({ state: 'needs_you' });
+    expect(store.getSession('parent')).toMatchObject({ state: 'idle', attention: null });
+  });
+
   it('stops asking the owner in a parent whose reopened child settles the item', async () => {
     const { store, host, reviews } = setup();
     store.addArtifact('child', { kind: 'issue', title: '#12', url: ISSUE });

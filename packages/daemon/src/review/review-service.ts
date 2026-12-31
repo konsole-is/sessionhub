@@ -781,9 +781,12 @@ export class ReviewService {
       tracked.sessionId === member.ownerSessionId &&
       this.config().reviews.waits.comments &&
       this.autoFixReaches(tracked.sessionId);
+    const ownedByChild = !!member.artifacts
+      .find((entry) => entry.sessionId === member.ownerSessionId)
+      ?.ancestorIds.includes(tracked.sessionId);
     for (const event of describeChanges(name, tracked.pr, snapshot.status)) {
       this.store.addActivity(tracked.sessionId, event.text, event.tone);
-      if (event.attention && !(event.checks ? toldByCi : toldByAutoFix))
+      if (event.attention && !ownedByChild && !(event.checks ? toldByCi : toldByAutoFix))
         this.askOwner(tracked.sessionId, event.text);
     }
     this.store.setPullRequest(tracked.id, `#${ref.number} · ${snapshot.title}`, snapshot.status);
@@ -1036,9 +1039,10 @@ export class ReviewService {
 
   /**
    * The pull requests of the session `sessionId`, such as `acme/widgets #5`, that did not merge
-   * or close yet and whose news goes to another session, with the id of that session.
+   * or close yet and whose news goes to another session, with the id of that session. `hears` is
+   * false when a merge would not reach that session in the state that it has now.
    */
-  toldToOthers(sessionId: string): Array<{ label: string; sessionId: string }> {
+  toldToOthers(sessionId: string): Array<{ label: string; sessionId: string; hears: boolean }> {
     const rows = this.store.hostItems();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
@@ -1055,6 +1059,9 @@ export class ReviewService {
       .map(({ ref, ownerSessionId }) => ({
         label: `${ref.owner}/${ref.repo} #${ref.number}`,
         sessionId: ownerSessionId,
+        hears:
+          this.config().reviews.ciResults ||
+          this.store.getSession(ownerSessionId)?.state === 'waiting',
       }));
   }
 
