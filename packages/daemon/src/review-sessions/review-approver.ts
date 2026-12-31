@@ -16,9 +16,6 @@ export class ReviewApprover extends AutomaticReviewer {
   private readonly refused = new Map<string, number>();
 
   protected override async runNow(sessionId: string): Promise<void> {
-    const review = this.liveReview(sessionId);
-    // The author reads the replies before the discussions close.
-    if (!review || this.deps.reviews.sendsRound(review)) return;
     await this.resolveSettled(sessionId);
     await this.reopenUnsettled(sessionId);
     await super.runNow(sessionId);
@@ -27,7 +24,7 @@ export class ReviewApprover extends AutomaticReviewer {
   protected due(review: ReviewRecord): Outgoing | null {
     const { reviews } = this.deps;
     if (approvalWait(review, reviews.momentOf(review.sessionId)) !== null) return null;
-    if (reviews.sendsRound(review)) return null;
+    if (reviews.owesRound(review)) return null;
     const { reason, at: assessedAt } = review.following.assessment!;
     const body = this.textFor(review);
     return {
@@ -122,9 +119,9 @@ export class ReviewApprover extends AutomaticReviewer {
     const { reviews, refresh } = this.deps;
     const due = () => {
       const review = this.liveReview(sessionId);
-      return review
-        ? dueIn(review).filter(({ id }) => (this.refused.get(id) ?? 0) < MAX_TRIES)
-        : [];
+      // The author reads the replies before the discussions close.
+      if (!review || reviews.owesRound(review)) return [];
+      return dueIn(review).filter(({ id }) => (this.refused.get(id) ?? 0) < MAX_TRIES);
     };
     if (due().length === 0) return;
     // An answer since the last read can open a concern again.

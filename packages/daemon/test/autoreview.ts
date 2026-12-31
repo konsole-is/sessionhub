@@ -71,6 +71,11 @@ export function autoreview() {
     await read();
   });
 
+  const write = (id: string, login: string, body: string) => {
+    const { nodes } = talks.get(id)!;
+    nodes.push(written(`${id}_${nodes.length}`, login, body));
+  };
+
   /** Puts what the daemon wrote since the last call into the pull request. */
   const take = () => {
     const { submitted, writes: all } = world.env.host;
@@ -142,10 +147,11 @@ export function autoreview() {
     },
     /** `login` writes in the thread `id`. */
     say: async (id: string, login: string, body: string) => {
-      const { nodes } = talks.get(id)!;
-      nodes.push(written(`${id}_${nodes.length}`, login, body));
+      write(id, login, body);
       await read();
     },
+    /** As `say`, but the daemon does not read it yet. */
+    write,
     /** `login` comments on the whole pull request. */
     comment: async (id: string, login: string, body: string) => {
       wide.push(written(id, login, body));
@@ -183,6 +189,10 @@ export function autoreview() {
     change: async (next: Record<string, unknown>) => {
       patch = { ...patch, ...next };
       await read();
+    },
+    /** As `change`, but the daemon does not read it yet. */
+    alter: (next: Record<string, unknown>) => {
+      patch = { ...patch, ...next };
     },
     /** The author pushes `text` for the changed file, and the agent checks it out. */
     push: async (text: string) => {

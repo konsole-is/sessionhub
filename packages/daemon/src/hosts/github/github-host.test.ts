@@ -720,6 +720,25 @@ describe('GithubHost.submitReview', () => {
     expect(calls.at(-1)!.variables).toEqual({ review: 'PRR_1' });
   });
 
+  it('asks again before it publishes a review with replies, and deletes the review on a no', async () => {
+    const { host, calls } = recordingHost();
+    const steps = () =>
+      calls
+        .filter(({ query }) => /^\s*mutation/.test(query))
+        .map(({ query }) => /(\w+)\(\s*input/.exec(query)![1]);
+    const beforePublish = vi.fn(async () => {
+      expect(steps()).toEqual(['addPullRequestReview', 'addPullRequestReviewThreadReply']);
+      throw new Error('stop');
+    });
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    await expect(host.submitReview(input({ replies, beforePublish }))).rejects.toThrow('stop');
+    expect(steps()).toEqual([
+      'addPullRequestReview',
+      'addPullRequestReviewThreadReply',
+      'deletePullRequestReview',
+    ]);
+  });
+
   it('rejects with pending_review while the owner has a pending review, and deletes nothing', async () => {
     const { host, calls } = recordingHost((query) =>
       query.includes('addPullRequestReview(')

@@ -633,6 +633,15 @@ export class ReviewSessionService {
     );
   }
 
+  /**
+   * As `sendsRound`, but also true while the review of the agent cannot go out, because the host
+   * refused it too often or a review of the owner there holds it back.
+   */
+  owesRound(review: ReviewRecord): boolean {
+    const following = { ...review.following, roundRefused: null };
+    return this.sendsRound({ ...review, pendingReview: false, following });
+  }
+
   /** Marks as submitted what went out in the reviews of the agent that the host has. */
   closeRounds(sessionId: string): void {
     const { following, proposedReview, overall: accepted } = this.reviewOf(sessionId);

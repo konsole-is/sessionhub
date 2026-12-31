@@ -104,6 +104,7 @@ export async function submitReview(
         `,
         { review: reviewId, thread: reply.threadId, body: reply.body },
       );
+    await input.beforePublish?.();
     return await publish(
       async () => {
         await graphql(

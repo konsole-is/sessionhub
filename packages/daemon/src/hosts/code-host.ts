@@ -181,6 +181,11 @@ export interface SubmitReviewInput {
   replies: Array<{ threadId: string; body: string }>;
   /** Runs after the last read, before the first write. When it rejects, nothing goes out. */
   beforeWrite?: () => Promise<void>;
+  /**
+   * Runs in a review with replies, which takes several requests, before the one that publishes it.
+   * When it rejects, nothing goes out.
+   */
+  beforePublish?: () => Promise<void>;
 }
 
 /** The part of a code host that reads links and remotes. It needs no login and no network. */

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { autoreview, LABEL } from '../../test/autoreview.ts';
 
@@ -116,6 +116,84 @@ describe('the replies of autoreview', manyGitCommands, () => {
     });
   });
 
+  describe('that sessionhub sends when something changes', () => {
+    const answer = () => pr.assess({ ...wait, concerns: [reply('T_1', 'That is no reason.')] });
+    const host = () => pr.world.env.host;
+    /** `change` happens after the last request before the one that publishes the next review. */
+    const changeDuring = (change: () => void) => {
+      const send = host().submitReview.bind(host());
+      vi.spyOn(host(), 'submitReview').mockImplementationOnce((input) =>
+        send({
+          ...input,
+          beforePublish: async () => {
+            change();
+            await input.beforePublish?.();
+          },
+        }),
+      );
+    };
+    const answered = async () => {
+      await commented();
+      await pr.say('T_1', 'mona', 'Because.');
+    };
+
+    it('do not go out after an answer that the daemon did not read', async () => {
+      await answered();
+      const send = host().submitReview.bind(host());
+      vi.spyOn(host(), 'submitReview').mockImplementationOnce((input) => {
+        pr.write('T_1', 'mona', 'I found a reason.');
+        return send(input);
+      });
+      await answer();
+      expect(pr.submitted()).toHaveLength(1);
+      expect(sends().at(-1)).toContain('I found a reason.');
+    });
+
+    it('do not go out after an answer before the last request', async () => {
+      await answered();
+      changeDuring(() => pr.write('T_1', 'mona', 'I found a reason.'));
+      await answer();
+      expect(pr.submitted()).toHaveLength(1);
+      expect(pr.world.record().following.rounds).toHaveLength(1);
+      expect(sends().at(-1)).toContain('I found a reason.');
+    });
+
+    it('do not go out after a push before the last request', async () => {
+      await answered();
+      changeDuring(() =>
+        pr.alter({ headRefOid: pr.world.push({ 'changed.txt': 'one\nTHREE\nthree\n' }) }),
+      );
+      await answer();
+      expect(pr.submitted()).toHaveLength(1);
+    });
+
+    it('do not go out when the owner takes over before the last request', async () => {
+      await answered();
+      const { client } = pr.world.env;
+      let takeover: Promise<unknown> | undefined;
+      const send = host().submitReview.bind(host());
+      vi.spyOn(host(), 'submitReview').mockImplementationOnce((input) =>
+        send({
+          ...input,
+          beforePublish: async () => {
+            takeover = client.request('reviews.setPermission', {
+              sessionId: pr.world.session.id,
+              permission: 'ask',
+            });
+            await vi.waitFor(() =>
+              expect(pr.world.env.daemon.reviewSessions.isHeldBack(pr.world.session.id)).toBe(true),
+            );
+            await input.beforePublish?.();
+          },
+        }),
+      );
+      await answer();
+      await takeover;
+      await pr.settle();
+      expect(pr.submitted()).toHaveLength(1);
+    });
+  });
+
   describe('of a settled thread', () => {
     it('go out before the thread is resolved and the approval', async () => {
       await commented();
@@ -144,6 +222,29 @@ describe('the replies of autoreview', manyGitCommands, () => {
       await pr.settle();
       expect(last().event).toBe('approve');
       expect(pr.resolves()).toEqual(['resolve T_1']);
+    });
+
+    it.each([
+      [
+        'the host refused them three times',
+        () => {
+          pr.world.env.host.submitFail = new Error('The host says no.');
+        },
+      ],
+      ['a review of the owner holds them back', () => pr.alter({ ownPending: { totalCount: 1 } })],
+    ])('hold the thread open and the approval back while %s', async (_, fail) => {
+      await commented();
+      await pr.say('T_1', 'mona', 'The other part needs it.');
+      fail();
+      await pr.assess({
+        ...approve,
+        concerns: [decide('T_1', { suggested_reply: 'Then it can stay.' })],
+      });
+      for (let index = 0; index < 3; index += 1) await pr.settle();
+      pr.world.env.host.submitFail = null;
+      await pr.settle();
+      expect(pr.submitted()).toHaveLength(1);
+      expect(pr.resolves()).toEqual([]);
     });
   });
 

@@ -75,6 +75,7 @@ export class RoundSender extends AutomaticReviewer {
       body,
       threads,
       replies: inThreads,
+      answers: replies.length > 0,
       start: ({ rounds }, kept) => ({
         rounds: [
           ...rounds,

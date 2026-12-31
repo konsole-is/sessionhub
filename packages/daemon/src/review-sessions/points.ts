@@ -91,10 +91,12 @@ export function pointsOf(review: Pick<ReviewRecord, 'author' | 'hostData' | 'fol
 export function withRoundPoints(following: Following): Following {
   const known = new Set(following.points.map(({ commentId }) => commentId));
   const sent = following.rounds.filter(({ reviewId }) => reviewId !== null);
-  const added = sent.flatMap(({ reviewId, overallAt, overall, points }): Point[] =>
+  // An older version stored only the body, with the label in its first line.
+  const textIn = (body: string) => body.slice(body.indexOf('\n')).trim();
+  const added = sent.flatMap(({ reviewId, overallAt, overall, points, body }): Point[] =>
     overallAt === null || known.has(reviewId!)
       ? []
-      : (points ?? [overall!]).map((text) => ({
+      : (points ?? [overall ?? textIn(body)]).map((text) => ({
           id: newPointId(),
           commentId: reviewId!,
           text,

@@ -19,11 +19,11 @@ Sequential: #655, then #656, then #657.
 
 ## PRs / worktrees
 
-| Issue | Branch                 | PR (→ base) | Status        |
-| ----- | ---------------------- | ----------- | ------------- |
-| #655  | feat/autoreview        | → main      | merged (#684) |
-| #656  | feat/autoreview-follow | → main      | in-progress   |
-| #657  | feat/autoreview-app    | → main      | not-started   |
+| Issue | Branch                 | PR (→ base) | Status           |
+| ----- | ---------------------- | ----------- | ---------------- |
+| #655  | feat/autoreview        | → main      | merged (#684)    |
+| #656  | feat/autoreview-follow | → main      | in-review (#689) |
+| #657  | feat/autoreview-app    | → main      | not-started      |
 
 ## Bubble-up log
 
