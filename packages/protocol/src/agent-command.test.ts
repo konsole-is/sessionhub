@@ -2474,6 +2474,18 @@ it.each(['sh', 'dash', 'zsh', 'fish'])('keeps assignment arguments literal in %s
   expect(agentPrompt('codex resume 0199 -- TASK=src:~/repo', shell)).toBe('TASK=src:~/repo');
 });
 
+it('keeps literal brace arguments under dash', () => {
+  const shell = 'dash';
+  expect(agentPrompt('codex -- TASK={1..3}', shell)).toBe('TASK={1..3}');
+  expect(agentPrompt('claude --resume original -- {one,two}', shell)).toBe('{one,two}');
+  expect(agentPrompt('codex -- {a,b}*', shell)).toBeNull();
+});
+
+it.each(['bash', 'sh', 'zsh', 'ksh'])('does not replay brace expansions under %s', (shell) => {
+  expect(agentPrompt('codex -- TASK={1..3}', shell)).toBeNull();
+  expect(agentPrompt('claude -- {one,two}', shell)).toBeNull();
+});
+
 it.each([
   ['claude -- "Check the parser."', 'Check the parser.'],
   ["exec env MODE=test claude --model opus 'Check the parser.'", 'Check the parser.'],
@@ -2484,6 +2496,16 @@ it.each([
   ["claude -p 'Check $HOME'", 'Check $HOME'],
   ["claude -p 'Summarize.'", 'Summarize.'],
   ["claude 'Summarize.'", 'Summarize.'],
+  ['claude summarize', 'summarize'],
+  ['claude -p summarize', 'summarize'],
+  ['claude --model opus summarize', 'summarize'],
+  ['claude --resume original summarize', 'summarize'],
+  ['claude -- doctor', 'doctor'],
+  ['claude --model opus', undefined],
+  ['claude help', undefined],
+  ['claude plugins list', undefined],
+  ['claude mcp add example -- node server.js', undefined],
+  ['claude upgrade', undefined],
   ['claude doctor', undefined],
   ['claude --model "my model" --append-system-prompt "Help the owner."', undefined],
   ['claude --resume "last session"', undefined],

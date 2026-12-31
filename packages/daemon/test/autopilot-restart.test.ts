@@ -906,52 +906,59 @@ describe('restart before a project session begins its first turn', () => {
     },
   );
 
-  it('recovers a Claude profile task once when the resume command stops supplying it', async () => {
-    const program = fakeClaude(home);
-    const profile = (suffix: string) =>
-      setConfig({
-        agents: {
-          fake: {
-            command: program + ' -- "Check the parser."',
-            resume: program + ' --resume {id}' + suffix,
+  it.each([
+    [' -- "Check the parser."', 'Check the parser.'],
+    [' summarize', 'summarize'],
+  ])(
+    'recovers a Claude profile task %s once when the resume command stops supplying it',
+    async (suffix, task) => {
+      const program = fakeClaude(home);
+      const profile = (resume: string) =>
+        setConfig({
+          agents: {
+            fake: {
+              command: program + suffix,
+              resume: program + ' --resume {id}' + resume,
+            },
           },
-        },
-      });
-    await profile(' "Welcome back"');
-    const { id: projectId } = daemon.projects.create({ name: 'Parser' });
-    const { id } = await client.request('sessions.create', { cwd: repo, projectId });
-    const output = () => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id);
-    const checkIn = () =>
-      client.request(
-        'hooks.event',
-        hookEvent(
-          'SessionStart',
-          { session_id: 'original' },
-          { sessionEnv: id, ...agentChain(id) },
-        ),
-      );
-    expect(await waitForAgentArgs(output)).toContain('Check the parser.');
-    await checkIn();
-    await blockedRestart(id);
-    await profile(' "Check the parser."');
-    const send = vi.fn(async (_text: string) => true);
-    for (const supplied of [true, false]) {
-      await restartDaemon();
-      await waitFor(() => !daemon.sessions.get(id).needsReopen);
-      const args = await waitForAgentArgs(output);
-      expect(args.includes('Check the parser.')).toBe(supplied);
-      daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
-      const continuations = vi.spyOn(daemon.sessions, 'continueAfterRestart');
+        });
+      await profile(' "Welcome back"');
+      const { id: projectId } = daemon.projects.create({ name: 'Parser' });
+      const { id } = await client.request('sessions.create', { cwd: repo, projectId });
+      const output = () => daemon.host.buffer(daemon.sessions.agentTerminal(id)!.id);
+      const checkIn = () =>
+        client.request(
+          'hooks.event',
+          hookEvent(
+            'SessionStart',
+            { session_id: 'original' },
+            { sessionEnv: id, ...agentChain(id) },
+          ),
+        );
+      expect(await waitForAgentArgs(output)).toContain(task);
       await checkIn();
-      await Promise.all(continuations.mock.results.map(({ value }) => value));
       expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
-      if (supplied) {
-        expect(send).not.toHaveBeenCalled();
-        await profile('');
+      await blockedRestart(id);
+      await profile(' "' + task + '"');
+      const send = vi.fn(async (_text: string) => true);
+      for (const supplied of [true, false]) {
+        await restartDaemon();
+        await waitFor(() => !daemon.sessions.get(id).needsReopen);
+        const args = await waitForAgentArgs(output);
+        expect(args.includes(task)).toBe(supplied);
+        daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+        const continuations = vi.spyOn(daemon.sessions, 'continueAfterRestart');
+        await checkIn();
+        await Promise.all(continuations.mock.results.map(({ value }) => value));
+        expect(daemon.sessions.hasPendingPrompt(id)).toBe(true);
+        if (supplied) {
+          expect(send).not.toHaveBeenCalled();
+          await profile('');
+        }
       }
-    }
-    expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('Check the parser.'));
-  });
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(task));
+    },
+  );
 
   it('rechecks project capacity before retrying a refused first assignment after restart', async () => {
     const { id, projectId, send, open, restart } = await startCodexProject();

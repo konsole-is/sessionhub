@@ -117,6 +117,32 @@ const claudeSwitches = new Set([
   '--verbose',
 ]);
 
+const claudeSubcommands = new Set([
+  'accept-program',
+  'agents',
+  'attach',
+  'auth',
+  'auto-mode',
+  'doctor',
+  'gateway',
+  'help',
+  'import',
+  'install',
+  'kill',
+  'logs',
+  'mcp',
+  'plugin',
+  'plugins',
+  'purge',
+  'respawn',
+  'rm',
+  'setup-token',
+  'stop',
+  'ultrareview',
+  'update',
+  'upgrade',
+]);
+
 /**
  * Whether Codex starts with a prompt, including one the shell expands. Without a leading
  * `--`, a single literal word can be a subcommand.
@@ -154,9 +180,9 @@ function promptArgument(command: string, shell: string, start: number, agent: 'c
   if (agent === 'codex' && (first === 'resume' || first === 'fork'))
     // The id of the session comes before the prompt, and --last takes its place.
     return [...rest, ...after][options.includes('--last') ? 0 : 1];
+  if (agent === 'claude' && first && claudeSubcommands.has(first)) return;
   if (after.length) return after[0];
-  if (first === null || (first && /\s/.test(first))) return first;
-  if (agent === 'claude' && first && !/^[a-z][a-z0-9-]*$/.test(first)) return first;
+  if (first === null || (first && (agent === 'claude' || /\s/.test(first)))) return first;
 }
 
 export function claudeCommand(command: string, shell = 'bash') {
@@ -1386,7 +1412,7 @@ function shellWord(
     const close = closers.at(-1);
     if (!close && (/[ \t\n;|&]/.test(c) || startsRedirect(line, i, shell))) break;
     if (!close) {
-      if (c === '{' || c === '}') brace = c === '{';
+      if (c === '{' || c === '}') brace = c === '{' && shell !== 'dash';
       if ('*?['.includes(c) || (brace && (c === ',' || (c === '.' && next === '.')))) {
         expands = true;
         if (shell === 'bash') pattern = true;
