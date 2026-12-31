@@ -3047,6 +3047,86 @@ it.each(['final Stop', 'idle report', 'working report', 'overlapping refresh', '
   },
 );
 
+it.each(['accepted', 'pending', 'overlapping Stop'])(
+  'keeps repeated approvals after a non-idle Stop when an older final Stop arrives (%s)',
+  async (timing) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    const approval = () => a.status('a', { task_count: 0, tool_confirmation_pending: true });
+    const at = Date.now();
+    const partial = () =>
+      hook('a', 'Stop', { fullyIdle: false, terminationReason: 'NO_TOOL_CALL' }, at);
+    if (timing === 'overlapping Stop') await delayRefresh(approval, partial);
+    else {
+      await partial();
+      await approval();
+    }
+    expect(a.session().attentionKind).toBe('permission');
+    const between = Date.now();
+    await waitFor(() => Date.now() > between);
+    const delayed = () => hook('a', 'Stop', { fullyIdle: true }, between);
+    if (timing === 'pending') await delayRefresh(approval, delayed);
+    else {
+      await approval();
+      await delayed();
+    }
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+      done: null,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['stale sample', 'idle report', 'final Stop', 'working report', 'running subagent'])(
+  'shows an approval without listed work only after confirmed background activity (%s)',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    if (next !== 'stale sample') await a.status('a', { subagents: [{ status: 'running' }] });
+    const approval = { task_count: 0, tool_confirmation_pending: true };
+    await a.status('a', approval);
+    if (next !== 'stale sample') {
+      expect(a.session()).toMatchObject({
+        state: 'needs_you',
+        attentionKind: 'permission',
+        attentionOptions: null,
+      });
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      await a.status('a', approval);
+      expect(a.session().attentionKind).toBe('permission');
+      if (next === 'working report' || next === 'running subagent') {
+        await a.status(
+          'a',
+          next === 'working report'
+            ? { agent_state: 'working' }
+            : { subagents: [{ status: 'running' }] },
+        );
+        expect(a.session().attentionKind).toBe('question');
+        expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      }
+      if (next === 'idle report') await a.status('a');
+      else await stop('a');
+    }
+    expect(daemon.overview(a.id).session).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions,
+      questionId,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
 it.each(['invocation', 'terminal'])(
   'drops the saved question when new input precedes an approval without a task or subagent (%s)',
   async (source) => {
