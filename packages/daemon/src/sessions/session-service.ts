@@ -4788,7 +4788,9 @@ export class SessionService {
       return (
         !!current &&
         this.promptEnabled(initial) &&
-        (!canWake || canWake(current)) &&
+        (canWake
+          ? canWake(current)
+          : !initial?.automatic || this.projectWakes?.().canReopenPrompt(current) !== false) &&
         (!pending.geminiReady || pending.geminiReady() === true)
       );
     };

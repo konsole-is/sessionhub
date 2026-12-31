@@ -981,6 +981,48 @@ describe('restart before a project session begins its first turn', () => {
     expect(commands()).toHaveLength(0);
   });
 
+  const finishDocsTurn = async (docs: string) => {
+    await waitFor(() => !!daemon.sessions.agentTerminal(docs));
+    await waitForAgentArgs(() => daemon.host.buffer(daemon.sessions.agentTerminal(docs)!.id));
+    await daemon.sessions.refreshAgents();
+    for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop'])
+      await client.request(
+        'hooks.event',
+        hookEvent(event, { session_id: 'docs' }, { sessionEnv: docs, ...agentChain(docs) }),
+      );
+  };
+
+  it.each(['automatic', 'manual'])(
+    'rechecks the limit only for automatic recovery when another session starts during inbox open (%s)',
+    async (source) => {
+      const { id, view, projectId, hook, assignment, restart } = await start(
+        source === 'manual' ? 'Check the parser' : undefined,
+      );
+      const { send, settle } = await restart();
+      const inbox = { send, close: () => {} };
+      const open = vi
+        .fn(async () => inbox)
+        .mockImplementationOnce(async () => {
+          await client.request('sessions.create', {
+            cwd: repo,
+            projectId,
+            stepIds: [view().steps[1]!.id],
+          });
+          return inbox;
+        });
+      daemon.sessions.setInbox(id, { open });
+      await hook('SessionStart');
+      await settle();
+      const docs = view().steps[1]!.sessionId!;
+      expect(docs).toBeTruthy();
+      expect(send).toHaveBeenCalledTimes(source === 'manual' ? 1 : 0);
+      await finishDocsTurn(docs);
+      await waitFor(() => send.mock.calls.length > 0);
+      await settle();
+      expect(send).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(assignment));
+    },
+  );
+
   it.each(['before restart', 'while the inbox opens'])(
     'defers an automatic assignment when a prerequisite is added %s',
     async (when) => {
@@ -1013,14 +1055,7 @@ describe('restart before a project session begins its first turn', () => {
       expect(send).not.toHaveBeenCalled();
       await waitFor(() => !!view().steps[1]!.sessionId);
       const docs = view().steps[1]!.sessionId!;
-      await waitFor(() => !!daemon.sessions.agentTerminal(docs));
-      await waitForAgentArgs(() => daemon.host.buffer(daemon.sessions.agentTerminal(docs)!.id));
-      await daemon.sessions.refreshAgents();
-      for (const event of ['SessionStart', 'UserPromptSubmit', 'Stop'])
-        await client.request(
-          'hooks.event',
-          hookEvent(event, { session_id: 'docs' }, { sessionEnv: docs, ...agentChain(docs) }),
-        );
+      await finishDocsTurn(docs);
       await settle();
       expect(send).not.toHaveBeenCalled();
       daemon.projects.request(
