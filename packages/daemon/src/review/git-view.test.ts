@@ -497,6 +497,26 @@ describe('ReviewService items', () => {
     expect(store.getSession('parent')).toMatchObject({ state: 'idle', attention: null });
   });
 
+  it('stops asking the owner in a parent for changes that its reopened child settles', async () => {
+    const { store, host, reviews } = setup();
+    store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
+    store.addArtifact('parent', { kind: 'pr', title: '#5', url: PR });
+    const read = (reviewDecision: string | null) => (ref: { kind: string | null }) =>
+      ref.kind === 'pr' ? prRead({ reviewDecision } as never) : issueRead();
+    host.answer = read(null);
+    await reviews.poll(false);
+    store.updateSession('child', { state: 'ended' });
+    host.answer = read('CHANGES_REQUESTED');
+    await reviews.poll(true);
+    expect(store.getSession('parent')).toMatchObject({
+      state: 'needs_you',
+      attention: 'widgets #5: a reviewer requested changes',
+    });
+    store.updateSession('child', { state: 'idle' });
+    reviews.markRead('github:acme/widgets#5', []);
+    expect(store.getSession('parent')).toMatchObject({ state: 'idle', attention: null });
+  });
+
   it('keeps asking the owner in a parent for a failed check of another pull request', async () => {
     const { store, reviews } = setup();
     store.addArtifact('child', { kind: 'issue', title: '#12', url: ISSUE });

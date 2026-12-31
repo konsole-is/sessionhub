@@ -37,7 +37,7 @@ import {
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { checkKey, checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
-import { describeChanges } from './describe-changes.ts';
+import { changesRequestedText, describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type Intervals, type ItemMember } from './items.ts';
 import {
   discussionEntry,
@@ -84,9 +84,10 @@ const MINUTE = 60_000;
 
 const waitingLook = (count: number) =>
   `${count} ${count === 1 ? 'thing waits' : 'things wait'} for you in the Git tab`;
-/** Whether `attention` tells of waiting feedback, and not of another event such as a failed check. */
-const isFeedbackLook = (attention: string | null) =>
+/** Whether `attention` tells of review feedback that `ref` can hold, and not of a failed check. */
+const isFeedbackLook = (attention: string | null, ref: ItemMember['ref']) =>
   attention === REVIEW_QUESTION_NOTICE ||
+  attention === changesRequestedText(`${ref.repo} #${ref.number}`) ||
   attention === waitingLook(Number.parseInt(attention ?? '', 10));
 
 /** How the daemon last reached a code host. */
@@ -1670,7 +1671,7 @@ export class ReviewService {
     for (const id of member.sessions.keys())
       if (
         id !== member.ownerSessionId &&
-        isFeedbackLook(this.store.getSession(id)?.attention ?? null)
+        isFeedbackLook(this.store.getSession(id)?.attention ?? null, member.ref)
       )
         this.settleLook(id);
   }
