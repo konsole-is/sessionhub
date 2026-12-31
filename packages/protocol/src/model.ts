@@ -105,7 +105,11 @@ export interface DoneReport {
   delivered: DoneItem[];
   leftOut: LeftOutItem[];
   /** Only from a session that held steps of a project with a published design. */
-  projectReview?: ProjectReviewAnswer[];
+  projectReview?: {
+    /** The project of the answers. The session can be in another one now. */
+    projectId: string;
+    answers: ProjectReviewAnswer[];
+  };
   summary: string;
   /** When the agent said it, as milliseconds since the epoch. */
   at: number;

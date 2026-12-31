@@ -1002,10 +1002,13 @@ describe('hooks and reports of agents', manyGitCommands, () => {
         ...done,
         project_review: items.map((item) => ({ item, answer: 'unchanged', note: 'As designed' })),
       });
-      expect(daemon.sessions.get(b.id).done!.projectReview).toEqual([
-        { item: 'Section "File format"', answer: 'unchanged', note: 'As designed' },
-        { item: 'Behavior that no section describes', answer: 'unchanged', note: 'As designed' },
-      ]);
+      expect(daemon.sessions.get(b.id).done!.projectReview).toEqual({
+        projectId,
+        answers: [
+          { item: 'Section "File format"', answer: 'unchanged', note: 'As designed' },
+          { item: 'Behavior that no section describes', answer: 'unchanged', note: 'As designed' },
+        ],
+      });
       // The files of a published project are read-only, so the cleanup of the tests cannot delete them.
       await client.request('projects.delete', { projectId });
     });

@@ -1,4 +1,9 @@
-import type { ProjectReviewAnswer, ProjectView } from '@sessionhub/protocol';
+import {
+  broadDecisionIds,
+  decisionDependencies,
+  type ProjectReviewAnswer,
+  type ProjectView,
+} from '@sessionhub/protocol';
 import { DesignReader } from './design-reader.ts';
 import type { SharedDocument } from './shared-documents.ts';
 
@@ -23,7 +28,8 @@ export interface ProjectReviewEntry {
 /**
  * What the session must account for before it is done. Empty when the project has no
  * published design or the session holds no step. What holds for the whole project is left
- * out. `documents` are the shared documents that the session changed and did not share.
+ * out. A decision about such a section stays when a step or its phase links the decision.
+ * `documents` are the shared documents that the session changed and did not share.
  */
 export function projectReviewItems(
   view: ProjectView,
@@ -38,11 +44,21 @@ export function projectReviewItems(
   const steps = own.map((step) => reader.step(step.id));
   const sections = steps.flatMap((step) => step.sections).filter((one) => !one.projectWide);
   const linked = new Set(sections.map((section) => section.id));
+  // The decisions that the steps name, and what amended them, whatever sections those change.
+  const named = new Set<string>();
+  const dependencies = decisionDependencies(view.design);
+  for (const { directLinks, phaseLinks } of steps) {
+    const sectionIds = [...directLinks.sectionIds, ...(phaseLinks?.sectionIds ?? [])];
+    const decisionIds = [...directLinks.decisionIds, ...(phaseLinks?.decisionIds ?? [])];
+    const broad = broadDecisionIds(view.design.decisions, { sectionIds, decisionIds });
+    for (const id of decisionIds) named.add(id);
+    for (const { id } of dependencies(broad)) named.add(id);
+  }
   for (const { id, title } of sections)
     add(`section ${id}`, `Section "${title}"`, `read_design({section_id: "${id}"})`);
   for (const decision of steps.flatMap((step) => step.decisions)) {
     const { id, title, global, sectionIds } = decision;
-    if (global || (sectionIds.length > 0 && !sectionIds.some((one) => linked.has(one)))) continue;
+    if (global || (!named.has(id) && !sectionIds.some((one) => linked.has(one)))) continue;
     add(`decision ${id}`, `Decision ${id} "${title}"`, `read_decision({decision_id: "${id}"})`);
   }
   const ownIds = new Set(own.map((step) => step.id));

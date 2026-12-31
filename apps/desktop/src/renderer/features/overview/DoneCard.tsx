@@ -1,4 +1,4 @@
-import type { ProjectAlertItem, ProjectReviewAnswer, Session } from '@sessionhub/protocol';
+import type { DoneReport, ProjectAlertItem, Session } from '@sessionhub/protocol';
 import { useProject } from '../../api/queries.ts';
 import { isDone } from '../../components/sessionState.ts';
 import { LinkLabel, type PhaseLinkContext } from './Phases.tsx';
@@ -33,12 +33,10 @@ function WaitingDecision({
 }
 
 function ProjectAnswers({
-  answers,
-  projectId,
+  review: { projectId, answers },
   onOpenProject,
 }: {
-  answers: ProjectReviewAnswer[];
-  projectId: string | null;
+  review: NonNullable<DoneReport['projectReview']>;
   onOpenProject: OpenProject | undefined;
 }) {
   return (
@@ -51,7 +49,7 @@ function ProjectAnswers({
             <span className={styles.detail}>
               {answer === 'updated' ? 'Updated' : 'Unchanged'} · {note}
             </span>
-            {decisionId && projectId && onOpenProject && (
+            {decisionId && onOpenProject && (
               <WaitingDecision
                 projectId={projectId}
                 decisionId={decisionId}
@@ -114,12 +112,8 @@ export function DoneCard({
           </ul>
         </>
       )}
-      {(report.projectReview ?? []).length > 0 && (
-        <ProjectAnswers
-          answers={report.projectReview ?? []}
-          projectId={session.projectId ?? null}
-          onOpenProject={onOpenProject}
-        />
+      {report.projectReview && (
+        <ProjectAnswers review={report.projectReview} onOpenProject={onOpenProject} />
       )}
     </section>
   );

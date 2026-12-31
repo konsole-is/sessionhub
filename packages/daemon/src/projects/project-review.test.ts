@@ -73,6 +73,30 @@ describe('projectReviewItems', () => {
     expect(keys(project({ links: [], phases: [] }), 'other')).toEqual(['undescribed']);
   });
 
+  it('keeps a decision that the step or its phase links by itself, with its successors', () => {
+    const decisions = [
+      decision('001', ['away']),
+      decision('002', ['away'], { amends: '001' }),
+      decision('003', ['style']),
+      decision('004', ['style']),
+      decision('005', ['style'], { global: true }),
+      decision('006', ['away']),
+    ];
+    const linking = (decisionIds: string[]) => ({ ...noLinks, decisionIds });
+    const view = project({
+      decisions,
+      phases: [{ id: 'p', title: 'P', stepIds: ['api'], links: linking(['003']) }],
+      links: [{ stepId: 'api', reason: '', links: linking(['001', '005']) }],
+    });
+    expect(keys(view)).toEqual([
+      'decision 001',
+      'decision 002',
+      'decision 003',
+      'step guide',
+      'undescribed',
+    ]);
+  });
+
   it('asks nothing of a session without a step', () => {
     expect(keys(project(), 'guest')).toEqual([]);
   });

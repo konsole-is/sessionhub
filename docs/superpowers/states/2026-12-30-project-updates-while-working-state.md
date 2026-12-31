@@ -18,7 +18,7 @@ status: in-progress
 | #661  | 2         | feat/waiting-decision-tags            |                        | #676 | merged |
 | #662  | 3         | feat/project-update-reminder          |                        | #680 | merged |
 | #664  | 4         | feat/early-proposal-note              |                        | #686 | merged |
-| #665  | 5         | feat/project-review-at-done           | ../sessionhub-76c3390a |      | doing  |
+| #665  | 5         | feat/project-review-at-done           | ../sessionhub-76c3390a | #687 | doing  |
 
 ## Pending snapshot
 

@@ -33,9 +33,11 @@ import {
   diffCommitsText,
   diffAttributes,
   diffText,
+  filesBetween,
   filesOnRef,
   generatedByAttributes,
   filesAt,
+  hasCommit,
   remoteUrl,
   repoRoot,
   resolveBase,
@@ -74,7 +76,7 @@ const MAX_LOCATE_PATHS = 64;
  */
 const FOLDER_CONCURRENCY = 4;
 
-interface RootRef {
+export interface RootRef {
   root: string;
   isGit: boolean;
   sessionId: string;
@@ -552,6 +554,35 @@ export class ChangesService {
     if (!base.commit && !baseline) return 'no-head';
     if (!base.ref && !baseline) return 'unknown-base';
     return files.some((file) => !landed.has(file.path)) ? 'outstanding' : 'clear';
+  }
+
+  /**
+   * The paths, relative to `root`, of the files that the pull requests of the session changed,
+   * also after they merged. It reads the commits in the repository of `root` and fetches none,
+   * so a pull request gives no file when that repository has neither its head nor its merge.
+   */
+  async pullRequestFiles(
+    sessionId: string,
+    root: string,
+    current: ReadonlyMap<string, PullRequestHead>,
+  ): Promise<string[]> {
+    const files = new Set<string>();
+    for (const { sessionId: owner, url, pr } of this.store.trackedPullRequests()) {
+      if (owner !== sessionId) continue;
+      const read = current.get(url);
+      const local = async (commit: string | null | undefined) =>
+        commit && (await hasCommit(root, commit)) ? commit : null;
+      const head = await local(read?.headRefOid ?? pr?.headRefOid);
+      const merge = await local(read?.mergeCommitOid ?? pr?.mergeCommitOid);
+      // After a merge commit, the branch holds the head. Its first parent does not.
+      const base = merge
+        ? `${merge}^1`
+        : `refs/remotes/origin/${read?.baseRefName ?? pr?.baseRefName}`;
+      const from = head ? await mergeBase(root, head, base) : merge && base;
+      const to = head ?? merge;
+      if (from && to) for (const file of await filesBetween(root, from, to)) files.add(file);
+    }
+    return [...files];
   }
 
   private async comparison(

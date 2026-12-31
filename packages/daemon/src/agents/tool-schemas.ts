@@ -778,7 +778,6 @@ export const toolSchemas = {
             .describe('The decision or correction that records the update.'),
         }),
       )
-      .max(200)
       .optional()
       .describe(
         'What the work changed for the project. Allowed only with "done". A session that holds steps of a project with a published design needs it: the refusal of "done" names the items.',

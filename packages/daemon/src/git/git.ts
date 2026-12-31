@@ -508,6 +508,15 @@ export async function changedPaths(
   return files;
 }
 
+/**
+ * The paths of the files that differ between two commits, a renamed file under both names.
+ * Empty when git fails.
+ */
+export async function filesBetween(root: string, from: string, to: string): Promise<string[]> {
+  const args = ['diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', from, to, '--'];
+  return (await gitEntries(root, args)) ?? [];
+}
+
 export type DiffCounts = Pick<DiffFile, 'additions' | 'deletions' | 'binary'>;
 
 /** Counts for literal paths from changedPaths. Include both sides of each rename. */

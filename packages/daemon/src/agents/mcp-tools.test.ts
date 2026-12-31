@@ -32,6 +32,7 @@ import { ReviewService } from '../review/review-service.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { ThreadService } from '../sessions/thread-service.ts';
+import type { PullRequestHead } from '../hosts/code-host.ts';
 import { testRepo, testRepoWithPullRequest } from '../worktrees/test-repo.ts';
 import type { Identity } from '../projects/identity.ts';
 import { ProjectService } from '../projects/project-service.ts';
@@ -3372,8 +3373,12 @@ describe('project tools', () => {
 });
 
 describe('project design across sessions', () => {
-  function projectSetup(stateDir?: string, cwd = stateDir) {
-    const { store, projects, tools } = setup({}, stateDir);
+  function projectSetup(
+    stateDir?: string,
+    cwd = stateDir,
+    options: Parameters<typeof setup>[0] = {},
+  ) {
+    const { store, projects, tools } = setup(options, stateDir);
     const id = projects.create({ name: 'Cache operator' }).id;
     for (const sessionId of ['api', 'docs', 'other', 'outside']) {
       store.insertSession(sessionRecord({ id: sessionId, ...(cwd && { cwd }) }));
@@ -3538,6 +3543,7 @@ describe('project design across sessions', () => {
     delivered: [{ item: 'Guide', delivered: 'The guide' }],
     summary: 'The guide is written.',
   };
+  const folder = () => realpathSync(mkdtempSync(join(tmpdir(), 'project-done-')));
 
   it('names the open work and the project items of done in one refusal', async () => {
     const { call, store } = projectSetup();
@@ -3553,7 +3559,7 @@ describe('project design across sessions', () => {
   });
 
   it('takes done with a proposal that still waits, and keeps its id in the report', async () => {
-    const { call, store, projects, id } = projectSetup();
+    const { call, store, projects, id } = projectSetup(undefined, folder());
     await call('api', 'publish_project', first);
     const section = projects.get(id).design!.sections[0]!;
     const { decision_id: decisionId } = JSON.parse(
@@ -3580,19 +3586,22 @@ describe('project design across sessions', () => {
       ],
     });
     expect(projects.get(id).design!.decisions[0]!.status).toBe('pending');
-    expect(store.getSession('docs')!.done!.projectReview).toEqual([
-      {
-        item: 'Section "CacheCluster API"',
-        answer: 'updated',
-        note: 'Manual is the default now',
-        decisionId,
-      },
-      { item: 'Behavior that no section describes', answer: 'unchanged', note: 'Nothing new' },
-    ]);
+    expect(store.getSession('docs')!.done!.projectReview).toEqual({
+      projectId: id,
+      answers: [
+        {
+          item: 'Section "CacheCluster API"',
+          answer: 'updated',
+          note: 'Manual is the default now',
+          decisionId,
+        },
+        { item: 'Behavior that no section describes', answer: 'unchanged', note: 'Nothing new' },
+      ],
+    });
   });
 
   it('takes done without project_review from a session that holds no step', async () => {
-    const { call, store } = projectSetup();
+    const { call, store } = projectSetup(undefined, folder());
     await call('api', 'publish_project', first);
     await call('api', 'end_turn', finished);
     expect(store.getSession('api')!.done).not.toHaveProperty('projectReview');
@@ -3606,7 +3615,7 @@ describe('project design across sessions', () => {
   });
 
   it('asks at done for a shared document that the session changed and did not share', async () => {
-    const state = realpathSync(mkdtempSync(join(tmpdir(), 'project-done-')));
+    const state = folder();
     const cwd = join(state, 'repo');
     mkdirSync(cwd);
     execFileSync('git', ['init', '-q'], { cwd });
@@ -3633,6 +3642,81 @@ describe('project design across sessions', () => {
       rmSync(state, { recursive: true, force: true });
     }
   });
+
+  it('takes an answer for each item of a large project', async () => {
+    const { call, store, projects, id } = projectSetup(undefined, folder());
+    await call('api', 'publish_project', first);
+    const section = projects.get(id).design!.sections[0]!;
+    const answer = (item: string) => ({ item, answer: 'unchanged', note: 'As designed' });
+    // An answer about anything that is not an item is dropped.
+    const others = Array.from({ length: 1000 }, (_, index) => answer(`step s${index}`));
+    await call('docs', 'end_turn', {
+      ...finished,
+      project_review: [...others, answer(`section ${section.id}`), answer('undescribed')],
+    });
+    expect(store.getSession('docs')!.done!.projectReview!.answers).toHaveLength(2);
+  });
+
+  it.each(['squash', 'merge commit', 'merge that is not fetched', 'merge without its head'])(
+    'asks at done for a shared document that a merged pull request changed: %s',
+    async (way) => {
+      const { dir: cwd, git } = testRepo();
+      const state = folder();
+      const url = 'https://github.com/acme/widgets/pull/1';
+      let head = {} as PullRequestHead;
+      const { call, projects, id, store } = projectSetup(state, cwd, {
+        pullRequestStates: async () => new Map([[url, head]]),
+      });
+      try {
+        const path = join(cwd, 'design.md');
+        const other = join(cwd, 'other.md');
+        for (const file of [path, other]) writeFileSync(file, 'Old');
+        git(cwd, 'add', '.');
+        git(cwd, 'commit', '-qm', 'docs');
+        git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
+        await call('api', 'publish_project', first);
+        for (const file of [path, other]) await call('api', 'share_project_file', { path: file });
+        const [file] = projects.get(id).design!.files;
+        git(cwd, 'checkout', '-qb', 'feat/a');
+        writeFileSync(path, 'New');
+        git(cwd, 'commit', '-qam', 'design');
+        const headRefOid = git(cwd, 'rev-parse', 'HEAD');
+        let mergeCommitOid = 'a'.repeat(40);
+        if (way !== 'merge that is not fetched') {
+          git(cwd, 'checkout', '-q', 'main');
+          // A change of another session, which this pull request did not make.
+          writeFileSync(other, 'Newer');
+          git(cwd, 'commit', '-qam', 'other');
+          if (way === 'merge commit') git(cwd, 'merge', '-q', '--no-ff', '-m', 'merge', 'feat/a');
+          else {
+            git(cwd, 'merge', '-q', '--squash', 'feat/a');
+            git(cwd, 'commit', '-qm', 'squash');
+          }
+          mergeCommitOid = git(cwd, 'rev-parse', 'HEAD');
+          git(cwd, 'update-ref', 'refs/remotes/origin/main', 'main');
+        }
+        head = {
+          state: 'merged',
+          headRefOid: way === 'merge without its head' ? 'b'.repeat(40) : headRefOid,
+          mergeCommitOid,
+          headRefName: 'feat/a',
+          baseRefName: 'main',
+        };
+        store.addArtifact('docs', { kind: 'pr', title: 'PR', url });
+        const refusal = (await call('docs', 'end_turn', finished).catch(
+          (error: Error) => error.message,
+        )) as string;
+        expect([...refusal.matchAll(/item "file ([^"]+)"/g)].map((match) => match[1])).toEqual([
+          file!.id,
+        ]);
+      } finally {
+        await projects.stop();
+        await projects.deleteProject(id);
+        store.db.close();
+        rmSync(state, { recursive: true, force: true });
+      }
+    },
+  );
 
   it('distinguishes notes and earlier discussion from current requirements in search', async () => {
     const { call, id, projects } = projectSetup();

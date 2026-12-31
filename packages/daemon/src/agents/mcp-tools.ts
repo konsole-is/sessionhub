@@ -19,7 +19,7 @@ import {
   RpcError,
   stopText,
 } from '@sessionhub/protocol';
-import type { ChangesService } from '../changes/changes-service.ts';
+import type { ChangesService, RootRef } from '../changes/changes-service.ts';
 import { pullRequestBase } from '../changes/changes-service.ts';
 import { readRegularFile, readRegularFileAsync } from '../fs/regular-file.ts';
 import { detectFormat, parseCoverage } from '../coverage/parse.ts';
@@ -412,14 +412,22 @@ export class McpTools {
   }
 
   /** The shared documents of the project that the session changed and did not share. */
-  private async unsharedDocuments(sessionId: string, roots: string[]): Promise<SharedDocument[]> {
+  private async unsharedDocuments(
+    sessionId: string,
+    roots: RootRef[],
+    states: Promise<ReadonlyMap<string, PullRequestHead>>,
+  ): Promise<SharedDocument[]> {
     const documents = this.projects.sharedDocuments(sessionId);
     if (!documents || documents.length === 0) return [];
-    const paths = roots.flatMap((root) =>
-      this.store
+    const current = await states;
+    const paths = new Set<string>();
+    for (const { root, isGit } of roots) {
+      const explained = this.store
         .explanationsOf(sessionId, root)
-        .flatMap((change) => change.files.map((file) => join(root, file.path))),
-    );
+        .flatMap((change) => change.files.map((file) => file.path));
+      const landed = isGit ? await this.changes.pullRequestFiles(sessionId, root, current) : [];
+      for (const file of [...explained, ...landed]) paths.add(join(root, file));
+    }
     return (await changedDocuments(paths, documents)).flatMap((change) => change.documents);
   }
 
@@ -443,10 +451,7 @@ export class McpTools {
     });
     const missing = [current.cwd, ...current.workspaces].filter((dir) => !existsSync(dir));
     const states = this.currentStates(session.id);
-    const documents = await this.unsharedDocuments(
-      session.id,
-      own.roots.map((ref) => ref.root),
-    );
+    const documents = await this.unsharedDocuments(session.id, own.roots, states);
     return {
       documents,
       blockers: await findDoneBlockers(this.store, this.changes, current, roots, missing, states),
@@ -550,7 +555,9 @@ export class McpTools {
         reason: entry.reason,
         ...(entry.refers_to === undefined ? {} : { refersTo: refersTo(entry) }),
       })),
-      ...(answers.length > 0 ? { projectReview: answers } : {}),
+      ...(projectId !== null && answers.length > 0
+        ? { projectReview: { projectId, answers } }
+        : {}),
       summary: args.summary ?? '',
       at: Date.now(),
       clearedAt: null,

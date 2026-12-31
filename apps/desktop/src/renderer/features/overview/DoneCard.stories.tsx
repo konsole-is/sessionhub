@@ -58,24 +58,27 @@ export const InProject: Story = {
       projectId: 'p1',
       done: done && {
         ...done,
-        projectReview: [
-          {
-            item: 'Section "Restore limits"',
-            answer: 'updated',
-            note: 'A restore now has a limit of 3 retries.',
-            decisionId: '002',
-          },
-          {
-            item: 'Step "Document the limits", which waits for this work',
-            answer: 'unchanged',
-            note: 'The setting keeps its name.',
-          },
-          {
-            item: 'Behavior that no section describes',
-            answer: 'unchanged',
-            note: 'The sections describe all of it.',
-          },
-        ],
+        projectReview: {
+          projectId: 'p1',
+          answers: [
+            {
+              item: 'Section "Restore limits"',
+              answer: 'updated',
+              note: 'A restore now has a limit of 3 retries.',
+              decisionId: '002',
+            },
+            {
+              item: 'Step "Document the limits", which waits for this work',
+              answer: 'unchanged',
+              note: 'The setting keeps its name.',
+            },
+            {
+              item: 'Behavior that no section describes',
+              answer: 'unchanged',
+              note: 'The sections describe all of it.',
+            },
+          ],
+        },
       },
     }),
   },

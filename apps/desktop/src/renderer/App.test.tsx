@@ -6543,9 +6543,12 @@ describe('App project alerts', () => {
       done: {
         delivered: [],
         leftOut: [],
-        projectReview: [
-          { item: 'Section "API"', answer: 'updated', note: 'Default', decisionId: '002' },
-        ],
+        projectReview: {
+          projectId: 'p1',
+          answers: [
+            { item: 'Section "API"', answer: 'updated', note: 'Default', decisionId: '002' },
+          ],
+        },
         summary: 'Complete',
         at: 1,
         clearedAt: null,

@@ -485,6 +485,7 @@ describe('Overview', () => {
   it('shows what changed for the project, and links only a decision that still waits', async () => {
     const waits = projectDecision({ id: '002', status: 'pending' });
     installBridge({
+      // The session moved to p2 after its report. Both projects hold a decision 002.
       'projects.get': () =>
         projectView({
           design: {
@@ -496,25 +497,28 @@ describe('Overview', () => {
         overview({
           session: session({
             state: 'idle',
-            projectId: 'p1',
+            projectId: 'p2',
             done: {
               delivered: [],
               leftOut: [],
-              projectReview: [
-                {
-                  item: 'Section "Format"',
-                  answer: 'updated',
-                  note: 'JSON now',
-                  decisionId: '002',
-                },
-                {
-                  item: 'Section "Limits"',
-                  answer: 'updated',
-                  note: 'No limit',
-                  decisionId: '001',
-                },
-                { item: 'Step "Guide"', answer: 'unchanged', note: 'Same command' },
-              ],
+              projectReview: {
+                projectId: 'p1',
+                answers: [
+                  {
+                    item: 'Section "Format"',
+                    answer: 'updated',
+                    note: 'JSON now',
+                    decisionId: '002',
+                  },
+                  {
+                    item: 'Section "Limits"',
+                    answer: 'updated',
+                    note: 'No limit',
+                    decisionId: '001',
+                  },
+                  { item: 'Step "Guide"', answer: 'unchanged', note: 'Same command' },
+                ],
+              },
               summary: 'Done.',
               at: 1,
               clearedAt: null,
