@@ -33,6 +33,14 @@ export function failedChecks(detail: PullRequestDetail): HostCheck[] {
   return detail.checks.filter((check) => check.state === 'failed');
 }
 
+/**
+ * Names one run of `check`. A rerun on GitHub Actions gets a page of its own, so it gets another
+ * name.
+ */
+export function checkKey(check: HostCheck): string {
+  return `${check.name} ${check.url ?? ''}`;
+}
+
 /** A check of `current` runs now, or ran since the read `previous` of the same commit. */
 export function checksReran(
   previous: PullRequestDetail | null,
@@ -41,13 +49,13 @@ export function checksReran(
   if (checksRun(current)) return true;
   if (!previous || !settled(previous) || !settled(current)) return false;
   if (previous.checksCommit !== current.checksCommit) return false;
-  // A rerun gets a page of its own, so it shows also when it ended between two reads.
-  const pages = (detail: PullRequestDetail) =>
+  // A check that ran between the two reads has another page or another state.
+  const runs = (detail: PullRequestDetail) =>
     detail.checks
-      .map((check) => `${check.name} ${check.url ?? ''}`)
+      .map((check) => `${checkKey(check)} ${check.state}`)
       .sort()
       .join('\0');
-  return pages(previous) !== pages(current);
+  return runs(previous) !== runs(current);
 }
 
 /** All checks of `detail` were read and are done on its head commit, and it has at least one. */

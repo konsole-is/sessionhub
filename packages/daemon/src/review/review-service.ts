@@ -31,7 +31,7 @@ import {
 } from '../hosts/code-host.ts';
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
-import { checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
+import { checkKey, checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
 import {
@@ -1399,9 +1399,13 @@ export class ReviewService {
     if (readAt <= since) return null;
     const last = this.store.ciResult(member.key);
     const result = last?.commit === detail.headRefOid && last.outcome === 'failed' ? last : null;
-    const told = result?.status === 'sent' && (result.toldSessionId ?? session.id) === session.id;
     // Once told, the agent can wait again before it pushes a fix, such as for a local test run.
-    if (told && !detail.checksTruncated) return null;
+    if (result?.status === 'sent') {
+      const { told } = result;
+      if (!told) return null;
+      const knows = failed.every((check) => told.checks.includes(checkKey(check)));
+      if (knows && told.sessionId === session.id) return null;
+    }
     if (this.tellsCi(session.id, detail) && (!result || result.status === 'due')) return null;
     const what = failed.length === 1 ? failed[0]!.name : `${failed.length} checks`;
     return `${member.ref.repo} #${member.ref.number}: ${what} failed`;

@@ -1141,6 +1141,14 @@ describe('ReviewService CI results', () => {
     expect(store.getSession('own')!.state).toBe('needs_you');
   });
 
+  /** What the store keeps once the session `sessionId` was told that the checks `names` failed. */
+  const told = (sessionId: string, names = ['lint']) => ({
+    sessionId,
+    checks: names.map(
+      (name) => `${name} https://github.com/acme/widgets/actions/runs/1/job/${name}`,
+    ),
+  });
+
   /** Session `own` as the apps show it, after it starts a wait at the time `waitingSince`. */
   function shownWaiting({ store, reviews }: ReturnType<typeof ciSetup>, waitingSince: number) {
     store.updateSession('own', { state: 'waiting', attention: 'a review', waitingSince });
@@ -1200,7 +1208,7 @@ describe('ReviewService CI results', () => {
     expect(shownWaiting(context, 1).state).toBe('waiting');
     await poll(ciRead(failing));
     expect(shownWaiting(context, 1).state).toBe('waiting');
-    store.setCiResultStatus(KEY, 'sent', undefined, 'own');
+    store.setCiResultStatus(KEY, 'sent', undefined, told('own'));
     expect(shownWaiting(context, 1).state).toBe('waiting');
 
     const { foundAt } = store.ciResult(KEY)!;
@@ -1219,7 +1227,7 @@ describe('ReviewService CI results', () => {
     agents.add('own');
     await poll(ciRead(failing));
     await poll(ciRead(failing));
-    store.setCiResultStatus(KEY, 'sent', undefined, 'other');
+    store.setCiResultStatus(KEY, 'sent', undefined, told('other'));
     expect(shownWaiting(context, 1)).toMatchObject({
       state: 'needs_you',
       attention: 'widgets #5: lint failed',
@@ -1237,20 +1245,24 @@ describe('ReviewService CI results', () => {
   });
 
   it.each([
-    { told: failing, reads: [failing], state: 'waiting', name: 'a failure that the agent got' },
-    { told: failing, reads: [running, failing], state: 'needs_you', name: 'a failed rerun' },
-    { told: passing, reads: [failing], state: 'needs_you', name: 'a failure after a pass' },
-  ])('shows $state for $name before CI results were turned off', async ({ told, reads, state }) => {
-    const context = ciSetup();
-    const { agents, settings, store, poll } = context;
-    agents.add('own');
-    await poll(ciRead(told));
-    await poll(ciRead(told));
-    store.setCiResultStatus(KEY, 'sent', undefined, 'own');
-    settings.ciResults = false;
-    for (const read of reads) await poll(ciRead(read));
-    expect(shownWaiting(context, 1).state).toBe(state);
-  });
+    { first: failing, reads: [failing], state: 'waiting', name: 'a failure that the agent got' },
+    { first: failing, reads: [running, failing], state: 'needs_you', name: 'a failed rerun' },
+    { first: passing, reads: [failing], state: 'needs_you', name: 'a failure after a pass' },
+  ])(
+    'shows $state for $name before CI results were turned off',
+    async ({ first, reads, state }) => {
+      const context = ciSetup();
+      const { agents, settings, store, poll } = context;
+      agents.add('own');
+      await poll(ciRead(first));
+      await poll(ciRead(first));
+      const names = first === failing ? ['lint'] : [];
+      store.setCiResultStatus(KEY, 'sent', undefined, told('own', names));
+      settings.ciResults = false;
+      for (const read of reads) await poll(ciRead(read));
+      expect(shownWaiting(context, 1).state).toBe(state);
+    },
+  );
 
   it('asks the owner about a failed check in a truncated list after the agent was told of a failure', async () => {
     const context = ciSetup();
@@ -1258,7 +1270,7 @@ describe('ReviewService CI results', () => {
     agents.add('own');
     await poll(ciRead(failing));
     await poll(ciRead(failing));
-    store.setCiResultStatus(KEY, 'sent', undefined, 'own');
+    store.setCiResultStatus(KEY, 'sent', undefined, told('own'));
     const read = ciRead([...failing, run('e2e', 'FAILURE')]);
     read.detail.checksTruncated = true;
     await poll(read);
@@ -1266,6 +1278,24 @@ describe('ReviewService CI results', () => {
       state: 'needs_you',
       attention: 'widgets #5: 2 checks failed',
     });
+    // The complete reads after it give the commit and the outcome that the agent was told of.
+    await poll(ciRead([...failing, run('e2e', 'FAILURE')]));
+    await poll(ciRead([...failing, run('e2e', 'FAILURE')]));
+    expect(shownWaiting(context, 1).state).toBe('needs_you');
+  });
+
+  it('tells the agent again when another check fails on the same commit', async () => {
+    const context = ciSetup();
+    const { agents, store, reviews, poll } = context;
+    agents.add('own');
+    await poll(ciRead(failing));
+    await poll(ciRead(failing));
+    store.setCiResultStatus(KEY, 'sent', undefined, told('own'));
+    const moved = [run('lint', 'SUCCESS'), run('test', 'FAILURE')];
+    await poll(ciRead(moved));
+    await poll(ciRead(moved));
+    expect(reviews.ciDue()).toHaveLength(1);
+    expect(shownWaiting(context, 1).state).toBe('waiting');
   });
 
   it('asks the owner about a failed check from before CI results were turned on', async () => {

@@ -171,7 +171,10 @@ describe('CiSender', () => {
       readFileSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1/lint.log'), 'utf8'),
     ).toBe('error: lint\n');
     await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
-    expect(store.ciResult(key(5))?.toldSessionId).toBe('A');
+    expect(store.ciResult(key(5))?.told).toEqual({
+      sessionId: 'A',
+      checks: ['lint https://github.com/acme/widgets/actions/runs/1/job/lint'],
+    });
     expect(activity()).toContain('Told the agent: 1 check failed on #5');
   });
 

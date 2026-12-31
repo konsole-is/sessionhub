@@ -471,8 +471,8 @@ const migrations: string[] = [
   `ALTER TABLE sessions ADD COLUMN title_settled INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE project_steps ADD COLUMN dependencies_declared INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE project_steps ADD COLUMN repository TEXT;`,
-  // The session whose agent got the CI result.
-  `ALTER TABLE ci_results ADD COLUMN told_session_id TEXT;`,
+  // The session whose agent got the CI result, and the failed checks that it named, as JSON.
+  `ALTER TABLE ci_results ADD COLUMN told TEXT;`,
 ];
 
 export type Database = DatabaseSync;
