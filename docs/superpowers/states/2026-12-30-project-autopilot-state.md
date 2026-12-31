@@ -47,6 +47,8 @@ The Electron check chose the guide repository in a project with two repositories
 
 The local review of 0f4edd38 found three issues. The save button now says that saving with autopilot on retries failed starts. The dependency button keeps focus after the first repository choice. The Electron test waits for the agent to start before pausing and checks that the same session keeps the step.
 
+The second review found a stale retry alert and a gap in the repository check. The alert now lists only steps that remain free. The Electron test checks the running session's repository and worktree.
+
 ### Declarations and scheduler (#663 and #666)
 
 The local review of #666 started at 74592c38. A provider could change the spacing in a wait message. A refused resume could take the only free slot. Cleanup after a failed launch could start the same steps again. The scheduler now recognizes both displays of the same wait, gives other work the free slot and holds the steps through cleanup. A further pass checked that the daemon records launch failures through the project rules.

@@ -25,7 +25,7 @@ interface AutopilotProps {
 /** Pausing always uses the saved settings, even while the owner edits a prompt or limit. */
 export function Autopilot({ view, settings, open, onToggle, showStep }: AutopilotProps) {
   const { project, steps, repositories } = view;
-  const { enabled, failures } = settings;
+  const { enabled } = settings;
   const client = useQueryClient();
   const config = useConfig();
   const action = useAction();
@@ -45,7 +45,6 @@ export function Autopilot({ view, settings, open, onToggle, showStep }: Autopilo
   const prompt = inherited ? null : override;
   const valid = Number.isSafeInteger(Number(limit)) && Number(limit) > 0;
   const changed = Number(limit) !== settings.limit || prompt !== settings.prompt;
-  const failed = failures.length > 0;
 
   const save = (next: boolean, applyDraft = false) => {
     void action.run(async () => {
@@ -60,12 +59,15 @@ export function Autopilot({ view, settings, open, onToggle, showStep }: Autopilo
     });
   };
 
-  const incomplete = steps.filter(
-    (step) =>
-      isFreeStep(step) && (!step.dependenciesDeclared || !autopilotRepository(step, repositories)),
+  const free = steps.filter(isFreeStep);
+  const incomplete = free.filter(
+    (step) => !step.dependenciesDeclared || !autopilotRepository(step, repositories),
   );
   const first = incomplete[0];
-  const titleOf = (id: string) => steps.find((step) => step.id === id)?.title ?? id;
+  const titles = new Map(free.map((step) => [step.id, step.title]));
+  const failures = settings.failures
+    .map(({ stepIds, message }) => ({ stepIds: stepIds.filter((id) => titles.has(id)), message }))
+    .filter(({ stepIds }) => stepIds.length > 0);
   return (
     <section className={styles.bar} aria-label="Autopilot">
       <div className={styles.row}>
@@ -167,12 +169,12 @@ export function Autopilot({ view, settings, open, onToggle, showStep }: Autopilo
         </div>
       )}
       <ErrorText error={action.error} />
-      {failed && (
+      {failures.length > 0 && (
         <div className={styles.row}>
           <div className={styles.failures} role="alert">
             {failures.map(({ stepIds, message }) => (
               <p key={stepIds.join(',')}>
-                {stepIds.map(titleOf).join(', ')} did not start. {message}
+                {stepIds.map((id) => titles.get(id)).join(', ')} did not start. {message}
               </p>
             ))}
           </div>

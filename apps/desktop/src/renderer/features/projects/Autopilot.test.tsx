@@ -222,6 +222,25 @@ describe('Project autopilot', () => {
     });
   });
 
+  it('offers to retry only the steps still free after a grouped launch fails', async () => {
+    const autopilot = {
+      ...settings,
+      enabled: true,
+      failures: [{ stepIds: ['removed', 'docs', 'tour'], message: 'Disk full.' }],
+    };
+    const tour = projectStep({ id: 'tour', title: 'Tour', sessionId: 's1' });
+    const { client } = show({ steps: [docs, tour], autopilot });
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /^Docs did not start\. Disk full\.$/,
+    );
+    expect(button('Retry failed starts')).toBeEnabled();
+    act(() => {
+      client.setQueryData(keys.project('p1'), projectView({ steps: [tour], autopilot }));
+    });
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Retry failed starts' })).toBeNull();
+  });
+
   it('keeps manual starts available without the daemon capability', async () => {
     show({}, {}, true);
     expect(await screen.findByRole('button', { name: 'Start next: Docs' })).toBeEnabled();

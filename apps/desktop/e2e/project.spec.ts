@@ -638,6 +638,12 @@ test('starts autopilot in the chosen repository and pauses it from the plan', as
   await expect(button('Docs')).toBeVisible();
   const sessionId = (await read()).steps[0]!.sessionId!;
   await waitForScriptAgent(daemon, sessionId);
+  await expect
+    .poll(async () => {
+      const sessions = await client.request('sessions.list', {});
+      return sessions.find(({ id }) => id === sessionId)?.repository;
+    })
+    .toMatchObject({ path: docs, worktree: expect.any(String) });
   await button('Pause autopilot').click();
   await expect(button('Start autopilot')).toBeVisible();
   const project = await read();
