@@ -293,7 +293,47 @@ describe('ProjectService', () => {
     expect(service.list()).toEqual([]);
   });
 
+  it('renames a project for its owner and tells the clients', () => {
+    const { projectId } = projectWithHeldStep();
+    const before = service.get(projectId);
+    topics.length = 0;
+    service.rename(projectId, '  Backup  ');
+    const after = service.get(projectId);
+    expect(after).toEqual({
+      ...before,
+      project: { ...before.project, name: 'Backup', updatedAt: after.project.updatedAt },
+    });
+    expect(service.list()).toEqual([after.project]);
+    expect(topics).toEqual(['projects']);
+  });
+
+  it.each(['', '   ', 'x'.repeat(201)])('keeps the name when the new one is %j', (name) => {
+    const { id } = service.create({ name: 'Export' });
+    expect(() => service.rename(id, name)).toThrow(expect.objectContaining({ code: 'invalid' }));
+    expect(service.get(id).project.name).toBe('Export');
+  });
+
+  it('refuses a rename from an agent session and from another member', () => {
+    const { projectId } = projectWithHeldStep();
+    expect(
+      service.request(projectId, { kind: 'rename', name: 'Backup' }, { ...app, sessionId: 'b' }),
+    ).toMatchObject({ kind: 'refuse', code: 'not_owner' });
+    const other = new ProjectService({
+      store,
+      identity: { ...identity, memberId: 'other' },
+      sessions: {} as SessionService,
+      notify: () => {},
+    });
+    expect(() => other.rename(projectId, 'Backup')).toThrow(
+      expect.objectContaining({ code: 'not_owner' }),
+    );
+    expect(service.get(projectId).project.name).toBe('Export');
+  });
+
   it('answers not_found for a project that does not exist', () => {
+    expect(() => service.rename('nope', 'Backup')).toThrow(
+      expect.objectContaining({ code: 'not_found' }),
+    );
     expect(() => service.get('nope')).toThrow(expect.objectContaining({ code: 'not_found' }));
     expect(() => service.request('nope', { kind: 'joinSession', sessionId: 'a' }, app)).toThrow(
       expect.objectContaining({ code: 'not_found' }),
@@ -568,6 +608,17 @@ describe('projects requests through the daemon', () => {
       ).rejects.toMatchObject({ code: 'invalid' });
     }
     expect(daemon.projects.get(projectId).autopilot?.enabled).toBe(false);
+  });
+
+  it('keeps a new name across a restart and a rebuild from the log', async () => {
+    const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+    await client.request('projects.rename', { projectId, name: 'Backup' });
+    client.close();
+    await daemon.stop();
+    await start();
+    expect(await client.request('projects.list', {})).toMatchObject([{ name: 'Backup' }]);
+    daemon.projects.rebuild(projectId);
+    expect(await client.request('projects.list', {})).toMatchObject([{ name: 'Backup' }]);
   });
 
   it('keeps a project, its log and its owner across a restart', async () => {

@@ -9,7 +9,7 @@ import type { StoryHandlers } from '../../stories/storyBridge.ts';
 import { Launcher } from '../launcher/Launcher.tsx';
 import { Sidebar } from '../sidebar/Sidebar.tsx';
 import { groupSessions } from '../sidebar/grouping.ts';
-import { DeleteProjectDialog } from './ProjectDialogs.tsx';
+import { DeleteProjectDialog, RenameProjectDialog } from './ProjectDialogs.tsx';
 import { ProjectView } from './ProjectView.tsx';
 import { storyProject, storySessions } from './storyData.ts';
 
@@ -19,6 +19,7 @@ const handlers: StoryHandlers = {
   'install.status': () => [],
   'projects.list': () => [project],
   'projects.get': () => storyProject,
+  'projects.rename': () => null,
   'projects.delete': () => null,
   'restart.status': () => ({ safe: true, midTurn: [], background: [], live: [], needsReopen: [] }),
   'launcher.search': ({ query }) =>
@@ -27,7 +28,7 @@ const handlers: StoryHandlers = {
       .map((repo) => ({ ...repo, kind: 'repo', detail: repo.path })),
 };
 
-type Action = 'launch' | 'delete' | null;
+type Action = 'launch' | 'rename' | 'delete' | null;
 
 function Preview({ initial }: { initial: Action }) {
   const client = useQueryClient();
@@ -38,6 +39,7 @@ function Preview({ initial }: { initial: Action }) {
   const current = sessions.find((row) => row.id === selected);
   const openProject = !deleted && !current;
   const launch = () => setAction('launch');
+  const rename = () => setAction('rename');
   const remove = () => setAction('delete');
   const close = () => setAction(null);
 
@@ -71,6 +73,7 @@ function Preview({ initial }: { initial: Action }) {
         selectedProjectId={openProject ? project.id : null}
         onSelect={setSelected}
         onOpenProject={() => setSelected(null)}
+        onRenameProject={rename}
         onDeleteProject={remove}
         onOpenLauncher={launch}
         onOpenRestart={() => {}}
@@ -81,6 +84,7 @@ function Preview({ initial }: { initial: Action }) {
           projectId={project.id}
           sessions={sessions}
           onOpenSession={setSelected}
+          onRenameProject={rename}
           onDeleteProject={remove}
         />
       ) : (
@@ -123,6 +127,7 @@ function Preview({ initial }: { initial: Action }) {
           }}
         />
       )}
+      {action === 'rename' && <RenameProjectDialog project={project} onClose={close} />}
       {action === 'delete' && (
         <DeleteProjectDialog
           project={project}

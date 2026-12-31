@@ -24,6 +24,7 @@ export interface Actor {
 
 /** One change that a member asks for. An allowed request becomes one event of the log. */
 export type ProjectRequest =
+  | { kind: 'rename'; name: string }
   | ({ kind: 'setAutopilot' } & Omit<ProjectAutopilot, 'failures'>)
   | { kind: 'recordStartFailure'; stepIds: string[]; message: string }
   // reason and touches go into the `plan.changed` event as they are. touches: of a confirmed stop, else empty.
@@ -52,6 +53,10 @@ export function decide(state: ProjectState, request: ProjectRequest, actor: Acto
   if (actor.memberId !== state.project.ownerId)
     return refuse('not_owner', 'Only the owner of the project can change it.');
   switch (request.kind) {
+    case 'rename':
+      if (actor.sessionId !== null)
+        return refuse('not_owner', 'Only the owner can rename the project.');
+      return { kind: 'allow' };
     case 'recordStartFailure':
       if (actor.sessionId !== null)
         return refuse('not_owner', 'Only the daemon can record an automatic start failure.');
