@@ -31,7 +31,7 @@ import {
 } from '../hosts/code-host.ts';
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
-import { checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
+import { checkKey, checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
 import { describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type ItemMember, type TrackedItem } from './items.ts';
 import {
@@ -720,6 +720,7 @@ export class ReviewService {
         this.endedCi.push({ sessionId: member.ownerSessionId, ref: member.ref });
       return;
     }
+    if (known && known.commit === detail.checksCommit) this.forgetReruns(known, detail);
     if (!this.config().reviews.ciResults) return;
     if (known?.status === 'due' && known.commit !== detail.headRefOid)
       this.store.setCiResultStatus(member.key, 'dropped');
@@ -736,6 +737,20 @@ export class ReviewService {
         member.key,
         result?.commit === now.commit && result.outcome === now.outcome,
       );
+  }
+
+  /**
+   * Forgets that the agent was told of a check that runs again or passes in the read `detail`
+   * of the same commit. When it fails after that, the failure is new, also when the check
+   * keeps its page.
+   */
+  private forgetReruns(record: CiResultRecord, detail: PullRequestDetail): void {
+    const { told } = record;
+    if (!told) return;
+    const over = new Set(detail.checks.filter(({ state }) => state !== 'failed').map(checkKey));
+    const checks = told.checks.filter((key) => !over.has(key));
+    if (checks.length < told.checks.length)
+      this.store.setCiResultStatus(record.key, 'sent', record, { ...told, checks });
   }
 
   /**
@@ -778,7 +793,7 @@ export class ReviewService {
   }
 
   /**
-   * Records the current CI result of each pull request that a session owns as sent, so that
+   * Records the current CI result of each pull request that a session owns as dropped, so that
    * only later results are sent. A stored read that does not name the commit of its checks
    * counts as a read of its head commit.
    */
@@ -798,11 +813,11 @@ export class ReviewService {
         member.key,
         result.commit,
         result.outcome,
-        'sent',
+        'dropped',
         Date.now(),
       );
       if (!fresh && this.store.ciResult(member.key)?.status === 'due')
-        this.store.setCiResultStatus(member.key, 'sent');
+        this.store.setCiResultStatus(member.key, 'dropped');
     }
   }
 
@@ -1326,7 +1341,7 @@ export class ReviewService {
    * The sessions as the apps show them. A session needs the owner, whatever its own state
    * says, while a discussion waits for the owner. A session that waits on
    * outside work or is idle also does while other entries wait for the owner, and a session
-   * that waits does while a check failed that its agent does not work on. The stored state
+   * that waits does while a check failed that its agent does not hear of. The stored state
    * does not change, because the CI results and the end of a wait depend on it.
    */
   asShown<T extends Session>(sessions: T[]): T[] {
@@ -1380,7 +1395,7 @@ export class ReviewService {
 
   /**
    * The failed checks of the item `member` as a line for the owner, when `session` waits on
-   * outside work and its agent does not work on them. Otherwise null.
+   * outside work and its agent does not hear of them. Otherwise null.
    */
   private unattendedFailure(
     session: Session,
@@ -1397,12 +1412,16 @@ export class ReviewService {
     // miss that fix, also when the read ended later.
     const readAt = this.readThisRun.get(member.key)?.at ?? row.fetchedAt ?? 0;
     if (readAt <= since) return null;
-    if (this.tellsCi(session.id, detail)) {
-      const told = this.store.ciResult(member.key);
-      if (told?.commit !== detail.headRefOid || told.status === 'due') return null;
-      // Until a turn ends after the result, the agent still has to act on it.
-      if (told.status === 'sent' && since <= told.foundAt) return null;
+    const last = this.store.ciResult(member.key);
+    const result = last?.commit === detail.headRefOid && last.outcome === 'failed' ? last : null;
+    // Once told, the agent can wait again before it pushes a fix, such as for a local test run.
+    if (result?.status === 'sent') {
+      const { told } = result;
+      if (!told) return null;
+      const knows = failed.every((check) => told.checks.includes(checkKey(check)));
+      if (knows && told.sessionId === session.id) return null;
     }
+    if (this.tellsCi(session.id, detail) && (!result || result.status === 'due')) return null;
     const what = failed.length === 1 ? failed[0]!.name : `${failed.length} checks`;
     return `${member.ref.repo} #${member.ref.number}: ${what} failed`;
   }

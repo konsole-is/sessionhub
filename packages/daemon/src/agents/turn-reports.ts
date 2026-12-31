@@ -1,7 +1,9 @@
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { filesCommittedSince, headCommit, uncommittedFiles, withGitSignal } from '../git/git.ts';
+import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
 import type { Store } from '../store/store.ts';
+import { PROJECT_UPDATE_TOOLS } from './project-skill.ts';
 import { END_TURN_CHOICES } from './skill.ts';
 
 /** Tools of Claude Code that write the file that their `file_path` or `notebook_path` names. */
@@ -23,7 +25,7 @@ interface Turn {
   startedAt: number;
   /** The git repositories of the session, each as it was when the turn started. */
   roots: Promise<Map<string, RootStart>>;
-  /** Absolute paths of the files that edit tools wrote. Only those that git lists count. */
+  /** Absolute paths of the files that edit tools wrote, also those that git does not list. */
   edited: Set<string>;
   /** The sessionhub tools that the agent called. */
   calls: Set<string>;
@@ -61,6 +63,11 @@ export interface TurnReportsOptions {
    * reminder asks only for end_turn, because the files of its folders are not its own work.
    */
   readsOnly?: (sessionId: string) => boolean;
+  /**
+   * The shared documents of the project of the session, or null for a session without a
+   * project that has a published design.
+   */
+  sharedDocuments?: (sessionId: string) => SharedDocument[] | null;
 }
 
 function modifiedAt(path: string): number | null {
@@ -111,6 +118,15 @@ export class TurnReports {
    * can call end_turn after a reminder, when the turn already ended.
    */
   private readonly ends = new Map<string, TurnEnd>();
+  /**
+   * The sessions whose question the owner answered, while no turn since then changed files
+   * or recorded a change in the project.
+   */
+  private readonly answered = new Set<string>();
+  /** The sessions whose last reminder asks about the answer of the owner. */
+  private readonly asking = new Set<string>();
+  /** The turn of each session that started last, also after it ended. */
+  private readonly latest = new Map<string, Turn>();
   private readonly options: TurnReportsOptions;
 
   constructor(options: TurnReportsOptions) {
@@ -130,15 +146,18 @@ export class TurnReports {
     });
     // A failure leaves the turn with nothing to compare; it must not reject unseen.
     roots.catch(() => {});
+    if (this.ends.get(sessionId)?.waitingFor === 'answer') this.answered.add(sessionId);
     this.clearEnd(sessionId);
-    this.turns.set(sessionId, {
+    const turn: Turn = {
       startedAt: at,
       roots,
       edited: new Set(),
       calls: new Set(),
       coverage: false,
       pullRequests: new Set(),
-    });
+    };
+    this.turns.set(sessionId, turn);
+    this.latest.set(sessionId, turn);
     return roots.then(
       () => {},
       () => {},
@@ -157,6 +176,7 @@ export class TurnReports {
   /** Forgets the turn of a session that ended without a stop. */
   forget(sessionId: string): void {
     this.turns.delete(sessionId);
+    this.latest.delete(sessionId);
     this.named.delete(sessionId);
     this.clearEnd(sessionId);
   }
@@ -290,9 +310,11 @@ export class TurnReports {
             : null,
       });
     }
+    if (PROJECT_UPDATE_TOOLS.has(tool)) this.answered.delete(sessionId);
     const turn = this.turns.get(sessionId);
     if (!turn) return;
     turn.calls.add(tool);
+    if (tool === 'resolve_owner_question' && !recorded(turn)) this.answered.add(sessionId);
     const file = (args ?? {}) as { coverage_file?: unknown };
     if (tool === 'report_coverage' || (tool === 'link_tests' && file.coverage_file))
       turn.coverage = true;
@@ -317,6 +339,7 @@ export class TurnReports {
     const missing: string[] = [];
     const missingKeys = new Set<string>();
     const unlinkedTests: string[] = [];
+    const changedPaths: string[] = [];
     let changed = false;
     let testsChanged = false;
     const roots = await turn.roots.catch(() => new Map<string, RootStart>());
@@ -339,6 +362,7 @@ export class TurnReports {
         for (const rel of await filesCommittedSince(root, start.head, turn.startedAt))
           files.add(rel);
       if (files.size > 0) changed = true;
+      changedPaths.push(...[...files].map((rel) => join(root, rel)));
       const tests = [...files].filter((rel) => TEST_FILE.test(rel));
       if (tests.length > 0) testsChanged = true;
       const linked = this.options.linkedTests(sessionId, root);
@@ -399,10 +423,65 @@ export class TurnReports {
       !turn.calls.has('report_status')
     )
       reasons.push('Call report_status with a recap of the session.');
+    reasons.push(...(await this.projectReasons(sessionId, turn, changedPaths)));
     if (!this.ends.has(sessionId)) reasons.push(`Call end_turn last: ${END_TURN_CHOICES}`);
     if (reasons.length === 0) return null;
     return `sessionhub: ${reasons.join(' ')} Then end your reply.`;
   }
+
+  /**
+   * Records that the agent got the reminder of its last turn. The daemon can drop a reminder,
+   * and the next one then asks again about the answer of the owner.
+   */
+  reminderSent(sessionId: string): void {
+    if (this.asking.delete(sessionId)) this.answered.delete(sessionId);
+  }
+
+  /** What the turn can have changed for the other sessions of the project. */
+  private async projectReasons(
+    sessionId: string,
+    turn: Turn,
+    changedPaths: string[],
+  ): Promise<string[]> {
+    const documents = this.options.sharedDocuments?.(sessionId);
+    // Git lists no file that it ignores, and none outside a repository.
+    const paths = new Set([...changedPaths, ...turn.edited]);
+    const differing = documents ? await changedDocuments(paths, documents) : [];
+    // The daemon drops the reminder of a turn when a newer one started before it was ready.
+    if (this.latest.get(sessionId) !== turn) return [];
+    const answered = changedPaths.length > 0 && this.answered.has(sessionId);
+    if (!documents) {
+      if (answered) this.answered.delete(sessionId);
+      return [];
+    }
+    if (answered) this.asking.add(sessionId);
+    else this.asking.delete(sessionId);
+    const reasons: string[] = [];
+    const opened = turn.pullRequests.size > 0 && !recorded(turn);
+    if (answered || opened) {
+      const source = [
+        ...(answered ? ['the answer of the owner'] : []),
+        ...(opened ? ['the pull request of this turn'] : []),
+      ].join(' or ');
+      reasons.push(
+        `Does ${source} change a rule, a dependency or a step that the project does not hold yet? If so, record it now with propose_decision, propose_correction, clarify_design or propose_plan_change. If nothing changed, say so and call no tool for it.`,
+      );
+    }
+    for (const { path, documents: found } of differing) {
+      const [first, ...others] = found;
+      reasons.push(
+        others.length === 0
+          ? `This turn changed ${path}, and the project holds another version of a document with that name. If it is the same document, share the new version with share_project_file, file_id "${first!.id}" and expected_version ${first!.version}.`
+          : `This turn changed ${path}, and the project holds ${found.length} documents with that name, each with other content. If it is one of them, find its file_id and version under shared_files in read_project, and share the new version with share_project_file.`,
+      );
+    }
+    return reasons;
+  }
+}
+
+/** Whether the agent recorded a change in the project during the turn. */
+function recorded(turn: Turn): boolean {
+  return [...turn.calls].some((tool) => PROJECT_UPDATE_TOOLS.has(tool));
 }
 
 /** The first NAMED_FILES paths, and how many more there are. */

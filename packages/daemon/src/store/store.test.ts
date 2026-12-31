@@ -492,9 +492,21 @@ describe('Store CI results', () => {
       commit: 'c1',
       outcome: 'failed',
       status: 'due',
+      told: null,
       foundAt: 10,
       confirmed: true,
     });
+  });
+
+  it('keeps who got a result until a new result replaces it', () => {
+    const store = memoryStore();
+    const outcome = 'failed';
+    store.recordCiResult(key, 'c1', outcome, 'due', 10);
+    const told = { sessionId: 'A', checks: ['lint https://ci/1'] };
+    store.setCiResultStatus(key, 'sent', { commit: 'c1', outcome }, told);
+    expect(store.ciResult(key)).toMatchObject({ status: 'sent', told });
+    store.recordCiResult(key, 'c2', outcome, 'due', 20);
+    expect(store.ciResult(key)).toMatchObject({ status: 'due', told: null });
   });
 
   it('sets the status only of the result that the caller names', () => {
@@ -960,6 +972,36 @@ describe('Store projects', () => {
     store.deletePendingChange('c1');
     expect(store.pendingChange('c1')).toBeNull();
     expect(store.pendingChanges('p2')).toHaveLength(1);
+  });
+
+  it.each(['main', 'autopilot preview'])('keeps data from schema 50 on %s', (source) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    const autopilot = { enabled: true, limit: 3, prompt: 'Run lint', failures: [] };
+    const told = { sessionId: 'a', checks: ['lint https://ci/1'] };
+    old.saveProjectState({ ...state, autopilot }, () => 1);
+    old.recordCiResult('pr', 'c1', 'failed', 'due', 10);
+    old.setCiResultStatus('pr', 'sent', { commit: 'c1', outcome: 'failed' }, told);
+    old.db.exec(
+      source === 'main'
+        ? 'ALTER TABLE projects DROP COLUMN autopilot'
+        : 'ALTER TABLE ci_results DROP COLUMN told',
+    );
+    old.db.exec('PRAGMA user_version = 50');
+    old.db.close();
+
+    const store = new Store(openDatabase(file));
+    expect(store.project('p1')).toEqual(state.project);
+    expect(store.projectAutopilot('p1')).toEqual(
+      source === 'main' ? { enabled: false, limit: 2, prompt: null, failures: [] } : autopilot,
+    );
+    expect(store.ciResult('pr')).toMatchObject({
+      commit: 'c1',
+      told: source === 'main' ? told : null,
+    });
+    store.setCiResultStatus('pr', 'sent', { commit: 'c1', outcome: 'failed' }, told);
+    expect(store.ciResult('pr')?.told).toEqual(told);
+    store.db.close();
   });
 
   it('keeps older steps and their waits without treating them as declared', () => {

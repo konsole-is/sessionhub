@@ -6,7 +6,7 @@ import {
 } from '@sessionhub/protocol';
 import { Button } from '../../components/Button.tsx';
 import overview from '../overview/Overview.module.css';
-import { ancestors, linksForStep, type ProjectContext } from './ProjectLinks.tsx';
+import { ancestors, DecisionTag, linksForStep, type ProjectContext } from './ProjectLinks.tsx';
 import { Discussion } from './ReviewDiscussion.tsx';
 import { ReviewChanges } from './ReviewChanges.tsx';
 import { DesignMarkdown } from './DesignMarkdown.tsx';
@@ -25,7 +25,8 @@ export function DecisionList({
         <div key={d.id} className={styles.item}>
           <button type="button" className={styles.link} onClick={() => context.openDecision(d)}>
             {d.kind === 'correction' ? 'Correction' : 'Decision'} {d.id} · {d.proposal.title}
-          </button>
+          </button>{' '}
+          <DecisionTag decision={d} context={context} />
           <div className={styles.label}>
             {d.status} · Revision {d.revision} · {context.author(d)}
           </div>

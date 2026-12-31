@@ -1,0 +1,69 @@
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { windowsLacks } from '../../../../test/platform.ts';
+import { changedDocuments } from './shared-documents.ts';
+
+const document = (id: string, name: string, content: string) => ({
+  id,
+  name,
+  version: 1,
+  size: Buffer.byteLength(content),
+  digest: createHash('sha256').update(content).digest('hex'),
+});
+
+describe('changedDocuments', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'shared-documents-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const file = (name: string, content: string) => {
+    writeFileSync(join(dir, name), content);
+    return join(dir, name);
+  };
+
+  it('gives a changed file with every document of its name', async () => {
+    const path = file('design.md', 'New');
+    const documents = [
+      document('1', 'design.md', 'Old'),
+      document('2', 'notes.md', 'Notes'),
+      document('3', 'design.md', 'Other'),
+    ];
+    expect(await changedDocuments([path], documents)).toEqual([
+      { path, documents: [documents[0], documents[2]] },
+    ]);
+  });
+
+  it('gives a file that only adds text to the shared content', async () => {
+    const path = file('design.md', 'Old and more');
+    const documents = [document('1', 'design.md', 'Old')];
+    expect(await changedDocuments([path], documents)).toEqual([{ path, documents }]);
+  });
+
+  it('leaves out content that one document of that name holds', async () => {
+    const path = file('design.md', 'Old');
+    const documents = [document('1', 'design.md', 'Old'), document('2', 'design.md', 'Other')];
+    expect(await changedDocuments([path], documents)).toEqual([]);
+  });
+
+  it('leaves out other names and files that are gone', async () => {
+    const paths = [file('notes.md', 'New'), join(dir, 'design.md')];
+    expect(await changedDocuments(paths, [document('1', 'design.md', 'Old')])).toEqual([]);
+  });
+
+  it.skipIf(windowsLacks('FIFOs'))(
+    'does not wait for a FIFO, and does not follow a symlink',
+    async () => {
+      const fifo = join(dir, 'design.md');
+      execFileSync('mkfifo', [fifo]);
+      const link = join(dir, 'plan.md');
+      symlinkSync(file('elsewhere', 'New'), link);
+      const documents = [document('1', 'design.md', 'Old'), document('2', 'plan.md', 'Old')];
+      expect(await changedDocuments([fifo, link], documents)).toEqual([]);
+    },
+  );
+});

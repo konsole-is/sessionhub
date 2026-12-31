@@ -3,7 +3,7 @@ import { projectWideSectionIds } from '@sessionhub/protocol';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { useStoredWidth, WidthResizer } from '../../components/WidthResizer.tsx';
 import git from '../git/Git.module.css';
-import type { ProjectContext } from './ProjectLinks.tsx';
+import { DecisionTag, type ProjectContext } from './ProjectLinks.tsx';
 import styles from './ProjectView.module.css';
 
 const bounds = { min: 180, max: 480, default: 260 };
@@ -34,6 +34,7 @@ export function ProjectIndex({
           title: s.title,
           group: s.global || shared.has(s.id) ? 'Project-wide' : 'Sections',
           detail: 'v' + s.revision,
+          tag: null,
           select: () => context.openSection(s.id),
         }))
       : design.decisions.toReversed().map((d) => ({
@@ -41,6 +42,7 @@ export function ProjectIndex({
           title: d.proposal.title,
           group: { pending: 'Pending', accepted: 'Accepted', rejected: 'Rejected' }[d.status],
           detail: (d.kind === 'correction' ? 'Correction ' : '') + d.id,
+          tag: <DecisionTag decision={d} context={context} />,
           select: () => context.openDecision(d),
         }));
   const groups = Map.groupBy(
@@ -91,6 +93,7 @@ export function ProjectIndex({
                       >
                         {tab === 'Decisions' && <span className={git.number}>{e.detail}</span>}
                         <span className={styles.indexTitle}>{e.title}</span>
+                        {e.tag}
                         {tab === 'Design' && <span className={git.number}>{e.detail}</span>}
                       </button>
                     </li>

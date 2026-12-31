@@ -5,6 +5,7 @@ import { isFromOwner } from '@sessionhub/protocol';
 import { makePrivateDir } from '../private-dir.ts';
 
 const addReviewFollowing = 'ALTER TABLE reviews ADD COLUMN following TEXT;';
+const addCiResultTold = 'ALTER TABLE ci_results ADD COLUMN told TEXT;';
 
 /**
  * Each entry moves the schema one version forward. Never edit an entry that has
@@ -471,6 +472,8 @@ const migrations: string[] = [
   `ALTER TABLE sessions ADD COLUMN title_settled INTEGER NOT NULL DEFAULT 0;`,
   `ALTER TABLE project_steps ADD COLUMN dependencies_declared INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE project_steps ADD COLUMN repository TEXT;`,
+  // The session whose agent got the CI result, and the failed checks that it named, as JSON.
+  addCiResultTold,
   `ALTER TABLE projects ADD COLUMN autopilot TEXT;`,
 ];
 
@@ -512,6 +515,17 @@ function missingReviewFollowing(db: Database, version: number): boolean {
     .get();
 }
 
+function missingCiResultTold(db: Database, version: number): boolean {
+  // Autopilot previews used version 50 before main added ci_results.told at 50.
+  if (version !== 50) return false;
+  return !!db
+    .prepare(
+      `SELECT 1 FROM pragma_table_info('projects') WHERE name = 'autopilot'
+       AND NOT EXISTS (SELECT 1 FROM pragma_table_info('ci_results') WHERE name = 'told')`,
+    )
+    .get();
+}
+
 function migrate(db: Database): void {
   const row = db.prepare('PRAGMA user_version').get() as { user_version: number };
   if (row.user_version > migrations.length) {
@@ -523,7 +537,9 @@ function migrate(db: Database): void {
   for (let version = row.user_version; version < migrations.length; version++) {
     db.exec('BEGIN');
     try {
-      db.exec(missingReviewFollowing(db, version) ? addReviewFollowing : migrations[version]!);
+      if (missingReviewFollowing(db, version)) db.exec(addReviewFollowing);
+      else if (missingCiResultTold(db, version)) db.exec(addCiResultTold);
+      else db.exec(migrations[version]!);
       db.exec(`PRAGMA user_version = ${version + 1}`);
       db.exec('COMMIT');
     } catch (error) {

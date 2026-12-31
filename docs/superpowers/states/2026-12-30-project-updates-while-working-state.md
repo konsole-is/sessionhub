@@ -12,13 +12,13 @@ status: in-progress
 
 ## PRs / worktrees
 
-| Issue | Plan step | Branch                                | Worktree               | PR  | Status |
-| ----- | --------- | ------------------------------------- | ---------------------- | --- | ------ |
-| #660  | 1         | fix/accept-decision-after-plan-change | ../sessionhub-76c3390a |     | doing  |
-| #661  | 2         | feat/waiting-decision-tags            |                        |     | next   |
-| #662  | 3         | feat/project-update-reminder          |                        |     | next   |
-| #664  | 4         | feat/early-proposal-note              |                        |     | next   |
-| #665  | 5         | feat/project-review-at-done           |                        |     | next   |
+| Issue | Plan step | Branch                                | Worktree               | PR   | Status |
+| ----- | --------- | ------------------------------------- | ---------------------- | ---- | ------ |
+| #660  | 1         | fix/accept-decision-after-plan-change |                        | #673 | merged |
+| #661  | 2         | feat/waiting-decision-tags            |                        | #676 | merged |
+| #662  | 3         | feat/project-update-reminder          | ../sessionhub-76c3390a |      | doing  |
+| #664  | 4         | feat/early-proposal-note              |                        |      | next   |
+| #665  | 5         | feat/project-review-at-done           |                        |      | next   |
 
 ## Pending snapshot
 

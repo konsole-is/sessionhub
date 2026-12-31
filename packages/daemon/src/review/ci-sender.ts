@@ -14,6 +14,7 @@ import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { removeOldCiLogs, saveCiLogs } from './ci-logs.ts';
+import { checkKey } from './ci-results.ts';
 import {
   sameNews,
   type DueCiResult,
@@ -512,7 +513,10 @@ export class CiSender {
   private markSent(sessionId: string, sent: DueCiResult[]): void {
     const { store, notifier } = this.options;
     for (const { key, record, ref, result } of sent) {
-      store.setCiResultStatus(key, 'sent', record);
+      store.setCiResultStatus(key, 'sent', record, {
+        sessionId,
+        checks: result.failed.map(checkKey),
+      });
       this.ready.delete(key);
       const count = result.failed.length;
       store.addActivity(

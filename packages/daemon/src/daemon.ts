@@ -436,6 +436,7 @@ export class Daemon {
       linkedTests: (sessionId, root) =>
         new Set(this.store.testLinksOf(sessionId, root).map((link) => link.testPath)),
       readsOnly: (sessionId) => isReviewSession(this.store, sessionId),
+      sharedDocuments: (sessionId) => this.projects.sharedDocuments(sessionId),
     });
     this.checkoutWatch = new MainCheckoutWatch({
       store: this.store,
@@ -1026,7 +1027,10 @@ export class Daemon {
         this.threads.turnEnded(session.id);
         return null;
       }
-      if (reminder) this.store.addActivity(session.id, 'Reminded the agent to report its work');
+      if (reminder) {
+        this.turns.reminderSent(session.id);
+        this.store.addActivity(session.id, 'Reminded the agent to report its work');
+      }
       // The owner can stop or archive the session while the answer is computed.
       const now = this.store.getSession(session.id)?.state;
       // The agent goes on with its work, so a done report of this turn no longer holds. A
