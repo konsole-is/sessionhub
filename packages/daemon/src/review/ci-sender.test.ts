@@ -171,6 +171,10 @@ describe('CiSender', () => {
       readFileSync(join(cwd, '.sessionhub/ci-logs/acme/widgets/5-3f2a9c1/lint.log'), 'utf8'),
     ).toBe('error: lint\n');
     await vi.waitFor(() => expect(store.ciResult(key(5))?.status).toBe('sent'), 3000);
+    expect(store.ciResult(key(5))?.told).toEqual({
+      sessionId: 'A',
+      checks: ['lint https://github.com/acme/widgets/actions/runs/1/job/lint'],
+    });
     expect(activity()).toContain('Told the agent: 1 check failed on #5');
   });
 
@@ -1684,7 +1688,7 @@ describe('CiSender', () => {
     expect(store.ciResult(key(5))?.status).toBe('dropped');
   });
 
-  it('records the results found when CI results are turned on as sent, and types none', async () => {
+  it('drops the results found when CI results are turned on, and types none', async () => {
     const { store, settings, sender, settle, typed } = await setup();
     settings.reviews.ciResults = false;
     await sender.run();
@@ -1692,7 +1696,7 @@ describe('CiSender', () => {
     settings.reviews.ciResults = true;
     await sender.run();
     expect(typed()).toBe('');
-    expect(store.ciResult(key(5))?.status).toBe('sent');
+    expect(store.ciResult(key(5))?.status).toBe('dropped');
   });
 
   it('removes the saved logs of a pull request once it merges', async () => {

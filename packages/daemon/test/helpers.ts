@@ -69,10 +69,11 @@ export function memoryStore(): Store {
   return new Store(openDatabase(':memory:'));
 }
 
-/** Restores the project tables from the last schema without step declarations. */
+/** Restores the last schema without step declarations. */
 export function toVersion48(db: Database): void {
   db.exec(`ALTER TABLE project_steps DROP COLUMN dependencies_declared;
     ALTER TABLE project_steps DROP COLUMN repository;
+    ALTER TABLE ci_results DROP COLUMN told;
     PRAGMA user_version = 48;`);
 }
 

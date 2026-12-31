@@ -492,9 +492,21 @@ describe('Store CI results', () => {
       commit: 'c1',
       outcome: 'failed',
       status: 'due',
+      told: null,
       foundAt: 10,
       confirmed: true,
     });
+  });
+
+  it('keeps who got a result until a new result replaces it', () => {
+    const store = memoryStore();
+    const outcome = 'failed';
+    store.recordCiResult(key, 'c1', outcome, 'due', 10);
+    const told = { sessionId: 'A', checks: ['lint https://ci/1'] };
+    store.setCiResultStatus(key, 'sent', { commit: 'c1', outcome }, told);
+    expect(store.ciResult(key)).toMatchObject({ status: 'sent', told });
+    store.recordCiResult(key, 'c2', outcome, 'due', 20);
+    expect(store.ciResult(key)).toMatchObject({ status: 'due', told: null });
   });
 
   it('sets the status only of the result that the caller names', () => {
