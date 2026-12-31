@@ -151,6 +151,12 @@ export interface ThreadServiceOptions {
   sessions: SessionService;
   reviews: ReviewService;
   notifier: Notifier;
+  /**
+   * Called when a message of the owner to an open question of the session goes to the agent as
+   * the comment `commentId`, also when its delivery is uncertain. The agent may not know it yet,
+   * and it may not settle the question.
+   */
+  ownerAnswered?: (sessionId: string, commentId: number) => void;
   /** Holds back what sessionhub sends on its own for a review, as `ReviewSessionService.holdBack`. */
   holdBack?: (sessionId: string) => () => void;
 }
@@ -163,6 +169,7 @@ export class ThreadService {
   private readonly stagedComments = new Map<number, () => void>();
   private readonly pendingComments = new Map<number, { count: number; provisional: boolean }>();
   private readonly notifier: Notifier;
+  private readonly ownerAnswered: ThreadServiceOptions['ownerAnswered'];
   private readonly holdBack: (sessionId: string) => () => void;
 
   // A new fix can supersede an answer while it posts. Private messages never do.
@@ -176,6 +183,7 @@ export class ThreadService {
     this.sessions = options.sessions;
     this.reviews = options.reviews;
     this.notifier = options.notifier;
+    this.ownerAnswered = options.ownerAnswered;
     this.holdBack = options.holdBack ?? (() => () => {});
   }
 
@@ -826,7 +834,11 @@ export class ThreadService {
         return;
       this.store.clearHostQuestion(key, ref);
       const message = this.store.getMessage(-commentId);
-      if (message) this.store.setDiscussionWait(key, ref, this.get(message.threadId).sessionId);
+      if (message) {
+        const { sessionId } = this.get(message.threadId);
+        this.store.setDiscussionWait(key, ref, sessionId);
+        this.ownerAnswered?.(sessionId, commentId);
+      }
       this.reviews.touch(key);
     } else {
       this.confirmFix(commentId, pending);
@@ -853,7 +865,10 @@ export class ThreadService {
     this.store.updateThread(threadId, { fix: true, resolved: false });
     const current = this.get(threadId);
     const manual = !auto && this.store.hasDiscussion(key, ref);
-    if (askedAt !== null) this.answerQuestion(key, ref, current, auto?.at ?? askedAt);
+    if (askedAt !== null) {
+      this.answerQuestion(key, ref, current, auto?.at ?? askedAt);
+      this.ownerAnswered?.(current.sessionId, threadId);
+    }
     if (manual) this.store.openDiscussion(key, ref, Date.now(), current.sessionId);
     if (manual || askedAt !== null) this.reviews.touch(key);
     if (!auto) return;
@@ -1209,11 +1224,16 @@ export class ThreadService {
           'invalid',
         );
       const commentId = privateId === null ? threadId : -privateId;
+      const reportAnswer = () => {
+        if (privateReply && question?.sessionId === thread.sessionId)
+          this.ownerAnswered?.(thread.sessionId, commentId);
+      };
       const record = () => {
         this.store.transaction(() => {
           const request = privateReply ? null : this.store.pendingComment(threadId);
           if (privateReply && key && ref && current())
             this.store.setDiscussionWait(key, ref, thread.sessionId);
+          reportAnswer();
           onDelivery?.();
           if (request) this.confirmComment(threadId, request);
         });
@@ -1221,6 +1241,10 @@ export class ThreadService {
       };
       const key = thread.host && this.reviews.keyOf(thread.host.prUrl);
       const ref = thread.host?.entry === 'conflict' ? 'conflict' : thread.host?.threadId;
+      const question =
+        key && thread.host
+          ? this.store.openHostQuestion(key, discussionRef(thread.host))
+          : undefined;
       const hostItem = () => (key ? this.store.hostItems().get(key) : undefined);
       const head = hostItem()?.detail;
       const revision = ref && entryRevision(head, ref);
@@ -1266,6 +1290,8 @@ export class ThreadService {
       });
       const unconfirmed = () => {
         if (this.stagedComments.get(commentId) !== record) return;
+        // The agent can have the message, and a later reply does not call record.
+        reportAnswer();
         onDelivery?.();
         this.stagedComments.delete(commentId);
       };
