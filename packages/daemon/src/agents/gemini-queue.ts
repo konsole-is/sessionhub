@@ -736,6 +736,7 @@ export class GeminiQueue {
               message.transcript = latest;
               if (message.ciResult || message.prNews) options?.beforeSubmit?.();
               if (feedback) this.projectWakes?.().reserveWake(sessionId, batch);
+              if (note) this.projectWakes?.().reserveWake(sessionId);
               const request = comment?.pending;
               if (comment && request && 'key' in request && !request.auto) {
                 request.at = Date.now();

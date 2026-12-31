@@ -1,3 +1,6 @@
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type PlanChange } from '@sessionhub/protocol';
@@ -6,6 +9,7 @@ import { TurnReports } from '../agents/turn-reports.ts';
 import { TerminalHost } from '../pty/terminal-host.ts';
 import { SessionService } from '../sessions/session-service.ts';
 import { Autopilot, readyGroups } from './autopilot.ts';
+import { ChangeNotes } from './change-notes.ts';
 import { ProjectService } from './project-service.ts';
 
 const app = { sessionId: null, confirmed: [] };
@@ -23,7 +27,14 @@ function setup() {
     agents: { fake: { command: fakeAgentCommand, resume: null } },
     defaultAgent: 'fake',
   });
-  const sessions = new SessionService({ store, notifier, host: new TerminalHost(), config });
+  const host = new TerminalHost();
+  const sessions = new SessionService({
+    store,
+    notifier,
+    host,
+    config,
+    projectWakes: (): Autopilot => autopilot,
+  });
   const projects = new ProjectService({
     store,
     sessions,
@@ -76,6 +87,7 @@ function setup() {
   });
   return {
     autopilot,
+    host,
     store,
     notifier,
     projects,
@@ -248,6 +260,98 @@ describe('project autopilot', () => {
     expect(groups()).toEqual([[examples], [tests]]);
     start.cancel();
     expect(groups()).toEqual([[docs, examples], [tests]]);
+  });
+
+  describe('project notes sent before enabling autopilot', () => {
+    let notes: ChangeNotes;
+
+    beforeEach(() => {
+      const { store, sessions, projects, projectId, plan, repo, declare, parser, notifier } =
+        context;
+      store.insertSession(sessionRecord({ id: 's', hooksSeen: true, agentSessionId: 'original' }));
+      store.insertTerminal({ id: 't', sessionId: 's', kind: 'agent', title: '', cwd: '/a' });
+      projects.request(projectId, { kind: 'joinSession', sessionId: 's' }, app);
+      repo('/a');
+      plan(declare(parser));
+      vi.spyOn(sessions, 'agentRunning').mockReturnValue(true);
+      vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
+      notes = new ChangeNotes({ store, sessions, projects, notifier });
+    });
+
+    afterEach(() => notes.stop());
+
+    it.each(['terminal', 'accepted', 'uncertain', 'refused'])(
+      'holds the slot until the note starts a turn unless delivery is refused (%s)',
+      async (result) => {
+        const { sessions, host, autopilot, set, turns } = context;
+        const write = vi.spyOn(host, 'write');
+        const send = vi.fn(async () => {
+          if (result === 'uncertain') throw new Error('Inbox acknowledgement lost');
+          if (result === 'refused') set(true, 1);
+          return result === 'accepted';
+        });
+        if (result !== 'terminal')
+          sessions.setInbox('s', { open: async () => ({ send, close: () => {} }) });
+        const delivery = vi.spyOn(sessions, 'deliverToAgent');
+        await notes.run();
+        expect(delivery).toHaveBeenCalledOnce();
+        expect(await delivery.mock.results[0]!.value).toBe(
+          result === 'terminal' || result === 'accepted',
+        );
+        if (result === 'terminal') expect(write).toHaveBeenCalledWith('t', '\r');
+        else {
+          expect(send).toHaveBeenCalledOnce();
+          expect(write).not.toHaveBeenCalled();
+        }
+        const start = vi.spyOn(sessions, 'create').mockRejectedValue(new Error('No terminal'));
+        set(true, 1);
+        autopilot.start();
+        await settle();
+        if (result !== 'refused') {
+          expect(start).not.toHaveBeenCalled();
+          await turns.start('s', 20);
+          autopilot.wake();
+          await settle();
+        }
+        expect(start).toHaveBeenCalledOnce();
+      },
+    );
+
+    it.each([false, true])(
+      'counts a Gemini note including a retry without a listener (retry %s)',
+      async (retry) => {
+        const { sessions, store, autopilot, set, turns } = context;
+        const transcriptPath = join(mkdtempSync(join(tmpdir(), 'note-')), 'log');
+        writeFileSync(transcriptPath, '{}\n');
+        store.updateSession('s', { agent: 'gemini' });
+        vi.spyOn(sessions.gemini, 'has').mockReturnValue(true);
+        vi.spyOn(sessions, 'geminiDeliveryStatus').mockReturnValue({
+          conversationId: 'original',
+          transcriptPath,
+          searchPath: '',
+          agentState: 'idle',
+          taskCount: 0,
+          toolConfirmationPending: false,
+        });
+        const send = vi
+          .spyOn(sessions.gemini, 'deliver')
+          .mockResolvedValue(true)
+          .mockResolvedValueOnce(false);
+        const queue = sessions.geminiMessages;
+        await notes.run();
+        await queue.settle();
+        expect(send).toHaveBeenCalledOnce();
+        queue.finishSession('s');
+        if (retry) {
+          await turns.start('s', 20);
+          queue.retry('s', queue.pending('s')!.id);
+          await queue.settle();
+          expect(send).toHaveBeenCalledTimes(2);
+        }
+        set(true, 1);
+        expect(autopilot.canWake(store.getSession('s')!)).toBe(false);
+      },
+    );
   });
 
   describe('dependency waits', () => {

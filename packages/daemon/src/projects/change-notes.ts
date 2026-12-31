@@ -143,6 +143,7 @@ export class ChangeNotes {
       const sameNote = () =>
         projects.projectOf(sessionId) === projectId && projects.peekNote(sessionId) === note;
       let delivery: ReturnType<ProjectService['claimNote']> = null;
+      let undo: (() => void) | undefined;
       let pending = false;
       const current = () => !this.stopped && !!delivery?.current();
       const take = () => {
@@ -156,6 +157,10 @@ export class ChangeNotes {
       void sessions
         .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
+          beforeSubmit: () => {
+            undo = sessions.projectWakes?.().reserveWake(sessionId);
+          },
+          onInboxRejected: () => undo?.(),
           onUnconfirmed: () => {
             pending = true;
           },
