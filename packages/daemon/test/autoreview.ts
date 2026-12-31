@@ -29,12 +29,31 @@ export function autoreview() {
   /** Makes the host answer each read, also one of the daemon, with what it has at that time. */
   const goLive = () => {
     take();
+    const { threads: started, replies } = world.env.host.unpublished ?? {
+      threads: [],
+      replies: [],
+    };
+    const pending = (id: string, body: string) => ({
+      ...written(id, 'owner', body),
+      state: 'PENDING',
+    });
+    const added = (threadId: string) =>
+      replies.flatMap((reply, index) =>
+        reply.threadId === threadId ? pending(`P_${index}`, reply.body) : [],
+      );
     world.answer(
-      [...talks].map(([id, { nodes, resolvedBy }]) => thread(id, nodes, resolvedBy)),
+      [
+        ...[...talks].map(([id, { nodes, resolvedBy }]) =>
+          thread(id, [...nodes, ...added(id)], resolvedBy),
+        ),
+        ...started.map(({ body }, index) => thread(`TP_${index}`, [pending(`CP_${index}`, body)])),
+      ],
       {
         reviews: { nodes: reviews },
         comments: { totalCount: wide.length, nodes: wide },
-        ownPending: { totalCount: world.env.host.pendingTexts ? 1 : 0 },
+        ownPending: {
+          totalCount: world.env.host.pendingTexts || world.env.host.unpublished ? 1 : 0,
+        },
         ...patch,
       },
     );

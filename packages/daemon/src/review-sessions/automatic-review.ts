@@ -238,7 +238,10 @@ async function isTalkRead(host: CodeHost, review: ReviewRecord): Promise<boolean
     threads: HostReviewThread[],
     { comments, reviews }: Pick<ReviewRecord['hostData'], 'comments' | 'reviews'>,
   ) => [
-    threads.map((thread) => [thread.id, thread.resolved, published(thread).map(commentKey)]),
+    threads
+      // The new threads of the review that goes out are on the host already, unpublished.
+      .filter((thread) => published(thread).length > 0)
+      .map((thread) => [thread.id, thread.resolved, published(thread).map(commentKey)]),
     [...comments, ...reviews.filter(({ author }) => author.login === review.author)].map(
       commentKey,
     ),

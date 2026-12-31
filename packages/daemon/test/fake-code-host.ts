@@ -206,11 +206,20 @@ export class FakeCodeHost implements CodeHost {
   submitFail: Error | null = null;
   /** What `submitReview` waits for before it answers, or null. */
   submitGate: Promise<void> | null = null;
+  /** The review with replies that waits for `beforePublish`, or null. Only the owner sees it. */
+  unpublished: Pick<SubmitReviewInput, 'threads' | 'replies'> | null = null;
   async submitReview({ beforeWrite, beforePublish, ...input }: SubmitReviewInput): Promise<string> {
     await beforeWrite?.();
     await this.submitGate;
     if (this.submitFail) throw this.submitFail;
-    if (input.replies.length > 0) await beforePublish?.();
+    if (input.replies.length > 0) {
+      this.unpublished = input;
+      try {
+        await beforePublish?.();
+      } finally {
+        this.unpublished = null;
+      }
+    }
     this.submitted.push(input);
     return `PRR_${this.submitted.length}`;
   }
