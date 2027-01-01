@@ -64,21 +64,12 @@ interface Run {
   levels: number[];
   /** The samples that came from the microphone. */
   samples: number;
-  /** Whether this run silenced the other apps. */
-  mutedOthers: boolean;
   /** Whether the system opens the microphone now. An abort does not stop that. */
   acquiring: boolean;
   ended: boolean;
 }
 
 const ignore = () => {};
-
-/** Brings the sound of the other apps back. Call it after the microphone of the run closes. */
-function unmuteOthers(run: Run): void {
-  if (!run.mutedOthers || run.acquiring) return;
-  run.mutedOthers = false;
-  void bridge().speech.muteOthers(false).catch(ignore);
-}
 
 async function agentTerminal(sessionId: string): Promise<string | null> {
   const terminals = await request('terminals.list', { sessionId });
@@ -94,23 +85,34 @@ export function useSpeechController(): SpeechController {
   });
   const holding = useRef<Holding>(null);
   const current = useRef<Run | null>(null);
+  /** The runs that silenced the other apps and whose microphone can still be open. */
+  const silencers = useRef(new Set<Run>());
 
   const show = useCallback((run: Run, view: SpeechView) => {
     if (current.current === run) setState({ view, target: run.target });
   }, []);
 
-  const end = useCallback((run: Run, view: SpeechView) => {
-    if (run.ended) return;
-    run.ended = true;
-    run.opening.abort();
-    run.recorder?.close();
-    run.recorder = null;
-    unmuteOthers(run);
-    if (current.current !== run) return;
-    current.current = null;
-    holding.current = null;
-    setState({ view, target: view.phase === 'error' ? run.target : null });
+  /** Call it when the microphone of the run closes. The other apps play again after the last one. */
+  const unmuteOthers = useCallback((run: Run) => {
+    if (run.acquiring || !silencers.current.delete(run) || silencers.current.size > 0) return;
+    void bridge().speech.muteOthers(false).catch(ignore);
   }, []);
+
+  const end = useCallback(
+    (run: Run, view: SpeechView) => {
+      if (run.ended) return;
+      run.ended = true;
+      run.opening.abort();
+      run.recorder?.close();
+      run.recorder = null;
+      unmuteOthers(run);
+      if (current.current !== run) return;
+      current.current = null;
+      holding.current = null;
+      setState({ view, target: view.phase === 'error' ? run.target : null });
+    },
+    [unmuteOthers],
+  );
 
   /** Shows the levels of a run whose microphone is open and has given audio. */
   const showListening = useCallback(
@@ -151,7 +153,7 @@ export function useSpeechController(): SpeechController {
         }
         // A daemon from before the setting leaves it out.
         if (config.speech.muteOthers !== false) {
-          run.mutedOthers = true;
+          silencers.current.add(run);
           // A headset changes to call mode when the microphone opens, so the mute comes first.
           await speech.muteOthers(true).catch(ignore);
           if (run.ended) return;
@@ -172,8 +174,7 @@ export function useSpeechController(): SpeechController {
           run.opening.signal,
         ).finally(() => {
           run.acquiring = false;
-          // A newer run that silenced the apps brings them back itself.
-          if (run.ended && !current.current?.mutedOthers) unmuteOthers(run);
+          if (run.ended) unmuteOthers(run);
         });
         if (run.ended) {
           recorder.close();
@@ -187,7 +188,7 @@ export function useSpeechController(): SpeechController {
         fail(run, error);
       }
     },
-    [client, end, fail, showListening],
+    [client, end, fail, showListening, unmuteOthers],
   );
 
   const type = useCallback(
@@ -227,7 +228,6 @@ export function useSpeechController(): SpeechController {
         heard: false,
         levels: [],
         samples: 0,
-        mutedOthers: false,
         acquiring: false,
         ended: false,
       };
@@ -261,7 +261,7 @@ export function useSpeechController(): SpeechController {
       speech.stop().catch((error: unknown) => fail(run, error));
     });
     unmuteOthers(run);
-  }, [end, fail, show]);
+  }, [end, fail, show, unmuteOthers]);
 
   const cancelDraft = useCallback(
     (target: (text: string) => void) => {

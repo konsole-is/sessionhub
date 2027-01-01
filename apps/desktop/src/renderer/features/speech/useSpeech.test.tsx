@@ -397,6 +397,32 @@ describe('useSpeechController', () => {
       release(s);
       expect(s.speech.speech.muteOthers.mock.calls).toEqual([[true], [true], [false]]);
     });
+
+    it.each([
+      ['first', [0, 1]],
+      ['last', [1, 0]],
+    ])('waits for both microphones after two taps, when the first closes %s', async (_, order) => {
+      const s = setup();
+      const closed = [await tapDuringOpen(s)];
+      s.speech.speech.start.mockClear();
+      vi.mocked(openRecorder).mockClear();
+      closed.push(await tapDuringOpen(s));
+      await closed[order[0]!]!();
+      expect(s.speech.speech.muteOthers.mock.calls).toEqual([[true], [true]]);
+      await closed[order[1]!]!();
+      expect(s.speech.speech.muteOthers.mock.calls).toEqual([[true], [true], [false]]);
+    });
+
+    it('waits for the first microphone when a later dictation ends before it closes', async () => {
+      const s = setup();
+      const closed = await tapDuringOpen(s);
+      s.speech.speech.start.mockClear();
+      await listen(s);
+      release(s);
+      expect(s.speech.speech.muteOthers.mock.calls).toEqual([[true], [true]]);
+      await closed();
+      expect(s.speech.speech.muteOthers.mock.calls).toEqual([[true], [true], [false]]);
+    });
   });
 
   it('brings other apps back when the microphone fails', async () => {
