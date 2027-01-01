@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { mkdtempDisposableSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { defaultConfig, type Session, type SessionState } from '@sessionhub/protocol';
 import { memoryStore, quietNotifier, sessionRecord } from '../../test/helpers.ts';
@@ -8,6 +11,11 @@ import { SessionService } from './session-service.ts';
 
 /** Agent terminals whose shell has the process id 100 plus the number of the session. */
 class FakeHost extends EventEmitter {
+  isAlive = () => true;
+  runsJob = () => true;
+  refreshForeground = async () => {};
+  write = vi.fn();
+
   pid(id: string): number | null {
     return 100 + Number(id.replace('term-', ''));
   }
@@ -26,7 +34,7 @@ function setup(
     agent?: string;
     attentionKind?: Session['attentionKind'];
   }>,
-  rows: ProcessRow[],
+  rows: ProcessRow[] | Promise<ProcessRow[]>,
 ) {
   const store = memoryStore();
   sessions.forEach(({ state, agent = 'claude', attentionKind }, index) => {
@@ -54,10 +62,61 @@ function setup(
     config: () => defaultConfig(),
     readProcesses,
   });
-  return { service, readProcesses };
+  return { service, readProcesses, store };
 }
 
 describe('SessionService.restartStatus', () => {
+  it('blocks restart when Gemini receives Enter during the Claude process scan', async () => {
+    const scan = Promise.withResolvers<ProcessRow[]>();
+    const { service, readProcesses } = setup(
+      [{ state: 'idle' }, { state: 'starting', agent: 'gemini' }],
+      scan.promise,
+    );
+    using home = mkdtempDisposableSync(join(tmpdir(), 'sh-restart-'));
+    const state = join(home.path, 'state');
+    writeFileSync(state, 'gemini');
+    service.gemini.start('term-1', 's1', 'agy', home.path, state, () => null, 'sh');
+    await service.gemini.report(
+      {
+        sessionId: 's1',
+        launchId: 'term-1',
+        conversationId: 'original',
+        agentState: 'idle',
+        taskCount: 0,
+        toolConfirmationPending: false,
+        transcriptPath: null,
+        searchPath: '',
+      },
+      vi.fn(),
+    );
+    service.ownerTypes('term-1', 'Run the tests');
+    const checking = service.restartStatus();
+    expect(readProcesses).toHaveBeenCalledOnce();
+    service.ownerTypes('term-1', '\r');
+    scan.resolve(busy(999));
+    expect(await checking).toMatchObject({
+      safe: false,
+      midTurn: [{ id: 's1', state: 'idle' }],
+      background: [],
+    });
+  });
+
+  it('uses the current sessions when a Claude shell exits during the process scan', async () => {
+    const scan = Promise.withResolvers<ProcessRow[]>();
+    const { service, store } = setup([{ state: 'idle' }], scan.promise);
+    const checking = service.restartStatus();
+    store.updateSession('s0', { state: 'ended', needsReopen: true });
+    store.insertSession(sessionRecord({ id: 'new', agent: 'gemini', state: 'working' }));
+    scan.resolve(busy(100));
+    expect(await checking).toMatchObject({
+      safe: false,
+      midTurn: [{ id: 'new' }],
+      background: [],
+      live: [{ id: 'new' }],
+      needsReopen: [{ id: 's0' }],
+    });
+  });
+
   it('is not safe when an idle Claude Code session still runs commands', async () => {
     const { service } = setup([{ state: 'idle' }, { state: 'idle' }], busy(100));
     const status = await service.restartStatus();

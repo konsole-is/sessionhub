@@ -802,12 +802,7 @@ export class Daemon {
     if (session?.agent === 'gemini' && typeof trigger === 'number')
       this.store.recordGeminiStop(id, trigger);
     if (!session || !this.sessions.gemini.ownsTranscript(session)) return;
-    const status = this.sessions.gemini.stopCheck(id)();
-    const idle =
-      status?.agentState === 'idle' &&
-      status.taskCount === 0 &&
-      !status.toolConfirmationPending &&
-      status.transcriptPath === session.transcriptPath;
+    const idle = this.sessions.gemini.idleForReplyRecovery(session);
     let snapshot;
     let maxBytes;
     if (session.transcriptPath && typeof trigger !== 'number') {
@@ -1009,16 +1004,18 @@ export class Daemon {
           new Promise<null>((done) => setTimeout(done, this.reminderTimeoutMs, null).unref()),
         ]).catch(() => null),
       ]);
+      const geminiStop = gemini?.stopStatus?.();
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (
         this.pendingStops.get(session.id) !== event ||
-        (gemini && this.sessions.gemini.activeTurn(session.id) !== gemini.turn) ||
+        (gemini && geminiStop !== 'current') ||
         agentRun() !== run ||
         this.sessions.isStopping(session.id)
       ) {
         if (warning) this.checkoutWatch.takeBack(session.id, warning);
         if (
           gemini &&
+          geminiStop !== 'newerWork' &&
           !this.stopping &&
           this.store.getSession(session.id)?.agentSessionId === session.agentSessionId
         )
@@ -1620,7 +1617,7 @@ export class Daemon {
           'Sessionhub cannot identify a live Gemini turn for this call.',
           'unknown_session',
         );
-      gemini.resumeReminder(launch);
+      gemini.beginToolCall(launch, this.resetGeminiTurn);
       const turn = launch.turn;
       sameTurn = () => gemini.find(rootConversationId) === launch && launch.turn === turn;
     }

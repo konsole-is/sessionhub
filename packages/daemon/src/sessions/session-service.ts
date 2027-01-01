@@ -892,7 +892,13 @@ export class SessionService {
       options.confirmComment,
       options.canRetryFeedback,
       options.hasReadItem,
-      () => this.notifier.changed('sessions'),
+      {
+        recovered: (id, deliveryId, at) => this.gemini.recoveredSubmission(id, deliveryId, at),
+        questionAnswered: (id) => {
+          this.gemini.questionAnswered(id);
+          this.notifier.changed('sessions');
+        },
+      },
       options.geminiCommentAccepted,
       options.geminiNews,
       options.projectWakes,
@@ -1863,6 +1869,7 @@ export class SessionService {
       : undefined;
     return {
       connected: watch?.connected,
+      ...(watch && { stillIdle: watch.idle }),
       inUse() {
         return (
           !before || (before.length > 0 && !watch?.idle()) || !isDeepStrictEqual(before, claims())
@@ -2449,7 +2456,9 @@ export class SessionService {
       () => {
         if (!checkout.unchanged(gemini.connected ? sessionId : undefined)) return false;
         sessionUses = gemini.inUse() || otherSessionUses();
-        return !this.startsClosed && !sessionUses && !reserved() && !isHeldOpen(folder);
+        if (this.startsClosed || sessionUses || reserved() || isHeldOpen(folder)) return false;
+        sessionUses = !!gemini.stillIdle && !gemini.stillIdle();
+        return !sessionUses;
       },
       refresh,
     );
@@ -4612,30 +4621,32 @@ export class SessionService {
    * groups of their own.
    */
   async restartStatus(): Promise<RestartStatus> {
-    const records = this.store.listSessions().filter((session) => !session.outside);
-    const sessions = records.map(publicSession);
-    const live = sessions.filter(isLive);
+    const managedSessions = () => this.store.listSessions().filter((session) => !session.outside);
     // A session that waits on a question that it asked with end_turn ended its turn.
     const betweenTurns = (session: Session) =>
       session.state === 'idle' ||
       (session.state === 'needs_you' && session.attentionKind === 'question');
+    const idleClaudeShell = (session: Session) =>
+      betweenTurns(session) && this.isClaudeCode(session.agent)
+        ? this.agentShellPid(session.id)
+        : null;
+    let records = managedSessions();
+    let rows: ProcessRow[] = [];
+    if (records.some((session) => idleClaudeShell(session) !== null)) {
+      rows = await this.processes();
+      records = managedSessions();
+    }
+    const live = records.filter(isLive).map(publicSession);
     // A restart kills the watcher of a waiting session, so it counts as busy.
     const midTurn = live.filter(
       (session) =>
-        (session.state === 'working' ||
-          session.state === 'needs_you' ||
-          session.state === 'waiting') &&
-        !betweenTurns(session),
+        (session.state !== 'starting' && !betweenTurns(session)) ||
+        this.gemini.blocksRestart(session.id),
     );
-    const shells = live.flatMap((session) => {
-      if (!betweenTurns(session) || !this.isClaudeCode(session.agent)) return [];
-      const pid = this.agentShellPid(session.id);
-      return pid === null ? [] : [{ session, pid }];
+    const background = live.filter((session) => {
+      const pid = idleClaudeShell(session);
+      return pid !== null && runsBackgroundCommands(rows, pid);
     });
-    const rows = shells.length > 0 ? await this.processes() : [];
-    const background = shells
-      .filter(({ pid }) => runsBackgroundCommands(rows, pid))
-      .map(({ session }) => session);
     return {
       safe: midTurn.length === 0 && background.length === 0,
       midTurn,
@@ -4673,7 +4684,8 @@ export class SessionService {
     removeOldMcpLaunches(this.shellStateDir);
     this.recoverRegistrations();
     const interrupted = new Map<string, Interrupted>();
-    for (const session of this.store.listSessions()) {
+    for (const stored of this.store.listSessions()) {
+      const session = stored.agent === 'gemini' ? this.gemini.recoverQuestion(stored) : stored;
       if (this.store.value(pendingLaunchKey(session.id)) === '1') {
         this.endPendingLaunch(session.id);
         continue;

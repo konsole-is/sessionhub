@@ -1,29 +1,13 @@
 import { spawn } from 'node:child_process';
 import { connectToDaemon, resolvePaths } from '@sessionhub/protocol/node';
-import { ownerStatusLine } from '@sessionhub/daemon/gemini-status';
+import { geminiStatusReport, ownerStatusLine } from '@sessionhub/daemon/gemini-status';
 import { readStdin } from './hook.ts';
 
 async function report(raw: string, launchId: string, sessionId: string) {
-  let data;
-  try {
-    data = JSON.parse(raw) ?? {};
-  } catch {
-    data = {};
-  }
-  const { tool_confirmation_pending: toolConfirmationPending = false, task_count: taskCount = 0 } =
-    data;
+  const status = geminiStatusReport(raw, process.env.PATH ?? '');
   const client = await connectToDaemon(resolvePaths(), 300, { timeoutMs: 500 });
   try {
-    await client.request('gemini.status', {
-      sessionId,
-      launchId,
-      conversationId: data.conversation_id ?? '',
-      transcriptPath: data.transcript_path ?? null,
-      agentState: data.agent_state ?? '',
-      toolConfirmationPending,
-      taskCount,
-      searchPath: process.env.PATH ?? '',
-    });
+    await client.request('gemini.status', { sessionId, launchId, ...status });
   } finally {
     client.destroy();
   }

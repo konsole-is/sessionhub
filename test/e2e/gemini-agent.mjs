@@ -1,7 +1,8 @@
 import { execSync } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { setTimeout } from 'node:timers/promises';
 
 const args = process.argv.slice(2);
 const value = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
@@ -54,12 +55,10 @@ if (resume) {
   writeFileSync(join(home, 'resumed'), JSON.stringify([resume, value('--model')]));
 } else {
   hook('PreInvocation', { lastUserInput: 'Inspect this folder', invocationNum: 0 });
+  while (!existsSync(join(home, 'finish-turn'))) await setTimeout(25);
+  hook('Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL', continuationActive: false });
 }
 for await (const line of createInterface({ input: process.stdin })) {
-  if (line === 'stop') {
-    hook('Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL', continuationActive: false });
-  } else {
-    writeFileSync(join(home, 'submitted'), line);
-    process.exit(0);
-  }
+  writeFileSync(join(home, 'submitted'), line);
+  process.exit(0);
 }

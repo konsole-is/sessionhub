@@ -302,10 +302,11 @@ describe('McpTools.call', () => {
       vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
       vi.spyOn(sessions.gemini, 'find').mockReturnValue({
         sessionId: 'a',
+        startedAt: Date.now(),
         generation: 1,
         turnRevision: 1,
         activitySinceIdle: true,
-        turn: { hooksSeen: false },
+        turn: { hooksSeen: false, start: { at: Date.now(), revision: 2 } },
       });
       const gemini = { rootConversationId: 'root', conversationId: 'root' };
       expect(await tools.call({ ...caller, gemini }, 'end_turn', wait)).not.toContain(warning);

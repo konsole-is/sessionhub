@@ -3,6 +3,7 @@ import { mkdtempDisposableSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { GeminiStatus } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { z } from 'zod';
 import { readRegularFile } from '../fs/regular-file.ts';
@@ -18,18 +19,20 @@ interface StopOptions {
   timeoutMs?: number;
 }
 
-interface Conversation {
-  conversationId: string;
-  agentState: string;
-  taskCount: number;
-  toolConfirmationPending: boolean;
+type Conversation = Pick<
+  GeminiStatus,
+  'conversationId' | 'agentState' | 'taskCount' | 'subagents' | 'toolConfirmationPending'
+>;
+
+export function hasGeminiBackgroundWork(state: Conversation) {
+  return state.taskCount > 0 || !!state.subagents?.some((agent) => agent.status !== 'completed');
 }
 
-export function geminiIdle(state: Conversation | undefined, conversationId: string) {
+export function geminiIdle(state: Conversation | undefined, conversationId: string | null) {
   return (
     state?.conversationId === conversationId &&
     state.agentState === 'idle' &&
-    state.taskCount === 0 &&
+    !hasGeminiBackgroundWork(state) &&
     !state.toolConfirmationPending
   );
 }
@@ -63,11 +66,20 @@ function idleReports(file: string, { conversationId, transcriptPath }: ArchivedC
   const text = data.bytes.toString('utf8');
   if (data.truncated) return false;
   if (!text.endsWith('\0')) return;
-  let confirmed = false;
-  for (const raw of text.slice(0, -1).split('\0')) {
-    if (!/^start\r?\n/.test(raw)) return false;
-    const report = JSON.parse(raw.slice(raw.indexOf('\n') + 1));
-    if (!confirmed && startupStatus.safeParse(report).success) continue;
+  let confirmations = 0;
+  let pending = 0;
+  let sawIdle = false;
+  for (let raw of text.slice(0, -1).split('\0')) {
+    // Antigravity can start several callbacks before any of them writes a report.
+    // Overlapping callbacks count as one observation once they all finish.
+    while (/^start\r?\n/.test(raw)) {
+      pending++;
+      raw = raw.slice(raw.indexOf('\n') + 1);
+    }
+    if (!pending) return false;
+    pending--;
+    const report = JSON.parse(raw);
+    if (!sawIdle && startupStatus.safeParse(report).success) continue;
     const status = idleStatus.parse(report);
     if (
       status.conversation_id !== conversationId ||
@@ -75,9 +87,10 @@ function idleReports(file: string, { conversationId, transcriptPath }: ArchivedC
       (transcriptPath && status.transcript_path !== transcriptPath)
     )
       return false;
-    confirmed = true;
+    sawIdle = true;
+    if (!pending) confirmations++;
   }
-  return confirmed || undefined;
+  return (!pending && confirmations >= 2) || undefined;
 }
 
 function statusSettings(file: string) {

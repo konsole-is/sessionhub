@@ -1,7 +1,33 @@
 import { join } from 'node:path';
+import type { GeminiStatus } from '@sessionhub/protocol';
 import type { CliCommand } from '@sessionhub/protocol/node';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { geminiCommand, geminiHome } from './gemini-command.ts';
+
+export function geminiStatusReport(raw: string, searchPath: string): GeminiStatus {
+  let data;
+  try {
+    data = JSON.parse(raw) ?? {};
+  } catch {
+    data = {};
+  }
+  const {
+    tool_confirmation_pending: toolConfirmationPending = false,
+    task_count: taskCount = 0,
+    subagents,
+  } = data;
+  return {
+    conversationId: data.conversation_id ?? '',
+    transcriptPath: data.transcript_path ?? null,
+    agentState: data.agent_state ?? '',
+    toolConfirmationPending,
+    taskCount,
+    subagents: Array.isArray(subagents)
+      ? subagents.map((agent) => ({ status: agent?.status }))
+      : subagents,
+    searchPath,
+  };
+}
 
 export function ownerStatusLine(env = process.env, platform = process.platform) {
   const home = geminiHome(env, platform);
