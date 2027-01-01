@@ -42,6 +42,7 @@ type NonIdleStop = { at: number; canceledAt: number | undefined };
 
 interface Launch {
   sessionId: string;
+  reconnect?: 'awaitingStatus' | 'confirmingIdle';
   matches?: () => boolean;
   marker?: string;
   generation: number;
@@ -186,17 +187,18 @@ export class GeminiAdapter {
     foreground: () => number | null,
     shell: string,
   ) {
-    const turnRevision = ++this.revision;
+    const launch: Launch = { sessionId, generation: 0, turnRevision: ++this.revision };
+    if (this.store.getSession(sessionId)?.agentSessionId) launch.reconnect = 'awaitingStatus';
     if (state) {
       const file = resolve(state);
       const matches = () => readRegularFile(file, 16)?.bytes.toString() === 'gemini';
-      this.launches.set(terminalId, { sessionId, generation: 0, turnRevision, matches });
+      this.launches.set(terminalId, { ...launch, matches });
       return 'printf gemini >| ' + shellQuote(file.replaceAll('\\', '/')) + ' && ' + command;
     }
     makePrivateDir(dir);
     const marker = resolve(dir, terminalId + '.gemini.pid');
     const matches = () => Number(readRegularFile(marker, 16)?.bytes.toString()) === foreground();
-    this.launches.set(terminalId, { sessionId, generation: 0, turnRevision, matches, marker });
+    this.launches.set(terminalId, { ...launch, matches, marker });
     const fish = shell === 'fish';
     const script = 'set -C; /bin/ps -o pgid= -p $$ > "$0"' + (fish ? ' && echo ready' : '');
     const record = '/bin/sh -c ' + shellQuote(script) + ' ' + shellQuote(marker);
@@ -316,6 +318,11 @@ export class GeminiAdapter {
       client.nonIdleStop !== undefined || client.backgroundAt !== undefined;
     const confirmsWork = (client: Launch) => listedWork || (parentActive && workInProgress(client));
     const reportedAt = Date.now();
+    const firstReconnectReport =
+      launch.reconnect === 'awaitingStatus' &&
+      (agentState === 'idle' || parentActive || listedWork) &&
+      this.store.getSession(id)?.agentSessionId === conversationId;
+    if (firstReconnectReport) launch.reconnect = 'confirmingIdle';
     const claim = {
       conversationId,
       pending: true,
@@ -369,6 +376,7 @@ export class GeminiAdapter {
     }
     const active = parentActive || background;
     const idle = agentState === 'idle' && !active;
+    if (active || (idle && !firstReconnectReport)) delete launch.reconnect;
     const savedReport = hasSavedReport(session);
     const submittedAt = launch.pendingSubmissionAt;
     const continuesAfterStop =
@@ -483,9 +491,11 @@ export class GeminiAdapter {
     return timestamps.length ? Math.max(...timestamps) : undefined;
   }
 
-  hasBackgroundWork(sessionId: string) {
+  blocksRestart(sessionId: string) {
     const launch = this.running(sessionId);
-    return !!launch && this.latestBackgroundAt(launch) !== undefined;
+    return (
+      !!launch && (launch.reconnect !== undefined || this.latestBackgroundAt(launch) !== undefined)
+    );
   }
 
   private startTurnWithoutHook(
@@ -616,6 +626,7 @@ export class GeminiAdapter {
         !geminiIdle(status, agentSessionId)
       )
         return false;
+      if (launch.reconnect) return 'wait';
       if (!initial)
         return (
           !!input &&
@@ -640,7 +651,7 @@ export class GeminiAdapter {
     return () => {
       const launch = this.current(id);
       if (!launch || launch !== original || (launch.turn && launch.turn !== turn)) return;
-      if (launch.status === launch.staleStatus) return;
+      if (launch.reconnect || launch.status === launch.staleStatus) return;
       if (launch.status?.agentState === 'idle' && launch.turn && !launch.turn.afterIdle) return;
       return launch.status;
     };
@@ -752,6 +763,7 @@ export class GeminiAdapter {
     if (launch.status?.toolConfirmationPending)
       launch.status = { ...launch.status, toolConfirmationPending: false };
     this.advanceTurn(launch);
+    delete launch.reconnect;
     launch.idleAt = at;
     launch.turnEndedAt = Math.max(launch.turnEndedAt ?? at, at);
     delete launch.pendingSubmissionAt;

@@ -66,11 +66,11 @@ function idleReports(file: string, { conversationId, transcriptPath }: ArchivedC
   const text = data.bytes.toString('utf8');
   if (data.truncated) return false;
   if (!text.endsWith('\0')) return;
-  let confirmed = false;
+  let confirmations = 0;
   for (const raw of text.slice(0, -1).split('\0')) {
     if (!/^start\r?\n/.test(raw)) return false;
     const report = JSON.parse(raw.slice(raw.indexOf('\n') + 1));
-    if (!confirmed && startupStatus.safeParse(report).success) continue;
+    if (!confirmations && startupStatus.safeParse(report).success) continue;
     const status = idleStatus.parse(report);
     if (
       status.conversation_id !== conversationId ||
@@ -78,9 +78,9 @@ function idleReports(file: string, { conversationId, transcriptPath }: ArchivedC
       (transcriptPath && status.transcript_path !== transcriptPath)
     )
       return false;
-    confirmed = true;
+    confirmations++;
   }
-  return confirmed || undefined;
+  return confirmations >= 2 || undefined;
 }
 
 function statusSettings(file: string) {

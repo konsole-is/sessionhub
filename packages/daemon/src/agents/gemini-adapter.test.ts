@@ -554,6 +554,39 @@ it('keeps startup work through a malformed report until Gemini confirms idle', a
   expect((await daemon.sessions.restartStatus()).safe).toBe(true);
 });
 
+it.each(['approval', 'running subagent', 'idle'])(
+  'waits for confirmation of the first idle report on reconnect before shutdown (%s)',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    await detachGemini(a);
+    await daemon.sessions.reopen(a.id);
+    const resumed = await waitForLaunch(a.id);
+    const safe = async () => (await daemon.sessions.restartStatus()).safe;
+    expect(await safe()).toBe(false);
+    await resumed.status('fork');
+    await resumed.status('a', { agent_state: 'initializing' });
+    await resumed.status('a', { subagents: [{ status: 'completed' }] });
+    expect(await safe()).toBe(false);
+    await expect(daemon.sessions.stop(a.id)).rejects.toThrow(/Antigravity/);
+    expect(daemon.sessions.agentRunning(a.id)).toBe(true);
+
+    if (next === 'approval') {
+      await resumed.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
+      expect(a.session().attentionKind).toBe('permission');
+      expect(await safe()).toBe(false);
+    } else if (next === 'running subagent') {
+      await resumed.status('a', { subagents: [{ status: 'running' }] });
+      expect(a.session().state).toBe('working');
+      expect(await safe()).toBe(false);
+    }
+    await resumed.status('a');
+    expect(await safe()).toBe(true);
+    await daemon.sessions.stop(a.id);
+    expect(a.session().state).toBe('ended');
+  },
+);
+
 it.each(['none', 'malformed', 'fork'])(
   'retains the first pending background claim on reconnect after an interruption (%s)',
   async (interruption) => {
@@ -1022,7 +1055,10 @@ it.each(['unowned', 'idle', 'working', 'task', 'permission', 'reconnect'])(
     const resumed = await waitForLaunch(a.id);
     await resumed.status('fork');
     expect(replies()).toEqual([]);
-    if (mode !== 'idle') {
+    if (mode === 'idle') {
+      await resumed.status('a');
+      expect(replies()).toEqual([]);
+    } else {
       await resumed.status('a', {
         agent_state: mode === 'working' || mode === 'reconnect' ? 'tool_use' : 'idle',
         task_count: mode === 'task' ? 1 : 0,
@@ -1282,7 +1318,11 @@ it.each(['running', 'partial', 'prefix', 'stop', 'lost stop', 'early stop'])(
     if (mode === 'stop' || mode === 'early stop') {
       await resumed.status('a', { agent_state: 'working' });
       await stop('a', { continuationActive: true });
-    } else await resumed.status('a');
+    } else {
+      await resumed.status('a');
+      expect(messages()).toEqual(['Explain.']);
+      await resumed.status('a');
+    }
     expect(messages()).toEqual(progressOnly ? ['Explain.', 'Investigating.'] : ['Explain.']);
     writeGeminiTurns(file, [prompt, progress, finalAnswer]);
     await resumed.status('a');
@@ -1321,6 +1361,8 @@ it.each(['final', 'cancel'])(
     await daemon.sessions.reopen(a.id);
     const resumed = await waitForLaunch(a.id);
     await resumed.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    await resumed.status('a');
     expect(messages()).toEqual(['Explain.', 'Investigating.']);
     rpc.close();
     await daemon.stop();
@@ -1328,6 +1370,7 @@ it.each(['final', 'cancel'])(
     await boot();
     await waitFor(() => !a.session().needsReopen);
     const again = await waitForLaunch(a.id);
+    await again.status('a');
     await again.status('a');
     if (mode === 'cancel') await stop('a', { terminationReason: 'ERROR' });
     expect(messages()).toEqual(mode === 'cancel' ? ['Explain.'] : ['Explain.', 'Final answer.']);
@@ -1410,7 +1453,8 @@ it.each(['working', 'idle', 'canceled'])(
     writeGeminiTurns(file, [prompt, progress]);
     await daemon.sessions.reopen(a.id);
     const resumed = await waitForLaunch(a.id);
-    if (mode === 'working') await resumed.status('a', { agent_state: 'working' });
+    await resumed.status('a', { agent_state: mode === 'working' ? 'working' : 'idle' });
+    expect(messages()).toEqual(['Explain.']);
     await resumed.status('a');
     expect(messages()).toEqual(['Explain.', 'Investigating.']);
     if (mode === 'canceled') {
@@ -1559,6 +1603,7 @@ it.skipIf(process.platform === 'win32').each([
     await daemon.sessions.geminiMessages.settle();
     expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
     if (recovery === 'reconnect') await pending;
+    if (state === 'idle') await resumed.status('a');
     if (state === 'working') {
       expect(messages()).toEqual([...prior, 'Explain.']);
       records.push({ type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'Final answer.' });
@@ -2635,6 +2680,11 @@ it.skipIf(process.platform === 'win32').each(['empty', 'late', 'input', 'changed
     if (mode === 'replaced') {
       renameSync(file, file + '.old');
       writeFileSync(file, '');
+    }
+    if (mode !== 'late') {
+      const before = readFileSync(file, 'utf8');
+      await status(file);
+      expect(readFileSync(file, 'utf8')).toBe(before);
     }
     await status(file);
     if (mode === 'changed' || mode === 'input' || mode === 'replaced') {

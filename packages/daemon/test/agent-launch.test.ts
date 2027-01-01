@@ -482,6 +482,7 @@ describe('starting agents and typing to them', () => {
                 send(JSON.stringify({ conversation_id: "", session_id: "", agent_state: "authenticating" }));
                 send(JSON.stringify({ conversation_id: "", agent_state: "initializing" }));
                 send(input);
+                if (!fs.existsSync(file + ".once")) send(input);
               ' "$5" "$3" ;;
             *--server*)
               if test -f "$HOME/attach-fail"; then echo 'connection refused' >&2; exit 1; fi
@@ -624,6 +625,13 @@ describe('starting agents and typing to them', () => {
         conversation({ task_count: 1 });
         expect(await list()).toMatchObject([{ state: 'in_use' }]);
       });
+
+      it('keeps an archived Gemini worktree with only one idle report on reconnect', async () => {
+        const { list } = await archivedWorktree();
+        conversation({ subagents: [{ status: 'completed' }] });
+        writeFileSync(join(home, 'conversation.once'), '');
+        expect(await list()).toMatchObject([{ state: 'in_use' }]);
+      }, 15_000);
 
       it('removes a clean archived Gemini worktree after confirming idle again', async () => {
         const { path, remove } = await archivedWorktree();
@@ -1345,6 +1353,9 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(join(cwd, '.git'))).toBe(true);
         await daemon.sessions.reopen(id);
         expect(await launchArgs(id)).toEqual(['--server', '--conversation', 'original']);
+        await status(0);
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
         await status(0);
         await daemon.sessions.archive(id, 'archive');
         expect(existsSync(cwd)).toBe(false);

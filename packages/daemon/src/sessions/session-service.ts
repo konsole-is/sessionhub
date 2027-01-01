@@ -4610,7 +4610,7 @@ export class SessionService {
     const midTurn = live.filter(
       (session) =>
         (session.state !== 'starting' && !betweenTurns(session)) ||
-        this.gemini.hasBackgroundWork(session.id),
+        this.gemini.blocksRestart(session.id),
     );
     const shells = live.flatMap((session) => {
       if (!betweenTurns(session) || !this.isClaudeCode(session.agent)) return [];
