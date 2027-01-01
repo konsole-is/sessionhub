@@ -235,15 +235,14 @@ export class ReviewPoller {
       }
       for (const { review, ref } of entries) {
         const read = reads.get(itemKey(ref));
-        let refresh: Promise<void> | undefined;
+        let refresh: number | undefined;
         try {
           if (read instanceof RateLimitError) this.limitedUntil.set(hostId, read.until);
           if (read instanceof Error) throw read;
           if (read && read !== 'missing' && read.kind === 'pr') {
             await this.follow(review, read, starts.get(review.sessionId)!, host.viewer());
             // A refresh can take over this poll, but only the poll tells the agent about new replies.
-            const latest = this.takenRead.get(review.sessionId);
-            if (latest && latest > number) refresh = this.refreshing.get(latest);
+            refresh = this.newerRefresh(review.sessionId, number);
           }
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
@@ -258,9 +257,21 @@ export class ReviewPoller {
     await Promise.all(deferred);
   }
 
-  private async finishRead(review: ReviewRecord, refresh: Promise<void> | undefined) {
+  private newerRefresh(sessionId: string, read: number) {
+    const latest = this.takenRead.get(sessionId);
+    return latest && latest > read && this.refreshing.has(latest) ? latest : undefined;
+  }
+
+  private async finishRead(review: ReviewRecord, refresh: number | undefined) {
+    while (refresh) {
+      try {
+        await this.refreshing.get(refresh);
+      } catch (error) {
+        this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
+      }
+      refresh = this.newerRefresh(review.sessionId, refresh);
+    }
     try {
-      if (refresh) await refresh;
       await this.reviews.moveToHead(review.sessionId);
     } catch (error) {
       this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
@@ -598,7 +609,14 @@ export class ReviewPoller {
         const following = patch.following ?? this.followingOf(sessionId);
         patch.following = withFoundUpdates(following, patch.hostData);
       }
-      const { submitted } = current.following;
+      const { submitted, approvedDiff } = patch.following ?? current.following;
+      if (readIsNewer && approvedDiff?.unconfirmed && approved?.id === approvedDiff.reviewId) {
+        const { unconfirmed: _, ...confirmed } = approvedDiff;
+        patch.following = {
+          ...(patch.following ?? this.followingOf(sessionId)),
+          approvedDiff: confirmed,
+        };
+      }
       if (
         readIsNewer &&
         submitted &&

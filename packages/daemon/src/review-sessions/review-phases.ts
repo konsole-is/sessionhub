@@ -23,6 +23,13 @@ import {
 import { unreadComments } from './points.ts';
 import { reviewEvents } from './review-events.ts';
 
+function confirmedApproval(review: ReviewRecord, head = review.head) {
+  return (
+    !review.following.approvedDiff?.unconfirmed &&
+    approvalCounts({ head, hostData: review.hostData })
+  );
+}
+
 function pendingSubmission(review: ReviewRecord) {
   const { submitted, assessment } = review.following;
   if (!submitted || review.hostData.sentReviews.some(({ id }) => id === submitted.id)) return null;
@@ -70,7 +77,7 @@ export function reviewTurn(
   )
     return moment.agentRuns ? 'agent' : 'stopped';
   if (pending === 'approve' || wait === 'own') return undefined;
-  if (wait === 'approved') return approvalCounts(review) ? 'approved' : undefined;
+  if (wait === 'approved') return confirmedApproval(review) ? 'approved' : undefined;
   return 'author';
 }
 
@@ -339,7 +346,7 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
   const { hostData, following } = review;
   const { headRefOid: head, baseAtClosure } = hostData;
   if (!head || !baseAtClosure?.mergeBase) return false;
-  if (review.isOwn || following.submitted || !approvalCounts({ head, hostData })) return false;
+  if (review.isOwn || following.submitted || !confirmedApproval(review, head)) return false;
   const { assessment, approvedDiff } = following;
   const { mergeBase: base, name: branch } = baseAtClosure;
   const approved = hostData.sentReviews.findLast(({ state }) => state === 'approved');
@@ -423,7 +430,7 @@ function reviewPhases(
     : ready || advice?.outcome === 'approve';
   if (!review.isOwn && !checking && approving) {
     if (pending === 'approve') approve.state = 'doing';
-    else if (wait === 'approved') approve.state = approvalCounts(review) ? 'done' : 'doing';
+    else if (wait === 'approved') approve.state = confirmedApproval(review) ? 'done' : 'doing';
     else approve.state = wait === null ? 'doing' : 'waiting';
     if (wait === 'failed') approve.note = 'Approval failed.';
     if (!showFollowUp) return [first, approve];

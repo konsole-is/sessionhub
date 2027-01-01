@@ -692,6 +692,48 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await turn()).toBe('approved');
   });
 
+  it.each(['APPROVED', 'DISMISSED'])(
+    'keeps the automatic approval step open until the host counts the approval (%s)',
+    async (state) => {
+      const { client, daemon, host } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const before = { reviews: { nodes: world.ownReviews() } };
+      await poll([], before);
+      await client.request('reviews.setPermission', { sessionId, permission: 'after_review' });
+      await assess({ outcome: 'approve', reason: 'Everything is settled.' });
+      await daemon.reviewApprover.run(sessionId);
+      expect(host.submitted).toMatchObject([{ event: 'approve' }]);
+      expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'doing']);
+      expect(step().state).toBe('doing');
+      expect(await turn()).toBeUndefined();
+      await poll([], before);
+      expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'doing']);
+      expect(step().state).toBe('doing');
+      const sent = { ...world.ownReviews().at(-1)!, state };
+      const reviews = { nodes: [...before.reviews.nodes, sent] };
+      await poll([], { reviews });
+      expect(host.submitted).toHaveLength(1);
+      if (state === 'DISMISSED') {
+        expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+        expect(step().state).not.toBe('done');
+        expect(await turn()).not.toBe('approved');
+        await poll([], { ...closePullRequest('CLOSED'), reviews });
+        await status();
+        expect(step().state).toBe('waiting');
+        return;
+      }
+      expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('done');
+      expect(await turn()).toBe('approved');
+    },
+  );
+
   it('shows new feedback sent after Sessionhub approved a review', async () => {
     await report();
     await poll([]);
@@ -700,6 +742,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     await client.request('reviews.setPermission', { sessionId, permission: 'after_review' });
     await assess({ outcome: 'approve', reason: 'Everything is settled.' });
     await daemon.reviewApprover.run(sessionId);
+    await poll([]);
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
     const request = asked();
     const followUp = world.ownReview('R_2', 'COMMENTED', repo.head, request.createdAt);
@@ -2514,8 +2557,10 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it('notifies the next review while a refresh takes over the first one', async () => {
+  it('notifies the next review while the first waits for the latest refresh to deliver a reply', async () => {
     const { daemon, host, repo } = world.env;
+    const question = asked();
+    await poll([thread('T_1', [question])]);
     const first = world.record();
     const other = sessionRecord({ id: 'other', cwd: repo.dir });
     daemon.store.insertSession(other);
@@ -2526,9 +2571,9 @@ describe('the phases of a review session', manyGitCommands, () => {
       url: 'https://github.com/acme/widgets/pull/2',
       createdAt: first.createdAt + 1,
     });
-    world.answer([], { reviews: { nodes: [] } });
     const start = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
+    const latest = Promise.withResolvers<void>();
     const fetch = host.fetchItems.bind(host);
     vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
       const snapshot = await fetch(refs);
@@ -2544,8 +2589,9 @@ describe('the phases of a review session', manyGitCommands, () => {
         await release.promise;
         return true;
       });
-    const poll = daemon.reviewPoller.poll();
+    const polling = daemon.reviewPoller.poll();
     const refresh = daemon.reviewPoller.refresh(first.sessionId);
+    let newer: Promise<string | null> | undefined;
     try {
       await waitFor(() => git.mock.calls.length > 0);
       start.resolve();
@@ -2556,13 +2602,30 @@ describe('the phases of a review session', manyGitCommands, () => {
       );
       expect(move).not.toHaveBeenCalledWith(first.sessionId);
       expect(announce).not.toHaveBeenCalledWith(first.sessionId);
+      world.answer([
+        thread('T_1', [question, comment('answer', world.author, 'Fixed the export.')]),
+      ]);
+      const fetching = Promise.withResolvers<void>();
+      git.mockImplementationOnce(async () => {
+        fetching.resolve();
+        await latest.promise;
+        return true;
+      });
+      newer = daemon.reviewPoller.refresh(first.sessionId);
+      await fetching.promise;
+      release.resolve();
+      await refresh;
+      expect(move).not.toHaveBeenCalledWith(first.sessionId);
+      expect(announce).not.toHaveBeenCalledWith(first.sessionId);
     } finally {
       start.resolve();
       release.resolve();
-      await Promise.all([poll, refresh]);
+      latest.resolve();
+      await Promise.all([polling, refresh, newer]);
     }
     expect(move).toHaveBeenCalledWith(first.sessionId);
     expect(announce).toHaveBeenCalledWith(first.sessionId);
+    expect(world.sends()).toEqual([expect.stringContaining('Fixed the export.')]);
   });
 
   it.each(['new', 'existing'])(

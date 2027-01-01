@@ -742,6 +742,8 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     expect(await turn()).toBe('author');
     await assess(approve);
     await settle();
+    expect(await turn()).toBeUndefined();
+    await poll([]);
     expect(await turn()).toBe('approved');
     await poll([], { headRefOid: push({ 'added.txt': 'new\nmore\n' }) });
     expect(await turn()).toBe('agent');
