@@ -4,6 +4,7 @@ import type {
   HostReview,
   HostReviewThread,
   PointMatch,
+  ReviewEvent,
   ReviewOutcome,
   ReviewPermission,
   ReviewPoint,
@@ -245,6 +246,8 @@ export interface SentUpdate {
 
 /** What sessionhub keeps to follow a pull request after the owner's review. */
 export interface Following {
+  /** The last review submitted in the app, which the host may not list yet. */
+  submitted?: { id: string; event: ReviewEvent };
   /** Null until the owner chose, which is the same as `ask`. */
   permission: ReviewPermission | null;
   /** Oldest first. */

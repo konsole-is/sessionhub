@@ -77,6 +77,30 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
   });
 
+  it.each(['request_changes', 'approve'] as const)(
+    'shows a submitted %s while the host still lists the previous review',
+    async (event) => {
+      await report();
+      const { client, repo } = world.env;
+      const previous =
+        event === 'approve'
+          ? world.ownReviews()
+          : [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())];
+      await poll([], { reviews: { nodes: previous } });
+      await client.request('reviews.submit', {
+        sessionId: world.session.id,
+        event,
+        body: event === 'approve' ? '' : 'Keep empty rows.',
+        head: repo.head,
+      });
+      expect(world.record().hostData.sentReviews.at(-1)?.id).toBe('R_1');
+      const current = event === 'approve' ? 'Approve the pull request' : 'Wait for the author';
+      expect(await phases()).toContainEqual([current, 'doing']);
+      await poll([], { reviews: { nodes: [...previous, ...world.ownReviews().slice(1)] } });
+      expect(await phases()).toContainEqual([current, event === 'approve' ? 'done' : 'doing']);
+    },
+  );
+
   it('moves between the author and the reviewer without another status report', async () => {
     await report();
     const first = await status();
@@ -264,8 +288,15 @@ describe('the phases of a review session', manyGitCommands, () => {
         await poll([], { ...talk, ...approved });
         await assess({ concerns: [decide(id, { decision: 'waiting' })] });
       }
-      expect((await world.view()).concerns).toMatchObject([{ group: 'waiting' }]);
+      const { concerns } = await world.view();
+      expect(concerns).toMatchObject([{ group: 'waiting' }]);
       expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+      await world.env.client.request('reviews.settle', {
+        sessionId: world.session.id,
+        id: concerns![0]!.id,
+        settled: true,
+      });
+      expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
     },
   );
 

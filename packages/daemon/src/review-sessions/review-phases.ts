@@ -110,7 +110,15 @@ export function reviewProgress(
 function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
   const { assessment } = review.following;
   const latest = review.hostData.sentReviews.findLast(({ state }) => state === 'approved');
-  if (latest && assessment?.outcome === 'wait' && assessment.at > latest.submittedAt) return true;
+  if (latest && assessment?.outcome === 'wait' && assessment.at > latest.submittedAt) {
+    const settled = Object.values(review.concernMarks).some(
+      (mark) => mark.group === 'settled' && mark.at >= assessment.at,
+    );
+    const removed = review.following.points.some(
+      (point) => point.removed && (point.changedAt ?? 0) >= assessment.at,
+    );
+    if (!settled && !removed) return true;
+  }
   const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
   if (open.length === 0) return false;
   const approval = ownApproval(review);
@@ -155,7 +163,19 @@ function reviewPhases(
   const author: Phase = { title: waitForAuthor, state: 'next' };
   const changes: Phase = { title: reviewChanges, state: 'next' };
   const approve: Phase = { title: approval, state: 'next' };
-  const feedback = hostData.sentReviews.some((sent) => sent.state !== 'approved');
+  const { submitted } = following;
+  const pending =
+    submitted &&
+    submitted.id === review.coveredReview &&
+    review.reviewedHead === review.head &&
+    !hostData.sentReviews.some(({ id }) => id === submitted.id) &&
+    !following.assessment
+      ? submitted.event
+      : null;
+  const feedback =
+    pending === 'request_changes' ||
+    pending === 'comment' ||
+    hostData.sentReviews.some((sent) => sent.state !== 'approved');
   const showFollowUp = feedback || steps.has(author.title) || steps.has(changes.title);
   const sent =
     review.reviewedHead !== null ||
@@ -168,7 +188,8 @@ function reviewPhases(
     if (showFollowUp && !review.isOwn) {
       history.push({ ...author, state: 'done' }, { ...changes, state: 'done' });
     }
-    if (approvalCounts(review)) history.push({ ...approve, state: 'done' });
+    if (pending === 'approve' || (!pending && approvalCounts(review)))
+      history.push({ ...approve, state: 'done' });
     return [...history, end];
   }
   const advice = calls.find((call) => call.advice)?.advice;
@@ -178,8 +199,10 @@ function reviewPhases(
   const writing = moment.unsent.comments > 0;
   const openConcern = turn === 'approved' && feedbackAfterApproval(review, moment);
   const ready = !needsOwner && !writing && !openConcern && (turn === 'approved' || wait === null);
-  if (!review.isOwn && !checking && (ready || advice?.outcome === 'approve')) {
-    if (turn === 'approved') approve.state = approvalCounts(review) ? 'done' : 'doing';
+  const approving = pending ? pending === 'approve' : ready || advice?.outcome === 'approve';
+  if (!review.isOwn && !checking && approving) {
+    if (pending === 'approve') approve.state = 'doing';
+    else if (turn === 'approved') approve.state = approvalCounts(review) ? 'done' : 'doing';
     else approve.state = wait === null ? 'doing' : 'waiting';
     if (wait === 'failed') approve.note = 'Approval failed.';
     if (!showFollowUp) return [first, approve];
