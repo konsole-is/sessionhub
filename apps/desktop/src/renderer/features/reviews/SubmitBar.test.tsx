@@ -378,6 +378,7 @@ describe('SubmitBar', () => {
     const view = reviewView({
       pullRequest: reviewPullRequest({ isOwn: true }),
       canFinishSelfReview: true,
+      selfReviewFeedback: 'feedback-before',
     });
     const { user, request, on } = show(view, { 'reviews.finishSelfReview': () => null });
     const finish = screen.getByRole('button', { name: 'Finish self-review' });
@@ -389,10 +390,49 @@ describe('SubmitBar', () => {
       head: view.head,
       base: view.base,
       baseRefName: view.pullRequest.baseRefName,
+      feedback: view.selfReviewFeedback,
     });
     expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
     expect(screen.queryByText(/Your review is on GitHub/)).toBeNull();
   });
+
+  it.each(['same', 'retargeted'])(
+    'records the finished self-review before refetch only on the same diff (%s)',
+    async (target) => {
+      const view = reviewView({
+        pullRequest: reviewPullRequest({ isOwn: true }),
+        canFinishSelfReview: true,
+      });
+      const { user, client, on } = show(view, { 'reviews.finishSelfReview': () => null });
+      const cached =
+        target === 'same'
+          ? view
+          : {
+              ...view,
+              pullRequest: { ...view.pullRequest, baseRefName: 'release' },
+            };
+      const key = ['reviews', view.sessionId];
+      client.setQueryData(key, cached);
+      const read = Promise.withResolvers<void>();
+      const reload = vi.spyOn(client, 'invalidateQueries').mockReturnValue(read.promise);
+      try {
+        await user.click(screen.getByRole('button', { name: 'Finish self-review' }));
+        await waitFor(() => expect(reload).toHaveBeenCalled());
+        const current = client.getQueryData<View>(key)!;
+        if (target === 'same') {
+          expect(current.reviewedHead).toBe(view.head);
+          expect(current.changedSinceReview).toEqual([]);
+          expect(current.canFinishSelfReview).toBeFalsy();
+          expect(on.onSent).toHaveBeenCalledOnce();
+        } else {
+          expect(current).toEqual(cached);
+          expect(on.onSent).not.toHaveBeenCalled();
+        }
+      } finally {
+        read.resolve();
+      }
+    },
+  );
 
   it('offers only Comment on the pull request of the owner', async () => {
     const { user } = show(reviewView({ overall, pullRequest: reviewPullRequest({ isOwn: true }) }));

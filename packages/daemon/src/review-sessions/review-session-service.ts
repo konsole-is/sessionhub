@@ -120,6 +120,7 @@ import {
 import type { ProposalRow } from './proposals.ts';
 import { dueRound, roundWait, takesProposals, type UnsentRound } from './rounds.ts';
 import {
+  confirmedApproval,
   needsTargetCheck,
   reviewProgress,
   reviewTurn,
@@ -189,6 +190,24 @@ async function verifyLiveDiff(review: ReviewRecord, live: ReviewTarget | null): 
     (await mergeBase(mainCheckout, head, live.baseRefOid)) !== base
   )
     throw new ReviewTargetChanged();
+}
+
+function selfReviewFeedback({ hostData, hostThreads }: ReviewRecord): string | undefined {
+  const { viewer, comments, reviews, changesRequested } = hostData;
+  const external = (entries: HostComment[]) =>
+    entries
+      .filter(({ author, pending }) => !pending && author.login !== viewer)
+      .map(({ id, body, editedAt }) => [id, body, editedAt]);
+  const feedback = [
+    ...external(comments),
+    ...reviews.map(({ id, state, body, editedAt }) => [id, state, body, editedAt]),
+    ...hostThreads.flatMap(({ id, resolved, comments }) =>
+      external(comments).map((comment) => [id, resolved, comment]),
+    ),
+  ];
+  return changesRequested || feedback.length
+    ? textId(JSON.stringify([changesRequested, feedback]))
+    : undefined;
 }
 
 /**
@@ -522,7 +541,10 @@ export class ReviewSessionService {
       head: review.head,
       base: review.base,
       reviewedHead: review.reviewedHead,
-      ...(this.canFinishSelfReview(review) && { canFinishSelfReview: true }),
+      ...(this.canFinishSelfReview(review) && {
+        canFinishSelfReview: true,
+        selfReviewFeedback: selfReviewFeedback(review),
+      }),
       changedSinceReview,
       workspace: await this.workspace(sessionId, root, review, files, unknown),
       threads: this.privateThreads(sessionId, root),
@@ -561,11 +583,15 @@ export class ReviewSessionService {
   private approvalOf(review: ReviewRecord): ReviewApproval {
     const { following, sessionId } = review;
     const permission = permissionOf(following);
+    const wait = approvalWait(review, this.momentOf(sessionId));
     return {
       permission,
       onSubmit:
         following.permission === null ? this.settings().follow.approve : permission !== 'ask',
-      waitsOn: approvalWait(review, this.momentOf(sessionId)),
+      waitsOn:
+        wait === 'approved' && following.approvedDiff?.unconfirmed && !confirmedApproval(review)
+          ? 'confirming'
+          : wait,
       sent: following.approvals.flatMap(({ reviewId, reason }) =>
         reviewId === null ? [] : { reviewId, reason },
       ),
@@ -2123,14 +2149,21 @@ export class ReviewSessionService {
     );
   }
 
-  finishSelfReview({ sessionId, head, base, baseRefName }: ParamsOf<'reviews.finishSelfReview'>) {
+  finishSelfReview({
+    sessionId,
+    head,
+    base,
+    baseRefName,
+    feedback,
+  }: ParamsOf<'reviews.finishSelfReview'>) {
     return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       if (
         review.head !== head ||
         review.base !== base ||
         review.baseRefName !== baseRefName ||
-        !this.canFinishSelfReview(review)
+        !this.canFinishSelfReview(review) ||
+        feedback !== selfReviewFeedback(review)
       )
         throw new RpcError(
           'Check the current diff and comments before finishing the self-review.',

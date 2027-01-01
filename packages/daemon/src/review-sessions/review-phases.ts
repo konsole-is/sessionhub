@@ -24,10 +24,18 @@ import {
 import { unreadComments } from './points.ts';
 import { reviewEvents } from './review-events.ts';
 
-function confirmedApproval(review: ReviewRecord, head = review.head) {
+export function confirmedApproval(review: ReviewRecord, head = review.head) {
+  const { hostData, following } = review;
+  if (!approvalCounts({ head, hostData })) return false;
+  const pending = following.approvedDiff;
+  if (!pending?.unconfirmed) return true;
+  const counted = hostData.sentReviews.findLast(({ state }) => state === 'approved')!;
+  if (counted.id === pending.reviewId) return false;
+  const sent = following.approvals.find(({ reviewId }) => reviewId === pending.reviewId);
   return (
-    !review.following.approvedDiff?.unconfirmed &&
-    approvalCounts({ head, hostData: review.hostData })
+    !!sent &&
+    !sent.known.includes(counted.id) &&
+    counted.submittedAt > (sent.sentAt ?? sent.assessedAt)
   );
 }
 
@@ -205,9 +213,9 @@ export function reviewProgress(
       end &&
       (before !== 'done' || reviewBeforeClose || old.items?.some((item) => item.state !== 'done'))
     )
-      saved.reviewBeforeClose = reviewBeforeClose ?? {
+      saved.reviewBeforeClose = {
         state: before,
-        items: old.items?.map((item) => item.state) ?? [],
+        items: old.items?.map((item, index) => reviewBeforeClose?.items[index] ?? item.state) ?? [],
       };
     if (isEnd(old) || skipped.has(old.title)) saved.title = `Earlier review (${old.title})`;
     const stepId = steps.get(saved.title);
@@ -215,7 +223,10 @@ export function reviewProgress(
     const update = reported.find(({ title }) => title === saved.title);
     if ((before !== 'done' || old.reviewPhase === 'linked') && moveApproval(saved)) {
       if (saved.stepId) saved.reviewPhase = 'linked';
-      else delete saved.reviewPhase;
+      else {
+        delete saved.reviewPhase;
+        if (saved.reviewBeforeClose) saved.reviewBeforeClose.state = 'done';
+      }
       if (
         !saved.stepId &&
         !saved.note &&
@@ -247,7 +258,10 @@ export function reviewProgress(
         };
         if ((state !== 'done' || item.followsApproval) && moveApproval(kept)) {
           if (kept.stepId) kept.followsApproval = true;
-          else delete kept.followsApproval;
+          else {
+            delete kept.followsApproval;
+            if (saved.reviewBeforeClose) saved.reviewBeforeClose.items[index] = 'done';
+          }
         }
         return kept;
       });

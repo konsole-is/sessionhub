@@ -172,6 +172,7 @@ export interface AutomaticReview {
 export interface Approval extends AutomaticReview {
   reason: string;
   assessedAt: number;
+  sentAt?: number;
   base?: string;
   baseRefName?: string;
   /** The manual review still awaiting confirmation when the agent sent this approval. */
@@ -457,9 +458,10 @@ export function discussionAtClosure(review: ReviewRecord): ReviewRecord {
         return [];
       }
       if ((entry.editedAt ?? 0) <= at) return [entry];
-      return [
-        { ...entry, editedAt: 'submittedAt' in entry ? undefined : null, ...originals?.[entry.id] },
-      ];
+      const original = originals?.[entry.id];
+      if (original) return [{ ...entry, ...original }];
+      if ('submittedAt' in entry) return [{ ...entry, body: '', editedAt: undefined }];
+      return [{ ...entry, editedAt: null }];
     });
   };
   return {
@@ -467,7 +469,7 @@ export function discussionAtClosure(review: ReviewRecord): ReviewRecord {
     hostData: {
       ...hostData,
       comments: before(hostData.comments),
-      reviews: before(hostData.reviews),
+      reviews: before(hostData.reviews).filter(({ body }) => body.trim() !== ''),
       sentReviews: before(hostData.sentReviews),
     },
     hostThreads: review.hostThreads

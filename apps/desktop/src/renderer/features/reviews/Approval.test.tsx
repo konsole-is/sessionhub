@@ -65,6 +65,7 @@ describe('the approval of a review', () => {
     ['pending', 'Waits for your pending review on GitHub'],
     ['failed', 'GitHub refused it'],
     ['permission', 'Ready to approve'],
+    ['confirming', 'Waiting for GitHub to confirm approval'],
     ['approved', 'Approved'],
     [null, 'Every concern is settled'],
   ])('that waits on %s says "%s"', async (waitsOn, text) => {

@@ -48,7 +48,7 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     ]);
     const { approval, advice, host } = await view();
     expect(approval).toMatchObject({
-      waitsOn: 'approved',
+      waitsOn: 'confirming',
       sent: [{ reviewId: 'PRR_1', reason: 'All is settled.' }],
     });
     expect(advice).toBeNull();
@@ -63,6 +63,7 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     ]);
     await poll([]);
     await settle();
+    expect((await view()).approval?.waitsOn).toBe('approved');
     expect(approvals()).toHaveLength(1);
     expect(world.alerts).toHaveLength(1);
   });

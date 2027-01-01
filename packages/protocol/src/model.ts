@@ -1370,6 +1370,8 @@ export interface ReviewView {
   reviewedHead: string | null;
   /** The owner can finish this review without sending anything to the host. */
   canFinishSelfReview?: true;
+  /** Return this with Finish self-review so new feedback requires another look. */
+  selfReviewFeedback?: string;
   /**
    * The files that the pull request itself changed since `reviewedHead`, without what a merge of
    * the base branch brought. Null without an earlier review, or when its commit is gone.
@@ -1463,6 +1465,7 @@ export type ApprovalWait =
   | 'ended'
   /** An approval of the owner counts already. */
   | 'approved'
+  | 'confirming'
   /** The owner did not submit a review. */
   | 'review'
   | 'draft'
@@ -1641,6 +1644,7 @@ export interface ReviewHostData {
   closedAt?: number | null;
   /** True while an approval of an earlier commit does not count, because of the last push. */
   headNeedsApproval?: boolean;
+  changesRequested?: true;
 }
 
 /** The overall comment of a review in progress, as the owner keeps it. */

@@ -282,7 +282,7 @@ describe('the phases of a review session', manyGitCommands, () => {
   );
 
   async function sendReply() {
-    const { client, repo } = world.env;
+    const { client } = world.env;
     const sessionId = world.session.id;
     await client.request('reviews.addDraft', {
       sessionId,
@@ -294,7 +294,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       sessionId,
       event: 'comment',
       body: '',
-      head: repo.head,
+      head: world.record().head,
     });
     expect(result).toEqual({ submitted: 1, reviewId: null });
     return world.ownReviews().at(-1)!;
@@ -352,6 +352,19 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect((await phases())[0]![1]).not.toBe('done');
     },
   );
+
+  it('restores the earlier reviewed commit when a legacy reply covered a newer push', async () => {
+    const threads = [thread('T_1', [comment('c', 'lee')])];
+    const reviews = world.ownReviews();
+    const earlier = world.env.repo.head;
+    const headRefOid = world.push({ 'added.txt': 'one\n' });
+    await poll(threads, { headRefOid, reviews: { nodes: [] } });
+    const reply = await sendReply();
+    recordLegacyReply(reply.id);
+    const view = await poll(threads, { headRefOid, reviews: { nodes: [...reviews, reply] } });
+    expect(view.reviewedHead).toBe(earlier);
+    expect(view.changedSinceReview).toContain('added.txt');
+  });
 
   it.each(['CLOSED', 'MERGED', 'retarget', 'unknown commit'])(
     'checks the approval before a legacy reply against the closing diff (%s)',
@@ -900,10 +913,12 @@ describe('the phases of a review session', manyGitCommands, () => {
       await assess({ outcome: 'approve', reason: 'Everything is settled.' });
       await daemon.reviewApprover.run(sessionId);
       expect(host.submitted).toMatchObject([{ event: 'approve' }]);
+      expect((await world.view()).approval?.waitsOn).toBe('confirming');
       expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'doing']);
       expect(step().state).toBe('doing');
       expect(await turn()).toBeUndefined();
       await poll([], before);
+      expect((await world.view()).approval?.waitsOn).toBe('confirming');
       expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'doing']);
       expect(step().state).toBe('doing');
       const sent = { ...world.ownReviews().at(-1)!, state };
@@ -920,6 +935,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         return;
       }
       expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+      expect((await world.view()).approval?.waitsOn).toBe('approved');
       expect(step().state).toBe('done');
       expect(await turn()).toBe('approved');
     },
@@ -951,6 +967,41 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
     expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe('done');
     expect(await turn()).toBe('approved');
+  });
+
+  it('counts only a later browser approval when the automatic approval is missing', async () => {
+    const { client, daemon, repo, host } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: sessionId,
+    });
+    const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+    const browser = (id: string, at: number) => ({
+      ...world.ownReview(id, 'APPROVED', repo.head, new Date(at).toISOString()),
+      commit: null,
+    });
+    const earlier = browser('first', Date.now() - 5000);
+    const before = [earlier, ...world.ownReviews()];
+    await poll([], { reviews: { nodes: before } });
+    await client.request('reviews.setPermission', { sessionId, permission: 'after_review' });
+    await assess({ outcome: 'approve', reason: 'Everything is settled.' });
+    await daemon.reviewApprover.run(sessionId);
+    expect(host.submitted).toMatchObject([{ event: 'approve' }]);
+    const listed = (nodes: (typeof earlier)[]) =>
+      poll([], { reviews: { nodes }, reviewDecision: 'APPROVED' });
+    await listed([earlier]);
+    expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+    const later = browser('last', Date.now() + 1000);
+    await listed([earlier, later]);
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+    expect(step().state).toBe('done');
+    expect(await turn()).toBe('approved');
+    expect((await world.view()).approval?.waitsOn).toBe('approved');
+    await listed([earlier, later]);
+    expect(step().state).toBe('done');
+    expect(host.submitted).toHaveLength(1);
   });
 
   it('confirms an automatic approval listed before a browser approval without a commit', async () => {
@@ -1231,6 +1282,50 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(world.record().reviewedHead).toBeNull();
       expect(host.submitted).toEqual([]);
       if (change === 'draft') expect((await world.view()).comments[0]?.state).toBe('draft');
+    },
+  );
+
+  it.each(['review', 'inline', 'edit', 'verdict'])(
+    'requires another look at new external feedback before finishing a self-review (%s)',
+    async (change) => {
+      const { client, daemon, repo } = world.env;
+      const sessionId = world.session.id;
+      daemon.store.updateReview(sessionId, { isOwn: true, author: 'owner' });
+      const empty = { nodes: [] };
+      const note = comment('question', 'sam', 'Looks fine.');
+      const before = await poll([], {
+        reviews: empty,
+        comments: { totalCount: 1, nodes: [note] },
+      });
+      expect(before.canFinishSelfReview).toBe(true);
+      const review = {
+        ...world.ownReview('other', 'CHANGES_REQUESTED', repo.head, new Date().toISOString()),
+        viewerDidAuthor: false,
+        author: note.author,
+        body: 'Please fix the export.',
+      };
+      const edited = {
+        ...note,
+        body: 'Please fix the export.',
+        lastEditedAt: new Date().toISOString(),
+      };
+      world.answer(change === 'inline' ? [thread('T_1', [comment('new', 'sam')])] : [], {
+        reviews: change === 'review' ? { nodes: [review] } : empty,
+        comments: { totalCount: 1, nodes: [change === 'edit' ? edited : note] },
+        ...(change === 'verdict' && { reviewDecision: 'CHANGES_REQUESTED' }),
+      });
+      const finish = (view: typeof before) =>
+        client.request('reviews.finishSelfReview', {
+          sessionId,
+          head: view.head,
+          base: view.base,
+          baseRefName: view.pullRequest.baseRefName,
+          feedback: view.selfReviewFeedback,
+        });
+      await expect(finish(before)).rejects.toMatchObject({ code: 'outdated' });
+      expect(world.record().reviewedHead).toBeNull();
+      await finish(await world.view());
+      expect(world.record().reviewedHead).toBe(repo.head);
     },
   );
 
@@ -1799,6 +1894,35 @@ describe('the phases of a review session', manyGitCommands, () => {
       await daemon.reviewPoller.read(sessionId);
       await status();
       expect(step().state).not.toBe('done');
+    },
+  );
+
+  it.each(['owner', 'author'])(
+    'ignores a review body first seen after a post-closure edit until reopening (%s)',
+    async (by) => {
+      const { daemon, repo } = world.env;
+      await report();
+      const at = Date.now();
+      const time = (ms: number) => new Date(at + ms).toISOString();
+      const approved = world.ownReview('R_1', 'APPROVED', repo.head, time(-2000));
+      await poll([], { reviews: { nodes: [approved] } });
+      const edited = {
+        ...world.ownReview('R_2', 'COMMENTED', repo.head, time(-1000)),
+        ...(by === 'author' && {
+          viewerDidAuthor: false,
+          author: { login: world.author, __typename: 'User' },
+        }),
+        body: 'Fix the export.',
+        lastEditedAt: time(1000),
+      };
+      const reviews = { nodes: [approved, edited] };
+      await poll([], { reviews, state: 'CLOSED', closedAt: time(0) });
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      const host = (await world.view()).host!;
+      expect((by === 'author' ? host.reviews : host.sentReviews).at(-1)?.body).toBe(edited.body);
+      world.answer([], { reviews, state: 'OPEN', closedAt: null });
+      await daemon.reviewPoller.read(world.session.id);
+      expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
     },
   );
 
@@ -2638,6 +2762,44 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(view.concerns![0]!.group).not.toBe('settled');
     expect((await phases()).flat()).not.toContain('Approve the pull request');
   });
+
+  it.each(['phase', 'item'])(
+    'keeps a migrated approval %s settled when the first read was closed',
+    async (where) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      const title = 'Approve the pull request';
+      const note = 'Check the release notes.';
+      daemon.store.setStatus(sessionId, 'Export changes.', [{ title, state: 'waiting' }], null);
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps[0]!;
+      const approval = { title, note, state: 'waiting' as const, stepId: step().id };
+      const separate = { title: 'Choose a name', state: 'waiting' as const };
+      daemon.store.setStatus(
+        sessionId,
+        'Export changes.',
+        [
+          where === 'phase' ? approval : { title: 'Notes', state: 'doing', items: [approval] },
+          separate,
+        ],
+        null,
+      );
+      await poll([], { ...closePullRequest('CLOSED'), reviews: { nodes: [] } });
+      await report();
+      expect(step().state).toBe('waiting');
+      const approved = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      world.answer([], { state: 'OPEN', closedAt: null, reviews: { nodes: [approved] } });
+      await daemon.reviewPoller.read(sessionId);
+      const current = (await status()).phases;
+      expect(step().state).toBe('done');
+      expect(current).toContainEqual(expect.objectContaining(separate));
+      const notes = current.flatMap((phase) => [phase, ...(phase.items ?? [])]);
+      expect(notes.find((entry) => entry.note === note)?.state).toBe('done');
+    },
+  );
 
   it('reopens a separate historical approval item on a new push', async () => {
     const { daemon, client, repo } = world.env;

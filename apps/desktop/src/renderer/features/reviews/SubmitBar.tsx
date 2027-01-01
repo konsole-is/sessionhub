@@ -150,24 +150,37 @@ export function SubmitBar({
   };
   const queryKey = keys.review(view.sessionId);
   const finishSelfReview = () => {
-    void submit
-      .run(async () => {
-        try {
-          await request('reviews.finishSelfReview', {
-            sessionId: view.sessionId,
-            head: view.head,
-            base: view.base,
-            baseRefName: pr.baseRefName,
+    void submit.run(async () => {
+      try {
+        await request('reviews.finishSelfReview', {
+          sessionId: view.sessionId,
+          head: view.head,
+          base: view.base,
+          baseRefName: pr.baseRefName,
+          feedback: view.selfReviewFeedback,
+        });
+        await queryClient.cancelQueries({ queryKey });
+        const current = queryClient.getQueryData<ReviewView>(queryKey);
+        if (
+          current &&
+          (reviewTargetKey(current) !== target ||
+            (current.canFinishSelfReview && current.selfReviewFeedback !== view.selfReviewFeedback))
+        )
+          return;
+        if (current)
+          queryClient.setQueryData<ReviewView>(queryKey, {
+            ...current,
+            reviewedHead: view.head,
+            changedSinceReview: [],
+            canFinishSelfReview: undefined,
+            selfReviewFeedback: undefined,
           });
-        } finally {
-          await queryClient.invalidateQueries({ queryKey });
-        }
-      })
-      .then((ok) => {
-        if (!ok) return;
         setFinished(target);
         onSent();
-      });
+      } finally {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+    });
   };
   const send = (event: ReviewEvent) => {
     close();
@@ -266,7 +279,12 @@ export function SubmitBar({
           {stale && <StaleReview sessionId={view.sessionId} />}
           <ErrorText error={submit.error} />
         </div>
-        <Button key={target} variant="primary" disabled={blocked} onClick={finishSelfReview}>
+        <Button
+          key={target + ':' + (view.selfReviewFeedback ?? '')}
+          variant="primary"
+          disabled={blocked}
+          onClick={finishSelfReview}
+        >
           Finish self-review
         </Button>
       </footer>

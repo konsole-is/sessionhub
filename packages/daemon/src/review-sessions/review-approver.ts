@@ -41,6 +41,7 @@ export class ReviewApprover extends AutomaticReviewer {
             baseRefName,
             reason,
             assessedAt,
+            sentAt: Date.now(),
             body,
             ...(submitted && { supersedes: submitted.id }),
           },

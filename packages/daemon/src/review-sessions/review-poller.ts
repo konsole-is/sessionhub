@@ -476,6 +476,8 @@ export class ReviewPoller {
           ({ author, state }) => author.login !== viewer && state !== 'pending',
         ),
         sentReviews: listed,
+        ...(current.isOwn &&
+          detail.reviewDecision === 'changes_requested' && { changesRequested: true }),
         reviewRequest: detail.viewerReviewRequest ?? null,
         readyAt: detail.readyAt ?? null,
         closedAt: open ? null : snapshot.hostData.closedAt,
