@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { Change, Workspace } from '@sessionhub/protocol';
 import { changeFile, diffFile, thread, workspace } from '../../test/changes.ts';
+import { DEFAULT_PANEL_WIDTH } from '../session/panelWidth.ts';
 import { FileNav, type FileRef } from './FileNav.tsx';
 
 type Group = [title: string, files: Array<[path: string, additions: number, reviewed?: true]>];
@@ -104,7 +105,7 @@ function List({ workspaces, width }: { workspaces: Workspace[]; width: number })
     path: 'packages/daemon/src/agents/agent-models.ts',
   });
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: `${width}px`, height: '100%' }}>
+    <div style={{ display: 'grid', width, maxWidth: '100%', height: '100%' }}>
       <FileNav
         byPullRequest
         workspaces={workspaces}
@@ -128,6 +129,6 @@ type Story = StoryObj<typeof List>;
 
 export const SeveralPullRequests: Story = {};
 /** At the width that the list starts with. */
-export const DefaultWidth: Story = { args: { width: 300 } };
+export const DefaultWidth: Story = { args: { width: DEFAULT_PANEL_WIDTH } };
 export const OnePullRequest: Story = { args: { workspaces: [launch] } };
 export const WithoutPullRequest: Story = { args: { workspaces: [design] } };

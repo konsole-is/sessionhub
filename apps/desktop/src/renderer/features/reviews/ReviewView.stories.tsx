@@ -110,8 +110,30 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** The new review: its list, with each comment, a thread on GitHub and a private answer under their lines. */
-export const WithComments: Story = {};
+export const Loading: Story = {
+  parameters: { bridge: { handlers: { 'reviews.get': () => new Promise<View>(() => {}) } } },
+};
+
+export const Failed: Story = {
+  parameters: {
+    bridge: {
+      handlers: {
+        'reviews.get': () => {
+          throw new Error('The review is unavailable.');
+        },
+      },
+    },
+  },
+};
+
+const showReview = async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+  const panel = await within(canvasElement).findByRole('tab', { name: /^Your review/ });
+  await userEvent.click(panel);
+};
+
+export const Files: Story = {};
+
+export const WithComments: Story = { play: showReview };
 
 const many: View = {
   ...full,
@@ -127,24 +149,13 @@ const many: View = {
   ),
 };
 
-/** Many suggestions: they scroll in their own part, and the files stay in view. */
-export const ManySuggestions: Story = { parameters: { bridge: bridgeFor(many) } };
+export const ManySuggestions: Story = { parameters: { bridge: bridgeFor(many) }, play: showReview };
 
-/** The owner folded the list of the new review to look at the files. */
-export const Folded: Story = {
-  args: { sessionId: 'folded' },
-  parameters: { bridge: bridgeFor({ ...many, sessionId: 'folded' }) },
-  play: async ({ canvasElement }) => {
-    const fold = await within(canvasElement).findByRole('button', { name: /^Your new review/ });
-    if (fold.getAttribute('aria-expanded') === 'true') await userEvent.click(fold);
-  },
-};
-
-/** The new review in a light theme. */
-export const InDaylight: Story = { parameters: { theme: 'daylight' } };
+export const InDaylight: Story = { parameters: { theme: 'daylight' }, play: showReview };
 
 /** The agent updated a comment after a discussion. */
 export const Discussed: Story = {
+  play: showReview,
   parameters: {
     bridge: bridgeFor({
       ...full,
@@ -174,6 +185,7 @@ export const Discussed: Story = {
 
 /** The agent reads the changes to suggest comments. */
 export const Reading: Story = {
+  play: showReview,
   parameters: {
     bridge: bridgeFor(reviewView({ suggestions: { state: 'asked', at: 0, found: 0 } })),
   },
@@ -193,6 +205,7 @@ export const SubmitMenu: Story = {
 
 /** The pull request merged: Submit and the request for suggestions are off. */
 export const Merged: Story = {
+  play: showReview,
   parameters: {
     bridge: bridgeFor(reviewView({ pullRequest: reviewPullRequest({ state: 'merged' }) })),
   },
@@ -215,12 +228,18 @@ export const RenamedSinceReview: Story = {
 };
 
 /** The first look: no comments yet, and no earlier review. */
-export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
+export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) }, play: showReview };
+
+export const NoOpenConcerns: Story = {
+  parameters: { bridge: bridgeFor(reviewView({ reviewedHead: 'aaaa000' })) },
+  play: showReview,
+};
 
 const by = (login: string) => ({ login, bot: false });
 
 /** After a sent review: a concern of each group, and a new review that is not sent. */
 export const WithConcerns: Story = {
+  play: showReview,
   parameters: {
     bridge: bridgeFor({
       ...full,

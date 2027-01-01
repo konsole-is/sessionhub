@@ -92,6 +92,20 @@ type Story = StoryObj<typeof meta>;
 
 export const OnePullRequest: Story = {};
 
+export const Empty: Story = { parameters: { bridge: bridgeFor([]) } };
+
+export const Failed: Story = {
+  parameters: {
+    bridge: {
+      handlers: {
+        'changes.get': () => {
+          throw new Error('Git could not read the changes.');
+        },
+      },
+    },
+  },
+};
+
 export const TwoPullRequests: Story = { parameters: { bridge: bridgeFor([api, web]) } };
 
 export const TwoPullRequestsLight: Story = {
