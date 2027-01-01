@@ -4,6 +4,7 @@ import {
   type HostComment,
   type Phase,
   type PhaseItem,
+  type PhaseState,
   type ReviewTurn,
 } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
@@ -25,7 +26,7 @@ import {
 import { unreadComments } from './points.ts';
 import { reviewEvents } from './review-events.ts';
 
-export function confirmedApproval(review: ReviewRecord, head = review.head) {
+function confirmedApproval(review: ReviewRecord, head = review.head) {
   const { hostData, following } = review;
   if (!approvalCounts({ head, hostData })) return false;
   const pending = following.approvedDiff;
@@ -41,16 +42,31 @@ export function confirmedApproval(review: ReviewRecord, head = review.head) {
 }
 
 function pendingSubmission(review: ReviewRecord) {
-  const { submitted, assessment } = review.following;
+  const { submitted } = review.following;
   if (!submitted || review.hostData.sentReviews.some(({ id }) => id === submitted.id)) return null;
   if (submitted.event !== 'approve') return submitted.event;
   if ((submitted.head ?? review.reviewedHead) !== review.head) return null;
-  if (assessment && assessment.outcome !== 'approve') return null;
   return submitted.event;
 }
 
+export function approvalStatus(review: ReviewRecord, moment: Moment) {
+  const wait = approvalWait(review, moment);
+  if (wait === 'ended' || wait === 'own') return wait;
+  if (pendingSubmission(review) === 'approve') return 'confirming';
+  if (
+    wait === 'approved' &&
+    review.following.approvedDiff?.unconfirmed &&
+    !confirmedApproval(review)
+  )
+    return 'confirming';
+  return wait;
+}
+
 function reviewDecision(review: ReviewRecord, moment: Moment) {
-  const pending = pendingSubmission(review);
+  const submitted = pendingSubmission(review);
+  const { assessment } = review.following;
+  const pending =
+    submitted === 'approve' && assessment && assessment.outcome !== 'approve' ? null : submitted;
   const wait = approvalWait(review, moment);
   if (
     wait === 'approved' &&
@@ -243,9 +259,11 @@ export function reviewProgress(
       saved.state = active?.state ?? 'done';
     }
     if (old.items) {
+      const resume = new Map<number, PhaseState>();
       saved.items = old.items.map((item, index) => {
         const change = update?.items?.find(({ title }) => title === item.title);
         const state = reviewBeforeClose?.items[index] ?? item.state;
+        const resolved = change?.state === 'done' && item.state !== 'done';
         const unanswered =
           !end &&
           state === 'waiting' &&
@@ -255,7 +273,7 @@ export function reviewProgress(
         const kept: PhaseItem = {
           ...item,
           ...(change?.stepId && { stepId: change.stepId }),
-          state: (active || unanswered) && change?.state !== 'done' ? state : 'done',
+          state: (active || unanswered) && !resolved ? state : 'done',
         };
         if ((state !== 'done' || item.followsApproval) && moveApproval(kept)) {
           if (kept.stepId) kept.followsApproval = true;
@@ -263,6 +281,8 @@ export function reviewProgress(
             delete kept.followsApproval;
             if (saved.reviewBeforeClose) saved.reviewBeforeClose.items[index] = 'done';
           }
+        } else if (!active && !end && kept.stepId && state !== 'done' && !resolved) {
+          resume.set(index, state);
         }
         return kept;
       });
@@ -271,6 +291,11 @@ export function reviewProgress(
         if (saved.items.some((item) => item.state === 'doing')) saved.state = 'doing';
         else if (saved.items.some((item) => item.state === 'next')) saved.state = 'next';
       }
+      if (resume.size)
+        saved.reviewBeforeClose = {
+          state: saved.state,
+          items: saved.items.map((item, index) => resume.get(index) ?? item.state),
+        };
     }
     phases.push(saved);
   }

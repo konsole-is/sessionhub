@@ -194,7 +194,7 @@ export interface Phase {
   state: PhaseState;
   /** A phase of the review, or an older project step that follows the whole review. */
   reviewPhase?: 'automatic' | 'linked';
-  /** Unfinished work in an older report resumes if the pull request reopens. */
+  /** Unfinished work in an older report can resume after approval or closure. */
   reviewBeforeClose?: { state: PhaseState; items: PhaseState[] };
   note?: string | undefined;
   /** As in a step. */

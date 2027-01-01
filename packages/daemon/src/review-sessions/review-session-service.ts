@@ -72,7 +72,7 @@ import {
 } from '../store/store.ts';
 import { endOf, newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
-import { afterSubmit, approvalWait, permissionOf } from './approval.ts';
+import { afterSubmit, permissionOf } from './approval.ts';
 import { adviceOf, adviceText, attentionOf, commentsForOwner } from './attention.ts';
 import { withMatches } from './assessed-points.ts';
 import {
@@ -120,7 +120,7 @@ import {
 import type { ProposalRow } from './proposals.ts';
 import { dueRound, roundWait, takesProposals, type UnsentRound } from './rounds.ts';
 import {
-  confirmedApproval,
+  approvalStatus,
   needsTargetCheck,
   reviewProgress,
   reviewTurn,
@@ -583,15 +583,11 @@ export class ReviewSessionService {
   private approvalOf(review: ReviewRecord): ReviewApproval {
     const { following, sessionId } = review;
     const permission = permissionOf(following);
-    const wait = approvalWait(review, this.momentOf(sessionId));
     return {
       permission,
       onSubmit:
         following.permission === null ? this.settings().follow.approve : permission !== 'ask',
-      waitsOn:
-        wait === 'approved' && following.approvedDiff?.unconfirmed && !confirmedApproval(review)
-          ? 'confirming'
-          : wait,
+      waitsOn: approvalStatus(review, this.momentOf(sessionId)),
       sent: following.approvals.flatMap(({ reviewId, reason }) =>
         reviewId === null ? [] : { reviewId, reason },
       ),
