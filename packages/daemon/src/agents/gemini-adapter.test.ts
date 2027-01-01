@@ -1561,6 +1561,7 @@ it.skipIf(process.platform === 'win32').each(['working status', 'final Stop'])(
 it.skipIf(process.platform === 'win32').each([
   { kind: 'local', state: 'idle', recovery: 'restart' },
   { kind: 'local', state: 'idle', recovery: 'progress after restart' },
+  { kind: 'local', state: 'idle', recovery: 'a later prompt' },
   { kind: 'local', state: 'working', recovery: 'restart' },
   { kind: 'manual fix', state: 'idle', recovery: 'restart' },
   { kind: 'manual fix', state: 'idle', recovery: 'late receipt on a new thread' },
@@ -1676,6 +1677,15 @@ it.skipIf(process.platform === 'win32').each([
         ...(recovery === 'equal timestamps' && { at }),
         ...(lateReceipt && { at: Date.now() + 1 }),
       });
+    if (recovery === 'a later prompt')
+      records.push(
+        {
+          type: 'USER_INPUT',
+          source: 'USER_EXPLICIT',
+          content: '<USER_REQUEST>Next</USER_REQUEST>',
+        },
+        { ...finalAnswer, content: 'Unrelated answer.' },
+      );
     const save = () => writeGeminiTurns(transcriptPath, records, at);
     save();
     if (recovery === 'reconnect') await daemon.sessions.reopen(a.id);
@@ -1723,6 +1733,11 @@ it.skipIf(process.platform === 'win32').each([
       );
     }
     expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+    if (recovery === 'a later prompt') {
+      expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+      await daemon.sessions.archive(a.id, 'archive');
+      expect(a.session().state).toBe('archived');
+    }
   },
 );
 
@@ -5817,6 +5832,97 @@ async function uncertainDelivery(kind: 'choice' | 'comment' = 'choice') {
     ]);
   return { a, queue, send, text, writeReceipt };
 }
+
+it.each(['before', 'after', 'retry after'])(
+  'orders an undated Gemini receipt for a send %s partial cancellation',
+  async (timing) => {
+    const a = await start();
+    await a.status('a');
+    const { gemini, geminiMessages: queue } = daemon.sessions;
+    const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+    onTestFinished(() => support.mockRestore());
+    const send = vi.spyOn(gemini, 'deliver').mockResolvedValue(false);
+    const submit = async () => {
+      expect(
+        daemon.sessions.sendToAgent(a.id, 'Run the tests', {
+          label: { from: 'owner', purpose: 'comment' },
+        }),
+      ).toBe(true);
+      await queue.settle();
+    };
+    writeFileSync(join(home, 'a.jsonl'), '');
+    if (timing !== 'after') await submit();
+    const canceledAt = Date.now();
+    await hook('a', 'Stop', { fullyIdle: false, terminationReason: 'USER_CANCELED' }, canceledAt);
+    await waitFor(() => Date.now() > canceledAt);
+    if (timing === 'after') await submit();
+    if (timing === 'retry after') {
+      queue.retry(a.id, queue.pending(a.id)!.id);
+      await queue.settle();
+    }
+    const [{ text, transcriptPath }] = send.mock.calls.at(-1)!;
+    writeFileSync(
+      transcriptPath,
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+      }) + '\n',
+    );
+    queue.wake(a.id);
+    await queue.settle();
+    expect(queue.pending(a.id)).toBeUndefined();
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    const report = call('a', 'end_turn', completionReport);
+    if (timing === 'before') await expect(report).rejects.toMatchObject({ code: 'invalid' });
+    else await report;
+    await stop('a');
+    expect(a.session().done?.summary).toBe(timing === 'before' ? undefined : 'Finished');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['pending', 'answered', 'answered before another prompt'])(
+  'reconciles an undated choice on reconnect (%s)',
+  async (state) => {
+    const { a, queue, send, text } = await uncertainDelivery();
+    await detachGemini(a);
+    const [{ transcriptPath }] = send.mock.calls[0]!;
+    const time = new Date().toISOString();
+    const prompt = {
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      status: 'DONE',
+      content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+    };
+    const answer = { ...finalAnswer, status: 'DONE', created_at: time };
+    const rows = [JSON.stringify(prompt)];
+    if (state !== 'pending') rows.push(JSON.stringify(answer));
+    if (state === 'answered before another prompt')
+      rows.push(
+        JSON.stringify({
+          ...prompt,
+          content: '<USER_REQUEST>Next</USER_REQUEST>',
+          created_at: time,
+        }),
+      );
+    writeFileSync(transcriptPath, rows.join('\n') + '\n');
+    await daemon.sessions.reopen(a.id);
+    const resumed = await waitForLaunch(a.id);
+    await resumed.status('a');
+    await queue.settle();
+    expect(queue.pending(a.id)).toBeUndefined();
+    await resumed.status('a');
+    if (state === 'pending') {
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      await call('a', 'end_turn', completionReport);
+      await stop('a');
+      expect(a.session().done?.summary).toBe('Finished');
+    }
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
 
 it.each(['retained turn', 'matching invocation'])(
   'records a recovered comment once when a subagent keeps the parent turn open (%s)',

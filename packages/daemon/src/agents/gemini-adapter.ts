@@ -16,7 +16,11 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import { sendToGemini, type GeminiDelivery } from './gemini-inbox.ts';
 import { geminiIdle, hasGeminiBackgroundWork } from './gemini-stop.ts';
-import { commentIdOf, geminiDeliveryId, geminiTurnsFromEnd } from './transcript.ts';
+import {
+  geminiDeliveryAnsweredBefore,
+  geminiDeliveryId,
+  geminiTurnsFromEnd,
+} from './transcript.ts';
 import type { TurnReports } from './turn-reports.ts';
 
 const transcriptKey = (id: string) => 'gemini-transcript:' + id;
@@ -143,19 +147,6 @@ function transcriptHasLaterPrompt(path: string | null, at: number) {
   if (!path) return false;
   const [latest] = geminiTurnsFromEnd(path);
   return latest !== undefined && at < latest.prompt.at;
-}
-
-function hadCommentResponseBeforeLaunch(launch: Launch, deliveryId: string, at: number) {
-  if (!launch.status?.transcriptPath || at >= launch.startedAt) return false;
-  const [last] = geminiTurnsFromEnd(launch.status.transcriptPath);
-  return (
-    last?.answer !== undefined &&
-    last.prompt.at === at &&
-    geminiDeliveryId(last.prompt.text) === deliveryId &&
-    commentIdOf(last.prompt.text) !== null &&
-    last.answer.at >= at &&
-    last.answer.at < launch.startedAt
-  );
 }
 
 function unfinishedGeminiRequest(path: string | null) {
@@ -608,7 +599,12 @@ export class GeminiAdapter {
       launch.reconnect &&
       !launch.turn &&
       this.latestBackgroundAt(launch) === undefined &&
-      hadCommentResponseBeforeLaunch(launch, deliveryId, at)
+      launch.status?.transcriptPath &&
+      geminiDeliveryAnsweredBefore(
+        launch.status.transcriptPath,
+        { deliveryId, at },
+        launch.startedAt,
+      )
     )
       return;
     invalidateStatus(launch);

@@ -45,6 +45,7 @@ interface Message {
   transcript?: FileIdentity | undefined;
 
   attempted: boolean;
+  attemptedAt?: number;
   deferred?: boolean;
 }
 
@@ -194,6 +195,11 @@ export class GeminiQueue {
     this.store.setPendingComment(id, request);
   }
 
+  private recovered(sessionId: string, message: Message, receiptAt: number) {
+    const at = Number.isFinite(receiptAt) ? receiptAt : message.attemptedAt;
+    if (at !== undefined) this.deliveryEvents?.recovered(sessionId, message.id, at);
+  }
+
   /** A reply can confirm a queued request only after Gemini records that delivery. */
   confirmFromReply(
     sessionId: string,
@@ -218,7 +224,7 @@ export class GeminiQueue {
       const receipt = geminiAcceptance(status.transcriptPath, message.id);
       if (!receipt) return false;
       deliveredAt = receipt.at;
-      this.deliveryEvents?.recovered(sessionId, message.id, receipt.at);
+      this.recovered(sessionId, message, receipt.at);
     }
     this.store.transaction(() => {
       this.recordReceipt(commentId, pending, deliveredAt);
@@ -666,7 +672,7 @@ export class GeminiQueue {
       let receipt = attempted
         ? geminiAcceptance(transcriptPath, id, !!expected, expected)
         : undefined;
-      if (receipt) this.deliveryEvents?.recovered(sessionId, id, receipt.at);
+      if (receipt) this.recovered(sessionId, message, receipt.at);
       let sent = !!receipt;
       if (!sent) {
         if (attempted && !expected) return;
@@ -738,6 +744,7 @@ export class GeminiQueue {
             )
               return false;
             if (feedback && (!eligible || !this.currentFeedback(feedback))) return false;
+            message.attemptedAt = Date.now();
             if (attempted) {
               const latest = transcriptIdentity(transcriptPath);
               if (!expected || latest?.file !== expected.file || latest.size !== expected.size)
