@@ -642,6 +642,20 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await status()).phases.flatMap(({ stepId }) => stepId ?? [])).toEqual(before);
   });
 
+  it('finishes a clean self-review without submitting an approval', async () => {
+    world.env.daemon.store.updateReview(world.session.id, { isOwn: true });
+    world.setFollowing({ permission: 'without_review' });
+    const reviews = { nodes: [] };
+    await report();
+    await poll([], { reviews });
+    await assess({ outcome: 'approve', reason: 'Everything is settled.' });
+    expect(await phases()).toContainEqual(['Review the pull request', 'done']);
+    expect((await phases()).flat()).not.toContain('Approve the pull request');
+    const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
+    await poll([], { headRefOid, reviews });
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
+  });
+
   it('does not ask the owner to approve their own pull request', async () => {
     world.env.daemon.store.updateReview(world.session.id, { isOwn: true });
     await report();

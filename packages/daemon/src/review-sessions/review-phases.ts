@@ -233,6 +233,7 @@ function reviewPhases(
     );
   const reviewed =
     previous.some(({ title, state }) => title === firstReview && state === 'done') ||
+    (review.isOwn && following.assessment?.outcome === 'approve') ||
     (following.assessment?.outcome === 'wait' && !moment.sendsRound && !moment.round) ||
     review.reviewedHead !== null ||
     hostData.sentReviews.length > 0 ||
