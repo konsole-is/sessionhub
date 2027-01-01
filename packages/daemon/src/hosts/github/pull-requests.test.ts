@@ -163,6 +163,20 @@ describe('toSnapshot', () => {
     );
     expect(snapshot.detail.threads.map((t) => t.reviewId)).toEqual(['R1', null, null, null]);
   });
+
+  it('keeps the review id of each comment in a thread when the host reports it', () => {
+    const node = prNode() as PullRequestNode;
+    node.reviewThreads.nodes[0]!.comments.nodes[0]!.pullRequestReview = { id: 'R1' };
+    node.reviewThreads.nodes[0]!.comments.nodes.push({
+      id: 'C2',
+      body: 'Follow-up reply',
+      createdAt: '2026-01-01T01:00:00Z',
+      author: { login: 'owner' },
+      pullRequestReview: { id: 'R2' },
+    });
+    const [thread] = toSnapshot(node, 1).detail.threads;
+    expect(thread?.comments.map((c) => c.reviewId)).toEqual(['R1', 'R2']);
+  });
 });
 
 describe('buildQuery for items', () => {

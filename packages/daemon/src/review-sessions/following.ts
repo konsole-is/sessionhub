@@ -1,12 +1,13 @@
-import type {
-  ConcernFix,
-  HostComment,
-  HostReview,
-  HostReviewThread,
-  PointMatch,
-  ReviewOutcome,
-  ReviewPermission,
-  ReviewPoint,
+import {
+  isAutoreviewText,
+  type ConcernFix,
+  type HostComment,
+  type HostReview,
+  type HostReviewThread,
+  type PointMatch,
+  type ReviewOutcome,
+  type ReviewPermission,
+  type ReviewPoint,
 } from '@sessionhub/protocol';
 import { isSameText } from '../hosts/code-host.ts';
 import { textId } from '../sessions/text-id.ts';
@@ -308,6 +309,12 @@ export interface Following {
   headAt: number;
   /** When sessionhub first held back each comment for an assessment, by its `commentKey`. */
   held: Record<string, number>;
+  /** The ids of the comments that the owner posted from sessionhub. */
+  sentReplies?: string[];
+  /** The ids of the reviews that the owner submitted from sessionhub. */
+  ownReviews?: string[];
+  /** The ids of the threads that the owner resolved from sessionhub. */
+  resolvedThreads?: string[];
   /** The `commentKey` of each comment that an assessment covers. */
   handled: string[];
   /** What the owner got a notification about: an `Attention`, a `requestCall` or an approval. */
@@ -382,24 +389,111 @@ export const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>)
 export const published = (thread: HostReviewThread) =>
   thread.comments.filter(({ pending }) => !pending);
 
-/** The comments of other people in `thread`. A bot does not act for the author. */
-export const byOthers = (thread: HostReviewThread, viewer: string) =>
-  published(thread).filter(({ author }) => author.login !== viewer && !author.bot);
+/** The fields of a review needed to distinguish autoreview, owner, and author on the host. */
+export type ReviewIdentity = Pick<
+  ReviewRecord,
+  'isOwn' | 'author' | 'coveredReview' | 'hostData' | 'following'
+>;
 
-/** The newest comment of the owner `viewer` in `thread`, with what came before and after it. */
-export function aroundLastOwn(thread: HostReviewThread, viewer: string) {
+/** Whether the owner wrote the pull request of `review`. */
+export const isOwnReview = ({
+  isOwn,
+  author,
+  hostData: { viewer },
+}: Pick<ReviewRecord, 'isOwn' | 'author' | 'hostData'>): boolean =>
+  isOwn || (viewer !== null && author === viewer);
+
+/** Whether autoreview runs or has sent a round on the owner's own pull request. */
+export const isOwnAutoreview = (
+  review: Pick<ReviewRecord, 'isOwn' | 'author' | 'hostData' | 'following'>,
+): boolean =>
+  isOwnReview(review) && (isAutoreview(review.following) || review.following.rounds.length > 0);
+
+/** Whether `commentId` was posted by the owner from sessionhub. */
+export const isSentReply = (
+  commentId: string,
+  following: Pick<Following, 'sentReplies'>,
+): boolean => following.sentReplies?.includes(commentId) ?? false;
+
+/** Whether `reviewId` was submitted by the owner from sessionhub. */
+export const isSubmittedReview = (
+  reviewId: string | null | undefined,
+  review: Pick<ReviewRecord, 'following'>,
+): boolean => reviewId != null && (review.following.ownReviews?.includes(reviewId) ?? false);
+
+/** Whether `comment` in `thread` was posted by autoreview rather than by the author. */
+export function isAutoreviewComment(
+  comment: HostComment,
+  thread: HostReviewThread,
+  review: Pick<ReviewRecord, 'hostData' | 'following'>,
+): boolean {
+  const { viewer } = review.hostData;
+  if (viewer === null || comment.author.login !== viewer) return false;
+  const reviewId =
+    comment.reviewId ?? (published(thread)[0]?.id === comment.id ? thread.reviewId : null);
+  if (reviewId !== null && review.following.rounds.some((round) => round.reviewId === reviewId))
+    return true;
+  return isAutoreviewText(comment.body);
+}
+
+/** Whether `comment` in `thread` was written by the owner from sessionhub on an own autoreview. */
+function isOwnSessionComment(
+  comment: HostComment,
+  thread: HostReviewThread,
+  review: ReviewIdentity,
+): boolean {
+  const { viewer } = review.hostData;
+  if (viewer === null || comment.author.login !== viewer) return false;
+  if (isSentReply(comment.id, review.following)) return true;
+  const reviewId =
+    comment.reviewId ?? (published(thread)[0]?.id === comment.id ? thread.reviewId : null);
+  return isSubmittedReview(reviewId, review);
+}
+
+/** Whether `comment` in `thread` belongs to the reviewer side. */
+export const isReviewerComment = (
+  comment: HostComment,
+  thread: HostReviewThread,
+  review: ReviewIdentity,
+): boolean =>
+  isOwnAutoreview(review)
+    ? isAutoreviewComment(comment, thread, review) || isOwnSessionComment(comment, thread, review)
+    : comment.author.login === review.hostData.viewer;
+
+/** Whether the reviewer side resolved `thread`. */
+export function resolvedByReviewer(thread: HostReviewThread, review: ReviewIdentity): boolean {
+  if (!thread.resolved) return false;
+  const { viewer } = review.hostData;
+  if (viewer === null || thread.resolvedBy !== viewer) return false;
+  if (!isOwnAutoreview(review)) return true;
+  return (
+    review.following.concerns[thread.id]?.closed === true ||
+    (review.following.resolvedThreads?.includes(thread.id) ?? false)
+  );
+}
+
+/** The comments of other people in `thread`. A bot does not act for the author. */
+export const byOthers = (thread: HostReviewThread, review: ReviewIdentity) =>
+  published(thread).filter(
+    (comment) => !comment.author.bot && !isReviewerComment(comment, thread, review),
+  );
+
+/** The newest comment of the reviewer in `thread`, with what came before and after it. */
+export function aroundLastOwn(thread: HostReviewThread, review: ReviewIdentity) {
   const comments = published(thread).sort((a, b) => shownAt(a) - shownAt(b));
-  const at = comments.findLastIndex(({ author }) => author.login === viewer);
+  const at = comments.findLastIndex((comment) => isReviewerComment(comment, thread, review));
   return { own: comments[at], before: comments.slice(0, at), after: comments.slice(at + 1) };
 }
 
-/** The comments of other people in `thread` after the newest one of the owner `viewer`. */
-export const newAnswers = (thread: HostReviewThread, viewer: string) =>
-  byOthers({ ...thread, comments: aroundLastOwn(thread, viewer).after }, viewer);
+/** The comments of other people in `thread` after the newest one of the reviewer. */
+export const newAnswers = (thread: HostReviewThread, review: ReviewIdentity) =>
+  aroundLastOwn(thread, review).after.filter(
+    (comment) => !comment.author.bot && !isReviewerComment(comment, thread, review),
+  );
 
-/** Whether someone answered in `thread` after the newest comment of the owner `viewer`. */
-export const isAnswered = (thread: HostReviewThread, viewer: string) =>
-  newAnswers(thread, viewer).length > 0;
+/** Whether someone answered in `thread` after the newest comment of the reviewer. */
+export const isAnswered = (thread: HostReviewThread, review: ReviewIdentity) =>
+  newAnswers(thread, review).length > 0;
 
 /**
  * The id of a comment with its last edit, so that an edit makes another key. The host does not say
@@ -418,10 +512,34 @@ export const commentKey = ({
 /** The id of the comment that `commentKey` made `key` from. */
 export const keyedComment = (key: string) => key.slice(0, key.lastIndexOf('@'));
 
-/** The comments and reviews of the author on the whole pull request. None on the owner's own. */
-export function authorComments({ author, hostData }: Pick<ReviewRecord, 'author' | 'hostData'>) {
-  const { viewer, comments, reviews } = hostData;
-  if (author === viewer) return [];
+/** The comments and reviews of the author on the whole pull request. */
+export function authorComments(review: ReviewIdentity) {
+  const { author, hostData, following } = review;
+  const { viewer, comments, reviews, sentReviews } = hostData;
+  if (author === viewer) {
+    if (!isOwnAutoreview(review)) return [];
+    const automatic = new Set(
+      [...following.rounds, ...following.reminders, ...following.approvals].map(
+        ({ reviewId }) => reviewId,
+      ),
+    );
+    return [
+      ...comments.filter(
+        ({ id, author: by, body }) =>
+          by.login === author &&
+          !(id in following.updates) &&
+          !isSentReply(id, following) &&
+          !isAutoreviewText(body),
+      ),
+      ...sentReviews.filter(
+        ({ id, body }) =>
+          body.trim() !== '' &&
+          !isSubmittedReview(id, review) &&
+          !automatic.has(id) &&
+          !isAutoreviewText(body),
+      ),
+    ];
+  }
   return [...comments, ...reviews].filter((each) => each.author.login === author);
 }
 
@@ -439,10 +557,13 @@ const repliesIn = (threadId: string, { rounds }: Following) =>
   );
 
 /** The comments in `thread` that the owner wrote, and no agent that ran the review replied. */
-export function writtenByOwner(
-  thread: HostReviewThread,
-  { hostData: { viewer }, following }: Pick<ReviewRecord, 'hostData' | 'following'>,
-): HostComment[] {
+export function writtenByOwner(thread: HostReviewThread, review: ReviewIdentity): HostComment[] {
+  if (isOwnAutoreview(review))
+    return published(thread).filter((comment) => isOwnSessionComment(comment, thread, review));
+  const {
+    hostData: { viewer },
+    following,
+  } = review;
   const replies = repliesIn(thread.id, following);
   return published(thread).filter(
     ({ author, body }) =>
@@ -451,10 +572,8 @@ export function writtenByOwner(
 }
 
 /** The key of the comments of the owner in `thread`, as `writtenByOwner`, or null without one. */
-export const ownKey = (
-  thread: HostReviewThread,
-  review: Pick<ReviewRecord, 'hostData' | 'following'>,
-): string | null => writtenByOwner(thread, review).map(commentKey).join(' ') || null;
+export const ownKey = (thread: HostReviewThread, review: ReviewIdentity): string | null =>
+  writtenByOwner(thread, review).map(commentKey).join(' ') || null;
 
 /** Whether `now` has a comment of `before` after an edit. Each is a `commentKey` or an `ownKey`. */
 export function isRewritten(before: string | null, now: string | null): boolean {
@@ -474,8 +593,8 @@ export function hasLost(before: string[], now: string[]): boolean {
   return before.some((key) => !ids.has(keyedComment(key)));
 }
 
-export const stateOfThread = (thread: HostReviewThread, viewer: string): ThreadState => ({
-  replies: byOthers(thread, viewer).map(commentKey),
+export const stateOfThread = (thread: HostReviewThread, review: ReviewIdentity): ThreadState => ({
+  replies: byOthers(thread, review).map(commentKey),
   resolved: thread.resolved,
 });
 
@@ -505,23 +624,20 @@ export const commentTimes = ({
     ...[...reviews, ...sentReviews].map(({ id, submittedAt }) => [id, submittedAt] as const),
   ]);
 
-/** The comments `ids` on the whole pull request that came after the owner last wrote in `thread`. */
+/** The comments `ids` on the whole pull request that came after the reviewer last wrote in `thread`. */
 export function laterAnswers(
-  review: Pick<ReviewRecord, 'hostData'>,
+  review: ReviewIdentity,
   thread: HostReviewThread,
   ids: string[],
 ): string[] {
-  const { own } = aroundLastOwn(thread, review.hostData.viewer!);
+  const { own } = aroundLastOwn(thread, review);
   const times = commentTimes(review);
   const since = own ? shownAt(own) : 0;
   return ids.filter((id) => (times.get(id) ?? 0) > since);
 }
 
 /** The ids of the comments on the whole pull request that the agent matched to `thread`. */
-export const matchedAnswers = (
-  review: Pick<ReviewRecord, 'hostData' | 'following'>,
-  thread: HostReviewThread,
-): string[] =>
+export const matchedAnswers = (review: ReviewIdentity, thread: HostReviewThread): string[] =>
   laterAnswers(
     review,
     thread,
@@ -532,11 +648,11 @@ export const matchedAnswers = (
 export function isSameThread(
   found: ConcernAssessment,
   thread: HostReviewThread,
-  review: Pick<ReviewRecord, 'author' | 'hostData'>,
+  review: ReviewIdentity,
 ): boolean {
   const now = new Set(authorComments(review).map(commentKey));
   return (
-    sameState(found, stateOfThread(thread, review.hostData.viewer!)) &&
+    sameState(found, stateOfThread(thread, review)) &&
     (found.answers ?? []).every((key) => now.has(key))
   );
 }
@@ -545,13 +661,20 @@ export function isSameThread(
  * The key of what the owner wrote about a point, and what belongs to it since. A review in which an
  * agent replied to the point also starts what came since, but it is not in the key.
  */
-export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostData'>) {
+export function aroundLastOwnIn(point: Point, review: ReviewIdentity) {
   const { since } = point;
   const { viewer, comments, sentReviews } = review.hostData;
-  const sent = new Set(sentReviews.map(({ id }) => id));
+  const ownAuto = isOwnAutoreview(review);
+  const sent = new Set(
+    ownAuto
+      ? review.following.rounds.flatMap(({ reviewId }) => (reviewId === null ? [] : reviewId))
+      : sentReviews.map(({ id }) => id),
+  );
   const byOwner = new Map(
     comments
-      .filter(({ author }) => author.login === viewer)
+      .filter(({ id, author }) =>
+        ownAuto ? isSentReply(id, review.following) : author.login === viewer,
+      )
       .map((comment) => [comment.id, commentKey(comment)]),
   );
   const at = since.findLastIndex(
@@ -571,22 +694,14 @@ export function aroundLastOwnIn(point: Point, review: Pick<ReviewRecord, 'hostDa
 }
 
 /** Whether the author edited or deleted a comment of `known`, as `commentKey`, about a point. */
-function isAnswerChanged(
-  known: string[],
-  { since }: Point,
-  review: Pick<ReviewRecord, 'author' | 'hostData'>,
-): boolean {
+function isAnswerChanged(known: string[], { since }: Point, review: ReviewIdentity): boolean {
   const matched = new Set(since.map((match) => (match.kind === 'comment' ? match.id : '')));
   const now = new Set(authorComments(review).map(commentKey));
   return known.some((key) => matched.has(keyedComment(key)) && !now.has(key));
 }
 
 /** Whether `found` still says something about `point`. Only the agent can match a new comment. */
-export const isAboutPoint = (
-  found: ConcernAssessment,
-  point: Point,
-  review: Pick<ReviewRecord, 'author' | 'hostData'>,
-) =>
+export const isAboutPoint = (found: ConcernAssessment, point: Point, review: ReviewIdentity) =>
   found.own === aroundLastOwnIn(point, review).own &&
   !isAnswerChanged(found.replies, point, review);
 
@@ -594,7 +709,7 @@ export const isAboutPoint = (
 export const isAbout = (
   found: ConcernAssessment,
   thread: HostReviewThread,
-  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
+  review: ReviewIdentity,
 ) => isSameThread(found, thread, review) && found.own === ownKey(thread, review);
 
 /** Whether `mark` knew `comment` as it is now. */
@@ -603,8 +718,12 @@ export const isKnown = (mark: ConcernMark, comment: Parameters<typeof commentKey
   mark.known.includes(commentKey(comment)) || mark.known.includes(comment.id);
 
 /** Whether nobody but the owner changed `thread` since the decision `mark`. */
-export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: string): boolean {
-  if (!byOthers(thread, viewer).every((comment) => isKnown(mark, comment))) return false;
+export function holds(
+  mark: ConcernMark,
+  thread: HostReviewThread,
+  review: ReviewIdentity,
+): boolean {
+  if (!byOthers(thread, review).every((comment) => isKnown(mark, comment))) return false;
   if (mark.group === 'settled') return !mark.resolved || thread.resolved;
   return mark.resolved === thread.resolved;
 }
@@ -613,11 +732,7 @@ export function holds(mark: ConcernMark, thread: HostReviewThread, viewer: strin
  * Whether the decision `mark` on `point` is still current. Only the agent can say if a new comment
  * is about the point, so a settled one ends only with a change of such a comment, or of `own`.
  */
-export function holdsForPoint(
-  mark: ConcernMark,
-  point: Point,
-  review: Pick<ReviewRecord, 'author' | 'hostData'>,
-): boolean {
+export function holdsForPoint(mark: ConcernMark, point: Point, review: ReviewIdentity): boolean {
   if (mark.group === 'waiting')
     return authorComments(review).every((answer) => isKnown(mark, answer));
   return (
@@ -642,20 +757,21 @@ export const isFollowed = ({ reviewedHead, endedAt, following }: ReviewRecord) =
     following.approvals.length > 0);
 
 /** The reviews on the host from the account of the owner, without the reminders and the rounds. */
-export const reviewsOfOwner = ({
-  hostData: { sentReviews },
-  following: { reminders, rounds },
-}: Pick<ReviewRecord, 'hostData' | 'following'>) =>
-  sentReviews.filter(
-    ({ id }) => ![...reminders, ...rounds].some(({ reviewId }) => reviewId === id),
-  );
+export const reviewsOfOwner = (review: ReviewIdentity) => {
+  const { sentReviews } = review.hostData;
+  const { reminders, rounds } = review.following;
+  const automatic = new Set([...reminders, ...rounds].map(({ reviewId }) => reviewId));
+  if (isOwnAutoreview(review))
+    return sentReviews.filter(({ id }) => isSubmittedReview(id, review) && !automatic.has(id));
+  return sentReviews.filter(({ id }) => !automatic.has(id));
+};
 
 /** When the owner last submitted a review, or 0. A reminder is none, and neither is a round. */
-export const lastReviewAt = (review: Pick<ReviewRecord, 'hostData' | 'following'>) =>
+export const lastReviewAt = (review: ReviewIdentity) =>
   Math.max(0, ...reviewsOfOwner(review).map(({ submittedAt }) => submittedAt));
 
 /** When the author last got a review of the owner or of an agent that ran the review, or 0. */
-export const lastRoundAt = (review: Pick<ReviewRecord, 'hostData' | 'following'>) => {
+export const lastRoundAt = (review: ReviewIdentity) => {
   const ids = new Set(review.following.rounds.map(({ reviewId }) => reviewId));
   return Math.max(
     lastReviewAt(review),
@@ -669,9 +785,7 @@ export const lastRoundAt = (review: Pick<ReviewRecord, 'hostData' | 'following'>
  * When the author last requested a review after the last one that they got, or null. A reminder
  * ends the request on the host, but not here.
  */
-export function requestedAt(
-  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
-): number | null {
+export function requestedAt(review: ReviewIdentity): number | null {
   const { reviewRequest } = review.hostData;
   const at = Math.max(
     reviewRequest?.by === review.author ? reviewRequest.at : 0,
@@ -751,10 +865,7 @@ function allWideBefore(
  * Whether the owner approved the pull request with `thread` as it is now. What they wrote in the
  * approving review itself is a new request, so it does not count.
  */
-export function isApprovedThread(
-  thread: HostReviewThread,
-  review: Pick<ReviewRecord, 'hostData' | 'following'>,
-): boolean {
+export function isApprovedThread(thread: HostReviewThread, review: ReviewIdentity): boolean {
   const approval = ownApproval(review);
   return (
     approval !== null &&
@@ -784,7 +895,7 @@ export const awaitsAgent = ({ owedSince, askedAt }: Following, now: number) =>
   owedSince !== null && now - (askedAt ?? owedSince) < ASSESS_MS;
 
 /** When the author made the review request that no reminder answered, or null. */
-export function openRequest(review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>) {
+export function openRequest(review: ReviewIdentity) {
   const at = requestedAt(review);
   return at === null || isReminded(review, at) ? null : at;
 }
@@ -796,10 +907,7 @@ export const requestKey = (requestAt: number) => JSON.stringify(['request', requ
  * Whether the open request can still lead to a reminder in place of a notification: the owner
  * did not hear of it, and the agent can still go through it in time.
  */
-export function awaitsRequest(
-  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following'>,
-  now: number,
-): boolean {
+export function awaitsRequest(review: ReviewIdentity, now: number): boolean {
   const { following } = review;
   const request = openRequest(review);
   if (request === null || following.notified.includes(requestKey(request))) return false;
@@ -810,18 +918,20 @@ export function awaitsRequest(
 
 /** When the author last said that the work is ready for another look, or 0. */
 export function saidReadyAt(
-  review: Pick<ReviewRecord, 'author' | 'hostData' | 'hostThreads' | 'following'>,
+  review: ReviewIdentity & Pick<ReviewRecord, 'hostThreads'>,
   now: number,
 ): number {
   const { author, hostData, hostThreads, following } = review;
   const { assessment } = following;
   const wrote = [
-    ...hostData.reviews.map((each) => ({ ...each, times: [each.submittedAt] })),
-    ...[...hostData.comments, ...hostThreads.flatMap(published)].map((each) => ({
-      ...each,
-      times: [shownAt(each), each.editedAt ?? 0],
+    ...authorComments(review).map((each) => ({
+      times: 'submittedAt' in each ? [each.submittedAt] : [shownAt(each), each.editedAt ?? 0],
     })),
-  ].filter((each) => each.author.login === author);
+    ...hostThreads
+      .flatMap((thread) => byOthers(thread, review))
+      .filter((each) => each.author.login === author)
+      .map((each) => ({ times: [shownAt(each), each.editedAt ?? 0] })),
+  ];
   const said = assessment?.authorDone
     ? wrote.flatMap(({ times }) => times).filter((time) => time <= assessment.at)
     : [];
@@ -829,13 +939,13 @@ export function saidReadyAt(
   return Math.max(requested ?? 0, hostData.readyAt ?? 0, ...said);
 }
 
-/** When the owner `viewer` asked for more in the resolved `thread`, as `mark` says, or null. */
+/** When the reviewer asked for more in the resolved `thread`, as `mark` says, or null. */
 export function askedMoreAt(
   thread: HostReviewThread,
   mark: ConcernMark | undefined,
-  viewer: string,
+  review: ReviewIdentity,
 ): number | null {
-  const { own } = aroundLastOwn(thread, viewer);
+  const { own } = aroundLastOwn(thread, review);
   return own && thread.resolved && mark?.group === 'waiting' && mark.resolved ? shownAt(own) : null;
 }
 
@@ -845,7 +955,7 @@ export function askedMoreAt(
  * answer does not count.
  */
 export function saysReady(
-  review: Pick<ReviewRecord, 'author' | 'hostData' | 'following' | 'reviewedHead'>,
+  review: ReviewIdentity & Pick<ReviewRecord, 'reviewedHead'>,
   now: number,
 ): boolean {
   const { following, hostData } = review;
@@ -860,10 +970,7 @@ export function saysReady(
  * alone does not say so, and neither does what they said before the owner asked for more.
  */
 export function authorDone(
-  review: Pick<
-    ReviewRecord,
-    'author' | 'hostData' | 'hostThreads' | 'following' | 'concernMarks' | 'reviewedHead'
-  >,
+  review: ReviewIdentity & Pick<ReviewRecord, 'hostThreads' | 'concernMarks' | 'reviewedHead'>,
   { threads, points }: { threads: HostReviewThread[]; points: Point[] },
   now: number,
 ): boolean {
@@ -881,17 +988,17 @@ export function authorDone(
     const asksMore = mark?.group === 'waiting' && mark.resolved;
     return (
       (thread.resolved && !asksMore) ||
-      (mark?.group === 'settled' && holds(mark, thread, viewer)) ||
+      (mark?.group === 'settled' && holds(mark, thread, review)) ||
       settled(thread.id, (found) => isAbout(found, thread, review)) ||
       isApprovedThread(thread, review) ||
-      isAnswered(thread, viewer) ||
+      isAnswered(thread, review) ||
       matchedAnswers(review, thread).length > 0
     );
   };
   if (isReady) {
     const readyAt = saidReadyAt(review, now);
     return threads.every((thread) => {
-      const askedAt = askedMoreAt(thread, concernMarks[thread.id], viewer);
+      const askedAt = askedMoreAt(thread, concernMarks[thread.id], review);
       return askedAt === null || readyAt > askedAt || isHandled(thread);
     });
   }

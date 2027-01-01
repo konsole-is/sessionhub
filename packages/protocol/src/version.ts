@@ -16,6 +16,7 @@ export const FEATURES = [
   'parakeet-ultra',
   'autoreview',
   'clear-ended-reviews',
+  'autoreview-own',
 ] as const;
 
 export type Feature = (typeof FEATURES)[number];

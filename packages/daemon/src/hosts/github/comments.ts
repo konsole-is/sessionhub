@@ -22,6 +22,8 @@ export interface CommentNode {
   lastEditedAt?: string | null;
   /** Only on a comment of a review thread. */
   state?: 'PENDING' | 'SUBMITTED';
+  /** Only on a comment of a review thread. */
+  pullRequestReview?: { id: string } | null;
   author: UserNode | null;
 }
 
@@ -60,6 +62,7 @@ export function toComment(node: CommentNode): HostComment {
     ...(publishedAt !== null && publishedAt > createdAt ? { publishedAt } : {}),
     editedAt: node.lastEditedAt ? Date.parse(node.lastEditedAt) : null,
     ...(node.state === 'PENDING' ? { pending: true } : {}),
+    ...(node.pullRequestReview?.id ? { reviewId: node.pullRequestReview.id } : {}),
   };
 }
 
