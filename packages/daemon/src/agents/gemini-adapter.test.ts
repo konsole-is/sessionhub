@@ -814,6 +814,103 @@ it('counts a Gemini launch prompt until the first turn reaches idle', async () =
   expect(starts.mock.calls[0]![0].stepIds).toEqual([stepId]);
 });
 
+it.each(['before status', 'after status', 'during checkout'])(
+  'ignores a Stop older than confirmed input without background work (%s)',
+  async (timing) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+    await a.status('a');
+    const earlier = Date.now();
+    await waitFor(() => Date.now() > earlier);
+    const submit = () => daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    if (timing === 'during checkout') {
+      vi.spyOn(daemon['checkoutWatch'], 'check').mockImplementationOnce(async () => {
+        submit();
+        return null;
+      });
+    } else submit();
+    if (timing === 'after status') {
+      await a.status('a', { agent_state: 'working' });
+      await call('a', 'end_turn', completionReport);
+    }
+    await hook('a', 'Stop', { fullyIdle: true }, earlier);
+    expect(a.session()).toMatchObject({ attention: null, done: null });
+    expect(daemon.store.geminiStops(a.id)).not.toContain(earlier);
+    if (timing !== 'after status') {
+      await a.status('a', { agent_state: 'working' });
+      await call('a', 'end_turn', completionReport);
+    }
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+  },
+);
+
+it.each(['status', 'MCP call', 'PreToolUse', 'PostToolUse', 'continuation', 'final Stop'])(
+  'does not replay a previous question when confirmed input comes first (%s)',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+    if (next === 'status' || next === 'MCP call') {
+      vi.spyOn(daemon['checkoutWatch'], 'check').mockResolvedValueOnce('Check the main checkout.');
+      expect((await stop('a'))?.stdout).toContain('Check the main checkout.');
+    }
+    await a.status('a');
+    daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    if (next === 'MCP call') await call('a', 'read_status', {});
+    if (next === 'PreToolUse' || next === 'PostToolUse') await hook('a', next);
+    if (next === 'continuation') await hook('a', 'PreInvocation', { continuationActive: true });
+    if (next !== 'final Stop') await a.status('a', { subagents: [{ status: 'running' }] });
+    await stop('a', { continuationActive: true });
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null, done: null });
+  },
+);
+
+it('keeps the new report when end_turn follows confirmed input before the first status', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+  await a.status('a');
+  const earlier = Date.now();
+  await waitFor(() => Date.now() > earlier);
+  daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+  await hook('a', 'PreToolUse', { lastUserInput: 'Inspect this folder' }, earlier);
+  await call('a', 'end_turn', completionReport);
+  await hook('a', 'Stop', { fullyIdle: true }, earlier);
+  expect(a.session()).toMatchObject({ state: 'working', attention: null, done: null });
+  await a.status('a', { subagents: [{ status: 'running' }] });
+  await stop('a');
+  expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+});
+
+it('rejects an end_turn call that was waiting for refresh when the owner submitted input', async () => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  await a.status('a');
+  const stale = delayRefresh(
+    () => call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' }),
+    async () => daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r'),
+  );
+  await expect(stale).rejects.toMatchObject({ code: 'unknown_session' });
+  await call('a', 'end_turn', completionReport);
+  await stop('a');
+  expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+});
+
+it('consumes confirmed input on a fresh Stop before the first turn starts', async () => {
+  const a = await start();
+  await a.status('a');
+  daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+  await stop('a');
+  await a.status('a', { agent_state: 'working' });
+  expect(a.session()).toMatchObject({ state: 'idle', attention: null, done: null });
+});
+
 it('keeps a report for a delayed Stop but drops it if another turn starts first', async () => {
   const a = await start();
   await a.status('a');

@@ -1019,7 +1019,7 @@ export class Daemon {
         if (warning) this.checkoutWatch.takeBack(session.id, warning);
         if (
           gemini &&
-          geminiStop !== 'newerBackground' &&
+          geminiStop !== 'newerWork' &&
           !this.stopping &&
           this.store.getSession(session.id)?.agentSessionId === session.agentSessionId
         )
@@ -1620,7 +1620,7 @@ export class Daemon {
           'Sessionhub cannot identify a live Gemini turn for this call.',
           'unknown_session',
         );
-      gemini.resumeReminder(launch);
+      gemini.beginToolCall(launch, this.resetGeminiTurn);
       const turn = launch.turn;
       sameTurn = () => gemini.find(rootConversationId) === launch && launch.turn === turn;
     }
