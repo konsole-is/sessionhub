@@ -375,18 +375,17 @@ export class GeminiAdapter {
       patch.transcriptPath = transcriptPath;
     }
     const active = parentActive || background;
-    const idle = agentState === 'idle' && !active;
-    if (active || (idle && !firstReconnectReport)) delete launch.reconnect;
+    const idle = agentState === 'idle' && !active && !firstReconnectReport;
     const savedReport = hasSavedReport(session);
     const submittedAt = launch.pendingSubmissionAt;
     const continuesAfterStop =
       !launch.turn &&
       submittedAt === undefined &&
       active &&
-      workInProgress(launch) &&
       (launch.nonIdleStop?.canceledAt !== undefined ||
-        launch.savedAttention !== undefined ||
-        savedReport);
+        ((savedReport || launch.savedAttention !== undefined) &&
+          (launch.reconnect !== undefined || workInProgress(launch))));
+    if (active || idle) delete launch.reconnect;
     const backgroundInIdleSession = background && session.state === 'idle';
     const continuingBackground =
       savedReport && background && (agentState === 'idle' || toolConfirmationPending);
@@ -399,7 +398,7 @@ export class GeminiAdapter {
           ? launch.turn.afterIdle && parentActive && !confirmsWork(launch)
           : backgroundInIdleSession || (!launch.activitySinceIdle && !continuingBackground)));
     if (active) {
-      if (confirmsWork(launch)) launch.backgroundAt = reportedAt;
+      if (continuesAfterStop || confirmsWork(launch)) launch.backgroundAt = reportedAt;
       launch.activitySinceIdle = !continuesAfterStop;
     } else if (idle) {
       delete launch.backgroundAt;
@@ -415,7 +414,10 @@ export class GeminiAdapter {
       this.startTurnWithoutHook(launch, resetTurn, reportedAt, firstStatus);
       patch.done = null;
     }
-    if (toolConfirmationPending && (launch.turn || background || launch.savedAttention)) {
+    if (
+      toolConfirmationPending &&
+      (launch.turn || workInProgress(launch) || launch.savedAttention)
+    ) {
       saveAttention(launch, session);
       this.showPermission(session, patch);
     } else if (

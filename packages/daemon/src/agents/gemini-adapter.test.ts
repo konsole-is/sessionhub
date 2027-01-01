@@ -2878,6 +2878,54 @@ it('clears a detached permission prompt without treating it as a stopped convers
   expect(a.session().attentionKind).toBe('permission');
 });
 
+it.each(['approval first', 'idle first', 'idle then working'])(
+  'restores an unanswered question after reconnecting to an approval (%s)',
+  async (order) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    await detachGemini(a);
+    await daemon.sessions.reopen(a.id);
+    const resumed = await waitForLaunch(a.id);
+    if (order !== 'approval first') await resumed.status('a');
+    if (order === 'idle then working') await resumed.status('a', { agent_state: 'working' });
+    await resumed.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
+    expect(a.session().attentionKind).toBe('permission');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await resumed.status('a');
+    expect(daemon.overview(a.id).session).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions,
+      questionId,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it('replaces a saved question when the owner submits input during reconnect', async () => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  await detachGemini(a);
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  await resumed.status('a');
+  daemon.sessions.ownerTypes(resumed.terminal.id, 'Use main\r');
+  await resumed.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
+  expect(a.session().attentionKind).toBe('permission');
+  await resumed.status('a', { agent_state: 'working' });
+  await call('a', 'end_turn', completionReport);
+  await stop('a');
+  expect(a.session()).toMatchObject({
+    state: 'idle',
+    attention: null,
+    done: { summary: 'Finished' },
+  });
+});
+
 it('keeps a question visible when the client detaches and reconnects', async () => {
   const a = await start();
   await a.status('a');
@@ -5623,6 +5671,51 @@ async function uncertainChoice() {
     ]);
   return { a, queue, send, text, writeReceipt };
 }
+
+it.each(['reconnect', 'restart'])(
+  'accepts end_turn for a receipt that predates the first idle report after %s',
+  async (mode) => {
+    const { a, writeReceipt } = await uncertainChoice();
+    if (mode === 'reconnect') await detachGemini(a);
+    else {
+      rpc.close();
+      await daemon.stop();
+    }
+    writeReceipt(Date.now());
+    if (mode === 'reconnect') await daemon.sessions.reopen(a.id);
+    else {
+      await boot();
+      await waitFor(() => !a.session().needsReopen);
+    }
+    const resumed = await waitForLaunch(a.id);
+    await resumed.status('a');
+    await daemon.sessions.geminiMessages.settle();
+    expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
+    await call('a', 'end_turn', completionReport);
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'idle',
+      attention: null,
+      done: { summary: 'Finished' },
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it('does not open a new turn for a receipt older than confirmed idle on reconnect', async () => {
+  const { a, queue, writeReceipt } = await uncertainChoice();
+  await detachGemini(a);
+  const earlier = Date.now();
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  await resumed.status('a');
+  await resumed.status('a');
+  writeReceipt(earlier);
+  queue.wake(a.id);
+  await queue.settle();
+  expect(queue.pending(a.id)).toBeUndefined();
+  await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({ code: 'invalid' });
+});
 
 it.each(['before status', 'working parent', 'subagent'])(
   'accepts end_turn after recovering a choice without prior background activity (%s)',
