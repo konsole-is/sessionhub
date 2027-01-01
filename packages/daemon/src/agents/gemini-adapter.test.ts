@@ -8768,3 +8768,68 @@ it('recovers a private Gemini answer on the same transcript without a Stop hook'
     support.mockRestore();
   }
 });
+
+it.each([
+  {
+    source: 'terminal input',
+    report: { waiting_for: 'answer', question: 'Continue?' },
+    agent_state: 'working',
+  },
+  {
+    source: 'saved prompt',
+    report: { waiting_for: 'external', waiting_on: 'the build' },
+    agent_state: 'tool_use',
+  },
+  { source: 'follow-up', report: completionReport, agent_state: 'reviewing' },
+  { source: 'recovered comment', report: completionReport, agent_state: 'working' },
+])(
+  'drops the old report when the parent stays working after $source without Stop or invocation hooks',
+  async ({ source, report, agent_state }) => {
+    const recovered =
+      source === 'recovered comment' ? await uncertainDelivery('comment') : undefined;
+    const a = recovered?.a ?? (await start());
+    await a.status('a', { agent_state: 'working' });
+    await invoke('a');
+    await call('a', 'end_turn', report);
+    const earlier = Date.now();
+    await waitFor(() => Date.now() > earlier);
+    if (recovered) {
+      recovered.writeReceipt(Date.now());
+      recovered.queue.wake(a.id);
+      await recovered.queue.settle();
+      expect(recovered.queue.pending(a.id)).toBeUndefined();
+    } else if (source === 'terminal input')
+      daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    else if (source === 'saved prompt')
+      expect(await daemon.sessions.sendPrompt(a.id, 'Run the tests', true)).toBe(true);
+    else {
+      const send = vi.spyOn(geminiInbox, 'sendToGemini').mockResolvedValueOnce(true);
+      onTestFinished(() => send.mockRestore());
+      expect(await daemon.sessions.gemini.deliver(followUpDelivery())).toBe(true);
+    }
+    if (source === 'saved prompt' || recovered)
+      await hook('a', 'Stop', { fullyIdle: true }, earlier);
+    expect(a.session()).toMatchObject({ state: 'working', attention: null, done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await a.status('a', { agent_state });
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null, done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it('keeps the new report when the parent stays working and end_turn precedes the next status', async () => {
+  const a = await start();
+  await a.status('a', { agent_state: 'working' });
+  await invoke('a');
+  await call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' });
+  daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+  await call('a', 'end_turn', completionReport);
+  await a.status('a', { agent_state: 'working' });
+  await stop('a');
+  expect(a.session()).toMatchObject({
+    state: 'idle',
+    attention: null,
+    done: { summary: 'Finished' },
+  });
+});

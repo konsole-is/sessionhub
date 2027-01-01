@@ -325,11 +325,9 @@ export class GeminiAdapter {
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
     if (launch.status?.conversationId !== conversationId) delete launch.status;
     const listedWork = hasGeminiBackgroundWork(status);
-    const parentActive =
-      agentState === 'working' ||
-      agentState === 'tool_use' ||
-      agentState === 'reviewing' ||
-      toolConfirmationPending;
+    const parentWorking =
+      agentState === 'working' || agentState === 'tool_use' || agentState === 'reviewing';
+    const parentActive = parentWorking || toolConfirmationPending;
     const owner =
       listedWork || parentActive ? this.store.findSessionByAgentId('gemini', conversationId) : null;
     const ownerLaunch = owner && (owner.id === id ? launch : this.attached(owner.id));
@@ -418,10 +416,12 @@ export class GeminiAdapter {
     const continuingBackground =
       savedReport && background && (agentState === 'idle' || toolConfirmationPending);
     const firstStatus = launch.activitySinceIdle === undefined;
+    const startsSubmission =
+      submittedAt !== undefined && (!launch.turn || launch.turn.afterIdle || parentWorking);
     const newWork =
       active &&
       !continuesAfterStop &&
-      (submittedAt !== undefined ||
+      (startsSubmission ||
         (launch.turn
           ? launch.turn.afterIdle && parentActive && !confirmsWork(launch)
           : backgroundInIdleSession || (!launch.activitySinceIdle && !continuingBackground)));
@@ -600,8 +600,7 @@ export class GeminiAdapter {
     const parentIdle =
       this.pendingClaim(launch)?.parentIdle ??
       (launch.backgroundAt !== undefined && launch.status?.agentState === 'idle');
-    if (launch.turn && !launch.turn.afterIdle && !parentIdle) return;
-    if (launch.turn) launch.turn.afterIdle = true;
+    if (launch.turn && parentIdle) launch.turn.afterIdle = true;
     if (!recovered) delete launch.savedAttention;
     launch.pendingSubmissionAt = Math.max(launch.pendingSubmissionAt ?? at, at);
     launch.turnRevision = ++this.revision;
@@ -1095,7 +1094,7 @@ export class GeminiAdapter {
             'info',
             at,
           );
-        } else if (launch.pendingSubmissionAt !== undefined)
+        } else if (launch.pendingSubmissionAt !== undefined && launch.turn?.afterIdle)
           this.startTurnWithoutHook(launch, resetTurn, at);
         break;
       }
