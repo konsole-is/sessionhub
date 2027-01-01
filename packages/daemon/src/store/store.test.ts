@@ -143,24 +143,30 @@ describe('Store', () => {
     reopened.db.close();
   });
 
-  it('recovers a requested URL only if the parent already registered it before the request', () => {
+  it('recovers matching URLs and paths the parent registered before the request', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
     const old = new Store(openDatabase(file));
     old.insertSession(sessionRecord({ id: 'a' }));
     old.insertSession(sessionRecord({ id: 'child', parentId: 'a' }));
     const page = { kind: 'other' as const, title: 'Page', url: 'https://a.example' };
     const later = { ...page, url: 'https://b.example' };
+    const plan = { kind: 'file' as const, title: 'Plan', path: '/work/docs/plan.md' };
+    const ownPlan = old.addArtifact('a', plan);
+    const childPlan = old.addArtifact('child', plan);
     const own = old.addArtifact('a', page);
     const child = old.addArtifact('child', page);
     const other = old.addArtifact('child', later);
-    old.setArtifactRequest('a', [child.id, other.id], null);
+    old.setArtifactRequest('a', [child.id, other.id, childPlan.id], 'Read both.');
     const late = old.addArtifact('a', later);
     old.db.prepare('UPDATE artifacts SET created_at = ? WHERE id = ?').run(Date.now() + 1, late.id);
     old.db.exec('ALTER TABLE artifacts DROP COLUMN shown; PRAGMA user_version = 53');
     old.db.close();
 
     const upgraded = new Store(openDatabase(file));
-    expect(upgraded.artifactRequest('a')?.artifactIds).toEqual([own.id]);
+    expect(upgraded.artifactRequest('a')).toMatchObject({
+      artifactIds: [own.id, ownPlan.id],
+      note: 'Read both.',
+    });
     const listed = upgraded.artifactsOf(['a', 'child']).filter((item) => item.listed);
     expect(listed.map((item) => item.id)).toEqual([own.id]);
     upgraded.db.close();

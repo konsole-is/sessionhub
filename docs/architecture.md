@@ -100,7 +100,7 @@ Sessionhub ignores web links in transcript text and tool output when it builds t
 
 Each session keeps its own artifacts. A parent cannot request a file or link that only a child registered. A child can send a URL in a message, but the message does not transfer the artifact. To show that link in the parent, the parent agent must register it and request review there. The Git tab still tracks pull requests and issues from child sessions.
 
-Links stay in Artifacts after **Mark as read** or a new request. Older versions discarded past requests. On upgrade, Sessionhub keeps the items from the active request that belong to that session. An older request could match a child's copy of a URL. If the parent had already registered that URL when it asked for review, Sessionhub keeps the parent's copy.
+Links stay in Artifacts after **Mark as read** or a new request. Older versions discarded past requests. On upgrade, Sessionhub keeps each session's own items from its active request. If an older request matched a child's copy of a link or file, Sessionhub uses the parent's copy only if the parent registered it before asking for review. The URL and absolute path must each match when present on the child's copy.
 
 The daemon asks once in the life of a session if its title still names the work. The question is a line in the reply to the first `explain_changes`, or to the first `add_artifact` of a pull request. A session whose agent already replaced its first title, a session that the owner named and a review session do not get it.
 

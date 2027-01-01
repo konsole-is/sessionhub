@@ -892,7 +892,7 @@ export interface HostItem {
   repo: string;
   number: number;
   kind: 'pr' | 'issue';
-  /** Empty before the first read. */
+  /** The registered title before the first read, or empty for a linked item. */
   title: string;
   /**
    * The session that owns it: the newest session that registered it or found it as the

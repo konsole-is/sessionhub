@@ -482,7 +482,7 @@ const migrations: string[] = [
   // The ids of the sessions that were archived while in the project, as JSON. Built from project_events.
   `ALTER TABLE projects ADD COLUMN archived_sessions TEXT;`,
   `ALTER TABLE projects ADD COLUMN autopilot TEXT;`,
-  // Older requests could pick a child's newer copy of a URL the parent had already registered.
+  // Older requests could pick a child's newer copy of a URL or path the parent already registered.
   `ALTER TABLE artifacts ADD COLUMN shown INTEGER NOT NULL DEFAULT 0;
   UPDATE artifact_requests SET artifact_ids = (
     SELECT json_group_array(id ORDER BY position) FROM (
@@ -490,8 +490,10 @@ const migrations: string[] = [
       FROM json_each(artifact_requests.artifact_ids) ids
       JOIN artifacts original ON original.id = ids.value
       JOIN artifacts local ON local.session_id = artifact_requests.session_id
-        AND (local.id = original.id OR (original.path IS NULL AND local.url = original.url
-          AND local.created_at <= artifact_requests.at))
+        AND (local.id = original.id OR (local.created_at <= artifact_requests.at
+          AND (original.url IS NOT NULL OR original.path IS NOT NULL)
+          AND (original.url IS NULL OR local.url = original.url)
+          AND (original.path IS NULL OR local.path = original.path)))
       GROUP BY local.id
     )
   );

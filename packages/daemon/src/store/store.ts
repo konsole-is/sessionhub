@@ -172,6 +172,7 @@ export interface TrackedItem {
   id: number;
   sessionId: string;
   kind: 'pr' | 'issue';
+  title: string;
   url: string;
   createdAt: number;
   pr: PullRequestStatus | null;
@@ -1165,7 +1166,7 @@ export class Store {
     return (
       this.db
         .prepare(
-          `SELECT a.id, a.session_id, a.kind, a.url, a.created_at, a.pr, s.parent_id, s.state
+          `SELECT a.id, a.session_id, a.kind, a.title, a.url, a.created_at, a.pr, s.parent_id, s.state
            FROM artifacts a
            JOIN sessions s ON s.id = a.session_id
            WHERE a.kind IN ('pr', 'issue') AND a.url IS NOT NULL AND ${where}`,
@@ -1175,6 +1176,7 @@ export class Store {
       id: row.id as number,
       sessionId: row.session_id as string,
       kind: row.kind as 'pr' | 'issue',
+      title: row.title as string,
       url: row.url as string,
       createdAt: row.created_at as number,
       pr: pullRequestStatus(row.pr),

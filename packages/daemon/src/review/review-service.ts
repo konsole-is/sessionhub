@@ -684,7 +684,7 @@ export class ReviewService {
     const tree = new Set([sessionId, ...this.store.descendantsOf(sessionId).map((s) => s.id)]);
     const rows = this.store.hostItems();
     const stored = this.storedFeedback();
-    const { members } = archived
+    const { members, entriesOf } = archived
       ? this.archivedMembers(rows)
       : itemMembers(this.store.trackedItems(), rows, (url) => this.hosts.parseItemUrl(url));
     const items: HostItem[] = [];
@@ -694,6 +694,10 @@ export class ReviewService {
       const row = rows.get(member.key);
       if (row?.kind === 'pr' && member.linkedOnly) continue;
       const kind = row?.kind ?? (member.ref.kind === 'pr' ? 'pr' : 'issue');
+      const entries = entriesOf.get(member.key) ?? [];
+      const registered =
+        entries.find((entry) => entry.sessionId === sessionId) ??
+        entries.find((entry) => tree.has(entry.sessionId));
       const { waiting, withAgent } = archived
         ? { waiting: [], withAgent: [] }
         : this.openEntries(member, row, stored);
@@ -705,7 +709,7 @@ export class ReviewService {
         repo: `${member.ref.owner}/${member.ref.repo}`,
         number: member.ref.number,
         kind,
-        title: row?.title ?? '',
+        title: row?.title || registered?.title || '',
         ownerSessionId: member.ownerSessionId,
         sessionIds,
         linkedOnly: member.linkedOnly,
