@@ -494,7 +494,10 @@ export class GeminiAdapter {
   blocksRestart(sessionId: string) {
     const launch = this.running(sessionId);
     return (
-      !!launch && (launch.reconnect !== undefined || this.latestBackgroundAt(launch) !== undefined)
+      !!launch &&
+      (launch.reconnect !== undefined ||
+        launch.pendingSubmissionAt !== undefined ||
+        this.latestBackgroundAt(launch) !== undefined)
     );
   }
 

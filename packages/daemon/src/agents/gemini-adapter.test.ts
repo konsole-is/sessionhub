@@ -554,6 +554,34 @@ it('keeps startup work through a malformed report until Gemini confirms idle', a
   expect((await daemon.sessions.restartStatus()).safe).toBe(true);
 });
 
+it.each(['Stop', 'invocation', 'working status'])(
+  'blocks restart after Enter in an idle session until Gemini handles the request (%s)',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    const safe = async () => (await daemon.sessions.restartStatus()).safe;
+    daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests');
+    expect(await safe()).toBe(true);
+
+    const before = Date.now() - 1;
+    daemon.sessions.ownerTypes(a.terminal.id, '\r');
+    const { safe: canRestart, midTurn } = await daemon.sessions.restartStatus();
+    expect(canRestart).toBe(false);
+    expect(midTurn.map((session) => session.id)).toEqual([a.id]);
+    await hook('a', 'Stop', { fullyIdle: true }, before);
+    expect(await safe()).toBe(false);
+
+    if (next === 'Stop') await stop('a');
+    else {
+      if (next === 'invocation') await invoke('a');
+      else await a.status('a', { agent_state: 'working' });
+      expect(await safe()).toBe(false);
+      await a.status('a');
+    }
+    expect(await safe()).toBe(true);
+  },
+);
+
 it.each(['approval', 'running subagent', 'idle'])(
   'waits for confirmation of the first idle report on reconnect before shutdown (%s)',
   async (next) => {
@@ -3111,6 +3139,10 @@ it.skipIf(process.platform === 'win32').each(['accepted', 'failed', 'aborted'])(
     expect(a.session().attention).toBe('Which branch?');
     expect((await daemon.sessions.restartStatus()).safe).toBe(false);
     await a.status('a', { subagents: [{ status: 'completed' }] });
+    if (accepted) {
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      await stop('a');
+    }
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
