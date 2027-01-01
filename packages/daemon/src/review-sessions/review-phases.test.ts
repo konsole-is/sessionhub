@@ -2665,10 +2665,10 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each(['main', 'develop'])(
-    'counts a delayed approval of a new push only on its original target (now %s)',
-    async (baseRefName) => {
-      const { daemon, client } = world.env;
+  it.each(['unchanged', 'new branch', 'earlier PR commit'])(
+    'counts a delayed approval of a new push only on its original target (%s)',
+    async (change) => {
+      const { daemon, client, repo } = world.env;
       await report();
       const project = await client.request('projects.create', {
         name: 'Export',
@@ -2678,15 +2678,58 @@ describe('the phases of a review session', manyGitCommands, () => {
       await poll([], { reviews: { nodes: [] } });
       const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
       const approval = world.ownReview('R_1', 'APPROVED', headRefOid, new Date().toISOString());
-      const target = { headRefOid, baseRefName };
+      const target = {
+        headRefOid,
+        baseRefName: change === 'new branch' ? 'develop' : 'main',
+        baseRefOid: change === 'earlier PR commit' ? repo.head : repo.baseTip,
+      };
       await poll([], { ...target, reviews: { nodes: [] } });
       const snapshot = { ...target, reviews: { nodes: [approval] } };
       await poll([], snapshot);
       await status();
-      expect(step().state).toBe(baseRefName === 'main' ? 'done' : 'next');
+      expect(step().state).toBe(change === 'unchanged' ? 'done' : 'next');
       await poll([], { ...snapshot, state: 'CLOSED', closedAt: new Date().toISOString() });
       await status();
-      expect(step().state).toBe(baseRefName === 'main' ? 'done' : 'waiting');
+      expect(step().state).toBe(change === 'unchanged' ? 'done' : 'waiting');
+    },
+  );
+
+  it.each(['CLOSED', 'MERGED'])(
+    'does not use a later branch tip when the first %s snapshot lacked one',
+    async (state) => {
+      const { daemon, repo, client } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const { git, dir, head, baseTip } = repo;
+      const reviews = {
+        nodes: [world.ownReview('R_1', 'APPROVED', head, new Date().toISOString())],
+      };
+      await poll([], { reviews });
+      const closed = { state, reviews, closedAt: new Date().toISOString(), mergeCommit: null };
+      await poll([], { ...closed, baseRefOid: null });
+      await status();
+      expect(step().state).toBe('waiting');
+      world.answer([], { ...closed, baseRefOid: baseTip });
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(step().state).toBe('waiting');
+      if (state === 'MERGED') {
+        const tree = git(dir, 'rev-parse', `${head}^{tree}`);
+        const oid = git(dir, 'commit-tree', tree, '-p', baseTip, '-p', head, '-m', 'Merge');
+        world.answer([], { ...closed, mergeCommit: { oid } });
+      } else {
+        world.answer([], { state: 'OPEN', reviews, closedAt: null });
+        await daemon.reviewPoller.read(sessionId);
+        world.answer([], { ...closed, closedAt: new Date().toISOString(), baseRefOid: baseTip });
+      }
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(step().state).toBe('done');
     },
   );
 });

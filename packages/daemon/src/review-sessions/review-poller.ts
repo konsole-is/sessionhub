@@ -335,7 +335,7 @@ export class ReviewPoller {
         const at = closedAt ?? (sameClosure ? hostData.closedAt : null);
         const captured = {
           name: previous?.name ?? name,
-          tip: commit(previous?.tip) ?? tip,
+          tip: previous ? commit(previous.tip) : tip,
           mergeBase:
             headRefOid && headRefOid === previousHead ? (previous?.mergeBase ?? null) : null,
         };
@@ -384,7 +384,7 @@ export class ReviewPoller {
     if (!snapshot) return;
     const closure = open ? undefined : snapshot.hostData.baseAtClosure;
     const head = closure ? commit(snapshot.hostData.headRefOid) : reportedHead;
-    const tip = closure?.tip ?? baseTip;
+    const tip = closure ? commit(closure.tip) : baseTip;
     const baseRefName = closure?.name ?? detail.baseRefName;
     const newest = newestReview(snapshot, read);
     const reviewed = commit(newest?.commitOid);
@@ -529,10 +529,9 @@ export class ReviewPoller {
       let reviewedBase = (await reviewedBaseOf(reviewOfRead)) ?? reviewOfRead.reviewedBase;
       let baseMoved = !sameBranch;
       if (isNew && reviewTip && sameBranch) {
-        const { mainCheckout, base } = current;
-        reviewedBase = (await mergeBase(mainCheckout, reviewed, reviewTip)) ?? reviewTip;
+        reviewedBase = (await mergeBase(current.mainCheckout, reviewed, reviewTip)) ?? reviewTip;
         // The base branch took commits that the pull request had at the pinned head.
-        baseMoved = (await mergeBase(mainCheckout, current.head, reviewTip)) !== base;
+        baseMoved = await mergeBaseMoved(current, reviewTip);
       }
       // Nothing says which base the owner saw. Without a difference to its base, the review
       // covers no file, so each file of the pull request counts as changed.
@@ -704,6 +703,8 @@ export class ReviewPoller {
       this.log(`the new head ${head} of ${review.url} has no commit in common with its base`);
       return;
     }
+    const retargeted =
+      baseTip && (baseRefName !== review.baseRefName || (await mergeBaseMoved(review, baseTip)));
     const changed = await pinnedDiffChanges(mainCheckout, review, { base, head });
     const moved = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
@@ -721,7 +722,7 @@ export class ReviewPoller {
         ...codeAfter(changed, { base, head }),
         headAt: Date.now(),
       };
-      if (baseTip && baseRefName !== current.baseRefName) following.retargetedAt = following.headAt;
+      if (retargeted) following.retargetedAt = following.headAt;
       // The owner can review a new head on the host before sessionhub pins it.
       if (current.reviewedHead === head) following.reviewedCode = following.code;
       const readIsNewer = this.reviews.writes(sessionId) === start.writes;
@@ -777,6 +778,10 @@ async function atMost(work: Promise<void>, ms: number): Promise<void> {
     timer = setTimeout(resolve, ms);
   });
   await Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+async function mergeBaseMoved({ mainCheckout, head, base }: ReviewRecord, tip: string) {
+  return (await mergeBase(mainCheckout, head, tip)) !== base;
 }
 
 /** `Following.code` after the pins moved to `pins`, or nothing when no file of `changed` did. */
