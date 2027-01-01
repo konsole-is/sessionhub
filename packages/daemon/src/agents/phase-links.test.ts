@@ -3,6 +3,20 @@ import type { Phase } from '@sessionhub/protocol';
 import { expect, it } from 'vitest';
 import { resolveOverviewLinks, savedCopySuffix } from './phase-links.ts';
 
+it('hides old source links in the overview and leaves the delivery report alone', () => {
+  const code = { kind: 'file' as const, path: 'src/app.ts#L42' };
+  const spec = { kind: 'file' as const, path: 'docs/api.yaml' };
+  const phase: Phase = {
+    title: 'API',
+    state: 'done',
+    items: [{ title: 'Publish', state: 'done', links: [code, spec] }],
+  };
+  const delivery = { item: 'API', delivered: 'Ready', links: [code] };
+  resolveOverviewLinks('/work/repo', [phase], [delivery], [], []);
+  expect(phase.items![0]!.links).toEqual([spec]);
+  expect(delivery.links).toEqual([code]);
+});
+
 it('resolves drive-relative phase and step links in the daemon', () => {
   const cwd = 'C:/work/repo';
   const file = (path: string) => ({ kind: 'file' as const, path });

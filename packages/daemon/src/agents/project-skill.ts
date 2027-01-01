@@ -54,7 +54,8 @@ each phase that works on a project step the id of that step in \`step_id\`.
 
 - The step then follows your linked phases. It is doing while one of them is doing, waits
   while one of them waits, and is done when all of them are done.
-- The links of the step, such as your pull request, come from the linked phases.
+- The project step inherits the links of its phases. Link only results the owner needs
+  to open, such as a design, a preview or a pull request. Keep source files and tests in Changes.
 - If you link a free step, it becomes yours. A link to a step of another session is
   refused: the answer says so, and the phase is kept without the link.
 - If a later report leaves out the \`step_id\`, the step stays yours, but it stops

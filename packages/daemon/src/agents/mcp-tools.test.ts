@@ -1045,7 +1045,7 @@ describe('McpTools read_status', () => {
       'https://example.com/a/1',
       '/tmp/report.md',
       'https://example.com/docs',
-      'src/app.ts',
+      'docs/design.md',
     ];
     await tools.call(caller, 'report_status', {
       summary: 'Links.',
@@ -1060,12 +1060,41 @@ describe('McpTools read_status', () => {
         { kind: 'artifact', artifactId: doc.id },
         { kind: 'artifact', artifactId: report.id },
         { kind: 'web', url: 'https://example.com/docs' },
-        { kind: 'file', path: 'src/app.ts' },
+        { kind: 'file', path: 'docs/design.md' },
       ],
       pullRequest: links[0],
     });
     const read = JSON.parse(await tools.call(caller, 'read_status', {}));
     expect(read.phases[0].links).toEqual(links);
+  });
+
+  it('keeps progress when the only phase and step links are source files', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    store.addArtifact('a', { kind: 'file', title: 'Parser', path: '/repo/parser.py' });
+    const reply = await tools.call(caller, 'report_status', {
+      summary: 'Parser ready.',
+      phases: [
+        {
+          title: 'Parser',
+          state: 'doing',
+          links: [
+            '/repo/parser.py',
+            'src/parse.rs:21',
+            'Makefile',
+            'test/Vault.t.sol',
+            'build/installer.nsh',
+            'tests/export.bats',
+          ],
+          items: [{ title: 'Tests', state: 'done', links: ['C:\\repo\\parse.test.TSX'] }],
+        },
+      ],
+    });
+    const read = JSON.parse(await tools.call(caller, 'read_status', {}));
+    expect(read.phases).toEqual([
+      { title: 'Parser', state: 'doing', items: [{ title: 'Tests', state: 'done' }] },
+    ]);
+    expect(reply).toContain('explain_changes');
   });
 
   it('refuses a link with a scheme other than http and https', async () => {
@@ -3400,6 +3429,135 @@ describe('project tools', () => {
     const status = JSON.parse(await tools.call(as('a'), 'read_status', {}));
     expect(status.phases[0]).toMatchObject({ step_id: docs.id });
     expect(status.phases[0].items[0]).toMatchObject({ step_id: docs.id });
+  });
+
+  it('keeps designs, previews and pull requests on the project step without source files', async () => {
+    const { tools, projects, projectId, stepId } = projectSetup();
+    const pr = 'https://github.com/acme/widgets/pull/7';
+    const preview = 'https://example.com/preview?file=export.ts';
+    await tools.call(as('b'), 'report_status', {
+      summary: 'Export preview.',
+      phases: [
+        {
+          title: 'Export',
+          state: 'doing',
+          step_id: stepId,
+          links: ['src/export.ts', 'docs/export.md'],
+          pull_request: pr,
+          items: [
+            {
+              title: 'Preview',
+              state: 'done',
+              step_id: stepId,
+              links: [
+                'Export.stories.tsx',
+                preview,
+                'preview.html',
+                'export.png',
+                'test_export.py',
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    expect(projects.get(projectId).steps[0]!.links).toEqual([
+      { kind: 'file', path: 'docs/export.md' },
+      { kind: 'pr', number: 7, url: pr },
+      { kind: 'web', url: preview },
+      { kind: 'file', path: 'preview.html' },
+      { kind: 'file', path: 'export.png' },
+    ]);
+  });
+
+  it.each(['file', 'other'])(
+    'links directly to the preview URL when an artifact of kind %s also names the source',
+    async (kind) => {
+      const { tools, store, projects, projectId, stepId } = projectSetup();
+      const url = 'https://example.com/preview';
+      const path = resolve('/tmp', 'Export.stories.tsx');
+      await tools.call(as('b'), 'add_artifact', {
+        kind,
+        title: 'Preview',
+        path,
+        url,
+      });
+      await tools.call(as('b'), 'report_status', {
+        summary: 'Preview ready.',
+        phases: [{ title: 'Preview', state: 'done', step_id: stepId, links: [path, url] }],
+      });
+      expect(store.getStatus('b')!.phases[0]!.links).toEqual([{ kind: 'web', url }]);
+      expect(projects.get(projectId).steps[0]!.links).toEqual([{ kind: 'web', url }]);
+    },
+  );
+
+  it('does not add a preview when the agent reports only the source path', async () => {
+    const { tools, store, projects, projectId, stepId } = projectSetup();
+    const path = resolve('/tmp', 'Export.stories.tsx');
+    await tools.call(as('b'), 'add_artifact', {
+      kind: 'other',
+      title: 'Preview',
+      path,
+      url: 'https://example.com/preview',
+    });
+    const reply = await tools.call(as('b'), 'report_status', {
+      summary: 'Export ready.',
+      phases: [{ title: 'Export', state: 'done', step_id: stepId, links: [path] }],
+    });
+    expect(store.getStatus('b')!.phases[0]!.links).toEqual([]);
+    expect(projects.get(projectId).steps[0]!.links).toEqual([]);
+    expect(reply).toContain('explain_changes');
+  });
+
+  it('restores a preview once and keeps invalid URLs out of reports and project steps', async () => {
+    const { tools, store, projects, projectId, stepId } = projectSetup();
+    const preview = 'https://example.com/preview';
+    const links = [preview, preview + '\nnew line', preview + 'a'.repeat(2048)].map((url, i) => {
+      const { id } = store.addArtifact('b', {
+        kind: 'other',
+        title: 'Preview',
+        path: `/repo/story${i}.tsx`,
+        url,
+      });
+      return { kind: 'artifact' as const, artifactId: id };
+    });
+    store.setStatus(
+      'b',
+      'Ready',
+      [{ title: 'Export', state: 'done', links: [...links, links[0]!], stepId }],
+      null,
+    );
+    await tools.call(as('b'), 'report_status', { summary: 'Ready' });
+    const expected = [{ kind: 'web', url: preview }];
+    expect(store.getStatus('b')!.phases[0]!.links).toEqual(expected);
+    expect(projects.get(projectId).steps[0]!.links).toEqual(expected);
+  });
+
+  it('hides source paths from older reports and the project plan they populated', async () => {
+    const { tools, store, projects, projectId, stepId } = projectSetup();
+    const design = { kind: 'file' as const, path: 'docs/export.pdf' };
+    const source = store.addArtifact('b', {
+      kind: 'file',
+      title: 'Export',
+      path: '/repo/export.go',
+    });
+    const links = [
+      { kind: 'file' as const, path: 'src/export.go' },
+      { kind: 'artifact' as const, artifactId: source.id },
+      design,
+    ];
+    store.setStatus('b', 'Ready', [{ title: 'Export', state: 'done', links, stepId }], null);
+    projects.request(
+      projectId,
+      { kind: 'reportStep', stepId, state: 'done', links },
+      { sessionId: 'b', confirmed: [] },
+    );
+    const read = JSON.parse(await tools.call(as('b'), 'read_status', {}));
+    expect(read.phases[0].links).toEqual(['docs/export.pdf']);
+    expect(projects.get(projectId).steps[0]!.links).toEqual([design]);
+    expect(store.projectSteps(projectId)[0]!.links).toEqual(links);
+    await tools.call(as('b'), 'report_status', { summary: 'Ready' });
+    expect(store.getStatus('b')!.phases[0]!.links).toEqual([design]);
   });
 
   it("adds the refusal of a link to another session's step to the answer", async () => {
