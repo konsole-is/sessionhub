@@ -2664,6 +2664,31 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(step().state).toBe(when === 'before' || when === 'at closure' ? 'waiting' : 'done');
     },
   );
+
+  it.each(['main', 'develop'])(
+    'counts a delayed approval of a new push only on its original target (now %s)',
+    async (baseRefName) => {
+      const { daemon, client } = world.env;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: world.session.id,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      await poll([], { reviews: { nodes: [] } });
+      const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
+      const approval = world.ownReview('R_1', 'APPROVED', headRefOid, new Date().toISOString());
+      const target = { headRefOid, baseRefName };
+      await poll([], { ...target, reviews: { nodes: [] } });
+      const snapshot = { ...target, reviews: { nodes: [approval] } };
+      await poll([], snapshot);
+      await status();
+      expect(step().state).toBe(baseRefName === 'main' ? 'done' : 'next');
+      await poll([], { ...snapshot, state: 'CLOSED', closedAt: new Date().toISOString() });
+      await status();
+      expect(step().state).toBe(baseRefName === 'main' ? 'done' : 'waiting');
+    },
+  );
 });
 
 describe('the phases of autoreview', manyGitCommands, () => {

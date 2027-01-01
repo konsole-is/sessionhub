@@ -721,6 +721,7 @@ export class ReviewPoller {
         ...codeAfter(changed, { base, head }),
         headAt: Date.now(),
       };
+      if (baseTip && baseRefName !== current.baseRefName) following.retargetedAt = following.headAt;
       // The owner can review a new head on the host before sessionhub pins it.
       if (current.reviewedHead === head) following.reviewedCode = following.code;
       const readIsNewer = this.reviews.writes(sessionId) === start.writes;
