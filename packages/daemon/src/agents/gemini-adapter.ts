@@ -57,6 +57,7 @@ interface Launch {
   staleStatus?: GeminiStatus;
   backgroundAt?: number;
   idleAt?: number;
+  turnEndedAt?: number;
   activitySinceIdle?: boolean;
   pendingSubmissionAt?: number;
   nonIdleStop?: NonIdleStop;
@@ -508,8 +509,7 @@ export class GeminiAdapter {
       delete launch.pendingSubmissionAt;
       if (launch.nonIdleStop) launch.backgroundAt = this.latestBackgroundAt(launch);
       delete launch.nonIdleStop;
-    }
-    if (!firstStatus) launch.turn.statusStartRevision = ++this.revision;
+    } else if (!firstStatus) launch.turn.statusStartRevision = ++this.revision;
     resetTurn(sessionId, launch.turn.startedAt);
   }
 
@@ -565,12 +565,7 @@ export class GeminiAdapter {
   questionAnswered(sessionId: string, submittedAt?: number) {
     for (const launch of this.launches.values()) {
       if (launch.sessionId !== sessionId) continue;
-      if (
-        !launch.turn &&
-        submittedAt !== undefined &&
-        this.latestBackgroundAt(launch) !== undefined &&
-        isNewReceipt(launch, submittedAt)
-      ) {
+      if (!launch.turn && submittedAt !== undefined && isNewReceipt(launch, submittedAt)) {
         invalidateStatus(launch);
         this.submitted(launch, submittedAt);
       }
@@ -711,12 +706,12 @@ export class GeminiAdapter {
     this.store.addActivity(session.id, patch.attention, 'attention');
   }
 
-  private advanceTurn(launch: Launch, backgroundAt?: number) {
+  private advanceTurn(launch: Launch, backgroundAt?: number, alreadySubmitted = false) {
     launch.backgroundAt = backgroundAt;
     delete launch.idleAt;
     delete launch.nonIdleStop;
     delete launch.savedAttention;
-    launch.turnRevision = ++this.revision;
+    if (!alreadySubmitted) launch.turnRevision = ++this.revision;
     invalidateStatus(launch);
   }
 
@@ -758,6 +753,7 @@ export class GeminiAdapter {
       launch.status = { ...launch.status, toolConfirmationPending: false };
     this.advanceTurn(launch);
     launch.idleAt = at;
+    launch.turnEndedAt = Math.max(launch.turnEndedAt ?? at, at);
     delete launch.pendingSubmissionAt;
     delete launch.turn;
   }
@@ -791,6 +787,13 @@ export class GeminiAdapter {
     const canceled =
       event.event === 'Stop' &&
       (payload.terminationReason === 'USER_CANCELED' || payload.terminationReason === 'ERROR');
+    const invocation = event.event === 'PreInvocation';
+    const input = typeof payload.lastUserInput === 'string' ? payload.lastUserInput : undefined;
+    const initial =
+      Number(payload.invocationNum ?? 0) === 0 &&
+      payload.continuationActive !== true &&
+      Number(payload.executionNum ?? 0) === 0;
+    const promptLaunch = invocation && initial && input ? this.find(rootConversationId) : undefined;
     const revision = ++this.revision;
     const visible = await this.waitFor(rootConversationId, conversationId);
     const original =
@@ -816,9 +819,16 @@ export class GeminiAdapter {
         cancelReply(session, at);
     }
     if (newerWork) return;
+    const promptAfterStop =
+      promptLaunch &&
+      promptLaunch === launch &&
+      !launch.turn &&
+      launch.pendingSubmissionAt === undefined &&
+      launch.turnEndedAt !== undefined &&
+      at > launch.turnEndedAt;
     const stale =
       !launch ||
-      launch.turnRevision > revision ||
+      (launch.turnRevision > revision && !promptAfterStop) ||
       beforePrompt ||
       (event.event !== 'SessionStart' &&
         event.event !== 'PreInvocation' &&
@@ -834,7 +844,6 @@ export class GeminiAdapter {
     if (!launch || (stale && event.event !== 'Stop')) return;
     const id = launch.sessionId;
     const patch: Partial<SessionRecord> = { hooksSeen: true };
-    const invocation = event.event === 'PreInvocation';
     const takeInstructions = () => {
       if (!invocation && event.event !== 'SessionStart') return false;
       if (launch.instructed || this.current(id) !== launch) return false;
@@ -848,20 +857,24 @@ export class GeminiAdapter {
       case 'PreToolUse':
       case 'PostToolUse': {
         const previous = launch.turn?.prompt;
-        if (predatesSubmission(launch, at) || (previous && previous.revision > revision)) return;
-        const input = typeof payload.lastUserInput === 'string' ? payload.lastUserInput : undefined;
-        const initial =
-          Number(payload.invocationNum ?? 0) === 0 &&
-          payload.continuationActive !== true &&
-          Number(payload.executionNum ?? 0) === 0;
+        const submittedAt = launch.pendingSubmissionAt;
+        if (
+          (launch.turnEndedAt !== undefined && at < launch.turnEndedAt) ||
+          (!initial &&
+            !launch.turn &&
+            submittedAt === undefined &&
+            launch.nonIdleStop?.canceledAt !== undefined) ||
+          predatesSubmission(launch, at) ||
+          (previous && previous.revision > revision)
+        )
+          return;
         const newPrompt =
           initial &&
           ((invocation && launch.turn?.afterIdle) ||
             (input && previous && input !== previous.text));
-        const submittedAt = launch.pendingSubmissionAt;
         if (!launch.turn || newPrompt || submittedAt !== undefined) {
           if (!launch.turn && event.event === 'PostToolUse' && submittedAt === undefined) return;
-          this.advanceTurn(launch, this.latestBackgroundAt(launch));
+          this.advanceTurn(launch, this.latestBackgroundAt(launch), submittedAt !== undefined);
           launch.activitySinceIdle = true;
           launch.turn = { hooksSeen: true, startedAt: at };
           if (submittedAt !== undefined) launch.turn.submittedAt = submittedAt;
@@ -891,6 +904,8 @@ export class GeminiAdapter {
       }
       case 'Stop': {
         const partial = payload.fullyIdle === false;
+        if (canceled && !stale && !predatesSubmission(launch, at))
+          launch.turnEndedAt = Math.max(launch.turnEndedAt ?? at, at);
         if (partial) {
           const submittedAt = launch.turn?.submittedAt;
           if (stale || (submittedAt !== undefined && at < submittedAt)) return;

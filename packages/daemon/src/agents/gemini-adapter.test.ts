@@ -4772,6 +4772,92 @@ it('accepts a startup tool call while the first status reports work', async () =
   expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
 });
 
+it.each(
+  ['PreInvocation', 'PreToolUse'].flatMap((event) =>
+    ['partial', 'final', 'idle after partial'].map((stop) => ({ event, stop })),
+  ),
+)('ignores a $event stamped before cancellation ($stop)', async ({ event, stop: phase }) => {
+  const a = await start();
+  await a.status('a');
+  await invoke('a');
+  const earlier = Date.now();
+  await waitFor(() => Date.now() > earlier);
+  await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: phase === 'final' });
+  if (phase === 'idle after partial') await a.status('a');
+  const noteTool = spyNoteTool();
+  await hook(
+    'a',
+    event,
+    { lastUserInput: 'Old request', toolCall: { name: 'stale_tool' } },
+    earlier,
+  );
+  expect(noteTool).not.toHaveBeenCalled();
+  await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({ code: 'invalid' });
+  expect(a.session().state).toBe(phase === 'partial' ? 'working' : 'idle');
+  await hook('a', 'PreInvocation', { lastUserInput: 'New request' });
+  await call('a', 'end_turn', completionReport);
+  await stop('a');
+  expect(a.session().done?.summary).toBe('Finished');
+});
+
+it.each([true, false])(
+  'accepts a new prompt already waiting when an older cancellation arrives (fully idle %s)',
+  async (fullyIdle) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const canceledAt = Date.now();
+    await waitFor(() => Date.now() > canceledAt);
+    await delayRefresh(
+      () => hook('a', 'PreInvocation', { lastUserInput: 'New request' }),
+      () => hook('a', 'Stop', { terminationReason: 'ERROR', fullyIdle }, canceledAt),
+    );
+    await call('a', 'end_turn', completionReport);
+    await stop('a');
+    expect(a.session().done?.summary).toBe('Finished');
+  },
+);
+
+it.each(['status', 'invocation'])(
+  'keeps an end_turn call for confirmed input when its first %s arrives during refresh',
+  async (first) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false });
+    daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    await delayRefresh(
+      () => call('a', 'end_turn', completionReport),
+      async () => {
+        if (first === 'status') await a.status('a', { subagents: [{ status: 'running' }] });
+        else await hook('a', 'PreInvocation', { lastUserInput: 'Run the tests' });
+      },
+    );
+    await stop('a');
+    expect(a.session().done?.summary).toBe('Finished');
+  },
+);
+
+it.each(['PreInvocation', 'PreToolUse'])(
+  'keeps the canceled turn closed when a surviving subagent sends a continuation %s',
+  async (event) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await stop('a', { terminationReason: 'ERROR', fullyIdle: false });
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    await hook('a', event, { continuationActive: true, lastUserInput: 'Inspect this folder' });
+    await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await hook('a', 'PreInvocation', { lastUserInput: 'New request' });
+    await call('a', 'end_turn', completionReport);
+    await stop('a');
+    expect(a.session().done?.summary).toBe('Finished');
+  },
+);
+
 it('ignores a delayed tool hook after cancellation', async () => {
   const a = await start();
   await a.status('a');
@@ -5455,6 +5541,29 @@ async function uncertainChoice() {
     ]);
   return { a, queue, send, text, writeReceipt };
 }
+
+it.each(['before status', 'working parent', 'subagent'])(
+  'accepts end_turn after recovering a choice without prior background activity (%s)',
+  async (next) => {
+    const { a, queue, send, writeReceipt } = await uncertainChoice();
+    const before = Date.now();
+    await waitFor(() => Date.now() > before);
+    writeReceipt(Date.now());
+    queue.wake(a.id);
+    await queue.settle();
+    expect(queue.pending(a.id)).toBeUndefined();
+    expect(send).toHaveBeenCalledOnce();
+    if (next === 'working parent') await a.status('a', { agent_state: 'working' });
+    if (next === 'subagent') await a.status('a', { subagents: [{ status: 'running' }] });
+    await call('a', 'end_turn', completionReport);
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'idle',
+      attention: null,
+      done: { summary: 'Finished' },
+    });
+  },
+);
 
 it.each([
   'delayed Stop',
