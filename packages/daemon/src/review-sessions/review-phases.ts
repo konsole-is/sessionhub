@@ -12,13 +12,14 @@ import {
   published,
   shownAt,
 } from './following.ts';
+import { unreadComments } from './points.ts';
 import { reviewEvents } from './review-events.ts';
 
 function pendingSubmission(review: ReviewRecord) {
   const { submitted, assessment } = review.following;
-  return submitted &&
-    (submitted.head ?? review.reviewedHead) === review.head &&
-    !review.hostData.sentReviews.some(({ id }) => id === submitted.id) &&
+  if (!submitted || review.hostData.sentReviews.some(({ id }) => id === submitted.id)) return null;
+  if (submitted.event === 'request_changes') return submitted.event;
+  return (submitted.head ?? review.reviewedHead) === review.head &&
     (review.isOwn ||
       !assessment ||
       (submitted.event === 'approve' && assessment.outcome === 'approve'))
@@ -61,6 +62,7 @@ const firstReview = 'Review the pull request';
 const waitForAuthor = 'Wait for the author';
 const reviewChanges = 'Review changes';
 const approval = 'Approve the pull request';
+const earlierApproval = `Earlier review (${approval})`;
 const reopened = 'Reopened pull request';
 const waitForClosure = 'Wait for the pull request to close';
 const skipped = new Map([
@@ -88,6 +90,15 @@ export function reviewProgress(
   const calls = attentionOf(review, moment);
   const steps = new Map<string, string>();
   const automatic = previous.filter((phase) => phase.reviewPhase === 'automatic');
+  const priorApproval = previous.find(
+    (phase) =>
+      phase.reviewPhase !== 'automatic' &&
+      (phase.title === approval || phase.title === earlierApproval) &&
+      phase.stepId &&
+      (phase.reviewPhase === 'linked' ||
+        (phase.reviewBeforeClose?.state ?? phase.state) !== 'done'),
+  );
+  if (priorApproval?.stepId && !review.isOwn) steps.set(approval, priorApproval.stepId);
   for (const phase of [...automatic, ...reported]) {
     if (phase.stepId)
       steps.set(phase.title === waitForClosure ? 'Pull request closed' : phase.title, phase.stepId);
@@ -162,7 +173,11 @@ export function reviewProgress(
     const stepId = steps.get(saved.title);
     if (stepId) saved.stepId = stepId;
     const update = reported.find(({ title }) => title === saved.title);
-    if (before === 'waiting' && !old.reviewPhase) {
+    if (old === priorApproval && !review.isOwn) {
+      delete saved.stepId;
+      delete saved.reviewPhase;
+      if (!saved.note && !saved.items?.length && !saved.links && !saved.pullRequest) continue;
+    } else if (before === 'waiting' && !old.reviewPhase) {
       if (active && update?.state !== 'done') saved.state = 'waiting';
     } else if (saved.stepId && (before !== 'done' || old.reviewPhase === 'linked')) {
       saved.reviewPhase = 'linked';
@@ -194,6 +209,18 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
   const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
   const { assessment } = review.following;
   const latest = review.hostData.sentReviews.findLast(({ state }) => state === 'approved');
+  if (latest) {
+    const { sentReviews, comments } = review.hostData;
+    const later = sentReviews.slice(sentReviews.indexOf(latest) + 1);
+    if (
+      unreadComments(review).some(({ id, at, kind }) => {
+        if (kind === 'review') return later.some((sent) => sent.id === id);
+        const edited = comments.find((comment) => comment.id === id)?.editedAt;
+        return (edited ?? at) > latest.submittedAt;
+      })
+    )
+      return true;
+  }
   if (
     latest &&
     assessment &&
@@ -242,12 +269,22 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
   const head = hostData.headRefOid ?? review.head;
   if (review.isOwn || following.submitted || !approvalCounts({ head, hostData })) return false;
   const { assessment } = following;
+  const { mergeBase: base, name: branch } = hostData.baseAtClosure ?? {
+    mergeBase: review.base,
+    name: review.baseRefName,
+  };
+  if (!base) return false;
   const approved = hostData.sentReviews.findLast(({ state }) => state === 'approved');
   const checked =
-    approved?.commitOid === head ||
-    (assessment?.head === head && assessment.outcome === 'approve') ||
+    (assessment?.head === head &&
+      assessment.base === base &&
+      assessment.baseRefName === branch &&
+      assessment.outcome === 'approve') ||
     (review.reviewedHead === head &&
-      hostData.sentReviews.some(({ id }) => id === review.coveredReview));
+      review.reviewedBase === base &&
+      following.reviewedBaseRef === branch &&
+      (approved?.commitOid === head ||
+        hostData.sentReviews.some(({ id }) => id === review.coveredReview)));
   return checked && !feedbackAfterApproval(review, moment);
 }
 

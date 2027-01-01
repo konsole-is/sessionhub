@@ -273,6 +273,19 @@ export class ReviewPoller {
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
     const baseTip = commit(detail.baseRefOid);
+    const merge = detail.state === 'merged' ? commit(read.status.mergeCommitOid) : null;
+    const checkApproval =
+      !open &&
+      !review.isOwn &&
+      [...listed, ...review.hostData.sentReviews].some(({ state }) => state === 'approved');
+    const closure = checkApproval
+      ? {
+          baseAtClosure: {
+            name: detail.baseRefName,
+            mergeBase: await this.closingBase(review, head, baseTip, merge),
+          },
+        }
+      : {};
     // After a merge, the base branch holds the pull request, so its tip gives no merge base.
     const reviewTip = newReview && detail.state !== 'merged' ? baseTip : null;
     // The next poll takes the review when this one cannot fetch its base.
@@ -295,6 +308,7 @@ export class ReviewPoller {
       const hostData: ReviewHostData = {
         viewer: viewer ?? current.hostData.viewer,
         headRefOid: head ?? current.hostData.headRefOid ?? current.head,
+        ...closure,
         comments: detail.comments,
         reviews: detail.reviews.filter(
           ({ author, state }) => author.login !== viewer && state !== 'pending',
@@ -309,8 +323,17 @@ export class ReviewPoller {
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
-      else if (!readIsNewer && head && head !== current.hostData.headRefOid)
-        patch.hostData = { ...current.hostData, headRefOid: head };
+      else if (
+        !readIsNewer &&
+        (patch.state || head !== current.hostData.headRefOid || checkApproval)
+      ) {
+        const { baseAtClosure: _old, ...stored } = current.hostData;
+        patch.hostData = {
+          ...stored,
+          headRefOid: head ?? stored.headRefOid ?? current.head,
+          ...closure,
+        };
+      }
       // The lines of the host threads are at the head of the read; the repin stores them. No
       // repin follows once the pull request is merged or closed.
       const sameHead = head === current.head;
@@ -409,6 +432,20 @@ export class ReviewPoller {
       await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, start);
     else if (open && head === review.head && baseTip)
       await this.retarget(review, baseTip, detail.baseRefName, start);
+  }
+
+  private async closingBase(
+    review: ReviewRecord,
+    head: string | null,
+    baseTip: string | null,
+    merge: string | null,
+  ) {
+    const tip = merge ?? baseTip;
+    if (!head || !tip) return null;
+    const { mainCheckout } = review;
+    if (!(await fetchCommits(mainCheckout, [tip], this.fetchTimeoutMs))) return null;
+    // The first parent is the target just before the pull request landed.
+    return mergeBase(mainCheckout, head, merge ? `${merge}^1` : tip);
   }
 
   /** What the store has now: the agent and a notification can change it during a turn. */

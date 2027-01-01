@@ -1609,6 +1609,8 @@ export interface ReviewHostData {
   viewer: string | null;
   /** The latest head reported by the host. A closed PR can be pinned to an earlier commit. */
   headRefOid?: string;
+  /** The target at closure. A missing merge base leaves approval unverified. */
+  baseAtClosure?: { name: string; mergeBase: string | null };
   /** The comments on the whole pull request, oldest first. */
   comments: HostComment[];
   /** The reviews of other people that have a text, oldest first. */
