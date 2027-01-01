@@ -87,6 +87,11 @@ export interface SpeechBridge {
   deleteModel(model: SpeechModelId): Promise<void>;
   /** On macOS, asks the system for access to the microphone. Resolves true on other systems. */
   requestMicrophone(): Promise<boolean>;
+  /**
+   * With true, silences other apps. With false, brings their sound back once a headset had time
+   * to leave call mode, so call it after the microphone closes. Does nothing outside Linux.
+   */
+  muteOthers(muted: boolean): Promise<void>;
 }
 
 /** Where a file opens outside the app. `folder` is the file manager, `viewer` the desktop app. */
@@ -242,6 +247,7 @@ export const channels = {
   revealProjectFile: 'sessionhub:reveal-project-file',
   pickProjectFile: 'sessionhub:pick-project-file',
   speechRequestMicrophone: 'sessionhub:speech-request-microphone',
+  speechMuteOthers: 'sessionhub:speech-mute-others',
   /** The main process gives the page the port that carries the audio of a run. */
   speechPort: 'sessionhub:speech-port',
   /** The main window tells the main process which session it shows. */

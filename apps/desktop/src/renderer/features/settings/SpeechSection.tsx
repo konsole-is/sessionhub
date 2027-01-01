@@ -7,7 +7,7 @@ import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
-import { RadioSetting, type SaveOutcome } from './fields.tsx';
+import { CheckSetting, RadioSetting, type SaveOutcome } from './fields.tsx';
 import { SettingsGroup } from './SettingsGroup.tsx';
 import styles from './Settings.module.css';
 
@@ -20,21 +20,30 @@ const modelNames: Record<SpeechModelId, string> = {
 const megabytes = (bytes: number) => `${Math.round(bytes / 1_000_000)} MB`;
 
 /**
- * The Speech section of Settings: the model choice, which onSave saves, and the models on
- * disk, each with a Delete button. A model downloads the first time the owner speaks.
+ * The Speech section of Settings: the model choice, which onSave saves, the mute of other apps
+ * on Linux, and the models on disk, each with a Delete button. A model downloads the first time
+ * the owner speaks.
  */
 export function SpeechSection({
   model,
   onSave,
   error,
+  muteOthers,
+  onSaveMuteOthers,
+  muteOthersError,
 }: {
   model: SpeechModelId;
   onSave: (model: SpeechModelId) => Promise<SaveOutcome>;
   error?: string;
+  muteOthers: boolean;
+  onSaveMuteOthers: (muteOthers: boolean) => Promise<SaveOutcome>;
+  muteOthersError?: string;
 }) {
   const shortcut = useShortcuts().label('pushToTalk');
   // An older daemon refuses a configuration that names Parakeet Ultra.
   const supportsUltra = useFeature('parakeet-ultra');
+  // An older daemon drops the setting when it saves the configuration.
+  const canMuteOthers = useFeature('mute-others') && bridge().platform === 'linux';
   const showUltra = supportsUltra || model === 'parakeet-ultra';
   return (
     <SettingsGroup
@@ -73,6 +82,15 @@ export function SpeechSection({
         error={error}
         onSave={onSave}
       />
+      {canMuteOthers && (
+        <CheckSetting
+          label="Mute other apps while you speak"
+          hint="Music, videos and calls go silent while the microphone is on, and come back a second after it turns off. They keep playing in the meantime."
+          checked={muteOthers}
+          error={muteOthersError}
+          onSave={onSaveMuteOthers}
+        />
+      )}
       <DownloadedModels />
     </SettingsGroup>
   );

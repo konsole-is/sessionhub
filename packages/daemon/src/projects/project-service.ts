@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { omitSourceLinks } from '../agents/phase-links.ts';
 import { applyDesignCommand } from './design-rules.ts';
 import { chooseSteps, waitRefusal, waitsOutside } from './start-steps.ts';
 import { ProjectMirror } from './project-mirror.ts';
@@ -349,6 +350,10 @@ export class ProjectService {
   /** Fails with `not_found` for an unknown project. */
   get(projectId: string): ProjectView {
     const state = this.loadState(projectId);
+    const artifactIds = state.steps.flatMap((step) =>
+      step.links.flatMap((link) => (link.kind === 'artifact' ? link.artifactId : [])),
+    );
+    omitSourceLinks(state.steps, this.store.fileArtifactPaths(artifactIds));
     // An archive takes a session out of its project. A session archived before that rule can
     // still be in one.
     const sessionIds = state.sessionIds.filter(

@@ -2,6 +2,7 @@ import { designTools, designDescriptions } from './design-tools.ts';
 import { z } from 'zod';
 import { PROJECT_RULE } from '@sessionhub/protocol';
 import { hostLinks } from '../hosts/links.ts';
+import { phaseLinkSchema } from './phase-links.ts';
 import {
   CHILD_REPORT_RULE,
   END_TURN_CHOICES,
@@ -9,6 +10,7 @@ import {
   INDEPENDENT_RULE,
   MERGE_RULE,
   PARENT_WORK_RULE,
+  PHASE_LINK_RULE,
   PRIVATE_COMMENT_RULE,
   SESSION_MESSAGE_RULE,
 } from './skill.ts';
@@ -26,24 +28,11 @@ const pullRequest = z
   )
   .optional()
   .describe('The URL of a pull request that this is tied to. The same as one link in links.');
-/** A link of a phase or a step: a web address or a file path, without other URL schemes. */
 const links = z
-  .array(
-    z
-      .string()
-      .min(1)
-      .max(2048)
-      .refine((text) => [...text].every((char) => char >= ' '), 'one line of text')
-      .refine(
-        (text) => !/^[a-z][a-z0-9+.-]+:/i.test(text) || /^https?:\/\//i.test(text),
-        'an https link or a file path',
-      ),
-  )
+  .array(phaseLinkSchema)
   .max(20)
   .optional()
-  .describe(
-    'Links of this phase or step: the URL of a pull request, an issue, an artifact or a web page, or the path of a file, relative to the repository root. The overview shows each as a label that opens it.',
-  );
+  .describe(`${PHASE_LINK_RULE} Give a URL or a document path relative to the repository root.`);
 
 /** The id of a project step, as read_project gives it. */
 const stepId = z
@@ -884,6 +873,7 @@ export const serverInstructions = [
   'sessionhub shows the owner what this session does. Keep it current:',
   '- In a review session, sessionhub updates the phases. Send them only to add a step_id to an existing phase. In other sessions, before you start a phase or step of the work, call read_status, then report_status with that phase or step as doing, reusing its title. On each update, regroup related phases as steps under one goal. Preserve existing work and open decisions. For repeated reviews and CI, replace one short phase note. Never add entries per turn, comment or run.',
   '- When a turn ends with progress, call read_status, then report_status with the phases updated. Keep a clear summary from read_status unless the goals, findings or outcomes changed. Preserve the concrete problem and outcome of each main task, including earlier ones. Give a phase or step its pull_request when a pull request holds its work.',
+  `- ${PHASE_LINK_RULE}`,
   '- When a piece of work is done, call explain_changes to group the changed files into reviewable changes.',
   '- When you add or change tests, run them with coverage, then call link_tests with one plain line per test and the report as coverage_file.',
   `- For [sessionhub comment N ...], N is the comment id. ${PRIVATE_COMMENT_RULE} For a positive id, handle the review comment and answer with reply_to_comment. When review feedback needs the decision of the owner, call ask_owner instead. Do not repeat it with end_turn. If the owner answers in the terminal, match the answer to pending_questions in read_status and call resolve_owner_question only for the question they settled.`,

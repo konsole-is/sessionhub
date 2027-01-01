@@ -30,6 +30,7 @@ import {
   reviewUpdateMessage,
   reviewStartPrompt,
 } from '@sessionhub/protocol';
+import { omitSourceLinks } from '../agents/phase-links.ts';
 import { groupChanges } from '../changes/changes-service.ts';
 import { fileMoves, importCandidates } from '../git/classify.ts';
 import {
@@ -903,6 +904,11 @@ export class ReviewSessionService {
     sessionId: string,
     phases = this.store.getStatus(sessionId)?.phases ?? [],
   ): Phase[] {
+    const artifactIds = phases
+      .flatMap((phase) => [phase, ...(phase.items ?? [])])
+      .flatMap((step) => step.links ?? [])
+      .flatMap((link) => (link.kind === 'artifact' ? link.artifactId : []));
+    omitSourceLinks(phases, this.store.fileArtifactPaths(artifactIds));
     const unheld = linkedStepIds(phases);
     if (unheld.size === 0) return phases;
     const projectId = this.store.projectOfSession(sessionId);

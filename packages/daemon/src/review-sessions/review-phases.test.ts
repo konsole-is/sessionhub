@@ -85,6 +85,40 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await status()).phases).toContainEqual(waiting);
   });
 
+  it('keeps preview links and drops source files when rebuilding older review phases', async () => {
+    const { client, daemon } = world.env;
+    const sessionId = world.session.id;
+    const url = 'https://example.com/export';
+    const preview = daemon.store.addArtifact(sessionId, {
+      kind: 'other',
+      title: 'Preview',
+      path: 'Export.stories.tsx',
+      url,
+    });
+    const links = [
+      { kind: 'file' as const, path: 'src/export.ts' },
+      { kind: 'artifact' as const, artifactId: preview.id },
+    ];
+    daemon.store.setStatusPhases(sessionId, [
+      {
+        title: 'Review notes',
+        state: 'waiting',
+        items: [{ title: 'Check export', state: 'waiting', links }],
+      },
+    ]);
+    expect((await read()).phases.at(-1).items[0].links).toEqual([url]);
+    const overview = await client.request('overview.get', { sessionId });
+    const expected = [{ kind: 'web', url }];
+    expect(overview.reviewPhases?.at(-1)?.items?.[0]?.links).toEqual(expected);
+    const result = await daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'report_status', {
+      summary: 'Check the export.',
+      phases: [{ title: 'Review the pull request', state: 'doing', links: ['src/export.ts'] }],
+    });
+    expect(result).toContain('explain_changes');
+    expect(daemon.store.getReport(sessionId)?.phases.at(-1)?.items?.[0]?.links).toEqual(expected);
+    expect((await read()).phases[0].links).toEqual([world.record().url]);
+  });
+
   it('creates linked project steps from the phases before the first briefing', async () => {
     const { client, daemon } = world.env;
     const sessionId = world.session.id;

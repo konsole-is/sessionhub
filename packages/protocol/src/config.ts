@@ -336,8 +336,10 @@ export const configSchema = z.preprocess(
       .object({
         /** The model that turns speech into text, downloaded on first use. */
         model: z.enum(speechModelIds).default('moonshine-base'),
+        /** Linux only: silence other apps while the microphone is open. */
+        muteOthers: z.boolean().default(true),
       })
-      .default({ model: 'moonshine-base' }),
+      .default({ model: 'moonshine-base', muteOthers: true }),
     reviews: reviewsSchema,
     sessionLoadingAnimations: z.boolean().default(true),
     /** Minimizing the main window shows the floating panel. */

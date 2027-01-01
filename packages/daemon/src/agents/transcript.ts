@@ -70,16 +70,42 @@ export function geminiDeliveryId(prompt: string | undefined) {
     ?.match(/^\[Sent through sessionhub, delivery ([^.\s]+)\./)?.[1];
 }
 
-function geminiMessage(entry: RawEntry): TranscriptEntry | undefined {
+type Receipt = { deliveryId: string; at: number };
+
+function geminiMessage(entry: RawEntry, receipt?: Receipt): TranscriptEntry | undefined {
   const { source, type, content, created_at, status } = entry;
-  if (status !== 'DONE' || typeof content !== 'string' || typeof created_at !== 'string') return;
-  const at = Date.parse(created_at);
-  if (!Number.isFinite(at)) return;
+  if (status !== 'DONE' || typeof content !== 'string') return;
+  const at = typeof created_at === 'string' ? Date.parse(created_at) : NaN;
   if (type === 'USER_INPUT' && source === 'USER_EXPLICIT') {
     const text = content.match(/^<USER_REQUEST>\s*([\s\S]*)<\/USER_REQUEST>/)?.[1]?.trim();
-    if (text) return { role: 'user', text, at };
-  } else if (type === 'PLANNER_RESPONSE' && source === 'MODEL' && content.trim())
+    if (!text) return;
+    if (Number.isFinite(at)) return { role: 'user', text, at };
+    if (receipt && geminiDeliveryId(text) === receipt.deliveryId)
+      return { role: 'user', text, at: receipt.at };
+  } else if (
+    type === 'PLANNER_RESPONSE' &&
+    source === 'MODEL' &&
+    content.trim() &&
+    Number.isFinite(at)
+  )
     return { role: 'assistant', text: content.trim(), at };
+}
+
+export function geminiDeliveryAnsweredBefore(
+  file: string,
+  receipt: Receipt,
+  before: number,
+  stoppedAt: readonly number[],
+) {
+  if (receipt.at >= before) return false;
+  const stops = stoppedAt.filter((at) => at > receipt.at && at < before);
+  const turns = readGeminiTurns(file, stops, Number.MAX_SAFE_INTEGER, receipt);
+  for (const { prompt, answer, turnStop, nextPromptAt } of turns) {
+    if (prompt.at !== receipt.at || geminiDeliveryId(prompt.text) !== receipt.deliveryId) continue;
+    const end = turnStop ?? nextPromptAt;
+    return answer !== undefined && answer.at >= prompt.at && answer.at <= end && end < before;
+  }
+  return false;
 }
 
 /** Yields prompts newest first, including the preceding turn when new rows can change its answer. */
@@ -98,7 +124,12 @@ export function* geminiTurnsFromEnd(
   }
 }
 
-function* readGeminiTurns(file: string, stoppedAt: readonly number[], maxBytes: number) {
+function* readGeminiTurns(
+  file: string,
+  stoppedAt: readonly number[],
+  maxBytes: number,
+  receipt?: Receipt,
+) {
   const stops = stoppedAt.toSorted((a, b) => a - b);
   let turnStop: number | undefined;
   let prompts = 0;
@@ -123,7 +154,7 @@ function* readGeminiTurns(file: string, stoppedAt: readonly number[], maxBytes: 
       continue;
     }
     if (!entry || typeof entry !== 'object') continue;
-    const message = geminiMessage(entry);
+    const message = geminiMessage(entry, receipt);
     if (stops.length && (message || entry.type === 'PLANNER_RESPONSE')) {
       const at = message?.at ?? Date.parse(entry.created_at ?? '');
       while (stops.length && at <= stops.at(-1)!) {

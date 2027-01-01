@@ -3,6 +3,7 @@ import { mkdtempDisposableSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import type { GeminiStatus } from '@sessionhub/protocol';
 import { shellQuote } from '@sessionhub/protocol/node';
 import { z } from 'zod';
 import { readRegularFile } from '../fs/regular-file.ts';
@@ -18,23 +19,25 @@ interface StopOptions {
   timeoutMs?: number;
 }
 
-interface Conversation {
-  conversationId: string;
-  agentState: string;
-  taskCount: number;
-  toolConfirmationPending: boolean;
+type Conversation = Pick<
+  GeminiStatus,
+  'conversationId' | 'agentState' | 'taskCount' | 'subagents' | 'toolConfirmationPending'
+>;
+
+export function hasGeminiBackgroundWork(state: Conversation) {
+  return state.taskCount > 0 || !!state.subagents?.some((agent) => agent.status !== 'completed');
 }
 
-export function geminiIdle(state: Conversation | undefined, conversationId: string) {
+export function geminiIdle(state: Conversation | undefined, conversationId: string | null) {
   return (
     state?.conversationId === conversationId &&
     state.agentState === 'idle' &&
-    state.taskCount === 0 &&
+    !hasGeminiBackgroundWork(state) &&
     !state.toolConfirmationPending
   );
 }
 
-interface ArchivedConversation {
+interface StoppedConversation {
   conversationId: string;
   transcriptPath: string | null;
 }
@@ -57,17 +60,26 @@ const startupStatus = idleStatus.extend({
   agent_state: z.enum(['authenticating', 'initializing']),
 });
 
-function idleReports(file: string, { conversationId, transcriptPath }: ArchivedConversation) {
+function idleReports(file: string, { conversationId, transcriptPath }: StoppedConversation) {
   const data = readRegularFile(file, 256 * 1024);
   if (!data) return;
   const text = data.bytes.toString('utf8');
   if (data.truncated) return false;
   if (!text.endsWith('\0')) return;
-  let confirmed = false;
-  for (const raw of text.slice(0, -1).split('\0')) {
-    if (!/^start\r?\n/.test(raw)) return false;
-    const report = JSON.parse(raw.slice(raw.indexOf('\n') + 1));
-    if (!confirmed && startupStatus.safeParse(report).success) continue;
+  let confirmations = 0;
+  let pending = 0;
+  let sawIdle = false;
+  for (let raw of text.slice(0, -1).split('\0')) {
+    // Antigravity can start several callbacks before any of them writes a report.
+    // Overlapping callbacks count as one observation once they all finish.
+    while (/^start\r?\n/.test(raw)) {
+      pending++;
+      raw = raw.slice(raw.indexOf('\n') + 1);
+    }
+    if (!pending) return false;
+    pending--;
+    const report = JSON.parse(raw);
+    if (!sawIdle && startupStatus.safeParse(report).success) continue;
     const status = idleStatus.parse(report);
     if (
       status.conversation_id !== conversationId ||
@@ -75,9 +87,10 @@ function idleReports(file: string, { conversationId, transcriptPath }: ArchivedC
       (transcriptPath && status.transcript_path !== transcriptPath)
     )
       return false;
-    confirmed = true;
+    sawIdle = true;
+    if (!pending) confirmations++;
   }
-  return confirmed || undefined;
+  return (!pending && confirmations >= 2) || undefined;
 }
 
 function statusSettings(file: string) {
@@ -102,12 +115,14 @@ function statusSettings(file: string) {
 
 /**
  * Watch without sending input. Check the connection after setup and read idle
- * immediately before removal. Keep the watch open until Git finishes.
+ * just before archiving or removing a worktree. For removal, watch from outside
+ * the worktree until Git finishes.
  */
-export async function watchArchivedGemini(
-  conversations: ArchivedConversation[],
+export async function watchStoppedGemini(
+  conversations: StoppedConversation[],
   environment: NodeJS.ProcessEnv,
-  mainCheckout?: string,
+  folder: string | undefined,
+  canStart: () => boolean,
   timeoutMs = 5000,
 ) {
   if (!conversations.length) return;
@@ -117,9 +132,9 @@ export async function watchArchivedGemini(
     await using resources = new AsyncDisposableStack();
     const dir = resources.use(mkdtempDisposableSync(join(tmpdir(), 'sessionhub-agy-')));
     // The session's own checkout can disappear before its other workspaces.
-    const cwd = mainCheckout ?? dir.path;
-    const connected = () => geminiServerRunning(environment, cwd, timeoutMs);
-    if (!(await connected())) return;
+    const cwd = folder ?? dir.path;
+    const connected = async () => canStart() && geminiServerRunning(environment, cwd, timeoutMs);
+    if (!(await connected()) || !canStart()) return;
     const checks: { id: string; idle: () => boolean | undefined }[] = [];
     resources.defer(async () => {
       for (const { id } of checks) client.kill(id);

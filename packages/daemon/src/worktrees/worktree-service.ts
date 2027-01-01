@@ -159,6 +159,7 @@ export class WorktreeService {
       );
     if (folders.some((dir) => isWithin(worktree.path, dir)) || isHeldOpen(worktree.path))
       throw new RpcError(`${described.name} is not safe to remove: a program uses it`, 'invalid');
+    if (gemini.stillIdle && !gemini.stillIdle()) throw new RpcError(GEMINI_IN_USE, 'invalid');
     await git(main, ['worktree', 'remove', worktree.path]);
     const movedSessions = this.moveSessionsOut(worktree.path, basename(worktree.path), main);
     let removal: WorktreeRemoval = { movedSessions, remoteDeleted: false, message: null };

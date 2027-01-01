@@ -47,8 +47,9 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
             links: [
               'design.md',
               'src/export.ts',
-              'src/checkpoints.ts',
-              'tests/export-recovery.test.ts',
+              'format.md',
+              'checkpoints.md',
+              'export-recovery-plan.md',
               'streaming.md',
               'https://github.com/acme/widgets/pull/42',
               'https://github.com/acme/catalog/pull/17',
@@ -90,6 +91,7 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       const overviewFiles = page.getByRole('group', { name: 'Files' }).first();
       await page.setViewportSize({ width: 2000, height: 900 });
       await expect(overviewFiles.getByRole('link', { name: 'streaming.md' })).toBeVisible();
+      await expect(page.getByRole('link', { name: /\.ts$/ })).toHaveCount(0);
       const last = overviewFiles.getByRole('link', { name: 'streaming.md' });
       const duplicate = page
         .getByRole('group', { name: 'Files' })

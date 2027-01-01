@@ -471,17 +471,23 @@ describe('starting agents and typing to them', () => {
               exec node -e '
                 const fs = require("node:fs");
                 const file = process.env.HOME + "/conversation" + (process.argv[2] === "second" ? ".second" : "");
-                const input = fs.readFileSync(file);
+                fs.appendFileSync(file + ".folders", fs.realpathSync(".") + "\\n");
+                const trusted = file + ".trusted";
+                let input = fs.readFileSync(file);
+                if (fs.existsSync(trusted) && fs.realpathSync(fs.readFileSync(trusted, "utf8")) !== fs.realpathSync("."))
+                  input = JSON.stringify({ ...JSON.parse(input), agent_state: "initializing" });
                 if (fs.existsSync(file + ".next")) fs.renameSync(file + ".next", file);
                 process.stdin.setRawMode?.(true);
                 process.stdin.on("data", () => fs.writeFileSync(file + ".input", ""));
                 console.log("esc to cancel");
                 const { command } = JSON.parse(process.argv[1]).statusLine;
-                fs.writeFileSync(file + ".command", command);
                 const send = input => require("node:child_process").execSync(command, { input });
                 send(JSON.stringify({ conversation_id: "", session_id: "", agent_state: "authenticating" }));
                 send(JSON.stringify({ conversation_id: "", agent_state: "initializing" }));
-                send(input);
+                const count = fs.existsSync(file + ".count") ? Number(fs.readFileSync(file + ".count")) : 2;
+                if (count > 0) send(input);
+                fs.writeFileSync(file + ".command", command);
+                if (count > 1) send(input);
               ' "$5" "$3" ;;
             *--server*)
               if test -f "$HOME/attach-fail"; then echo 'connection refused' >&2; exit 1; fi
@@ -625,6 +631,13 @@ describe('starting agents and typing to them', () => {
         expect(await list()).toMatchObject([{ state: 'in_use' }]);
       });
 
+      it('keeps an archived Gemini worktree with only one idle report on reconnect', async () => {
+        const { list } = await archivedWorktree();
+        conversation({ subagents: [{ status: 'completed' }] });
+        writeFileSync(join(home, 'conversation.count'), '1');
+        expect(await list()).toMatchObject([{ state: 'in_use' }]);
+      }, 15_000);
+
       it('removes a clean archived Gemini worktree after confirming idle again', async () => {
         const { path, remove } = await archivedWorktree();
         conversation();
@@ -641,33 +654,76 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(join(home, 'conversation.input'))).toBe(false);
       });
 
-      it('keeps an archived Gemini worktree while a new report is still being written', async () => {
-        const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
-        onTestFinished(() => {
-          scan.mockRestore();
-        });
-        const { path, remove } = await archivedWorktree();
-        conversation();
+      const sendConversationStatus = () => {
+        const command = readFileSync(join(home, 'conversation.command'), 'utf8');
+        return (
+          spawnSync(command, {
+            shell: true,
+            input: readFileSync(join(home, 'conversation')),
+          }).status === 0
+        );
+      };
+
+      const pauseReport = async () => {
         const ready = join(home, 'reading');
         const preload = join(home, 'preload.cjs');
         writeFileSync(preload, `require('node:fs').writeFileSync(${JSON.stringify(ready)}, '')`);
-        scan.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
-          const command = readFileSync(join(home, 'conversation.command'), 'utf8');
-          const child = spawnProcess(command, {
-            shell: true,
-            env: { ...process.env, NODE_OPTIONS: '--require=' + JSON.stringify(preload) },
-          });
-          const closed = once(child, 'close');
-          onTestFinished(async () => {
-            child.stdin.end();
-            await closed;
-          });
-          await waitFor(() => existsSync(ready));
-          return [];
+        const command = readFileSync(join(home, 'conversation.command'), 'utf8');
+        const child = spawnProcess(command, {
+          shell: true,
+          env: { ...process.env, NODE_OPTIONS: '--require=' + JSON.stringify(preload) },
         });
-        await expect(remove()).rejects.toThrow(/Antigravity/);
-        expect(existsSync(path)).toBe(true);
-      });
+        const closed = once(child, 'close');
+        onTestFinished(async () => {
+          if (!child.stdin.writableEnded) child.stdin.end();
+          await closed;
+        });
+        await waitFor(() => existsSync(ready));
+        const sendIdle = () => expect(sendConversationStatus()).toBe(true);
+        return { sendIdle, child, closed };
+      };
+
+      it.each([
+        ['after an earlier idle report', 1, {}, 'safe'],
+        ['without an earlier idle report', 0, {}, 'in_use'],
+        ['with a late approval', 1, { tool_confirmation_pending: true }, 'in_use'],
+        ['with a late subagent', 1, { subagents: [{ status: 'running' }] }, 'in_use'],
+      ] as const)(
+        'checks overlapping Gemini reports %s before releasing an archived worktree',
+        async (_, count, late, state) => {
+          const { list } = await archivedWorktree();
+          conversation();
+          writeFileSync(join(home, 'conversation.count'), String(count));
+          const listing = list();
+          await waitFor(() => existsSync(join(home, 'conversation.command')));
+          const { sendIdle, child, closed } = await pauseReport();
+          sendIdle();
+          conversation(late);
+          child.stdin.end(readFileSync(join(home, 'conversation')));
+          await closed;
+          expect(await listing).toMatchObject([{ state }]);
+        },
+        15_000,
+      );
+
+      it.each(['alone', 'overlapping another idle report'])(
+        'keeps an archived Gemini worktree while a new report is still being written (%s)',
+        async (mode) => {
+          const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+          onTestFinished(() => {
+            scan.mockRestore();
+          });
+          const { path, remove } = await archivedWorktree();
+          conversation();
+          scan.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
+            const { sendIdle } = await pauseReport();
+            if (mode === 'overlapping another idle report') sendIdle();
+            return [];
+          });
+          await expect(remove()).rejects.toThrow(/Antigravity/);
+          expect(existsSync(path)).toBe(true);
+        },
+      );
 
       it.each([
         ['manual', 'work resumes', { task_count: 1 }],
@@ -686,12 +742,7 @@ describe('starting agents and typing to them', () => {
           });
           const report = async () => {
             conversation(update);
-            const command = readFileSync(join(home, 'conversation.command'), 'utf8');
-            const result = spawnSync(command, {
-              shell: true,
-              input: readFileSync(join(home, 'conversation')),
-            });
-            reported = result.status === 0;
+            reported = sendConversationStatus();
             return [];
           };
           let reported = false;
@@ -707,6 +758,38 @@ describe('starting agents and typing to them', () => {
             scan.mockImplementationOnce(report);
             await daemon.sessions.archive(id, 'archive');
             expect(existsSync(cwd)).toBe(true);
+          }
+          expect(reported).toBe(true);
+        },
+      );
+
+      it.each([
+        ['manual', 'approval', { tool_confirmation_pending: true }],
+        ['automatic', 'approval', { tool_confirmation_pending: true }],
+        ['manual', 'subagent', { subagents: [{ status: 'running' }] }],
+        ['automatic', 'subagent', { subagents: [{ status: 'running' }] }],
+      ] as const)(
+        'keeps the checkout during %s cleanup when a late %s arrives in the final folder check',
+        async (mode, _, update) => {
+          const held = vi.spyOn(folderUse, 'isHeldOpen').mockReturnValue(false);
+          onTestFinished(() => held.mockRestore());
+          let reported = false;
+          if (mode === 'automatic') held.mockReturnValueOnce(false);
+          held.mockImplementationOnce(() => {
+            conversation(update);
+            reported = sendConversationStatus();
+            return false;
+          });
+          if (mode === 'manual') {
+            const { path, remove } = await archivedWorktree();
+            conversation();
+            await expect(remove()).rejects.toThrow(/Antigravity/);
+            expect(existsSync(join(path, '.git'))).toBe(true);
+          } else {
+            const { id, cwd, status } = await geminiWorktree();
+            await status(0);
+            await daemon.sessions.archive(id, 'archive');
+            expect(existsSync(join(cwd, '.git'))).toBe(true);
           }
           expect(reported).toBe(true);
         },
@@ -1326,13 +1409,171 @@ describe('starting agents and typing to them', () => {
         },
       );
 
+      it('clears a stopped Gemini session when only its own folder is trusted', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        writeFileSync(join(home, 'conversation.trusted'), cwd);
+        expect(await client.request('sessions.archiveEnded', { sessionIds: [id] })).toBe(1);
+        expect(daemon.sessions.get(id).state).toBe('archived');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        expect(existsSync(join(home, 'conversation.input'))).toBe(false);
+      });
+
+      it('archives an idle Gemini session after Stop and a daemon restart', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        await useGemini();
+        await daemon.sessions.archive(id, 'archive');
+        expect(daemon.sessions.get(id).state).toBe('archived');
+        expect(existsSync(cwd)).toBe(false);
+      });
+
+      it.each(['terminal shutdown', 'the final identity check'])(
+        'keeps a stopped Gemini session if work resumes during %s',
+        async (when) => {
+          const { id, cwd, status } = await geminiWorktree();
+          await status(0);
+          await daemon.sessions.stop(id);
+          let reported = false;
+          const resume = () => {
+            conversation({ task_count: 1 });
+            reported = sendConversationStatus();
+          };
+          const wait = daemon.host.waitForExit.bind(daemon.host);
+          vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async (terminal, timeout) => {
+            await wait(terminal, timeout);
+            if (when === 'terminal shutdown') return resume();
+            const check = daemon.sessions.gemini.hasClaim.bind(daemon.sessions.gemini);
+            vi.spyOn(daemon.sessions.gemini, 'hasClaim').mockImplementationOnce(
+              (conversationId) => {
+                resume();
+                return check(conversationId);
+              },
+            );
+          });
+          await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+          expect(reported).toBe(true);
+          expect(daemon.sessions.get(id).state).toBe('ended');
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it('refuses to start the archive client in an untrusted review checkout', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        daemon.store.setValue('untrustedWorktree:' + cwd, 'review');
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(daemon.sessions.get(id).state).toBe('ended');
+        expect(existsSync(join(home, 'conversation.command'))).toBe(false);
+      });
+
+      it('keeps an open shell when Clear finds a busy Antigravity conversation', async () => {
+        const { id, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        const shell = await daemon.sessions.openShell(id);
+        conversation({ task_count: 1 });
+        await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+        expect(daemon.sessions.get(id).state).toBe('ended');
+        expect(daemon.host.isAlive(shell.id)).toBe(true);
+      });
+
+      it.each(['Clear', 'Archive'])(
+        'keeps the shell open if Antigravity disconnects between idle reports during %s',
+        async (action) => {
+          const { id, cwd, status } = await geminiWorktree();
+          await status(0);
+          await daemon.sessions.stop(id);
+          const shell = await daemon.sessions.openShell(id);
+          writeFileSync(join(home, 'conversation.count'), '1');
+          const archive =
+            action === 'Clear'
+              ? daemon.sessions.archiveEnded([id])
+              : daemon.sessions.archive(id, 'archive');
+          await waitFor(() => existsSync(join(home, 'conversation.command')));
+          rmSync(join(home, 'status'));
+          expect(sendConversationStatus()).toBe(true);
+          await expect(archive).rejects.toThrow(/Antigravity/);
+          expect(daemon.sessions.get(id).state).toBe('ended');
+          expect(daemon.host.isAlive(shell.id)).toBe(true);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
+      it('keeps the worktree without starting cleanup in an untrusted main checkout', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        const main = daemon.sessions.get(id).createdWorktree!.mainCheckout!;
+        daemon.store.setValue('untrustedWorktree:' + main, 'review');
+        await daemon.sessions.archive(id, 'archive');
+        expect(daemon.sessions.get(id).state).toBe('archived');
+        expect(readFileSync(join(home, 'conversation.folders'), 'utf8')).toBe(cwd + '\n');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+      });
+
+      it.each(['alone', 'overlapping Clear'])(
+        'blocks new shells while Archive checks an ended Gemini child (%s)',
+        async (mode) => {
+          await useGeminiWorktree();
+          await setConfig({ agents: { ...fakeWithModel(), gemini: DEFAULT_AGENTS.gemini! } });
+          const parent = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
+          const child = await daemon.sessions.create({
+            cwd: '.',
+            parentId: parent.id,
+            agent: 'gemini',
+          });
+          await launchArgs(child.id);
+          await reportIdle(child.id, 0, null);
+          await daemon.sessions.stop(child.id);
+          conversation();
+          writeFileSync(join(home, 'hold'), '');
+          let clear;
+          if (mode === 'overlapping Clear') {
+            vi.spyOn(daemon.sessions.gemini, 'hasClaim').mockReturnValueOnce(true);
+            clear = daemon.sessions.archiveEnded([child.id]);
+          }
+          const opening = daemon.sessions.openShell(child.id);
+          const archive = daemon.sessions.archive(parent.id, 'keep');
+          try {
+            await expect(opening).rejects.toThrow(/archived/);
+            if (clear) await expect(clear).rejects.toThrow(/Antigravity/);
+            await waitFor(() => existsSync(join(home, 'checking')));
+            await expect(daemon.sessions.openShell(child.id)).rejects.toThrow(/archived/);
+          } finally {
+            rmSync(join(home, 'hold'));
+            await archive;
+          }
+          expect(daemon.sessions.get(child.id).state).toBe('archived');
+        },
+      );
+
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
         const { id, cwd, status } = await geminiWorktree();
         await status(0);
         await daemon.sessions.stop(id);
+        rmSync(join(home, 'conversation'));
         await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
         expect(daemon.store.getSession(id)?.state).toBe('ended');
         expect(existsSync(join(cwd, '.git'))).toBe(true);
+      });
+
+      it.each([
+        ['a running subagent', { subagents: [{ status: 'running' }] }],
+        ['a different transcript', { transcript_path: '/another.jsonl' }],
+        ['a different conversation', { conversation_id: 'fork' }],
+      ] as const)('leaves a stopped Gemini session ended when it finds %s', async (_, patch) => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        conversation(patch);
+        await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+        expect(daemon.sessions.get(id).state).toBe('ended');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        expect(existsSync(join(home, 'conversation.input'))).toBe(false);
       });
 
       it('keeps the Gemini worktree if the server disappears between Stop and Archive', async () => {
@@ -1346,12 +1587,15 @@ describe('starting agents and typing to them', () => {
         await daemon.sessions.reopen(id);
         expect(await launchArgs(id)).toEqual(['--server', '--conversation', 'original']);
         await status(0);
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        await status(0);
         await daemon.sessions.archive(id, 'archive');
         expect(existsSync(cwd)).toBe(false);
       });
 
       it.each(['Enter', 'kitty Enter', 'saved prompt'])(
-        'keeps the Gemini worktree after visible input until fresh status arrives (%s)',
+        'keeps the Gemini worktree through idle reports while visible input is pending (%s)',
         async (key) => {
           const { id, cwd, status } = await geminiWorktree();
           await status(0);
@@ -1386,6 +1630,11 @@ describe('starting agents and typing to them', () => {
           await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
           await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
           expect(existsSync(join(cwd, '.git'))).toBe(true);
+          await status(0);
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(daemon.host.isAlive(terminalId)).toBe(true);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+          await status(1);
           await status(0);
           await daemon.sessions.archive(id, 'archive');
           expect(existsSync(cwd)).toBe(false);

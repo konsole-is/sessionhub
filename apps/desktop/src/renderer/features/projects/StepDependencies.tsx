@@ -36,7 +36,7 @@ export function StepDependencies({ step, view, busy, onChange }: StepDependencie
   const selected = review?.picked ?? current?.path;
   const repository = repositories.find(({ path }) => path === selected);
   const confirm = async () => {
-    if (!repository) return;
+    if (busy || !repository) return;
     const saved = await onChange([
       {
         kind: 'declare',
@@ -113,7 +113,12 @@ export function StepDependencies({ step, view, busy, onChange }: StepDependencie
                 ))}
               </select>
             </label>
-            <Button size="sm" disabled={busy || !repository} onClick={() => void confirm()}>
+            <Button
+              size="sm"
+              disabled={!repository}
+              aria-disabled={busy || undefined}
+              onClick={() => void confirm()}
+            >
               Confirm dependencies
             </Button>
           </div>

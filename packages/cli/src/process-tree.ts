@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { macProcessInfo } from '@sessionhub/protocol/node';
 import { windowsProcesses } from '@sessionhub/protocol/windows';
 
 interface ProcessInfo {
@@ -41,9 +42,18 @@ export function processesFromPs(): Map<number, ProcessInfo> {
       processes.set(Number(pid), { parent: Number(parent), name: basename(comm!.trim()) });
     }
   } catch {
-    // No process table: the chain ends at the first process.
+    // On macOS the hook can still follow the parent chain without ps.
   }
   return processes;
+}
+
+function processFromMac(pid: number): ProcessInfo | null {
+  try {
+    const info = macProcessInfo(pid);
+    return info ? { parent: info.ppid, name: info.name ?? '' } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The same as `processesFromPs`, from Windows itself, with each name without `.exe`. */
@@ -66,7 +76,10 @@ export function ancestry(
   let read: (pid: number) => ProcessInfo | null = processFromProc;
   if (process.platform !== 'linux') {
     const processes = process.platform === 'win32' ? processesFromWindows() : processesFromPs();
-    read = (child) => processes.get(child) ?? null;
+    read =
+      process.platform === 'darwin' && !processes.has(pid)
+        ? processFromMac
+        : (child) => processes.get(child) ?? null;
   }
   const pids: number[] = [];
   const names: string[] = [];
