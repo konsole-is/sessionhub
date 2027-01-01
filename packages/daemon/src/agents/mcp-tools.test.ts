@@ -3475,20 +3475,63 @@ describe('project tools', () => {
     async (kind) => {
       const { tools, store, projects, projectId, stepId } = projectSetup();
       const url = 'https://example.com/preview';
+      const path = resolve('/tmp', 'Export.stories.tsx');
       await tools.call(as('b'), 'add_artifact', {
         kind,
         title: 'Preview',
-        path: 'Export.stories.tsx',
+        path,
         url,
       });
       await tools.call(as('b'), 'report_status', {
         summary: 'Preview ready.',
-        phases: [{ title: 'Preview', state: 'done', step_id: stepId, links: [url] }],
+        phases: [{ title: 'Preview', state: 'done', step_id: stepId, links: [path, url] }],
       });
       expect(store.getStatus('b')!.phases[0]!.links).toEqual([{ kind: 'web', url }]);
       expect(projects.get(projectId).steps[0]!.links).toEqual([{ kind: 'web', url }]);
     },
   );
+
+  it('does not add a preview when the agent reports only the source path', async () => {
+    const { tools, store, projects, projectId, stepId } = projectSetup();
+    const path = resolve('/tmp', 'Export.stories.tsx');
+    await tools.call(as('b'), 'add_artifact', {
+      kind: 'other',
+      title: 'Preview',
+      path,
+      url: 'https://example.com/preview',
+    });
+    const reply = await tools.call(as('b'), 'report_status', {
+      summary: 'Export ready.',
+      phases: [{ title: 'Export', state: 'done', step_id: stepId, links: [path] }],
+    });
+    expect(store.getStatus('b')!.phases[0]!.links).toEqual([]);
+    expect(projects.get(projectId).steps[0]!.links).toEqual([]);
+    expect(reply).toContain('explain_changes');
+  });
+
+  it('restores a preview once and keeps invalid URLs out of reports and project steps', async () => {
+    const { tools, store, projects, projectId, stepId } = projectSetup();
+    const preview = 'https://example.com/preview';
+    const links = [preview, preview + '\nnew line', preview + 'a'.repeat(2048)].map((url, i) => {
+      const { id } = store.addArtifact('b', {
+        kind: 'other',
+        title: 'Preview',
+        path: `/repo/story${i}.tsx`,
+        url,
+      });
+      return { kind: 'artifact' as const, artifactId: id };
+    });
+    store.setStatus(
+      'b',
+      'Ready',
+      [{ title: 'Export', state: 'done', links: [...links, links[0]!], stepId }],
+      null,
+    );
+    await tools.call(as('b'), 'report_status', { summary: 'Ready' });
+    const expected = [{ kind: 'web', url: preview }];
+    expect(store.getStatus('b')!.phases[0]!.links).toEqual(expected);
+    expect(projects.get(projectId).steps[0]!.links).toEqual(expected);
+  });
 
   it('hides source paths from older reports and the project plan they populated', async () => {
     const { tools, store, projects, projectId, stepId } = projectSetup();

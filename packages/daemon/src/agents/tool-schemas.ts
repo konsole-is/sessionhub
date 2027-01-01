@@ -2,6 +2,7 @@ import { designTools, designDescriptions } from './design-tools.ts';
 import { z } from 'zod';
 import { PROJECT_RULE } from '@sessionhub/protocol';
 import { hostLinks } from '../hosts/links.ts';
+import { phaseLinkSchema } from './phase-links.ts';
 import {
   CHILD_REPORT_RULE,
   END_TURN_CHOICES,
@@ -27,19 +28,8 @@ const pullRequest = z
   )
   .optional()
   .describe('The URL of a pull request that this is tied to. The same as one link in links.');
-/** A link of a phase or a step: a web address or a file path, without other URL schemes. */
 const links = z
-  .array(
-    z
-      .string()
-      .min(1)
-      .max(2048)
-      .refine((text) => [...text].every((char) => char >= ' '), 'one line of text')
-      .refine(
-        (text) => !/^[a-z][a-z0-9+.-]+:/i.test(text) || /^https?:\/\//i.test(text),
-        'an https link or a file path',
-      ),
-  )
+  .array(phaseLinkSchema)
   .max(20)
   .optional()
   .describe(`${PHASE_LINK_RULE} Give a URL or a document path relative to the repository root.`);

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { posix, win32 } from 'node:path';
+import { z } from 'zod';
 import {
   isWindowsPath,
   sessionPathKey,
@@ -9,6 +10,17 @@ import {
   type PhaseLink,
 } from '@sessionhub/protocol';
 import { parseItemLink } from '../hosts/links.ts';
+
+/** A link of a phase or a step: a web address or a file path, without other URL schemes. */
+export const phaseLinkSchema = z
+  .string()
+  .min(1)
+  .max(2048)
+  .refine((text) => [...text].every((char) => char >= ' '), 'one line of text')
+  .refine(
+    (text) => !/^[a-z][a-z0-9+.-]+:/i.test(text) || /^https?:\/\//i.test(text),
+    'an https link or a file path',
+  );
 
 const sourceExtensions = new Set(
   `ts tsx mts cts js jsx mjs cjs vue svelte astro css scss sass less
@@ -20,7 +32,7 @@ const sourceExtensions = new Set(
 );
 const buildFiles = new Set(['makefile', 'dockerfile', 'gemfile', 'rakefile', 'justfile']);
 
-function isSourceFile(path: string): boolean {
+export function isSourceFile(path: string): boolean {
   const name = win32
     .basename(path.trim())
     .toLowerCase()
@@ -41,12 +53,17 @@ export function omitSourceLinks(
   for (const phase of phases) {
     for (const step of [phase, ...(phase.items ?? [])]) {
       if (!step.links?.length) continue;
+      const urls = new Set(step.links.flatMap((link) => ('url' in link ? link.url : [])));
       step.links = step.links.flatMap<PhaseLink>((link) => {
         const artifact = link.kind === 'artifact' ? byId.get(link.artifactId) : undefined;
         const path = link.kind === 'file' ? link.path : artifact?.path;
         if (!path || !isSourceFile(path)) return link;
-        if (artifact?.url && /^https?:\/\//i.test(artifact.url))
-          return { kind: 'web', url: artifact.url };
+        const url = artifact?.url;
+        if (url && /^https?:\/\//i.test(url) && phaseLinkSchema.safeParse(url).success) {
+          if (urls.has(url)) return [];
+          urls.add(url);
+          return { kind: 'web', url };
+        }
         omitted = true;
         return [];
       });

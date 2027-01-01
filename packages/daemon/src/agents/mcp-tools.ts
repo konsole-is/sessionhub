@@ -53,7 +53,7 @@ import {
   openStatus,
   unexcused,
 } from './done-check.ts';
-import { omitSourceLinks, phaseLinkText, readPhaseLink } from './phase-links.ts';
+import { isSourceFile, omitSourceLinks, phaseLinkText, readPhaseLink } from './phase-links.ts';
 import type { UpdateEntry } from '../review-sessions/author-update.ts';
 import type { AssessmentInput } from '../review-sessions/review-follower.ts';
 import type { ThemeProposals } from '../themes/theme-proposals.ts';
@@ -876,9 +876,10 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.report_status>,
   ): string {
     const artifacts = this.store.artifactsOf([session.id]);
+    const linkable = artifacts.filter((a) => !a.path || !isSourceFile(a.path));
     const reported = (args.phases ?? []).map((phase) => ({
-      ...modelStep(phase, artifacts),
-      ...(phase.items ? { items: phase.items.map((item) => modelStep(item, artifacts)) } : {}),
+      ...modelStep(phase, linkable),
+      ...(phase.items ? { items: phase.items.map((item) => modelStep(item, linkable)) } : {}),
     }));
     const previous = this.store.getStatus(session.id);
     const history = keepPhaseHistory(previous?.phases ?? [], reported);
