@@ -301,6 +301,25 @@ describe('the phases of a review session', manyGitCommands, () => {
       reviews: { nodes: [...world.ownReviews(), approval] },
     });
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+    const request = asked();
+    const followUp = world.ownReview('R_3', 'COMMENTED', world.env.repo.head, request.createdAt);
+    const reviews = { nodes: [...world.ownReviews(), approval, followUp] };
+    const suggestion = {
+      ...thread('T_2', [nit, bot]),
+      reviewOf: { nodes: [{ pullRequestReview: { id: approval.id } }] },
+    };
+    const question = {
+      ...thread('T_3', [request]),
+      reviewOf: { nodes: [{ pullRequestReview: { id: followUp.id } }] },
+    };
+    await poll([suggestion, question], { reviews });
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    await world.env.client.request('reviews.settle', {
+      sessionId: world.session.id,
+      id: 'T_3',
+      settled: true,
+    });
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
   });
 
   it('shows a confirmed approval despite a leftover outdated draft', async () => {

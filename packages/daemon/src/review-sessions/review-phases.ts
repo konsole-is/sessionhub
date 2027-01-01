@@ -7,7 +7,6 @@ import {
   allWideBefore,
   approvalCounts,
   isFollowed,
-  lastRoundAt,
   matchedAnswers,
   ownApproval,
   published,
@@ -165,7 +164,10 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
   }
   if (open.length === 0) return false;
   const approval = ownApproval(review);
-  if (!approval || lastRoundAt(review) > approval.submittedAt) return true;
+  if (!approval) return true;
+  const later = review.hostData.sentReviews.slice(
+    review.hostData.sentReviews.indexOf(approval) + 1,
+  );
   const at = approval.submittedAt;
   // A suggestion in the approving review can stay open without holding up approval.
   return open.some(({ id, kind }) => {
@@ -180,6 +182,7 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
       );
     }
     const thread = review.hostThreads.find((thread) => thread.id === id)!;
+    if (later.some((sent) => sent.id === thread.reviewId)) return true;
     if (!allWideBefore(matchedAnswers(review, thread), review, at)) return true;
     return published(thread).some(
       (comment) => !comment.author.bot && Math.max(shownAt(comment), comment.editedAt ?? 0) > at,
