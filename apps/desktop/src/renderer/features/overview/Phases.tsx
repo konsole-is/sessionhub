@@ -651,8 +651,14 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       const { cwd } = context;
       const target = cwd ? sessionPathKey(cwd, path) : path;
       if (onOpen)
-        inApp = () => (menu ? void menu.readOutside(path, () => onOpen(path)) : onOpen(path));
-      if (menu) choose = (at) => void menu.showPath({ path, line: null }, at);
+        inApp = () => {
+          context.preservePhaseExpansion?.();
+          if (menu) void menu.readOutside(path, () => onOpen(path));
+          else onOpen(path);
+        };
+      if (menu)
+        choose = (at) =>
+          void menu.showPath({ path, line: null }, at, context.preservePhaseExpansion);
       title = path;
       const matches =
         context.artifacts?.filter(

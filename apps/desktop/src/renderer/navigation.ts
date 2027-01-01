@@ -229,7 +229,7 @@ function destination(detail: Detail | null) {
     ]);
   }
   if (detail?.kind === 'review')
-    return JSON.stringify(['review', detail.path, detail.testPath, detail.thread]);
+    return JSON.stringify(['review', detail.path, detail.testPath, detail.thread, detail.overall]);
   return JSON.stringify(detail);
 }
 

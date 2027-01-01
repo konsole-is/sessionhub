@@ -4703,18 +4703,63 @@ describe('App phase links', () => {
     },
   );
 
-  it('reads a file outside the pull request from review Phases and keeps PR files in Changes', async () => {
+  it('returns to the overall comment after a phase link opens the file behind it', async () => {
     const current = session({
       review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
     });
     setup([current], {
       'overview.get': () => ({
-        ...withLinks([
-          { kind: 'file', path: 'plan.md' },
-          { kind: 'file', path: 'backoff.go' },
-        ]),
+        ...withLinks([{ kind: 'file', path: 'retry.go' }]),
         session: current,
       }),
+      'reviews.get': () => reviewView({ sessionId: current.id }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'retry.go' }],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+    await user.click(await screen.findByRole('button', { name: /^Overall comment/ }));
+    const overall = await screen.findByRole('textbox', { name: 'Overall comment' });
+    await user.click(screen.getByRole('tab', { name: /Phases/ }));
+    const link = await screen.findByRole('link', { name: 'retry.go' });
+    await user.click(link);
+    await waitFor(() => expect(overall).not.toBeVisible());
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(overall).toBeVisible());
+    expect(await screen.findByRole('link', { name: 'retry.go' })).toHaveFocus();
+  });
+
+  it('reads a file outside the pull request from review Phases and keeps PR files in Changes', async () => {
+    const current = session({
+      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+    });
+    let state: 'doing' | 'done' = 'doing';
+    const { client } = setup([current], {
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            at: 1,
+            diagram: null,
+            phases: [
+              {
+                title: 'Build',
+                state,
+                items: [
+                  {
+                    title: 'Check',
+                    state,
+                    links: [
+                      { kind: 'file', path: 'plan.md' },
+                      { kind: 'file', path: 'backoff.go' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          session: current,
+        }),
       'reviews.get': () =>
         reviewView({
           sessionId: current.id,
@@ -4733,6 +4778,8 @@ describe('App phase links', () => {
     const link = await screen.findByRole('link', { name: 'plan.md' });
     await user.click(link);
     await screen.findByRole('heading', { name: 'Release checklist' });
+    state = 'done';
+    await act(() => client.invalidateQueries({ queryKey: ['overview'] }));
     await user.keyboard('{Escape}');
     await waitFor(() => expect(link).toHaveFocus());
     await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
