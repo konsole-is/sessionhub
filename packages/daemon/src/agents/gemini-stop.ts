@@ -121,7 +121,8 @@ function statusSettings(file: string) {
 export async function watchStoppedGemini(
   conversations: StoppedConversation[],
   environment: NodeJS.ProcessEnv,
-  folder?: string,
+  folder: string | undefined,
+  canStart: () => boolean,
   timeoutMs = 5000,
 ) {
   if (!conversations.length) return;
@@ -133,7 +134,7 @@ export async function watchStoppedGemini(
     // The session's own checkout can disappear before its other workspaces.
     const cwd = folder ?? dir.path;
     const connected = () => geminiServerRunning(environment, cwd, timeoutMs);
-    if (!(await connected())) return;
+    if (!(await connected()) || !canStart()) return;
     const checks: { id: string; idle: () => boolean | undefined }[] = [];
     resources.defer(async () => {
       for (const { id } of checks) client.kill(id);

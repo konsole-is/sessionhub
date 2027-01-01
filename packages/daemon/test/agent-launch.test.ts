@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
   renameSync,
 } from 'node:fs';
@@ -1427,6 +1428,34 @@ describe('starting agents and typing to them', () => {
         await daemon.sessions.archive(id, 'archive');
         expect(daemon.sessions.get(id).state).toBe('archived');
         expect(existsSync(cwd)).toBe(false);
+      });
+
+      it('keeps a stopped Gemini session if work resumes while Clear waits for the terminal', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        const wait = daemon.host.waitForExit.bind(daemon.host);
+        vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async (terminal, timeout) => {
+          await wait(terminal, timeout);
+          conversation({ task_count: 1 });
+          if (existsSync(join(home, 'conversation.command'))) sendConversationStatus();
+        });
+        await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+        expect(daemon.sessions.get(id).state).toBe('ended');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+      });
+
+      it('refuses to start the archive client in an untrusted review checkout', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        const review = linkedWorktree();
+        daemon.store.setValue('untrustedWorktree:' + review, 'review');
+        renameSync(cwd, join(home, 'saved'));
+        symlinkSync(review, cwd, 'junction');
+        await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+        expect(daemon.sessions.get(id).state).toBe('ended');
+        expect(existsSync(join(home, 'conversation.command'))).toBe(false);
       });
 
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
