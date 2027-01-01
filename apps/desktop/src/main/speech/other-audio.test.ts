@@ -29,7 +29,8 @@ class FakePipeWire implements PipeWire {
     number,
     { serial: number; mediaClass: string; soft: boolean; props: Props }
   >();
-  private readonly watchers = new Set<(objects: PipeWireObject[]) => void>();
+  /** What to call with each change, and what to call when the watch ends. */
+  private readonly watchers = new Map<(objects: PipeWireObject[]) => void, () => void>();
   private serials = 100;
   cookie = 42;
   /** What the tools do: answer, fail, or never answer. */
@@ -52,12 +53,19 @@ class FakePipeWire implements PipeWire {
 
   remove(id: number) {
     this.nodes.delete(id);
-    for (const watcher of this.watchers) watcher([{ id, info: null }]);
+    for (const watcher of this.watchers.keys()) watcher([{ id, info: null }]);
   }
 
   /** Ends every watch, as the crash of the app that watches does. */
   crash() {
     this.watchers.clear();
+  }
+
+  /** Ends every watch, as a stop of PipeWire does. */
+  endWatches() {
+    const ends = [...this.watchers.values()];
+    this.watchers.clear();
+    for (const end of ends) end();
   }
 
   /** How loud the owner hears a stream, from 0 to 1. */
@@ -78,7 +86,7 @@ class FakePipeWire implements PipeWire {
   watch(onObjects: (objects: PipeWireObject[]) => void, onEnd: () => void) {
     if (this.mode === 'fails') queueMicrotask(onEnd);
     if (this.mode === 'works') queueMicrotask(() => onObjects(this.objects()));
-    this.watchers.add(onObjects);
+    this.watchers.set(onObjects, onEnd);
     return () => void this.watchers.delete(onObjects);
   }
 
@@ -94,7 +102,7 @@ class FakePipeWire implements PipeWire {
 
   private report(id: number) {
     const [object] = this.objects().filter((each) => each.id === id);
-    for (const watcher of this.watchers) watcher([object!]);
+    for (const watcher of this.watchers.keys()) watcher([object!]);
   }
 
   private objects(): PipeWireObject[] {
@@ -203,6 +211,30 @@ describe('OtherAudio', () => {
     expect(loudness(12)).toEqual([0.6]);
   });
 
+  it('silences new apps again after PipeWire started again during the dictation', async () => {
+    await audio.mute(WINDOW);
+    pipeWire.mode = 'fails';
+    pipeWire.endWatches();
+    await vi.advanceTimersByTimeAsync(3000);
+    pipeWire.cookie = 43;
+    pipeWire.mode = 'works';
+    pipeWire.add(12, 0.6);
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(loudness(12)).toEqual([0]));
+    await finish();
+    expect(loudness(12)).toEqual([0.6]);
+  });
+
+  it('does not watch again when the dictation ended first', async () => {
+    await audio.mute(WINDOW);
+    const watch = vi.spyOn(pipeWire, 'watch');
+    pipeWire.endWatches();
+    await finish();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(watch).not.toHaveBeenCalled();
+    expect(loudness(10, 11)).toEqual([0.3, 0.8]);
+  });
+
   it('stops muting new sounds after the end', async () => {
     await audio.mute(WINDOW);
     await finish();
@@ -245,6 +277,18 @@ describe('OtherAudio', () => {
     await finish();
     pipeWire.add(11, 0.9);
     expect(loudness(10, 11)).toEqual([0.3, 0.9]);
+  });
+
+  it('leaves the volume of a stream that gets the id of another one during the unmute', async () => {
+    await audio.mute(WINDOW);
+    const setProps = pipeWire.setProps.bind(pipeWire);
+    vi.spyOn(pipeWire, 'setProps').mockImplementationOnce(async (id, props) => {
+      await setProps(id, props);
+      pipeWire.remove(id);
+      pipeWire.add(id, 0.9);
+    });
+    await finish();
+    expect(loudness(10, 11)).toEqual([0.9, 0.8]);
   });
 
   it('ignores the end of a window that did not mute', async () => {

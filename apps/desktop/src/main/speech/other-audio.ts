@@ -21,6 +21,7 @@ interface MutedRecord {
 /** A headset needs about this long to go back from call mode to music. */
 const RESTORE_MS = 1000;
 const RESTORE_TRIES = 5;
+const WATCH_AGAIN_MS = 1000;
 /** The longest time that a dictation waits for the mute. */
 const MUTE_MS = 1000;
 
@@ -102,7 +103,7 @@ export class OtherAudio {
     });
   }
 
-  private watch() {
+  private watch(): { ready: Promise<void>; stop: () => void } {
     const ready = Promise.withResolvers<void>();
     const timer = setTimeout(ready.resolve, MUTE_MS);
     const done = () => {
@@ -118,8 +119,13 @@ export class OtherAudio {
         void this.queue(mute).then(done);
       },
       () => {
-        if (this.watching === watching) this.watching = null;
         done();
+        if (this.watching !== watching) return;
+        this.watching = null;
+        // PipeWire can start again during the dictation.
+        setTimeout(() => {
+          if (this.owner !== null && !this.disposed) this.watching ??= this.watch();
+        }, WATCH_AGAIN_MS);
       },
     );
     const watching = {
@@ -209,10 +215,12 @@ export class OtherAudio {
 
   private async unmuteStream({ id, volumes }: Stream): Promise<void> {
     const list = `[ ${volumes.join(', ')} ]`;
-    // After a soft mute, PipeWire plays at the soft volumes. Setting the channel volumes makes
-    // it use those again.
-    await this.pipeWire.setProps(id, `{ softMute: false, softVolumes: ${list} }`);
-    await this.pipeWire.setProps(id, `{ channelVolumes: ${list} }`);
+    // After a soft mute, PipeWire plays at the soft volumes. One write sets everything, because
+    // a new stream can get the id of this one before a second write.
+    await this.pipeWire.setProps(
+      id,
+      `{ softMute: false, softVolumes: ${list}, channelVolumes: ${list} }`,
+    );
   }
 
   private queue(work: () => Promise<void>): Promise<void> {
