@@ -203,6 +203,7 @@ export class ReviewPoller {
   }
 
   private async readAll(live: ReviewRecord[]): Promise<void> {
+    const deferred: Promise<void>[] = [];
     const byHost = new Map<string, Array<{ review: ReviewRecord; ref: ItemRef }>>();
     for (const review of live) {
       const parsed = this.hosts.parseUrl(review.url);
@@ -234,6 +235,7 @@ export class ReviewPoller {
       }
       for (const { review, ref } of entries) {
         const read = reads.get(itemKey(ref));
+        let refresh: Promise<void> | undefined;
         try {
           if (read instanceof RateLimitError) this.limitedUntil.set(hostId, read.until);
           if (read instanceof Error) throw read;
@@ -241,22 +243,40 @@ export class ReviewPoller {
             await this.follow(review, read, starts.get(review.sessionId)!, host.viewer());
             // A refresh can take over this poll, but only the poll tells the agent about new replies.
             const latest = this.takenRead.get(review.sessionId);
-            if (latest && latest > number) await this.refreshing.get(latest);
+            if (latest && latest > number) refresh = this.refreshing.get(latest);
           }
-          await this.reviews.moveToHead(review.sessionId);
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
+          await this.notify(review);
+          continue;
         }
-        try {
-          // A delivery that takes long must not hold the poll of the other reviews.
-          await atMost(this.follower.tell(review.sessionId), TELL_WAIT_MS);
-          this.follower.announce(review.sessionId);
-          // A review can take long too, and it reads the pull request itself.
-          for (const sender of this.senders) void sender.run(review.sessionId);
-        } catch (error) {
-          this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
-        }
+        const delivery = this.finishRead(review, refresh);
+        if (refresh) deferred.push(delivery);
+        else await delivery;
       }
+    }
+    await Promise.all(deferred);
+  }
+
+  private async finishRead(review: ReviewRecord, refresh: Promise<void> | undefined) {
+    try {
+      if (refresh) await refresh;
+      await this.reviews.moveToHead(review.sessionId);
+    } catch (error) {
+      this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
+    }
+    await this.notify(review);
+  }
+
+  private async notify(review: ReviewRecord) {
+    try {
+      // A delivery that takes long must not hold the poll of the other reviews.
+      await atMost(this.follower.tell(review.sessionId), TELL_WAIT_MS);
+      this.follower.announce(review.sessionId);
+      // A review can take long too, and it reads the pull request itself.
+      for (const sender of this.senders) void sender.run(review.sessionId);
+    } catch (error) {
+      this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
     }
   }
 
@@ -421,8 +441,15 @@ export class ReviewPoller {
         tip || baseRefName !== current.baseRefName
           ? { name: baseRefName, mergeBase: openBase }
           : current.hostData.openTarget;
+      // A write after the read stored something that the read does not have.
+      const readIsNewer = this.reviews.writes(sessionId) === start.writes;
       const target = closure
-        ? { baseAtClosure: { ...closure, mergeBase: closure.mergeBase ?? closingBase } }
+        ? {
+            baseAtClosure: {
+              ...closure,
+              mergeBase: readIsNewer ? (closure.mergeBase ?? closingBase) : null,
+            },
+          }
         : openTarget
           ? { openTarget }
           : {};
@@ -431,8 +458,6 @@ export class ReviewPoller {
       if (read.title !== current.title) patch.title = read.title;
       if (detail.state !== current.state) patch.state = detail.state;
       if (open !== (current.endedAt === null)) patch.endedAt = open ? null : Date.now();
-      // A write after the read stored something that the read does not have.
-      const readIsNewer = this.reviews.writes(sessionId) === start.writes;
       if (readIsNewer && !open) this.endedReads.set(sessionId, Date.now());
       else this.endedReads.delete(sessionId);
       const headRefOid = open ? (head ?? current.hostData.headRefOid ?? current.head) : head;

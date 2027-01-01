@@ -401,7 +401,7 @@ const reviewCommentColumns: Record<
 };
 
 function toReview(row: Row): ReviewRecord {
-  return {
+  const review: ReviewRecord = {
     sessionId: row.session_id as string,
     slug: row.slug as string,
     number: row.number as number,
@@ -440,6 +440,26 @@ function toReview(row: Row): ReviewRecord {
     following: { ...NOT_FOLLOWED, ...json<Partial<Following>>(row.following, {}) },
     createdAt: row.created_at as number,
   };
+  // A reply replaces coveredReview, the only link to approval in older records.
+  const { following, coveredReview, reviewedHead, reviewedBase } = review;
+  const { reviewedBaseRef } = following;
+  if (
+    !following.approvedDiff &&
+    coveredReview &&
+    reviewedHead &&
+    reviewedBase &&
+    reviewedBaseRef &&
+    review.hostData.sentReviews.some(
+      ({ id, state }) => id === coveredReview && state === 'approved',
+    )
+  )
+    following.approvedDiff = {
+      reviewId: coveredReview,
+      head: reviewedHead,
+      base: reviewedBase,
+      baseRefName: reviewedBaseRef,
+    };
+  return review;
 }
 
 function toHostItem(row: Row): HostItemRecord {

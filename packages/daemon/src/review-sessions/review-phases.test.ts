@@ -2294,6 +2294,150 @@ describe('the phases of a review session', manyGitCommands, () => {
     await daemon.reviewPoller.read(world.session.id);
     expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
   });
+
+  it.each([
+    ['CLOSED', 'dismissal'],
+    ['MERGED', 'feedback'],
+    ['CLOSED', 'approval'],
+  ])(
+    'waits for the discussion after a write races a %s snapshot with %s',
+    async (state, change) => {
+      const { daemon, client, repo, host } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      await poll([], { reviews: { nodes: [approval] } });
+      await status();
+      expect(step().state).toBe('done');
+      const fetch = host.fetchItems.bind(host);
+      vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+        const read = await fetch(refs);
+        daemon.reviewSessions.countWrite(sessionId);
+        return read;
+      });
+      const feedback = comment('C_1', world.author, 'Can you check this change?');
+      await poll([], {
+        state,
+        closedAt: new Date().toISOString(),
+        reviews: {
+          nodes: [change === 'dismissal' ? { ...approval, state: 'DISMISSED' } : approval],
+        },
+        ...(change === 'feedback' && { comments: { totalCount: 1, nodes: [feedback] } }),
+      });
+      await status();
+      expect(step().state).toBe('waiting');
+      expect(world.record().hostData.baseAtClosure?.mergeBase).toBeNull();
+      await daemon.reviewPoller.poll();
+      await status();
+      expect(world.record().hostData.baseAtClosure?.mergeBase).toBe(repo.mergeBase);
+      expect(step().state).toBe(change === 'approval' ? 'done' : 'waiting');
+    },
+  );
+
+  it.each(['main', 'develop'])(
+    'keeps the original approval across a reply after upgrade on %s',
+    async (baseRefName) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const threads = [thread('T_1', [asked()], 'owner')];
+      await poll(threads, { reviews: { nodes: [approval] } });
+      const { following } = world.record();
+      delete following.approvedDiff;
+      daemon.store.updateReview(sessionId, { following });
+      if (baseRefName !== 'main')
+        await poll(threads, { baseRefName, reviews: { nodes: [approval] } });
+      await client.request('reviews.addDraft', {
+        sessionId,
+        replyTo: 'T_1',
+        body: 'Thanks for checking.',
+        origin: 'you',
+      });
+      await client.request('reviews.submit', {
+        sessionId,
+        event: 'comment',
+        body: '',
+        head: repo.head,
+      });
+      await poll(threads, {
+        baseRefName,
+        reviews: { nodes: [approval, world.ownReviews().at(-1)!] },
+        state: 'CLOSED',
+        closedAt: new Date().toISOString(),
+      });
+      await status();
+      expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe(
+        baseRefName === 'main' ? 'done' : 'waiting',
+      );
+      expect(world.record().following.approvedDiff).toEqual({
+        reviewId: approval.id,
+        head: repo.head,
+        base: repo.mergeBase,
+        baseRefName: 'main',
+      });
+    },
+  );
+
+  it('notifies the next review while a refresh takes over the first one', async () => {
+    const { daemon, host, repo } = world.env;
+    const first = world.record();
+    const other = sessionRecord({ id: 'other', cwd: repo.dir });
+    daemon.store.insertSession(other);
+    daemon.store.insertReview({
+      ...first,
+      sessionId: other.id,
+      number: 2,
+      url: 'https://github.com/acme/widgets/pull/2',
+      createdAt: first.createdAt + 1,
+    });
+    world.answer([], { reviews: { nodes: [] } });
+    const start = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const fetch = host.fetchItems.bind(host);
+    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const snapshot = await fetch(refs);
+      await start.promise;
+      return snapshot;
+    });
+    const announce = vi.spyOn(daemon.reviewFollower, 'announce');
+    const move = vi.spyOn(daemon.reviewSessions, 'moveToHead');
+    const git = vi
+      .mocked(fetchCommits)
+      .mockClear()
+      .mockImplementationOnce(async () => {
+        await release.promise;
+        return true;
+      });
+    const poll = daemon.reviewPoller.poll();
+    const refresh = daemon.reviewPoller.refresh(first.sessionId);
+    try {
+      await waitFor(() => git.mock.calls.length > 0);
+      start.resolve();
+      await waitFor(
+        () => announce.mock.calls.some(([id]) => id === other.id),
+        2000,
+        () => 'the second review to receive its notification',
+      );
+      expect(move).not.toHaveBeenCalledWith(first.sessionId);
+      expect(announce).not.toHaveBeenCalledWith(first.sessionId);
+    } finally {
+      start.resolve();
+      release.resolve();
+      await Promise.all([poll, refresh]);
+    }
+    expect(move).toHaveBeenCalledWith(first.sessionId);
+    expect(announce).toHaveBeenCalledWith(first.sessionId);
+  });
 });
 
 describe('the phases of autoreview', manyGitCommands, () => {

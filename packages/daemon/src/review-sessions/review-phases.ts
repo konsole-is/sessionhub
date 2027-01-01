@@ -327,14 +327,10 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
       assessment.base === base &&
       assessment.baseRefName === branch &&
       assessment.outcome === 'approve') ||
-    (approvedDiff && approvedDiff.reviewId === approved?.id
-      ? approvedDiff.head === head &&
-        approvedDiff.base === base &&
-        approvedDiff.baseRefName === branch
-      : approved?.id === review.coveredReview &&
-        review.reviewedHead === head &&
-        review.reviewedBase === base &&
-        following.reviewedBaseRef === branch);
+    (approvedDiff?.head === head &&
+      approvedDiff.reviewId === approved?.id &&
+      approvedDiff.base === base &&
+      approvedDiff.baseRefName === branch);
   return checked && !feedbackAfterApproval(review, moment);
 }
 
