@@ -28,6 +28,10 @@ function reference(pr: ReviewPullRequest): string {
 export const autoreviewLabel = (agent: string): string =>
   `[${agent.charAt(0).toUpperCase()}${agent.slice(1)} Autoreview]`;
 
+/** Whether `body` starts with an autoreview label on its own first line. */
+export const isAutoreviewText = (body: string): boolean =>
+  /^\[[^\r\n\]]+ Autoreview\](?:\r?\n|$)/.test(body.trimStart());
+
 /** `text` with the label of autoreview on a line of its own before it, one time. */
 export function withAutoreviewLabel(agent: string, text: string): string {
   const label = autoreviewLabel(agent);
@@ -174,6 +178,16 @@ export const DEFAULT_AUTOREVIEW_INSTRUCTIONS = [
   'and when the author gives a good reason against it.',
   'Ask me only what I alone can know, such as a decision about the product.',
   'Approve when every concern is settled and nothing must change.',
+].join(' ');
+
+/** `DEFAULT_AUTOREVIEW_INSTRUCTIONS` for a pull request that the owner wrote. */
+export const DEFAULT_OWN_AUTOREVIEW_INSTRUCTIONS = [
+  'Comment on bugs, risks, unclear code and open questions that the author must answer.',
+  'Leave out what is only a matter of taste.',
+  'Settle a concern when the code or the answer of the author does what the comment asked for,',
+  'and when the author gives a good reason against it.',
+  'Ask me only what I alone can know, such as a decision about the product.',
+  'Finish the review when every concern is settled and nothing must change.',
 ].join(' ');
 
 /** Stands for the list of the open concerns in the text of a reminder. */
@@ -376,6 +390,7 @@ function quoted({ author, body }: { author: string; body: string }, most: number
 /** What the agent must do for its next review of the pull request, and which comments wait for it. */
 function roundLines(
   { label, started, unsent }: NonNullable<FollowUp['autoreview']>,
+  isOwn: boolean,
   cut: Cut,
 ): string[] {
   return [
@@ -403,6 +418,12 @@ function roundLines(
     'refuse and you see a real problem. Use the outcome approve only when you propose nothing and no',
     'concern is open, wait when the author must act, and ask_owner only for what the owner alone',
     'can know. Do not use review_again.',
+    ...(isOwn
+      ? [
+          'The owner wrote this pull request, so GitHub accepts no approval. With outcome approve,',
+          'sessionhub sends no approval and notifies the owner that the review is finished.',
+        ]
+      : []),
   ];
 }
 
@@ -441,7 +462,7 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
           ]),
       ...(newHead ? [`Run git checkout --detach ${head} in your worktree first.`] : []),
       ...(autoreview
-        ? roundLines(autoreview, cut)
+        ? roundLines(autoreview, pr.isOwn, cut)
         : [
             'Find out what this means for the concerns of the owner, and answer with assess_review',
             'before you do anything else.',

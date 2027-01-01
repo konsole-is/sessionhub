@@ -1061,3 +1061,26 @@ describe('the phases of autoreview', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
   });
 });
+
+describe('the phases of an automatic review of your own pull request', manyGitCommands, () => {
+  const pr = autoreview({ isOwn: true });
+  const { report, phases } = reports(pr.world);
+
+  it('finishes after the fix without asking the author to approve', async () => {
+    await report();
+    await pr.propose('Handle an empty row.');
+    await pr.assess({ outcome: 'wait', reason: 'Empty rows still fail.' });
+    expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+    await pr.push('one\nFIXED\nthree\n');
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    await pr.assess({
+      outcome: 'approve',
+      reason: 'Empty rows work.',
+      concerns: [pr.world.decide('T_1')],
+    });
+    expect(await phases()).toEqual([
+      ['Review the pull request', 'done'],
+      ['Review changes', 'done'],
+    ]);
+  });
+});

@@ -725,6 +725,16 @@ describe('reviews.candidates', () => {
         ).resolves.toMatchObject({ slug: 'acme/widgets', repoPath: path });
     });
 
+    it('marks a pull request written by the owner as isOwn', async () => {
+      const path = clone('widgets', 'git@github.com:acme/widgets.git');
+      const host = new FakeCodeHost();
+      host.reviewable.set('acme/widgets#7', { ...found, author: 'owner', viewerIsAuthor: true });
+      const rpc = await start(new HostRegistry([host]));
+      await expect(
+        rpc.request('reviews.resolveLink', { url: 'https://github.com/acme/widgets/pull/7' }),
+      ).resolves.toMatchObject({ slug: 'acme/widgets', isOwn: true, repoPath: path });
+    });
+
     it('gives null for a pull request that the host does not have', async () => {
       const rpc = await start(new HostRegistry([new FakeCodeHost()]));
       await expect(

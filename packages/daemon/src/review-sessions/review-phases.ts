@@ -250,13 +250,16 @@ function reviewPhases(
       history.push({ ...approve, state: 'done' });
     return [...history, end];
   }
-  const advice = calls.find((call) => call.advice)?.advice;
+  const actions = review.isOwn
+    ? calls.filter(({ advice }) => advice?.outcome !== 'approve')
+    : calls;
+  const advice = actions.find((call) => call.advice)?.advice;
   const checking =
     turn === 'agent' ||
     turn === 'stopped' ||
     moment.sendsRound ||
     (moment.agentRuns && review.suggestions?.state === 'asked');
-  const needsOwner = calls.length > 0 || moment.unsent.suggestions > 0;
+  const needsOwner = actions.length > 0 || moment.unsent.suggestions > 0;
   const phases = [first, author, changes, approve];
   const { writing } = moment;
   const openConcern = wait === 'approved' && feedbackAfterApproval(review, moment);

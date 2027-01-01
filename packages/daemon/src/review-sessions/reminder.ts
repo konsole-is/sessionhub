@@ -21,7 +21,6 @@ import { matchesNow, openPoints } from './points.ts';
  */
 export function untouched(review: ReviewRecord, moment: Moment): OpenPoint[] {
   const { following, hostData } = review;
-  const viewer = hostData.viewer!;
   const threads = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
   const points = new Map(openPoints(review).map((point) => [point.id, point]));
   return concernsOf(review, moment).flatMap(({ id, group }): OpenPoint[] => {
@@ -29,7 +28,7 @@ export function untouched(review: ReviewRecord, moment: Moment): OpenPoint[] {
     if (group !== 'waiting' || found?.decision !== 'waiting' || found.fix) return [];
     const thread = threads.get(id);
     if (thread) {
-      if (thread.resolved || isAnswered(thread, viewer) || ownKey(thread, review) !== found.own)
+      if (thread.resolved || isAnswered(thread, review) || ownKey(thread, review) !== found.own)
         return [];
       if (matchedAnswers(review, thread).length > 0) return [];
       const [first] = thread.comments;

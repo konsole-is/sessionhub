@@ -40,6 +40,9 @@ const thread = (patch: Partial<HostReviewThread> = {}): HostReviewThread => ({
   reviewId: 'R1',
   ...patch,
 });
+const ownerReview = reviewRecord({
+  hostData: { viewer: 'owner', comments: [], reviews: [], sentReviews: [] },
+});
 const approve: Assessment = {
   head: HEAD,
   base: 'b'.repeat(40),
@@ -122,7 +125,7 @@ describe('what an approval waits on', () => {
   it('is a concern that is not settled', () => {
     const open = { hostThreads: [thread()] };
     expect(wait(review({}, open))).toBe('concerns');
-    const concernMarks = { T1: markOf(thread(), 'owner', 'settled') };
+    const concernMarks = { T1: markOf(thread(), ownerReview, 'settled') };
     expect(wait(review({}, { ...open, concernMarks }))).toBeNull();
   });
 
@@ -264,7 +267,7 @@ describe('what the owner must do after the agent said to approve', () => {
     ]);
     const settled = {
       hostThreads: [thread()],
-      concernMarks: { T1: markOf(thread(), 'owner', 'settled') },
+      concernMarks: { T1: markOf(thread(), ownerReview, 'settled') },
     };
     expect(advice(review({}, settled), { unsent: { comments: 1, suggestions: 0 } })).toMatchObject([
       { reason: 'Every concern is settled. Finish your review: 1 comment not sent.' },
@@ -285,7 +288,7 @@ describe('what the owner must do after the agent said to approve', () => {
 
 describe('the last open concern that the owner settles', () => {
   const asks: Partial<Following> = { assessment: { ...approve, outcome: 'ask_owner' } };
-  const mark = () => ({ T1: { ...markOf(thread(), 'owner', 'settled'), at: 20 } });
+  const mark = () => ({ T1: { ...markOf(thread(), ownerReview, 'settled'), at: 20 } });
   const events = (record: ReviewRecord) => reviewEvents(record.following.heard, record);
 
   it('goes to the agent once, so that it can say to approve', () => {

@@ -70,7 +70,7 @@ import {
 import { endOf, newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
 import { afterSubmit, approvalWait, permissionOf } from './approval.ts';
-import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attention.ts';
+import { adviceOf, adviceText, attentionOf, commentsForOwner } from './attention.ts';
 import { withMatches } from './assessed-points.ts';
 import {
   concernsForUpdate,
@@ -97,6 +97,7 @@ import {
   afterReview,
   isAutoreview,
   isFollowed,
+  isSubmittedReview,
   NO_ROUND,
   NOT_FOLLOWED,
   stateOfThread,
@@ -259,7 +260,8 @@ export class ReviewSessionService {
     if (!found) return null;
     // The host gives the current name of the repository, which a link can have from before a rename.
     const current = host.parseUrl(found.url) ?? ref;
-    const { title, author, headRefName, baseRefName, state, reviewRequested } = found;
+    const { title, author, headRefName, baseRefName, state, reviewRequested, viewerIsAuthor } =
+      found;
     const row = {
       slug: slugOf(current),
       number: ref.number,
@@ -270,6 +272,7 @@ export class ReviewSessionService {
       baseRefName,
       state,
       reviewRequested,
+      ...(viewerIsAuthor ? { isOwn: true } : {}),
     };
     const [candidate] = await reading(host, withClones(host, [row], await this.clones()));
     return candidate!;
@@ -348,7 +351,7 @@ export class ReviewSessionService {
       state: found.state,
       isOwn: found.viewerIsAuthor,
     };
-    const permission = pr.isOwn && chosen === 'autoreview' ? null : chosen;
+    const permission = chosen;
     const session = await this.sessions.create(
       {
         cwd: mainCheckout,
@@ -551,15 +554,25 @@ export class ReviewSessionService {
         throw new RpcError(`unknown permission ${String(permission)}`, 'invalid');
       const review = this.reviewOf(sessionId);
       const { following } = review;
-      if (permission === 'autoreview' && review.isOwn)
-        throw new RpcError('sessionhub cannot review your own pull request for you', 'invalid');
-      const patch =
-        permission === 'autoreview' && !isAutoreview(following)
-          ? this.handedOver(review)
-          : permission === 'autoreview'
-            ? {}
-            : { round: NO_ROUND };
-      this.store.updateReview(sessionId, { following: { ...following, ...patch, permission } });
+      const isHandover = permission === 'autoreview' && !isAutoreview(following);
+      const patch = isHandover
+        ? this.handedOver(review)
+        : permission === 'autoreview'
+          ? {}
+          : { round: NO_ROUND };
+      const resetOwn =
+        isHandover &&
+        review.isOwn &&
+        (review.coveredReview === null || !isSubmittedReview(review.coveredReview, review));
+      this.store.updateReview(sessionId, {
+        ...(resetOwn ? { reviewedHead: null, reviewedBase: null, coveredReview: null } : {}),
+        following: {
+          ...following,
+          ...patch,
+          ...(resetOwn ? { reviewedCode: following.code, reviewedBaseRef: null } : {}),
+          permission,
+        },
+      });
       this.notifier.changed('reviews', sessionId);
       return null;
     });
@@ -908,6 +921,7 @@ export class ReviewSessionService {
       },
       round: roundWait(review, this.unsentRound(review)),
       sendsRound: this.sendsRound(review),
+      owesRound: this.owesRound(review),
     };
   }
 
@@ -930,7 +944,7 @@ export class ReviewSessionService {
     const isTold = review.endedAt !== null || advice?.outcome === 'finish_review';
     const suggestions = isTold ? 0 : at.unsent.suggestions;
     const parts = [
-      ...(advice ? [ADVICE_TEXT[advice.outcome]] : []),
+      ...(advice ? [adviceText(advice.outcome, review.isOwn)] : []),
       ...(concerns > 0
         ? [`${concerns} ${concerns === 1 ? 'concern needs' : 'concerns need'} you`]
         : []),
@@ -1338,12 +1352,15 @@ export class ReviewSessionService {
             (sent) => host.reply(thread.id, sent),
           );
           // An app can report comments as seen while the reply is on its way.
-          const { seenComments } = this.reviewOf(sessionId);
+          const { seenComments, following } = this.reviewOf(sessionId);
+          const sentReplies = [...new Set([...(following.sentReplies ?? []), comment.id])];
           const answered = { ...thread, comments: withComment(thread.comments, comment) };
+          const next = { ...review, following: { ...following, sentReplies } };
           this.store.updateReview(sessionId, {
             seenComments: [...new Set([...seenComments, ...answered.comments.map(({ id }) => id)])],
             hostThreads: hostThreads.map((each) => (each === thread ? answered : each)),
-            ...this.marked(review, answered, group),
+            following: next.following,
+            ...this.marked(next, answered, group),
           });
         } else if (target.kind === 'point') {
           const point = this.pointOf(review, target.id);
@@ -1355,14 +1372,19 @@ export class ReviewSessionService {
               host.findOwnComment({ ...ref, kind: 'pr' }, sent, since, held),
             (sent) => host.addComment({ ...ref, kind: 'pr' }, sent),
           );
+          const { following } = this.reviewOf(sessionId);
+          const sentReplies = [...new Set([...(following.sentReplies ?? []), comment.id])];
           const answered = {
             ...review,
             hostData: { ...hostData, comments: withComment(hostData.comments, comment) },
+            following: { ...following, sentReplies },
           };
           const since = withMatches(point.since, [{ kind: 'comment', id: comment.id }], answered);
+          const marked = this.pointMarked(answered, { ...point, since }, group);
           this.store.updateReview(sessionId, {
             hostData: answered.hostData,
-            ...this.pointMarked(answered, { ...point, since }, group),
+            ...marked,
+            following: { ...marked.following!, sentReplies },
           });
         } else {
           const answered =
@@ -1380,14 +1402,13 @@ export class ReviewSessionService {
             ({ sent, since, held }) => host.findOwnComment(item, sent, since, held),
             (sent) => host.addComment(item, sent),
           );
+          const current = this.reviewOf(sessionId);
+          const sentReplies = [...new Set([...(current.following.sentReplies ?? []), comment.id])];
           this.store.updateReview(sessionId, {
             hostData: { ...hostData, comments: withComment(hostData.comments, comment) },
+            following: { ...current.following, sentReplies },
             // The owner can post it without a look at the other comments.
-            seenComments: [
-              ...this.reviewOf(sessionId).seenComments,
-              ...(answered ? [answered.id] : []),
-              comment.id,
-            ],
+            seenComments: [...current.seenComments, ...(answered ? [answered.id] : []), comment.id],
           });
         }
       } finally {
@@ -1400,16 +1421,22 @@ export class ReviewSessionService {
 
   /** The change that stores what the owner decided about the concern in `thread`. */
   private marked(
-    { hostData: { viewer }, hostThreads, concernMarks, following }: ReviewRecord,
+    review: ReviewRecord,
     thread: HostReviewThread,
     group: ConcernMark['group'],
   ): Partial<ReviewRecord> {
-    if (viewer === null || !isConcern(thread, viewer)) return {};
+    const {
+      hostData: { viewer },
+      hostThreads,
+      concernMarks,
+      following,
+    } = review;
+    if (viewer === null || !isConcern(thread, review)) return {};
     const { id, resolved } = thread;
     const wasResolved = hostThreads.find((each) => each.id === id)?.resolved;
     const reopened = !resolved && (wasResolved || concernMarks[id]?.reopened);
     const mark = {
-      ...markOf(thread, viewer, group, following.code),
+      ...markOf(thread, review, group, following.code),
       ...(reopened ? { reopened: true as const } : {}),
     };
     return { concernMarks: { ...concernMarks, [id]: mark } };
@@ -1517,14 +1544,34 @@ export class ReviewSessionService {
   }
 
   /** Stores the decision of the owner about `thread`, whose comments they saw. */
-  private decided(review: ReviewRecord, thread: HostReviewThread, settled: boolean): void {
+  private decided(
+    review: ReviewRecord,
+    thread: HostReviewThread,
+    settled: boolean,
+    resolvedOnHost?: boolean,
+  ): void {
     const { sessionId, hostThreads } = review;
     const { seenComments, following } = this.reviewOf(sessionId);
+    const resolvedThreads =
+      resolvedOnHost === undefined
+        ? following.resolvedThreads
+        : resolvedOnHost
+          ? [...new Set([...(following.resolvedThreads ?? []), thread.id])]
+          : (following.resolvedThreads ?? []).filter((id) => id !== thread.id);
+    const nextFollowing: Following = {
+      ...following,
+      concerns: withReopened(following.concerns, [thread]),
+      ...(resolvedThreads ? { resolvedThreads } : {}),
+    };
     this.store.updateReview(sessionId, {
       hostThreads: hostThreads.map((each) => (each.id === thread.id ? thread : each)),
-      following: { ...following, concerns: withReopened(following.concerns, [thread]) },
+      following: nextFollowing,
       seenComments: [...new Set([...seenComments, ...thread.comments.map(({ id }) => id)])],
-      ...this.marked(review, thread, settled ? 'settled' : 'waiting'),
+      ...this.marked(
+        { ...review, following: nextFollowing },
+        thread,
+        settled ? 'settled' : 'waiting',
+      ),
     });
     this.notifier.changed('reviews', sessionId);
   }
@@ -1553,7 +1600,7 @@ export class ReviewSessionService {
       try {
         await this.setResolved(host, sessionId, threadId, resolved);
         const resolvedBy = resolved ? (review.hostData.viewer ?? host.viewer()) : null;
-        this.decided(review, { ...thread, resolved, resolvedBy }, resolved);
+        this.decided(review, { ...thread, resolved, resolvedBy }, resolved, resolved);
       } finally {
         this.countWrite(sessionId);
       }
@@ -1570,7 +1617,8 @@ export class ReviewSessionService {
     const host = this.hostOf(this.reviewOf(sessionId));
     try {
       await this.setResolved(host, sessionId, threadId, resolved);
-      const { hostThreads, hostData, following } = this.reviewOf(sessionId);
+      const current = this.reviewOf(sessionId);
+      const { hostThreads, hostData, following } = current;
       const viewer = hostData.viewer ?? host.viewer();
       const now = hostThreads.map((thread) =>
         thread.id === threadId
@@ -1579,14 +1627,19 @@ export class ReviewSessionService {
       );
       const { concerns, heard } = following;
       const { closed: _, ...found } = { ...concerns[threadId]! };
+      const resolvedThreads = following.resolvedThreads?.filter((id) => id !== threadId);
       const state = stateOfThread(
         now.find(({ id }) => id === threadId)!,
-        viewer ?? '',
+        {
+          ...current,
+          hostData: { ...hostData, viewer },
+        },
       );
       this.store.updateReview(sessionId, {
         hostThreads: now,
         following: {
           ...following,
+          ...(resolvedThreads ? { resolvedThreads } : {}),
           concerns: {
             ...concerns,
             [threadId]: {
@@ -1613,7 +1666,7 @@ export class ReviewSessionService {
     return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       const thread = review.hostThreads.find((each) => each.id === id);
-      if (thread && isConcern(thread, review.hostData.viewer)) {
+      if (thread && isConcern(thread, review)) {
         this.decided(review, thread, settled);
         return null;
       }
@@ -2129,6 +2182,7 @@ export class ReviewSessionService {
       event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
     // A turn of the agent can open or close the request while the host takes the review.
     const { suggestions, following } = this.reviewOf(sessionId);
+    const ownReviews = [...new Set([...(following.ownReviews ?? []), reviewId])];
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
       reviewedHead: review.head,
@@ -2140,6 +2194,7 @@ export class ReviewSessionService {
           reviewedBaseRef: review.baseRefName,
         }),
         ...(!repliesOnly && { submitted: { id: reviewId, event } }),
+        ownReviews,
         permission: afterSubmit(following.permission, approveWhenSettled),
         remind: remindEarly ?? following.remind,
       },

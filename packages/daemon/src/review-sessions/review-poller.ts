@@ -12,9 +12,9 @@ import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, Store } from '../store/store.ts';
 import { approvalsAfter } from './approval.ts';
 import type { AutomaticReviewer } from './automatic-review.ts';
-import { marksAfterRead, withReopened } from './concerns.ts';
+import { marksAfterRead, resolvedThreadsAfter, withReopened } from './concerns.ts';
 import { withFoundUpdates } from './author-update.ts';
-import { afterReview, type Following } from './following.ts';
+import { afterReview, isOwnAutoreview, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
 import { withRoundPoints } from './points.ts';
@@ -321,7 +321,17 @@ export class ReviewPoller {
         patch.concernMarks = marksAfterRead(current, threads);
         const following = this.followingOf(review.sessionId);
         const concerns = withReopened(following.concerns, threads);
-        if (concerns !== following.concerns) patch.following = { ...following, concerns };
+        const resolvedThreads = resolvedThreadsAfter(
+          following.resolvedThreads,
+          threads,
+          hostData.viewer,
+        );
+        if (concerns !== following.concerns || resolvedThreads !== following.resolvedThreads)
+          patch.following = {
+            ...following,
+            concerns,
+            ...(resolvedThreads ? { resolvedThreads } : {}),
+          };
       }
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
@@ -498,10 +508,19 @@ export class ReviewPoller {
               this.reviews.resolvedSince(sessionId, threadId, start.writes),
             );
       const concerns = withReopened(following.concerns, threads);
+      const resolvedThreads = resolvedThreadsAfter(
+        following.resolvedThreads,
+        threads,
+        current.hostData.viewer,
+      );
       this.store.updateReview(sessionId, {
         head,
         base,
-        following: { ...following, concerns },
+        following: {
+          ...following,
+          concerns,
+          ...(resolvedThreads ? { resolvedThreads } : {}),
+        },
         hostThreads: threads,
         concernMarks: marksAfterRead(current, threads),
         ...(baseTip ? { baseRefName } : {}),
@@ -582,6 +601,7 @@ const automaticReviews = ({ following }: ReviewRecord, listed: HostReview[]) => 
 
 /** The newest review in the read `read` that the owner sent, and not sessionhub on its own. */
 function newestReview(review: ReviewRecord, { detail }: PullRequestSnapshot) {
+  if (isOwnAutoreview(review)) return undefined;
   const listed = detail.viewerReviews ?? [];
   const { approvals, reminders, rounds } = automaticReviews(review, listed);
   const automatic = new Set(
