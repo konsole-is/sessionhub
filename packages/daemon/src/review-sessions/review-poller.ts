@@ -24,6 +24,9 @@ import { REVIEW_FETCH_TIMEOUT_MS, type ReviewSessionService } from './review-ses
 
 const MINUTE = 60_000;
 
+// Commit ids of the host go into git command lines.
+const commit = (value: string | null | undefined) => (value && isCommitId(value) ? value : null);
+
 /** The number of a read, and how many writes of the review had ended when it began. */
 interface ReadStart {
   read: number;
@@ -251,6 +254,78 @@ export class ReviewPoller {
     }
   }
 
+  /** A changed target must block approval even while the remote is slow or unreachable. */
+  private captureTarget(
+    sessionId: string,
+    start: ReadStart,
+    { state, baseRefName: name, closedAt }: PullRequestSnapshot['detail'],
+    head: string | null,
+    tip: string | null,
+  ) {
+    return this.reviews.inTurn(sessionId, async () => {
+      const current = this.store.review(sessionId);
+      if (!current || this.superseded(sessionId, start)) return;
+      const { hostData, mainCheckout } = current;
+      const { openTarget, baseAtClosure, ...stored } = hostData;
+      const headRefOid = head ?? current.head;
+      if (state === 'open' || state === 'draft') {
+        if (
+          openTarget?.name === name &&
+          openTarget.mergeBase === null &&
+          headRefOid === hostData.headRefOid &&
+          current.state === state
+        ) {
+          this.takenRead.set(sessionId, start.read);
+          return current;
+        }
+        const changed = headRefOid !== current.head || name !== current.baseRefName;
+        const approved = hostData.sentReviews.some(({ state }) => state === 'approved');
+        // An unchanged open target must not suppress a poll that can still deliver a new reply.
+        if (
+          current.endedAt === null &&
+          !changed &&
+          openTarget?.mergeBase !== null &&
+          (!approved || !tip || (await mergeBase(mainCheckout, headRefOid, tip)) === current.base)
+        )
+          return current;
+        this.store.updateReview(sessionId, {
+          state,
+          endedAt: null,
+          hostData: {
+            ...stored,
+            headRefOid,
+            closedAt: null,
+            openTarget: { name, mergeBase: null },
+          },
+        });
+      } else {
+        const previous =
+          state === current.state &&
+          (!closedAt || !hostData.closedAt || hostData.closedAt === closedAt)
+            ? baseAtClosure
+            : undefined;
+        const captured = {
+          name: previous?.name ?? name,
+          tip: commit(previous?.tip) ?? tip,
+          mergeBase: head && head === hostData.headRefOid ? (previous?.mergeBase ?? null) : null,
+        };
+        if (previous && previous.tip === captured.tip && head === hostData.headRefOid) {
+          this.takenRead.set(sessionId, start.read);
+          return current;
+        }
+        this.store.updateReview(sessionId, {
+          state,
+          endedAt: current.endedAt ?? Date.now(),
+          hostData: { ...stored, headRefOid, closedAt: closedAt ?? null, baseAtClosure: captured },
+        });
+      }
+      this.takenRead.set(sessionId, start.read);
+      this.notifier.changed('reviews', sessionId);
+      if (state !== current.state) this.notifier.changed('sessions');
+      return this.store.review(sessionId);
+    });
+  }
+
   /**
    * Brings the review `review` up to date with the read `read` of its pull request, which began
    * at `start`, unless the review took a later read. `viewer` is the login of the owner.
@@ -262,83 +337,80 @@ export class ReviewPoller {
     viewer: string | null,
   ): Promise<void> {
     const { detail } = read;
-    // Commit ids of the host go into git command lines.
-    const commit = (value: string | null | undefined) =>
-      value && isCommitId(value) ? value : null;
+    const { sessionId } = review;
     const listed = detail.viewerReviews ?? [];
-    const newest = newestReview(review, read);
-    const reviewed = commit(newest?.commitOid);
-    const newReview = reviewed !== null && hasNewReview(review, read, viewer);
-    const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
     const baseTip = commit(detail.baseRefOid);
     const merge = detail.state === 'merged' ? commit(read.status.mergeCommitOid) : null;
-    const waitsForBase =
-      open &&
-      baseTip !== null &&
-      (head === review.head || newReview) &&
-      !(await fetchCommits(review.mainCheckout, [baseTip], this.fetchTimeoutMs));
-    if (waitsForBase)
-      this.log(`could not fetch the base ${baseTip} of ${review.url}; the next poll tries again`);
-    const nextBase = await this.reviews.inTurn(review.sessionId, async () => {
-      const current = this.store.review(review.sessionId);
-      if (!current || this.superseded(review.sessionId, start)) return;
-      this.takenRead.set(review.sessionId, start.read);
-      const previous =
-        detail.state === 'closed' &&
-        current.state === 'closed' &&
-        (!detail.closedAt ||
-          !current.hostData.closedAt ||
-          current.hostData.closedAt === detail.closedAt)
-          ? current.hostData.baseAtClosure
-          : undefined;
-      const tip = commit(previous?.tip) ?? baseTip;
-      const baseRefName = previous?.name ?? detail.baseRefName;
+    const snapshot = await this.captureTarget(sessionId, start, detail, head, baseTip);
+    if (!snapshot) return;
+    const closure = open ? undefined : snapshot.hostData.baseAtClosure;
+    const tip = closure?.tip ?? baseTip;
+    const baseRefName = closure?.name ?? detail.baseRefName;
+    const newest = newestReview(snapshot, read);
+    const reviewed = commit(newest?.commitOid);
+    const newReview = reviewed !== null && hasNewReview(snapshot, read, viewer);
+    const fetched = newReview && (await this.reviews.ensureCommit(snapshot, reviewed));
+    // After a merge, the base branch holds the pull request, so its tip gives no merge base.
+    const reviewTip = newReview && detail.state !== 'merged' ? tip : null;
+    const checkApproval =
+      closure &&
+      !closure.mergeBase &&
+      !snapshot.isOwn &&
+      head &&
+      [...listed, ...snapshot.hostData.sentReviews].some(({ state }) => state === 'approved');
+    const wanted = checkApproval
+      ? (merge ?? tip)
+      : open && head === snapshot.head
+        ? tip
+        : reviewTip;
+    const waits =
+      wanted !== null &&
+      !(await fetchCommits(snapshot.mainCheckout, [wanted], this.fetchTimeoutMs));
+    if (waits)
+      this.log(`could not fetch the base ${wanted} of ${review.url}; the next poll tries again`);
+    // The first parent is the target just before the pull request landed.
+    const closingBase =
+      !waits && head && wanted && checkApproval
+        ? await mergeBase(snapshot.mainCheckout, head, merge ? `${merge}^1` : wanted)
+        : null;
+    const nextBase = await this.reviews.inTurn(sessionId, async () => {
+      const current = this.store.review(sessionId);
+      if (!current || this.superseded(sessionId, start)) return;
+      if (
+        closure &&
+        (current.state !== snapshot.state ||
+          current.hostData.closedAt !== snapshot.hostData.closedAt ||
+          current.hostData.headRefOid !== snapshot.hostData.headRefOid ||
+          current.hostData.baseAtClosure?.name !== closure.name ||
+          current.hostData.baseAtClosure.tip !== closure.tip)
+      )
+        return;
+      this.takenRead.set(sessionId, start.read);
       const sameHead = head === current.head;
       const openBase =
-        open && sameHead && tip && !waitsForBase
-          ? await mergeBase(current.mainCheckout, head, tip)
-          : null;
-      if (open && sameHead && tip && !waitsForBase && !openBase)
+        open && sameHead && tip && !waits ? await mergeBase(current.mainCheckout, head, tip) : null;
+      if (open && sameHead && tip && !waits && !openBase)
         this.log(`the head ${head} of ${review.url} has no commit in common with its base`);
-      const checkApproval =
-        !open &&
-        !current.isOwn &&
-        [...listed, ...current.hostData.sentReviews].some(({ state }) => state === 'approved');
-      const verified = head && head === current.hostData.headRefOid ? previous?.mergeBase : null;
       const openTarget =
         tip || baseRefName !== current.baseRefName
           ? { name: baseRefName, mergeBase: openBase }
           : current.hostData.openTarget;
-      const target = open
-        ? openTarget
+      const target = closure
+        ? { baseAtClosure: { ...closure, mergeBase: closure.mergeBase ?? closingBase } }
+        : openTarget
           ? { openTarget }
-          : {}
-        : {
-            baseAtClosure: {
-              name: baseRefName,
-              tip,
-              mergeBase:
-                verified ??
-                (checkApproval ? await this.closingBase(current, head, tip, merge) : null),
-            },
-          };
-      // After a merge, the base branch holds the pull request, so its tip gives no merge base.
-      const reviewTip = newReview && detail.state !== 'merged' ? tip : null;
-      const waits = open
-        ? waitsForBase
-        : reviewTip &&
-          !(await fetchCommits(current.mainCheckout, [reviewTip], this.fetchTimeoutMs));
+          : {};
       const sameBranch = baseRefName === current.baseRefName;
       const patch: Partial<ReviewRecord> = {};
       if (read.title !== current.title) patch.title = read.title;
       if (detail.state !== current.state) patch.state = detail.state;
       if (open !== (current.endedAt === null)) patch.endedAt = open ? null : Date.now();
       // A write after the read stored something that the read does not have.
-      const readIsNewer = this.reviews.writes(review.sessionId) === start.writes;
-      if (readIsNewer && !open) this.endedReads.set(review.sessionId, Date.now());
-      else this.endedReads.delete(review.sessionId);
+      const readIsNewer = this.reviews.writes(sessionId) === start.writes;
+      if (readIsNewer && !open) this.endedReads.set(sessionId, Date.now());
+      else this.endedReads.delete(sessionId);
       const hostData: ReviewHostData = {
         viewer: viewer ?? current.hostData.viewer,
         headRefOid: head ?? current.hostData.headRefOid ?? current.head,
@@ -375,7 +447,7 @@ export class ReviewPoller {
       ) {
         patch.hostThreads = threads;
         patch.concernMarks = marksAfterRead(current, threads);
-        const following = this.followingOf(review.sessionId);
+        const following = this.followingOf(sessionId);
         const concerns = withReopened(following.concerns, threads);
         const resolvedThreads = resolvedThreadsAfter(
           following.resolvedThreads,
@@ -415,7 +487,7 @@ export class ReviewPoller {
       if (isNew && baseMoved) reviewedBase = reviewed;
       if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
       if (isNew) {
-        const following = patch.following ?? this.followingOf(review.sessionId);
+        const following = patch.following ?? this.followingOf(sessionId);
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
         const reviewedBaseRef = sameBranch ? current.baseRefName : null;
         patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
@@ -423,14 +495,14 @@ export class ReviewPoller {
       const { approvals, reminders, rounds } = current.following;
       const automatic = [...approvals, ...reminders, ...rounds];
       if (readIsNewer && automatic.some(({ reviewId }) => reviewId === null)) {
-        const following = patch.following ?? this.followingOf(review.sessionId);
+        const following = patch.following ?? this.followingOf(sessionId);
         patch.following = withRoundPoints({
           ...following,
           ...automaticReviews(current, listed),
         });
       }
       if (patch.hostData && current.following.sentUpdates.length > 0) {
-        const following = patch.following ?? this.followingOf(review.sessionId);
+        const following = patch.following ?? this.followingOf(sessionId);
         patch.following = withFoundUpdates(following, patch.hostData);
       }
       const { submitted } = current.following;
@@ -446,36 +518,22 @@ export class ReviewPoller {
               listed.some(({ id, state }) => id === reviewId && state === 'approved'),
           ))
       ) {
-        patch.following = { ...(patch.following ?? this.followingOf(review.sessionId)) };
+        patch.following = { ...(patch.following ?? this.followingOf(sessionId)) };
         delete patch.following.submitted;
       }
-      if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
-      this.reviews.closeRounds(review.sessionId);
-      const tied = this.reviews.tieDiscussionsNow(review.sessionId);
+      if (Object.keys(patch).length > 0) this.store.updateReview(sessionId, patch);
+      this.reviews.closeRounds(sessionId);
+      const tied = this.reviews.tieDiscussionsNow(sessionId);
       if (Object.keys(patch).length === 0 && !tied) return openBase;
-      this.notifier.changed('reviews', review.sessionId);
+      this.notifier.changed('reviews', sessionId);
       if (patch.title !== undefined || patch.state !== undefined) this.notifier.changed('sessions');
       return openBase;
     });
     // The pins still tell the next poll that the base moved before the review.
-    if (waitsForBase || nextBase === undefined) return;
-    if (open && head && head !== review.head)
-      await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, start);
-    else if (nextBase) await this.retarget(review, nextBase, detail.baseRefName, start);
-  }
-
-  private async closingBase(
-    review: ReviewRecord,
-    head: string | null,
-    baseTip: string | null,
-    merge: string | null,
-  ) {
-    const tip = merge ?? baseTip;
-    if (!head || !tip) return null;
-    const { mainCheckout } = review;
-    if (!(await fetchCommits(mainCheckout, [tip], this.fetchTimeoutMs))) return null;
-    // The first parent is the target just before the pull request landed.
-    return mergeBase(mainCheckout, head, merge ? `${merge}^1` : tip);
+    if (waits || nextBase === undefined) return;
+    if (open && head && head !== snapshot.head)
+      await this.repin(snapshot, head, baseTip, detail.baseRefName, detail.threads, start);
+    else if (nextBase) await this.retarget(snapshot, nextBase, detail.baseRefName, start);
   }
 
   /** What the store has now: the agent and a notification can change it during a turn. */

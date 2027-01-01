@@ -175,6 +175,8 @@ export type PhaseLink =
 export interface PhaseItem {
   title: string;
   state: PhaseState;
+  /** This older item has its own project step that still depends on approval. */
+  followsApproval?: true;
   note?: string | undefined;
   /** What the step links to. Reports from before links have none and may have `pullRequest`. */
   links?: PhaseLink[] | undefined;

@@ -5,7 +5,7 @@ import type { Session } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { prNode } from '../../test/github-answers.ts';
 import { reviewDaemon, waitFor } from '../../test/review-daemon.ts';
-import { mergedBlob } from '../git/git.ts';
+import { fetchCommits, mergedBlob } from '../git/git.ts';
 import { RateLimitError } from '../hosts/code-host.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
 import type { ReviewCommentRecord } from '../store/store.ts';
@@ -13,7 +13,7 @@ import { proposeComments } from './proposals.ts';
 
 vi.mock(import('../git/git.ts'), async (importOriginal) => {
   const git = await importOriginal();
-  return { ...git, mergedBlob: vi.fn(git.mergedBlob) };
+  return { ...git, mergedBlob: vi.fn(git.mergedBlob), fetchCommits: vi.fn(git.fetchCommits) };
 });
 
 const NEW_HEAD_TEXT = 'New commits arrived';
@@ -232,11 +232,11 @@ describe('the review poller', manyGitCommands, () => {
       const { first, head } = await twoCommits();
       const { fork, git, mergeBase } = env.repo;
       const tip = git(fork, 'commit-tree', `${first}^{tree}`, '-p', first, '-m', 'on the base');
-      const sessions = env.daemon.reviewSessions;
-      const inTurn = sessions.inTurn.bind(sessions);
-      vi.spyOn(sessions, 'inTurn').mockImplementationOnce((id, work) => {
+      const fetch = vi.mocked(fetchCommits).getMockImplementation()!;
+      vi.mocked(fetchCommits).mockImplementationOnce(async (...args) => {
+        const fetched = await fetch(...args);
         git(fork, 'push', '-q', 'origin', `${tip}:refs/heads/late`);
-        return inTurn(id, work);
+        return fetched;
       });
       answer(head, { baseRefOid: tip, ...ownReview(head) });
       await env.daemon.reviewPoller.poll();

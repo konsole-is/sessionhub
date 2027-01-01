@@ -115,7 +115,9 @@ export function heardAtReview(review: ReviewRecord): Heard {
     hostData: {
       ...hostData,
       comments: known(comments),
-      reviews: reviews.filter(({ submittedAt }) => submittedAt <= at),
+      reviews: reviews.filter(
+        ({ submittedAt, editedAt }) => Math.max(submittedAt, editedAt ?? 0) <= at,
+      ),
       sentReviews: sentReviews.filter(({ submittedAt }) => submittedAt <= at),
     },
   });

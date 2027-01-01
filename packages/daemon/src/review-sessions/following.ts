@@ -500,10 +500,7 @@ export const newAnswers = (thread: HostReviewThread, review: ReviewIdentity) =>
 export const isAnswered = (thread: HostReviewThread, review: ReviewIdentity) =>
   newAnswers(thread, review).length > 0;
 
-/**
- * The id of a comment with its last edit, so that an edit makes another key. The host does not say
- * when someone edited a review, so its text is in the key.
- */
+/** The id with its last edit, or a hash of the text when the host omits the edit time. */
 export const commentKey = ({
   id,
   body,
@@ -861,7 +858,8 @@ export function allWideBefore(
       at,
     ) &&
     [...reviews, ...sentReviews].every(
-      ({ id, submittedAt }) => !ids.includes(id) || submittedAt < at,
+      ({ id, submittedAt, editedAt }) =>
+        !ids.includes(id) || Math.max(submittedAt, editedAt ?? 0) < at,
     )
   );
 }

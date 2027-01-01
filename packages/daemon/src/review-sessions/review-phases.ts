@@ -6,6 +6,8 @@ import { concernsOf } from './concerns.ts';
 import {
   allWideBefore,
   approvalCounts,
+  authorComments,
+  commentKey,
   isFollowed,
   matchedAnswers,
   ownApproval,
@@ -218,7 +220,10 @@ export function reviewProgress(
           ...(change?.stepId && { stepId: change.stepId }),
           state: !active || change?.state === 'done' ? 'done' : state,
         };
-        if (state !== 'done') moveApproval(kept);
+        if ((state !== 'done' || item.followsApproval) && moveApproval(kept)) {
+          if (kept.stepId) kept.followsApproval = true;
+          else delete kept.followsApproval;
+        }
         return kept;
       });
       if (saved.items.some((item) => item.state === 'waiting')) saved.state = 'waiting';
@@ -239,6 +244,16 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
   const latest = review.hostData.sentReviews.findLast(({ state }) => state === 'approved');
   if (latest) {
     const { sentReviews, comments } = review.hostData;
+    if (
+      authorComments(review).some((entry) => {
+        const at = 'submittedAt' in entry ? entry.submittedAt : shownAt(entry);
+        return (
+          Math.max(at, entry.editedAt ?? 0) > latest.submittedAt &&
+          !review.following.handled.includes(commentKey(entry))
+        );
+      })
+    )
+      return true;
     const later = sentReviews.slice(sentReviews.indexOf(latest) + 1);
     if (
       unreadComments(review).some(({ id, at, kind }) => {
