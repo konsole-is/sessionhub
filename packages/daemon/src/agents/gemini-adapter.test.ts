@@ -5385,9 +5385,11 @@ it.each([
   ['checkout', 'approval'],
   ['checkout', 'subagent'],
   ['checkout', 'partial Stop'],
+  ['checkout', 'unconfirmed send'],
   ['refresh', 'approval'],
   ['refresh', 'subagent'],
   ['refresh', 'partial Stop'],
+  ['refresh', 'unconfirmed send'],
 ])(
   'orders a Stop and work reported in the same millisecond during %s (%s)',
   async (timing, work) => {
@@ -5396,6 +5398,11 @@ it.each([
     await invoke('a');
     await call('a', 'end_turn', completionReport);
     const report = () => {
+      if (work === 'unconfirmed send') {
+        const send = vi.spyOn(geminiInbox, 'sendToGemini').mockResolvedValueOnce(false);
+        onTestFinished(() => send.mockRestore());
+        return daemon.sessions.gemini.deliver(followUpDelivery());
+      }
       if (work === 'partial Stop') return stop('a', { fullyIdle: false });
       return a.status(
         'a',
@@ -8861,5 +8868,63 @@ it.each(finalReports)(
       done: null,
     });
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['idle status', 'final Stop', 'receipt'])(
+  'blocks restart after an unconfirmed Gemini send until a matching %s arrives',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    const { gemini, geminiMessages: queue } = daemon.sessions;
+    const safe = async () => (await daemon.sessions.restartStatus()).safe;
+    const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+    const send = vi.spyOn(geminiInbox, 'sendToGemini').mockResolvedValueOnce(false);
+    onTestFinished(() => {
+      send.mockRestore();
+      support.mockRestore();
+    });
+    const before = Date.now();
+    await waitFor(() => Date.now() > before);
+    expect(
+      daemon.sessions.sendToAgent(a.id, 'Run the tests', {
+        label: { from: 'owner', purpose: 'comment' },
+      }),
+    ).toBe(true);
+    await queue.settle();
+    expect(queue.pending(a.id)?.state).toBe('uncertain');
+    expect(await safe()).toBe(false);
+    expect(gemini.stopCheck(a.id)()).toBeUndefined();
+    expect(gemini.idleForReplyRecovery(a.session())).toBe(false);
+    if (next === 'idle status') {
+      await a.status('fork');
+      expect(await safe()).toBe(false);
+      await a.status('a', { agent_state: 'unknown' });
+      expect(await safe()).toBe(false);
+      await a.status('a');
+      expect(gemini.stopCheck(a.id)()?.agentState).toBe('idle');
+    } else if (next === 'final Stop') {
+      await hook('a', 'Stop', { fullyIdle: true }, before);
+      expect(await safe()).toBe(false);
+      await stop('a');
+    } else {
+      const [{ text, transcriptPath }] = send.mock.calls[0]!;
+      writeGeminiTurns(transcriptPath, [
+        {
+          type: 'USER_INPUT',
+          source: 'USER_EXPLICIT',
+          content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+          at: Date.now(),
+        },
+      ]);
+      queue.wake(a.id);
+      await queue.settle();
+      expect(queue.pending(a.id)).toBeUndefined();
+      await a.status('a');
+      expect(await safe()).toBe(false);
+      await a.status('a', { agent_state: 'working' });
+      await stop('a');
+    }
+    expect(await safe()).toBe(true);
   },
 );
