@@ -170,6 +170,8 @@ export interface AutomaticReview {
 export interface Approval extends AutomaticReview {
   reason: string;
   assessedAt: number;
+  /** The manual review still awaiting confirmation when the agent sent this approval. */
+  supersedes?: string;
   /** Missing for an approval without a text. */
   body?: string;
 }

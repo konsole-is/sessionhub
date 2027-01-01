@@ -381,7 +381,14 @@ export class ReviewPoller {
       if (
         readIsNewer &&
         submitted &&
-        (isNew || covered === null || read.viewerReviewIds.includes(submitted.id))
+        (isNew ||
+          covered === null ||
+          read.viewerReviewIds.includes(submitted.id) ||
+          (patch.following ?? current.following).approvals.some(
+            ({ reviewId, supersedes }) =>
+              supersedes === submitted.id &&
+              listed.some(({ id, state }) => id === reviewId && state === 'approved'),
+          ))
       ) {
         patch.following = { ...(patch.following ?? this.followingOf(review.sessionId)) };
         delete patch.following.submitted;

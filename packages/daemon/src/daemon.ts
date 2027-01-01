@@ -301,6 +301,7 @@ export class Daemon {
       stateDir: this.paths.stateDir,
       sessions: this.sessions,
       notify: (topic) => this.notifier.changed(topic),
+      stepsLost: (sessionId) => this.reviewSessions.reviewChanged(sessionId, this.projects),
       alert: (alert) => {
         if (this.config.reviews.notifications.enabled)
           this.server.broadcast('project.alert', alert);

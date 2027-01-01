@@ -19,7 +19,9 @@ function pendingSubmission(review: ReviewRecord) {
   return submitted &&
     (submitted.head ?? review.reviewedHead) === review.head &&
     !review.hostData.sentReviews.some(({ id }) => id === submitted.id) &&
-    (!assessment || (submitted.event === 'approve' && assessment.outcome === 'approve'))
+    (review.isOwn ||
+      !assessment ||
+      (submitted.event === 'approve' && assessment.outcome === 'approve'))
     ? submitted.event
     : null;
 }
@@ -273,7 +275,12 @@ function reviewPhases(
       if (!review.isOwn) history.push({ ...author, state: 'done' });
       history.push({ ...changes, state: 'done' });
     }
-    if (!review.isOwn && !following.submitted && approvalCounts(review))
+    if (
+      !review.isOwn &&
+      !following.submitted &&
+      approvalCounts(review) &&
+      !feedbackAfterApproval(review, moment)
+    )
       history.push({ ...approve, state: 'done' });
     return [...history, end];
   }
@@ -318,7 +325,7 @@ function reviewPhases(
     else if (handoff === 'restart') current.note = 'Restart the agent to review the pull request.';
     else if (manual || handoff === 'submit') current.note = 'Submit your review first.';
     else current.note = 'Your decision is needed.';
-  } else if (checking || writing) {
+  } else if (checking || writing || (review.isOwn && pending === 'comment')) {
     current.state = 'doing';
   } else if (!reviewed && !(wait === 'draft' && following.assessment?.outcome === 'approve')) {
     first.state = 'doing';
@@ -327,6 +334,9 @@ function reviewPhases(
     if (assessment && assessment.outcome !== 'approve') {
       changes.state = 'waiting';
       changes.note = assessment.reason;
+    } else if (concernsOf(review, moment).some(({ group }) => group !== 'settled')) {
+      changes.state = 'waiting';
+      changes.note = 'Address the open review feedback.';
     } else changes.state = 'done';
   } else {
     author.state = 'doing';

@@ -31,8 +31,11 @@ export class ReviewApprover extends AutomaticReviewer {
       event: 'approve',
       state: 'approved',
       body,
-      start: ({ approvals }, kept) => ({
-        approvals: [...approvals, { ...kept, reason, assessedAt, body }],
+      start: ({ approvals, submitted }, kept) => ({
+        approvals: [
+          ...approvals,
+          { ...kept, reason, assessedAt, body, ...(submitted && { supersedes: submitted.id }) },
+        ],
       }),
       sent: ({ approvals }, reviewId) => ({
         approvals: answered(approvals, reviewId),

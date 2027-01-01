@@ -67,6 +67,7 @@ export interface ProjectServiceOptions {
   identity: Identity;
   sessions: SessionService;
   notify: (topic: 'projects' | 'sessions') => void;
+  stepsLost?: (sessionId: string) => void;
   /** Takes each alert once, when an agent leaves something in a project that waits for the owner. */
   alert?: (alert: ProjectAlert) => void;
   now?: () => number;
@@ -83,6 +84,7 @@ export class ProjectService {
   private readonly identity: Identity;
   private readonly sessions: SessionService;
   private readonly notify: (topic: 'projects' | 'sessions') => void;
+  private readonly stepsLost: (sessionId: string) => void;
   private readonly alert: (alert: ProjectAlert) => void;
   private readonly now: () => number;
   /** The sessions whose project changed since their agent last read it. */
@@ -108,6 +110,7 @@ export class ProjectService {
     this.identity = options.identity;
     this.sessions = options.sessions;
     this.notify = options.notify;
+    this.stepsLost = options.stepsLost ?? (() => {});
     this.alert = options.alert ?? (() => {});
     this.now = options.now ?? Date.now;
   }
@@ -963,6 +966,18 @@ export class ProjectService {
     this.store.insertProjectEvent(event);
     const next = applyEvent(state, event)!;
     this.store.saveProjectState(next, () => event.at, state?.design);
+    if (
+      state &&
+      (body.kind === 'plan.changed' ||
+        body.kind === 'design.changed' ||
+        body.kind === 'session.left')
+    ) {
+      const holders = new Map(next.steps.map((step) => [step.id, step.sessionId]));
+      const former = new Set<string>();
+      for (const step of state.steps)
+        if (step.sessionId && holders.get(step.id) !== step.sessionId) former.add(step.sessionId);
+      for (const id of former) this.stepsLost(id);
+    }
     if (next.design) this.mirror?.schedule(projectId);
     return next;
   }
