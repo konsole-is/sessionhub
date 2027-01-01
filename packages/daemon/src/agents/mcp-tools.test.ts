@@ -302,6 +302,7 @@ describe('McpTools.call', () => {
       vi.spyOn(sessions.gemini, 'ownsSession').mockReturnValue(true);
       vi.spyOn(sessions.gemini, 'find').mockReturnValue({
         sessionId: 'a',
+        startedAt: Date.now(),
         generation: 1,
         turnRevision: 1,
         activitySinceIdle: true,

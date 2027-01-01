@@ -16,7 +16,7 @@ import type { SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import { sendToGemini, type GeminiDelivery } from './gemini-inbox.ts';
 import { geminiIdle, hasGeminiBackgroundWork } from './gemini-stop.ts';
-import { geminiDeliveryId, geminiTurnsFromEnd } from './transcript.ts';
+import { commentIdOf, geminiDeliveryId, geminiTurnsFromEnd } from './transcript.ts';
 import type { TurnReports } from './turn-reports.ts';
 
 const transcriptKey = (id: string) => 'gemini-transcript:' + id;
@@ -42,6 +42,7 @@ type NonIdleStop = { at: number; canceledAt: number | undefined };
 
 interface Launch {
   sessionId: string;
+  startedAt: number;
   reconnect?: 'awaitingStatus' | 'confirmingIdle';
   matches?: () => boolean;
   marker?: string;
@@ -87,7 +88,13 @@ function invalidateStatus(launch: Launch) {
 }
 
 function freshStatus(launch: Launch | undefined) {
-  if (!launch || launch.reconnect || launch.status === launch.staleStatus) return;
+  if (
+    !launch ||
+    launch.reconnect ||
+    launch.pendingSubmissionAt !== undefined ||
+    launch.status === launch.staleStatus
+  )
+    return;
   if (launch.status?.agentState === 'idle' && launch.turn && !launch.turn.afterIdle) return;
   return launch.status;
 }
@@ -150,6 +157,19 @@ function transcriptHasLaterPrompt(path: string | null, at: number) {
   return latest !== undefined && at < latest.prompt.at;
 }
 
+function hadCommentResponseBeforeLaunch(launch: Launch, deliveryId: string, at: number) {
+  if (!launch.status?.transcriptPath || at >= launch.startedAt) return false;
+  const [last] = geminiTurnsFromEnd(launch.status.transcriptPath);
+  return (
+    last?.answer !== undefined &&
+    last.prompt.at === at &&
+    geminiDeliveryId(last.prompt.text) === deliveryId &&
+    commentIdOf(last.prompt.text) !== null &&
+    last.answer.at >= at &&
+    last.answer.at < launch.startedAt
+  );
+}
+
 function unfinishedGeminiRequest(path: string | null) {
   if (!path) return;
   try {
@@ -195,7 +215,12 @@ export class GeminiAdapter {
     foreground: () => number | null,
     shell: string,
   ) {
-    const launch: Launch = { sessionId, generation: 0, turnRevision: ++this.revision };
+    const launch: Launch = {
+      sessionId,
+      startedAt: Date.now(),
+      generation: 0,
+      turnRevision: ++this.revision,
+    };
     if (this.store.getSession(sessionId)?.agentSessionId) launch.reconnect = 'awaitingStatus';
     if (state) {
       const file = resolve(state);
@@ -586,6 +611,13 @@ export class GeminiAdapter {
   recoveredSubmission(sessionId: string, deliveryId: string, at: number) {
     const launch = this.current(sessionId);
     if (!launch || !isNewReceipt(launch, deliveryId, at)) return;
+    if (
+      launch.reconnect &&
+      !launch.turn &&
+      this.latestBackgroundAt(launch) === undefined &&
+      hadCommentResponseBeforeLaunch(launch, deliveryId, at)
+    )
+      return;
     invalidateStatus(launch);
     this.submitted(launch, at, true);
   }
@@ -669,7 +701,6 @@ export class GeminiAdapter {
     return () => {
       const launch = this.current(id);
       if (!launch || launch !== original || (launch.turn && launch.turn !== turn)) return;
-      if (launch.pendingSubmissionAt !== undefined) return;
       return freshStatus(launch);
     };
   }

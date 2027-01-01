@@ -1520,8 +1520,47 @@ it.each(['working', 'idle', 'canceled'])(
   },
 );
 
+it.skipIf(process.platform === 'win32').each(['working status', 'final Stop'])(
+  'keeps a submitted comment unanswered through early idle reports until a %s',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    const send = vi.spyOn(daemon.sessions.gemini, 'deliver');
+    const thread = await daemon.threads.create({
+      sessionId: a.id,
+      root: cwd(),
+      path: 'example.ts',
+      fromLine: 1,
+      toLine: 1,
+      body: 'Explain.',
+    });
+    const [{ text, transcriptPath }] = send.mock.calls[0]!;
+    const prompt = {
+      type: 'USER_INPUT',
+      source: 'USER_EXPLICIT',
+      content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+    };
+    const at = thread.messages[0]!.at;
+    const messages = () => daemon.store.getThread(thread.id)!.messages.map((m) => m.body);
+    writeGeminiTurns(transcriptPath, [prompt, progress], at);
+    await a.status('a');
+    await a.status('a');
+    expect(messages()).toEqual(['Explain.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toHaveLength(1);
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+
+    if (next === 'working status') await a.status('a', { agent_state: 'working' });
+    writeGeminiTurns(transcriptPath, [prompt, progress, finalAnswer], at);
+    if (next === 'final Stop') await stop('a');
+    else await a.status('a');
+    expect(messages()).toEqual(['Explain.', 'Final answer.']);
+    expect(daemon.store.requestsAwaitingAgent(a.id)).toEqual([]);
+  },
+);
+
 it.skipIf(process.platform === 'win32').each([
   { kind: 'local', state: 'idle', recovery: 'restart' },
+  { kind: 'local', state: 'idle', recovery: 'progress after restart' },
   { kind: 'local', state: 'working', recovery: 'restart' },
   { kind: 'manual fix', state: 'idle', recovery: 'restart' },
   { kind: 'manual fix', state: 'idle', recovery: 'late receipt on a new thread' },
@@ -1623,26 +1662,30 @@ it.skipIf(process.platform === 'win32').each([
       await daemon.stop();
       await rejected;
     }
-    const records = [
+    const lateProgress = recovery === 'progress after restart';
+    const records: Parameters<typeof writeGeminiTurns>[1] = [
       {
         type: 'USER_INPUT',
         source: 'USER_EXPLICIT',
         content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
       },
-      {
-        type: 'PLANNER_RESPONSE',
-        source: 'MODEL',
-        content: state === 'working' ? 'Investigating.' : 'Final answer.',
+    ];
+    if (!lateProgress)
+      records.push({
+        ...(state === 'working' ? progress : finalAnswer),
         ...(recovery === 'equal timestamps' && { at }),
         ...(lateReceipt && { at: Date.now() + 1 }),
-      },
-    ];
+      });
     const save = () => writeGeminiTurns(transcriptPath, records, at);
     save();
     if (recovery === 'reconnect') await daemon.sessions.reopen(a.id);
     else await boot();
     await waitFor(() => !a.session().needsReopen);
     const resumed = await waitForLaunch(a.id);
+    if (lateProgress) {
+      records.push({ ...progress, at: Date.now() });
+      save();
+    }
     const messages = () =>
       daemon.store
         .threadsOf(a.id)
@@ -1655,9 +1698,13 @@ it.skipIf(process.platform === 'win32').each([
     expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
     if (recovery === 'reconnect') await pending;
     if (state === 'idle') await resumed.status('a');
-    if (state === 'working') {
+    if (state === 'working' || lateProgress) {
       expect(messages()).toEqual([...prior, 'Explain.']);
-      records.push({ type: 'PLANNER_RESPONSE', source: 'MODEL', content: 'Final answer.' });
+      if (lateProgress) {
+        expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+        await resumed.status('a', { agent_state: 'working' });
+      }
+      records.push({ ...finalAnswer, at: Date.now() });
       save();
       await resumed.status('a');
     }
