@@ -1402,7 +1402,7 @@ describe('starting agents and typing to them', () => {
       });
 
       it.each(['Enter', 'kitty Enter', 'saved prompt'])(
-        'keeps the Gemini worktree after visible input until fresh status arrives (%s)',
+        'keeps the Gemini worktree through idle reports while visible input is pending (%s)',
         async (key) => {
           const { id, cwd, status } = await geminiWorktree();
           await status(0);
@@ -1437,6 +1437,11 @@ describe('starting agents and typing to them', () => {
           await expect(daemon.sessions.stop(id)).rejects.toThrow(/Antigravity/);
           await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
           expect(existsSync(join(cwd, '.git'))).toBe(true);
+          await status(0);
+          await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
+          expect(daemon.host.isAlive(terminalId)).toBe(true);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+          await status(1);
           await status(0);
           await daemon.sessions.archive(id, 'archive');
           expect(existsSync(cwd)).toBe(false);

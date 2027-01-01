@@ -86,6 +86,12 @@ function invalidateStatus(launch: Launch) {
   if (launch.status) launch.staleStatus = launch.status;
 }
 
+function freshStatus(launch: Launch | undefined) {
+  if (!launch || launch.reconnect || launch.status === launch.staleStatus) return;
+  if (launch.status?.agentState === 'idle' && launch.turn && !launch.turn.afterIdle) return;
+  return launch.status;
+}
+
 function predatesSubmission(launch: Launch, at: number) {
   const submittedAt = launch.pendingSubmissionAt ?? launch.turn?.submittedAt;
   return submittedAt !== undefined && at < submittedAt;
@@ -649,15 +655,22 @@ export class GeminiAdapter {
     };
   }
 
+  idleForReplyRecovery(session: SessionRecord) {
+    const status = freshStatus(this.current(session.id));
+    return (
+      geminiIdle(status, session.agentSessionId) &&
+      status?.transcriptPath === session.transcriptPath
+    );
+  }
+
   stopCheck(id: string) {
     const original = this.current(id);
     const turn = original?.turn;
     return () => {
       const launch = this.current(id);
       if (!launch || launch !== original || (launch.turn && launch.turn !== turn)) return;
-      if (launch.reconnect || launch.status === launch.staleStatus) return;
-      if (launch.status?.agentState === 'idle' && launch.turn && !launch.turn.afterIdle) return;
-      return launch.status;
+      if (launch.pendingSubmissionAt !== undefined) return;
+      return freshStatus(launch);
     };
   }
 

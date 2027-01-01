@@ -555,21 +555,25 @@ it('keeps startup work through a malformed report until Gemini confirms idle', a
 });
 
 it.each(['Stop', 'invocation', 'working status'])(
-  'blocks restart after Enter in an idle session until Gemini handles the request (%s)',
+  'blocks Stop and restart after Enter in an idle session until Gemini handles the request (%s)',
   async (next) => {
     const a = await start();
     await a.status('a');
     const safe = async () => (await daemon.sessions.restartStatus()).safe;
+    const current = daemon.sessions.gemini.stopCheck(a.id);
     daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests');
     expect(await safe()).toBe(true);
+    expect(current()?.agentState).toBe('idle');
 
     const before = Date.now() - 1;
     daemon.sessions.ownerTypes(a.terminal.id, '\r');
     const { safe: canRestart, midTurn } = await daemon.sessions.restartStatus();
     expect(canRestart).toBe(false);
     expect(midTurn.map((session) => session.id)).toEqual([a.id]);
+    await a.status('a');
     await hook('a', 'Stop', { fullyIdle: true }, before);
     expect(await safe()).toBe(false);
+    expect(current()).toBeUndefined();
 
     if (next === 'Stop') await stop('a');
     else {
@@ -2610,7 +2614,7 @@ it('refuses to archive on an idle sample from before a new Gemini invocation', a
 });
 
 it.skipIf(process.platform === 'win32')(
-  'waits for a fresh Gemini status after the sender delivers a follow-up',
+  'refuses Stop after an idle report until Gemini finishes the delivered follow-up',
   async () => {
     const a = await start();
     await a.status('a');
@@ -2620,6 +2624,10 @@ it.skipIf(process.platform === 'win32')(
     expect(sent).toBe(true);
     await expect(daemon.sessions.stop(a.id)).rejects.toThrow(/Antigravity/);
     expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
+    await a.status('a');
+    await expect(daemon.sessions.stop(a.id)).rejects.toThrow(/Antigravity/);
+    expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
+    await stop('a');
     await a.status('a');
     await daemon.sessions.stop(a.id);
     expect(a.session().state).toBe('ended');
