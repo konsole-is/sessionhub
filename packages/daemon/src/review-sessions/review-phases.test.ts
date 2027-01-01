@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { autoreview } from '../../test/autoreview.ts';
 import { followedReview } from '../../test/followed-review.ts';
+import { sessionRecord } from '../../test/helpers.ts';
 import { waitFor } from '../../test/review-daemon.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
 
@@ -974,6 +975,7 @@ describe('the phases of a review session', manyGitCommands, () => {
   it('distinguishes a first briefing in progress, an idle handoff and a stopped agent', async () => {
     const { daemon, client } = world.env;
     const sessionId = world.session.id;
+    expect(world.record().following.permission).toBeNull();
     daemon.store.updateSession(sessionId, { state: 'working' });
     await report();
     expect((await phases())[0]).toEqual(['Review the pull request', 'doing']);
@@ -1008,6 +1010,40 @@ describe('the phases of a review session', manyGitCommands, () => {
     await poll([]);
     await status();
     expect(step().state).toBe('done');
+  });
+
+  it('removes a newly linked step reassigned before the next review refresh', async () => {
+    const { daemon, client } = world.env;
+    const sessionId = world.session.id;
+    const other = sessionRecord({ id: 'other', cwd: world.env.repo.dir });
+    daemon.store.insertSession(other);
+    const projectId = (await client.request('projects.create', { name: 'Export' })).id;
+    await client.request('projects.addSession', { sessionId, projectId });
+    await client.request('projects.addSession', { sessionId: other.id, projectId });
+    await client.request('projects.changePlan', {
+      projectId,
+      changes: [{ kind: 'add', title: 'Check changes', after: null, sessionId: null }],
+    });
+    const step = () => daemon.projects.get(projectId).steps[0]!;
+    const stepId = step().id;
+    await report();
+    daemon.reviewSessions.reviewChanged(sessionId, daemon.projects);
+    const title = 'Review the pull request';
+    await daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'report_status', {
+      summary: 'Export changes.',
+      phases: [{ title, state: 'doing', step_id: stepId }],
+    });
+    expect((await status()).phases[0]!.stepId).toBe(stepId);
+    await client.request('projects.changePlan', {
+      projectId,
+      sessionId,
+      changes: [{ kind: 'assign', stepId, sessionId: other.id }],
+    });
+    expect(step().sessionId).toBe(other.id);
+    daemon.reviewSessions.reviewChanged(sessionId, daemon.projects);
+    expect((await status()).phases[0]!.stepId).toBeUndefined();
+    expect((await read()).phases[0].step_id).toBeUndefined();
+    expect(step().sessionId).toBe(other.id);
   });
 
   it('links an earlier item by title and keeps the link after another report', async () => {

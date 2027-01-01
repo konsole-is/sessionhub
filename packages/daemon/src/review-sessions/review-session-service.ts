@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   Config,
   DiffFile,
@@ -57,7 +58,7 @@ import {
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
 import type { ProjectService } from '../projects/project-service.ts';
-import { linkPhases } from '../projects/step-links.ts';
+import { linkedStepIds, linkPhases, withoutStepLinks } from '../projects/step-links.ts';
 import { quoteStart } from '../review/review-service.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
 import { textId } from '../sessions/text-id.ts';
@@ -856,9 +857,11 @@ export class ReviewSessionService {
     const review = this.store.review(sessionId);
     if (!review) return;
     const moment = this.momentOf(sessionId);
-    const { turn, calls, phases } = reviewProgress(review, moment, this.reviewHistory(sessionId));
-    const waiting = JSON.stringify([this.waitingFor(review, moment, calls), turn, phases]);
-    if (waiting === this.shownWaiting.get(sessionId)) return;
+    const stored = this.store.getStatus(sessionId)?.phases ?? [];
+    const history = this.reviewHistory(sessionId, stored);
+    const { turn, calls, phases } = reviewProgress(review, moment, history);
+    const waiting = JSON.stringify([this.waitingFor(review, moment, calls), turn]);
+    if (waiting === this.shownWaiting.get(sessionId) && isDeepStrictEqual(stored, phases)) return;
     this.shownWaiting.set(sessionId, waiting);
     if (phases.some((phase) => phase.stepId || phase.items?.some((item) => item.stepId)))
       linkPhases(projects, this.store, this.store.getSession(sessionId)!, phases);
@@ -877,17 +880,18 @@ export class ReviewSessionService {
     ).phases;
   }
 
-  private reviewHistory(sessionId: string): Phase[] {
-    const phases = this.store.getStatus(sessionId)?.phases ?? [];
-    const entries = phases.flatMap((phase) => [phase, ...(phase.items ?? [])]);
-    if (!entries.some((entry) => entry.stepId)) return phases;
+  private reviewHistory(
+    sessionId: string,
+    phases = this.store.getStatus(sessionId)?.phases ?? [],
+  ): Phase[] {
+    const unheld = linkedStepIds(phases);
+    if (unheld.size === 0) return phases;
     const projectId = this.store.projectOfSession(sessionId);
-    const held = projectId
-      ? this.store.projectSteps(projectId).filter((step) => step.sessionId === sessionId)
-      : [];
-    for (const entry of entries)
-      if (entry.stepId && !held.some((step) => step.id === entry.stepId)) delete entry.stepId;
-    return phases;
+    if (projectId) {
+      for (const step of this.store.projectSteps(projectId))
+        if (step.sessionId === sessionId) unheld.delete(step.id);
+    }
+    return unheld.size === 0 ? phases : withoutStepLinks(phases, unheld);
   }
 
   /** How many suggestions the owner must decide on. The next review of the agent has none. */

@@ -27,10 +27,10 @@ export function linkPhases(
   build?: (reported: Phase[]) => Phase[],
 ): { phases: Phase[]; refused: string[] } {
   const phases = build ? build(reported) : reported;
-  const ids = [...new Set(entriesOf(phases).flatMap((entry) => entry.stepId ?? []))];
-  if (ids.length === 0) return { phases, refused: [] };
+  const ids = linkedStepIds(phases);
+  if (ids.size === 0) return { phases, refused: [] };
   const projectId = projects.projectOf(session.id);
-  if (projectId === null) return { phases: withoutLinks(phases, new Set(ids)), refused: [OUTSIDE] };
+  if (projectId === null) return { phases: withoutStepLinks(phases, ids), refused: [OUTSIDE] };
 
   const refused: string[] = [];
   const dropped = new Set<string>();
@@ -42,10 +42,15 @@ export function linkPhases(
     }
   }
   if (dropped.size > 0 && build) {
-    const restored = linkPhases(projects, store, session, build(withoutLinks(reported, dropped)));
+    const restored = linkPhases(
+      projects,
+      store,
+      session,
+      build(withoutStepLinks(reported, dropped)),
+    );
     return { phases: restored.phases, refused: [...refused, ...restored.refused] };
   }
-  const linked = dropped.size > 0 ? withoutLinks(phases, dropped) : phases;
+  const linked = dropped.size > 0 ? withoutStepLinks(phases, dropped) : phases;
   const entries = entriesOf(linked);
   for (const step of projects.get(projectId).steps) {
     if (step.sessionId !== session.id) continue;
@@ -114,8 +119,13 @@ function entriesOf(phases: Phase[]): PhaseItem[] {
   return phases.flatMap((phase) => [phase, ...(phase.items ?? [])]);
 }
 
-/** Copies of the phases without each `stepId` of `stepIds`. */
-function withoutLinks(phases: Phase[], stepIds: Set<string>): Phase[] {
+/** A fresh set of project step ids from both phases and their items. */
+export function linkedStepIds(phases: Phase[]): Set<string> {
+  return new Set(entriesOf(phases).flatMap((entry) => entry.stepId ?? []));
+}
+
+/** Copies of the phases and items without the listed project step links. */
+export function withoutStepLinks(phases: Phase[], stepIds: Set<string>): Phase[] {
   const strip = <T extends PhaseItem>(entry: T): T => {
     if (entry.stepId === undefined || !stepIds.has(entry.stepId)) return entry;
     const { stepId: _dropped, ...rest } = entry;
