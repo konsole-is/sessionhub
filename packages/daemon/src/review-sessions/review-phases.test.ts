@@ -550,10 +550,21 @@ describe('the phases of a review session', manyGitCommands, () => {
       head: world.env.repo.head,
     });
     const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
-    await poll([], { headRefOid, reviews: { nodes: world.ownReviews().slice(1) } });
+    const snapshot = { headRefOid, reviews: { nodes: world.ownReviews().slice(1) } };
+    await poll([], snapshot);
     expect(await phases()).toEqual([
       ['Review the pull request', 'done'],
       ['Review changes', 'doing'],
+    ]);
+    world.setFollowing({ headAt: 0 });
+    await poll([], snapshot);
+    await assess({ outcome: 'approve', reason: 'Empty rows are present.' });
+    expect(await phases()).toContainEqual(['Review changes', 'done']);
+    await poll([], { ...snapshot, state: 'CLOSED', closedAt: new Date().toISOString() });
+    expect(await phases()).toEqual([
+      ['Review the pull request', 'done'],
+      ['Review changes', 'done'],
+      ['Pull request closed', 'done'],
     ]);
   });
 

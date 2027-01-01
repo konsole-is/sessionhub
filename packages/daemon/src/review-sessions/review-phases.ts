@@ -240,10 +240,11 @@ function reviewPhases(
     const end: Phase = { title: `Pull request ${state}`, state: 'done' };
     if (!reviewed) return [{ ...end, links: first.links, pullRequest: url }];
     const history = [first];
-    if (showFollowUp && !review.isOwn) {
-      history.push({ ...author, state: 'done' }, { ...changes, state: 'done' });
+    if (showFollowUp) {
+      if (!review.isOwn) history.push({ ...author, state: 'done' });
+      history.push({ ...changes, state: 'done' });
     }
-    if (pending === 'approve' || (!pending && approvalCounts(review)))
+    if (!review.isOwn && (pending === 'approve' || (!pending && approvalCounts(review))))
       history.push({ ...approve, state: 'done' });
     return [...history, end];
   }
