@@ -18,3 +18,5 @@ Round one reviewed 44dad099 against dfd2cf56. The fixes keep keyboard focus in t
 Round two reviewed e3c823f3. The fixes keep the active filter or review page focused, allow large keyboard steps on the divider, and clear the highlighted concern on Back. The architecture notes describe the current layout. No findings were declined.
 
 Round three reviewed 3c425c9a. Back restores the session panel and expanded phases. Tracked issues open in the browser in review sessions. The Submit review menu fits the main column at a window width of 960 pixels. No findings were declined.
+
+Round four reviewed 0d050906. Back restores the scroll position in Phases. Files waits to scroll to a new selection until the list is visible. No findings were declined.

@@ -36,6 +36,7 @@ interface SessionNavigation {
   phases: ReactNode;
 }
 
+export const NavigationVisible = createContext(true);
 export const NavigationContext = createContext<SessionNavigation | null>(null);
 
 export function NavigationLayout({
@@ -124,7 +125,7 @@ export function NavigationLayout({
         onSide={choose}
       >
         <div className={styles.navigationList} hidden={side !== first}>
-          {navigation}
+          <NavigationVisible value={!minimized && side === first}>{navigation}</NavigationVisible>
         </div>
         {first === 'files' && (
           <div className={styles.navigationList} hidden={side !== 'review'}>
@@ -132,7 +133,12 @@ export function NavigationLayout({
           </div>
         )}
         {(side === 'activity' || side === 'phases') && (
-          <div className={terminal.sideBody}>{session?.[side]}</div>
+          <div
+            className={terminal.sideBody}
+            data-list-scroller={side === 'phases' ? true : undefined}
+          >
+            {session?.[side]}
+          </div>
         )}
       </SidePanel>
     </div>

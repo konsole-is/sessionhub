@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { flushSync } from 'react-dom';
 import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
@@ -9,6 +17,7 @@ import { Skeleton, SkeletonRows } from '../../components/Skeleton.tsx';
 import { basename, plural } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { useOwnMoves } from '../../keys/FocusZones.tsx';
+import { NavigationVisible } from '../session/NavigationLayout.tsx';
 import { ChangeTotals } from './ChangeTotals.tsx';
 import { DiffStat } from './DiffStat.tsx';
 import {
@@ -935,14 +944,15 @@ export function FileNav({
     row.focus();
     focusRow.current = null;
   });
+  const visible = useContext(NavigationVisible);
   const revealed = useRef(reveal);
   useEffect(() => {
-    if (revealed.current === reveal) return;
+    if (!visible || revealed.current === reveal) return;
     revealed.current = reveal;
     nav.current
       ?.querySelector('[data-file-key][aria-current="true"]')
       ?.scrollIntoView({ block: 'nearest' });
-  }, [reveal]);
+  }, [reveal, visible]);
   // The folder whose next file opens when its files arrive, unless the owner goes elsewhere first.
   const openNext = useRef<{
     root: string;

@@ -470,6 +470,29 @@ describe('ReviewView totals', () => {
 });
 
 describe('ReviewView totals with an empty filter', () => {
+  it('reveals the file chosen by Total changes once Files is visible again', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    bridge(reviewView({ reviewedHead: 'aaaa', changedSinceReview: [] }));
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Changed since your review (0)' }));
+    const review = screen.getByRole('tab', { name: /Your review/ });
+    const files = screen.getByRole('tab', { name: 'Files' });
+    await user.click(review);
+    const totals = screen.getByRole('group', { name: 'Total changes' });
+    await user.click(within(totals).getByRole('button'));
+    const row = await screen.findByTitle('retry.go');
+    expect(row).not.toBeVisible();
+    expect(scroll.mock.contexts).not.toContain(row);
+    await user.click(files);
+    expect(scroll.mock.contexts).toContain(row);
+    scroll.mockClear();
+    await user.click(review);
+    await user.click(files);
+    expect(scroll.mock.contexts).not.toContain(row);
+  });
+
   it('shows the row of the file in a group whose files are all reviewed', async () => {
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;

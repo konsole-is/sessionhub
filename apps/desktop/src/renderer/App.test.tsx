@@ -4643,12 +4643,16 @@ describe('App phase links', () => {
     await user.click(await screen.findByRole('tab', { name: 'Git' }));
     await user.click(await screen.findByRole('tab', { name: /Phases/ }));
     await user.click(await screen.findByRole('button', { name: /Build/ }));
+    const list = () =>
+      screen.getByRole('link', { name: 'retry.go' }).closest<HTMLElement>('[data-list-scroller]')!;
+    list().scrollTop = 320;
     await user.click(await screen.findByRole('link', { name: 'retry.go' }));
     await screen.findByRole('tab', { name: 'Changes', selected: true });
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
     await screen.findByRole('tab', { name: 'Git', selected: true });
     await screen.findByRole('tab', { name: /Phases/, selected: true });
     await waitFor(() => expect(screen.getByRole('link', { name: 'retry.go' })).toHaveFocus());
+    expect(list().scrollTop).toBe(320);
   });
 
   it('opens a tracked issue from Phases in the browser in a review session', async () => {
