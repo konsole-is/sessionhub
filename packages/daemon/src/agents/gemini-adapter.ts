@@ -50,6 +50,7 @@ interface Launch {
   sessionId: string;
   startedAt: number;
   reconnect?: 'awaitingStatus' | 'confirmingIdle';
+  resumedReport?: boolean;
   matches?: () => boolean;
   marker?: string;
   generation: number;
@@ -220,7 +221,11 @@ export class GeminiAdapter {
       generation: 0,
       turnRevision: ++this.revision,
     };
-    if (this.store.getSession(sessionId)?.agentSessionId) launch.reconnect = 'awaitingStatus';
+    const session = this.store.getSession(sessionId);
+    if (session?.agentSessionId) {
+      launch.reconnect = 'awaitingStatus';
+      launch.resumedReport = hasSavedReport(session);
+    }
     if (state) {
       const file = resolve(state);
       const matches = () => readRegularFile(file, 16)?.bytes.toString() === 'gemini';
@@ -424,7 +429,7 @@ export class GeminiAdapter {
       active &&
       (launch.nonIdleStop?.cancellation !== undefined ||
         ((savedReport || launch.savedAttention !== undefined) &&
-          (launch.reconnect !== undefined || workInProgress(launch))));
+          (launch.resumedReport || launch.reconnect !== undefined || workInProgress(launch))));
     if (active || idle) delete launch.reconnect;
     else if (agentState === 'idle') launch.reconnect = 'confirmingIdle';
     const backgroundInIdleSession = background && session.state === 'idle';
@@ -456,25 +461,23 @@ export class GeminiAdapter {
       this.startTurnWithoutHook(launch, resetTurn, reportedAt, firstStatus);
       patch.done = null;
     }
+    if (continuesAfterStop) saveAttention(launch, session);
     if (
       toolConfirmationPending &&
       (launch.turn || workInProgress(launch) || launch.savedAttention)
     ) {
-      saveAttention(launch, session);
       this.showPermission(session, patch);
-    } else if (
-      (idle && showsActivity(session)) ||
-      (launch.savedAttention && session.attentionKind === 'permission')
-    ) {
+    } else if (idle && showsActivity(session)) {
       Object.assign(patch, launch.savedAttention ?? { state: 'idle', attention: null });
       delete launch.savedAttention;
     } else if (
       newWork ||
+      (continuesAfterStop && savedReport) ||
       session.state === 'starting' ||
       session.attentionKind === 'permission' ||
       backgroundInIdleSession
     ) {
-      patch.state = launch.turn || active ? 'working' : 'idle';
+      patch.state = launch.turn || active || launch.savedAttention ? 'working' : 'idle';
       patch.attention = null;
     }
     if (Object.keys(patch).length) this.update(id, patch);
@@ -575,6 +578,7 @@ export class GeminiAdapter {
     firstStatus = false,
   ) {
     const { sessionId, pendingSubmissionAt } = launch;
+    delete launch.resumedReport;
     delete launch.savedAttention;
     launch.activitySinceIdle = true;
     launch.turn = {
@@ -1022,6 +1026,7 @@ export class GeminiAdapter {
         if (!launch.turn || newPrompt || submittedAt !== undefined) {
           if (!launch.turn && event.event === 'PostToolUse' && submittedAt === undefined) return;
           this.advanceTurn(launch, this.latestBackgroundAt(launch), submittedAt !== undefined);
+          delete launch.resumedReport;
           launch.activitySinceIdle = true;
           launch.turn = { hooksSeen: true, start: { at, revision } };
           if (submittedAt !== undefined) launch.turn.submittedAt = submittedAt;

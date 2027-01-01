@@ -3068,30 +3068,102 @@ it('clears a detached permission prompt without treating it as a stopped convers
   expect(a.session().attentionKind).toBe('permission');
 });
 
-it.each(['approval first', 'idle first', 'idle then working'])(
-  'restores an unanswered question after reconnecting to an approval (%s)',
-  async (order) => {
+it.each([
+  'approval first',
+  'idle first',
+  'idle then working',
+  'confirmed idle first',
+  'idle then late Stop',
+])('restores an unanswered question after reconnecting to an approval (%s)', async (order) => {
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  const { questionId, attentionOptions } = daemon.overview(a.id).session;
+  await detachGemini(a);
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  if (order !== 'approval first') await resumed.status('a');
+  if (order === 'confirmed idle first') await resumed.status('a');
+  if (order === 'idle then late Stop') {
+    await resumed.status('a');
+    await stop('a');
+  }
+  if (order === 'idle then working') await resumed.status('a', { agent_state: 'working' });
+  await resumed.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
+  expect(a.session().attentionKind).toBe('permission');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+  await resumed.status('a');
+  expect(daemon.overview(a.id).session).toMatchObject({
+    state: 'needs_you',
+    attentionKind: 'question',
+    attention: 'Which branch?',
+    attentionOptions,
+    questionId,
+  });
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+});
+
+it.each([
+  { report: 'question', finish: 'idle' },
+  { report: 'question', finish: 'Stop' },
+  { report: 'question', finish: 'detach' },
+  { report: 'question', finish: 'new input' },
+  { report: 'question', finish: 'new invocation' },
+  { report: 'wait', finish: 'idle' },
+  { report: 'wait', finish: 'Stop' },
+])(
+  'keeps a reconnected $report hidden while a subagent runs until $finish',
+  async ({ report, finish }) => {
     const a = await start();
     await a.status('a');
-    await askWhichBranch();
-    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    if (report === 'question') await askWhichBranch();
+    else {
+      await invoke('a');
+      await call('a', 'end_turn', { waiting_for: 'external', waiting_on: 'the build' });
+      await stop('a');
+    }
+    const { state, attention, attentionKind, attentionOptions, questionId, waitingSince } =
+      daemon.overview(a.id).session;
     await detachGemini(a);
     await daemon.sessions.reopen(a.id);
     const resumed = await waitForLaunch(a.id);
-    if (order !== 'approval first') await resumed.status('a');
-    if (order === 'idle then working') await resumed.status('a', { agent_state: 'working' });
-    await resumed.status('a', { agent_state: 'tool_use', tool_confirmation_pending: true });
-    expect(a.session().attentionKind).toBe('permission');
-    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
     await resumed.status('a');
+    const running = { subagents: [{ status: 'running' }] };
+    for (const approval of [false, true, false]) {
+      await resumed.status('a', { ...running, tool_confirmation_pending: approval });
+      const listed = await rpc.request('sessions.list', {});
+      expect(listed.find((s) => s.id === a.id)).toMatchObject(
+        approval
+          ? { state: 'needs_you', attentionKind: 'permission', attentionOptions: null }
+          : { state: 'working', attention: null, attentionOptions: null },
+      );
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    }
+    if (finish === 'new input' || finish === 'new invocation') {
+      if (finish === 'new input') daemon.sessions.ownerTypes(resumed.terminal.id, 'Use main\r');
+      else await invoke('a');
+      await resumed.status('a', running);
+      await call('a', 'end_turn', completionReport);
+      await stop('a');
+      expect(a.session()).toMatchObject({
+        state: 'idle',
+        attention: null,
+        attentionOptions: null,
+        done: { summary: 'Finished' },
+      });
+      return;
+    }
+    if (finish === 'Stop') await stop('a');
+    else if (finish === 'detach') await detachGemini(resumed);
+    else await resumed.status('a', { subagents: [{ status: 'completed' }] });
     expect(daemon.overview(a.id).session).toMatchObject({
-      state: 'needs_you',
-      attentionKind: 'question',
-      attention: 'Which branch?',
+      state,
+      attention,
+      attentionKind,
       attentionOptions,
-      questionId,
+      waitingSince,
+      ...(questionId && finish !== 'detach' ? { questionId } : {}),
     });
-    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
 
@@ -3296,7 +3368,14 @@ it.each(['running', 'completed', 'detached'])(
     expect(await daemon.sessions.chooseOption(a.id, 0, questionId)).toBe(false);
     await a.status('a', pending);
     if (after === 'detached') await detachGemini(a);
-    else await a.status('a', { subagents: [{ status: after }] });
+    else {
+      if (after === 'running') {
+        await a.status('a', { subagents: [{ status: 'running' }] });
+        expect(a.session()).toMatchObject({ state: 'working', attention: null });
+        expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      }
+      await a.status('a', { subagents: [{ status: 'completed' }] });
+    }
     expect(a.session()).toMatchObject({
       state: 'needs_you',
       attentionKind: 'question',
@@ -3305,7 +3384,7 @@ it.each(['running', 'completed', 'detached'])(
     });
     if (after !== 'detached') {
       expect(daemon.overview(a.id).session.questionId).toBe(questionId);
-      expect((await daemon.sessions.restartStatus()).safe).toBe(after === 'completed');
+      expect((await daemon.sessions.restartStatus()).safe).toBe(true);
     }
   },
 );
@@ -3374,13 +3453,14 @@ it.skipIf(process.platform === 'win32').each(['accepted', 'failed', 'aborted'])(
       ...(outcome === 'aborted' ? { signal: AbortSignal.abort() } : {}),
     });
     expect(accepted).toBe(outcome === 'accepted');
-    expect(a.session().attention).toBe('Which branch?');
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
     expect((await daemon.sessions.restartStatus()).safe).toBe(false);
     await a.status('a', { subagents: [{ status: 'completed' }] });
     if (accepted) {
       expect((await daemon.sessions.restartStatus()).safe).toBe(false);
       await stop('a');
-    }
+      expect(a.session().attention).toBeNull();
+    } else expect(a.session().attention).toBe('Which branch?');
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
@@ -3668,7 +3748,7 @@ it.each(['stale sample', 'idle report', 'final Stop', 'working report', 'running
             ? { agent_state: 'working' }
             : { subagents: [{ status: 'running' }] },
         );
-        expect(a.session().attentionKind).toBe('question');
+        expect(a.session()).toMatchObject({ state: 'working', attention: null });
         expect((await daemon.sessions.restartStatus()).safe).toBe(false);
       }
       if (next === 'idle report') await a.status('a');
