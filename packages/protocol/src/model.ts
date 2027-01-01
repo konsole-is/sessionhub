@@ -910,6 +910,8 @@ export interface HostItem {
   error: string | null;
   /** Set for a pull request after its first read. */
   pullRequest: PullRequestDetail | null;
+  /** Status badges for tracked pull requests, including those of child sessions. */
+  pullRequestStatus?: PullRequestStatus | null;
   /** Set for an issue after its first read. */
   issue: IssueDetail | null;
   /** What waits for the owner, oldest first. Always empty for a linked item. */

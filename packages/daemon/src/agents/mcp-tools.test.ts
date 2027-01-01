@@ -504,12 +504,14 @@ describe('McpTools.call', () => {
     expect(store.getSession('a')!.title).toBe('widgets');
   });
 
-  it('lists an artifact once, however often the agent adds it', async () => {
+  it('registers an artifact once, however often the agent adds it', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', titleBy: 'owner' }));
     const args = { kind: 'pr', title: 'app #7', url: 'https://github.com/acme/app/pull/7' };
     expect(await tools.call(caller, 'add_artifact', args)).toBe('Artifact added.');
-    expect(await tools.call(caller, 'add_artifact', args)).toBe('The artifact was already listed.');
+    expect(await tools.call(caller, 'add_artifact', args)).toBe(
+      'The artifact is already registered.',
+    );
     expect(store.artifactsOf(['a'])).toHaveLength(1);
   });
 
@@ -550,6 +552,25 @@ describe('McpTools.call', () => {
     expect(store.endArtifactRequest('a', first.id)).toBe(false);
     expect(store.endArtifactRequest('a', second.id)).toBe(true);
     expect(store.artifactRequest('a')).toBeNull();
+  });
+
+  it('keeps a URL-only file out of Artifacts until the agent requests it', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const url = 'https://example.com/report.pdf';
+    await tools.call(caller, 'add_artifact', { kind: 'file', title: 'Report', url });
+    expect(store.artifactsOf(['a'])).toMatchObject([{ url, listed: false }]);
+    await tools.call(caller, 'show_artifacts', { artifacts: [url] });
+    expect(store.artifactsOf(['a'])).toMatchObject([{ url, listed: true }]);
+  });
+
+  it('can show a registered preview URL longer than 2048 characters', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a' }));
+    const url = 'https://example.com/preview?state=' + 'a'.repeat(2048);
+    await tools.call(caller, 'add_artifact', { kind: 'other', title: 'Preview', url });
+    await tools.call(caller, 'show_artifacts', { artifacts: [url] });
+    expect(store.artifactsOf(['a'])).toMatchObject([{ url, listed: true }]);
   });
 
   it('rejects a child link or file without replacing the parent’s review request', async () => {

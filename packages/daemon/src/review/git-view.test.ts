@@ -80,6 +80,7 @@ describe('ReviewService items', () => {
       error: null,
       issue: null,
       pullRequest: { approvals: 1, requiredApprovals: 2, mergeable: 'conflicting' },
+      pullRequestStatus: { checks: { failing: ['test'] }, reviewDecision: 'review_required' },
     });
     expect(view.items[1]).toMatchObject({ kind: 'issue', linkedOnly: true, fetchedAt: null });
     expect(keys(reviews.gitView('other'))).toEqual(['github:acme/widgets#12']);

@@ -1190,7 +1190,7 @@ export class McpTools {
     overviewChanged(this.notifier, this.store, session.id);
     if (args.kind === 'pr' || args.kind === 'issue')
       gitChanged(this.notifier, this.store, session.id);
-    const reply = created ? 'Artifact added.' : 'The artifact was already listed.';
+    const reply = created ? 'Artifact added.' : 'The artifact is already registered.';
     return args.kind === 'pr' ? `${reply}${this.titleQuestion(session.id)}` : reply;
   }
 

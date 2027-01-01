@@ -16,6 +16,7 @@ export interface RepositoryItem {
   /** Null until the code host answers. */
   updatedAt: number | null;
   artifacts: Artifact[];
+  pullRequestStatus?: HostItem['pullRequestStatus'];
   gitUrl: string | null;
   gitKey?: string;
 }
@@ -77,7 +78,7 @@ export function repositoryItems(
         : (localLinks.get(identity) ?? original);
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
-    const cached = records.find((record) => record.pr)?.pr;
+    const cached = records.find((record) => record.pr)?.pr ?? item.pullRequestStatus;
     byUrl.delete(key);
 
     return {
@@ -94,6 +95,7 @@ export function repositoryItems(
       base: item.pullRequest?.baseRefName ?? cached?.baseRefName,
       updatedAt: (item.pullRequest ?? item.issue)?.updatedAt ?? null,
       artifacts: records,
+      pullRequestStatus: cached,
       gitUrl: item.url,
     };
   });
@@ -116,6 +118,7 @@ export function repositoryItems(
       base: cached?.baseRefName,
       updatedAt: null,
       artifacts: group,
+      pullRequestStatus: cached,
       gitUrl: null,
     });
   }

@@ -421,7 +421,7 @@ export const toolSchemas = {
   }),
   show_artifacts: z.object({
     artifacts: z
-      .array(z.string().min(1).max(2048))
+      .array(z.string().min(1))
       .min(1)
       .max(10)
       .describe(

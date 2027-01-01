@@ -330,8 +330,13 @@ export function Repositories({
           </small>
         )}
         {requested && opened.includes(requested.id) && <Badge>Opened</Badge>}
-        {artifact && (
-          <ReviewBadges includeState={false} artifact={artifact} onOpenThreads={onOpenThreads} />
+        {item.pullRequestStatus && (
+          <ReviewBadges
+            includeState={false}
+            pr={item.pullRequestStatus}
+            url={artifact?.url ?? url}
+            onOpenThreads={onOpenThreads}
+          />
         )}
       </div>
     );

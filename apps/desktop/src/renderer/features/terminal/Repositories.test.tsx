@@ -1,7 +1,8 @@
 import type { ComponentProps } from 'react';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { pullRequest } from '../../stories/fixtures.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail } from '../../test/git.ts';
@@ -44,6 +45,24 @@ const heading = (name: string) => screen.getByRole('button', { name: new RegExp(
 const links = () => screen.queryAllByRole('link').map((link) => link.getAttribute('aria-label'));
 
 describe('Repositories', () => {
+  it('shows checks and opens threads for a child pull request without a parent artifact', async () => {
+    const child = prItem(5, {
+      ownerSessionId: 's2',
+      sessionIds: ['s2'],
+      pullRequestStatus: pullRequest({
+        reviewDecision: 'changes_requested',
+        checks: { total: 1, passed: 0, failed: 1, running: 0, failing: ['lint'] },
+        unresolvedThreads: 1,
+      }),
+    });
+    const onOpenThreads = vi.fn();
+    const user = show({ items: [child], sessionId: 's1', onOpenThreads });
+    expect(screen.getByText('lint failed')).toBeVisible();
+    expect(screen.getByText('Changes requested')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '1 unresolved thread' }));
+    expect(onOpenThreads).toHaveBeenCalledWith(child.url);
+  });
+
   it('opens the repositories with open work and closes the others', async () => {
     const user = show({
       items: [merged('acme/alpha', 1), open('acme/web', 2), merged('acme/web', 1)],
