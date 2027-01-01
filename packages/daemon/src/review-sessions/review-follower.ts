@@ -45,6 +45,7 @@ import {
   NO_ANSWER,
   NO_ROUND,
   openRequest,
+  ownApproval,
   progressAtOf,
   resolvedByReviewer,
   sameState,
@@ -261,7 +262,7 @@ export class ReviewFollower {
         base,
         newHead: head !== notifiedHead,
         sameChanges: changed?.size === 0,
-        reviewed: review.reviewedHead !== null,
+        reviewed: review.reviewedHead !== null || ownApproval(review) !== null,
         approved: following.approvals.at(-1)?.head ?? null,
         concerns: openConcerns(review).map((concern) => followed(concern, review)),
         toRead: unreadComments(review).map((comment) => toRead(comment, review)),
@@ -823,6 +824,8 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
         return review.isOwn
           ? 'The owner gives this review to you: comment, follow the fixes and finish when nothing is left.'
           : 'The owner gives this review to you: comment, follow the fixes and approve.';
+      if (reviewedHead === null && ownApproval(review))
+        return 'The owner approved this pull request, but the reviewed commit is unknown. Check the full diff.';
       if (reviewedHead === null) return 'The owner lets you approve it when you find nothing.';
       return `This is the first message about it. The owner reviewed the commit ${reviewedHead}.`;
     case 'review':

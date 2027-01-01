@@ -547,6 +547,69 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
   });
 
+  it.each(['push', 'retarget', 'push and retarget'])(
+    'rechecks the diff after a %s when the host omits the approval commit',
+    async (change) => {
+      const { client, daemon, repo } = world.env;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: world.session.id,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const reviews = { nodes: [{ ...approval, commit: null }] };
+      await poll([], { reviews, reviewDecision: 'APPROVED' });
+      await status();
+      expect(step().state).toBe('done');
+      const snapshot = {
+        reviews,
+        reviewDecision: 'APPROVED',
+        baseRefName: change === 'push' ? 'main' : 'develop',
+        headRefOid: change === 'retarget' ? repo.head : world.push({ 'added.txt': 'one\n' }),
+      };
+      await poll([], snapshot);
+      await status();
+      expect(step().state).toBe('next');
+      expect(await turn()).toBe('agent');
+      expect(world.record().reviewedHead).toBeNull();
+      if (change !== 'retarget') world.setFollowing({ headAt: Date.now() - 5 * 60_000 });
+      await poll([], snapshot);
+      expect(world.sends().at(-1)).toContain('Check the full diff');
+      await assess({ outcome: 'approve', reason: 'The current diff works.' });
+      await status();
+      expect(step().state).toBe('done');
+      expect(world.record().following.approvedDiff).toBeUndefined();
+      await poll([], { ...snapshot, ...closePullRequest('CLOSED') });
+      await status();
+      expect(step().state).toBe('done');
+    },
+  );
+
+  it('keeps a late approval without a commit blocked when the new target closes unchecked', async () => {
+    const { client, daemon, repo } = world.env;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: world.session.id,
+    });
+    const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+    const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+    const target = {
+      headRefOid: world.push({ 'added.txt': 'one\n' }),
+      baseRefOid: repo.head,
+    };
+    await poll([], { ...target, reviews: { nodes: [] } });
+    const reviews = { nodes: [{ ...approval, commit: null }] };
+    const snapshot = { ...target, reviews, reviewDecision: 'APPROVED' };
+    await poll([], snapshot);
+    await status();
+    expect(step().state).toBe('next');
+    await poll([], { ...snapshot, ...closePullRequest('CLOSED') });
+    await status();
+    expect(step().state).toBe('waiting');
+  });
+
   it('shows approval even if the approving review includes an open suggestion', async () => {
     await report();
     const nit = comment('nit', 'owner', 'Consider renaming this later.');

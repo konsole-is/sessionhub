@@ -762,13 +762,19 @@ export const isAutoreview = ({ permission }: Following) => permission === 'autor
  * Whether the agent assesses each change of the pull request: from the first review on, or from
  * the start when the owner allows an approval without it or lets the agent run the review.
  */
-export const isFollowed = ({ reviewedHead, endedAt, following }: ReviewRecord) =>
-  endedAt === null &&
-  (reviewedHead !== null ||
+export function isFollowed(review: ReviewRecord): boolean {
+  const { reviewedHead, endedAt, following } = review;
+  if (endedAt !== null) return false;
+  const changed = following.headAt > 0 || following.retargetedAt !== undefined;
+  return (
+    reviewedHead !== null ||
     following.permission === 'without_review' ||
     isAutoreview(following) ||
     following.rounds.length > 0 ||
-    following.approvals.length > 0);
+    following.approvals.length > 0 ||
+    (changed && ownApproval(review) !== null)
+  );
+}
 
 /** The reviews on the host from the account of the owner, without the reminders and the rounds. */
 export const reviewsOfOwner = (review: ReviewIdentity) => {
