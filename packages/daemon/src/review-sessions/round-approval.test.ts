@@ -184,7 +184,7 @@ describe('autoreview after an interrupted write', manyGitCommands, () => {
     await interrupt([`${LABEL}That is no reason.`, text], error);
     expect(host().pendingTexts).toHaveLength(2);
     expect(pr.submitted()).toHaveLength(1);
-    expect(pr.world.alerts).toHaveLength(1);
+    await vi.waitFor(() => expect(pr.world.alerts).toHaveLength(1));
     expect(pr.world.alerts[0]).toMatchObject({ advice: 'finish_review' });
   });
 

@@ -142,9 +142,13 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each(['request_changes', 'comment'] as const)(
-    'keeps a pending %s review after a clean assessment of a reply',
-    async (event) => {
+  it.each([
+    ['request_changes', false],
+    ['comment', false],
+    ['comment', true],
+  ] as const)(
+    'keeps a pending %s review after a clean assessment (new push: %s)',
+    async (event, pushed) => {
       const { client, daemon, repo } = world.env;
       const sessionId = world.session.id;
       await report();
@@ -165,13 +169,18 @@ describe('the phases of a review session', manyGitCommands, () => {
         totalCount: 1,
         nodes: [comment('a', world.author, 'Can you check this?')],
       };
-      await poll([], { comments, reviews });
+      const headRefOid = pushed ? repo.pushHead() : repo.head;
+      if (pushed) {
+        await poll([], { headRefOid, reviews });
+        world.setFollowing({ headAt: 0 });
+      }
+      await poll([], { headRefOid, comments, reviews, reviewDecision: 'APPROVED' });
       await assess({ outcome: 'approve', reason: 'The reply looks good.' });
       expect(await turn()).toBe('author');
       expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
       expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe('next');
       const confirmed = { ...world.ownReviews().at(-1)!, body: 'Handle empty rows.' };
-      await poll([], { comments, reviews: { nodes: [earlier, confirmed] } });
+      await poll([], { headRefOid, comments, reviews: { nodes: [earlier, confirmed] } });
       expect(world.record().following.submitted).toBeUndefined();
       expect(await turn()).toBe('agent');
       expect(await phases()).toContainEqual(['Review changes', 'doing']);
@@ -868,12 +877,27 @@ describe('the phases of a review session', manyGitCommands, () => {
     ];
     daemon.store.setStatus(id, 'Export changes.', older, null);
     daemon.reviewSessions.reviewChanged(id, daemon.projects);
+    const approved = world.ownReview(
+      'R_1',
+      'APPROVED',
+      world.env.repo.head,
+      new Date().toISOString(),
+    );
+    const reviews = { nodes: [approved] };
+    await poll([], { reviews });
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
     await report();
     expect((await status()).phases).toEqual(expect.arrayContaining(older));
     await daemon.mcp.call({ sessionEnv: id, parentPid: 0 }, 'report_status', {
       summary: 'Export changes.',
       phases: [{ title: older[0]!.title, state: 'done' }],
     });
+    expect(await phases()).toContainEqual([older[0]!.title, 'done']);
+    expect(await phases()).toContainEqual([older[1]!.title, 'waiting']);
+    await poll([], { reviews, state: 'CLOSED', closedAt: new Date().toISOString() });
+    expect(await phases()).toContainEqual([older[1]!.title, 'done']);
+    world.answer([], { reviews });
+    await daemon.reviewPoller.read(id);
     expect(await phases()).toContainEqual([older[0]!.title, 'done']);
     expect(await phases()).toContainEqual([older[1]!.title, 'waiting']);
   });
@@ -1342,9 +1366,15 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each(['available', 'missing'])(
-    'never publishes approval of the old head while fetching a new commit (%s)',
-    async (fetch) => {
+  it.each([
+    ['head', 'available'],
+    ['head', 'missing'],
+    ['target', 'available'],
+    ['target', 'missing'],
+    ['base', 'missing'],
+  ])(
+    'never publishes approval of the old %s while fetching a new commit (%s)',
+    async (what, fetch) => {
       const { client, daemon, repo } = world.env;
       await report();
       const project = await client.request('projects.create', {
@@ -1354,8 +1384,15 @@ describe('the phases of a review session', manyGitCommands, () => {
       const step = () => daemon.projects.get(project.id).steps.at(-1)!;
       const updates = vi.spyOn(daemon.projects, 'request');
       const approved = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
-      const headRefOid = fetch === 'available' ? repo.pushHead() : '0123456789'.repeat(4);
-      await poll([], { headRefOid, reviews: { nodes: [approved] } });
+      const missing = '0123456789'.repeat(4);
+      const moved =
+        what === 'head'
+          ? { headRefOid: fetch === 'available' ? repo.pushHead() : missing }
+          : {
+              baseRefName: what === 'target' ? 'develop' : 'main',
+              baseRefOid: fetch === 'available' ? repo.baseTip : missing,
+            };
+      await poll([], { ...moved, reviews: { nodes: [approved] } });
       expect(await phases()).toContainEqual(['Review changes', 'doing']);
       expect(await turn()).toBe('agent');
       expect(step().state).toBe('next');
@@ -1364,6 +1401,99 @@ describe('the phases of a review session', manyGitCommands, () => {
       );
     },
   );
+
+  it('keeps approval open when the owner only replies after a retarget', async () => {
+    const { client, repo } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const approved = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+    const reviews = { nodes: [approved] };
+    const threads = [thread('T_1', [asked()], 'owner')];
+    await poll(threads, { reviews });
+    const moved = { baseRefName: 'develop', reviews };
+    await poll(threads, moved);
+    await client.request('reviews.addDraft', {
+      sessionId,
+      replyTo: 'T_1',
+      body: 'Thanks for checking.',
+      origin: 'you',
+    });
+    const result = await client.request('reviews.submit', {
+      sessionId,
+      event: 'comment',
+      body: '',
+      head: repo.head,
+    });
+    expect(result.reviewId).toBeNull();
+    const reply = world.ownReviews().at(-1)!;
+    await poll(threads, {
+      ...moved,
+      reviews: { nodes: [approved, reply] },
+      state: 'CLOSED',
+      closedAt: new Date().toISOString(),
+    });
+    expect((await phases()).flat()).not.toContain('Approve the pull request');
+  });
+
+  it.each(['before', 'after'])(
+    'checks an unread edit made %s approval to an earlier review',
+    async (when) => {
+      await report();
+      const { repo } = world.env;
+      const at = Date.now();
+      const older = world.ownReview(
+        'R_1',
+        'COMMENTED',
+        repo.head,
+        new Date(at - 3000).toISOString(),
+      );
+      const approved = world.ownReview(
+        'R_2',
+        'APPROVED',
+        repo.head,
+        new Date(at - 1000).toISOString(),
+      );
+      await poll([], { reviews: { nodes: [approved] } });
+      const edit = {
+        ...older,
+        body: 'Please fix empty exports.',
+        lastEditedAt: new Date(when === 'before' ? at - 2000 : at).toISOString(),
+      };
+      await poll([], {
+        reviews: { nodes: [edit, approved] },
+        state: 'MERGED',
+        closedAt: new Date().toISOString(),
+      });
+      expect((await phases()).flat().includes('Approve the pull request')).toBe(when === 'before');
+    },
+  );
+
+  it('keeps the first closure target when both reads started on an open PR', async () => {
+    const { repo, host, daemon } = world.env;
+    await report();
+    const approved = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+    const reviews = { nodes: [approved] };
+    await poll([], { reviews });
+    const gates: Array<() => void> = [];
+    const fetch = host.fetchItems.bind(host);
+    host.fetchItems = async (refs) => {
+      await new Promise<void>((resolve) => gates.push(resolve));
+      return fetch(refs);
+    };
+    const earlier = daemon.reviewPoller.poll();
+    const later = daemon.reviewPoller.read(world.session.id);
+    await waitFor(() => gates.length === 2);
+    const closed = { state: 'CLOSED', closedAt: new Date().toISOString(), reviews };
+    world.answer([], closed);
+    gates[0]!();
+    await earlier;
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+    world.answer([], { ...closed, baseRefOid: repo.head });
+    gates[1]!();
+    await later;
+    expect(world.record().hostData.baseAtClosure?.tip).toBe(repo.baseTip);
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+  });
 
   it.each(['head', 'base'])(
     'waits for verification on startup if the closed PR has no stored %s',

@@ -272,43 +272,64 @@ export class ReviewPoller {
     const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
-    const previous =
-      detail.state === 'closed' &&
-      review.state === 'closed' &&
-      (!detail.closedAt ||
-        !review.hostData.closedAt ||
-        review.hostData.closedAt === detail.closedAt)
-        ? review.hostData.baseAtClosure
-        : undefined;
-    const baseTip = commit(previous?.tip) ?? commit(detail.baseRefOid);
-    const baseRefName = previous?.name ?? detail.baseRefName;
+    const baseTip = commit(detail.baseRefOid);
     const merge = detail.state === 'merged' ? commit(read.status.mergeCommitOid) : null;
-    const checkApproval =
-      !open &&
-      !review.isOwn &&
-      [...listed, ...review.hostData.sentReviews].some(({ state }) => state === 'approved');
-    const verified = head && head === review.hostData.headRefOid ? previous?.mergeBase : null;
-    const closure = open
-      ? {}
-      : {
-          baseAtClosure: {
-            name: baseRefName,
-            tip: baseTip,
-            mergeBase:
-              verified ??
-              (checkApproval ? await this.closingBase(review, head, baseTip, merge) : null),
-          },
-        };
-    // After a merge, the base branch holds the pull request, so its tip gives no merge base.
-    const reviewTip = newReview && detail.state !== 'merged' ? baseTip : null;
-    // The next poll takes the review when this one cannot fetch its base.
-    const waits =
-      reviewTip !== null &&
-      !(await fetchCommits(review.mainCheckout, [reviewTip], this.fetchTimeoutMs));
-    await this.reviews.inTurn(review.sessionId, async () => {
+    const waitsForBase =
+      open &&
+      baseTip !== null &&
+      (head === review.head || newReview) &&
+      !(await fetchCommits(review.mainCheckout, [baseTip], this.fetchTimeoutMs));
+    if (waitsForBase)
+      this.log(`could not fetch the base ${baseTip} of ${review.url}; the next poll tries again`);
+    const nextBase = await this.reviews.inTurn(review.sessionId, async () => {
       const current = this.store.review(review.sessionId);
       if (!current || this.superseded(review.sessionId, start)) return;
       this.takenRead.set(review.sessionId, start.read);
+      const previous =
+        detail.state === 'closed' &&
+        current.state === 'closed' &&
+        (!detail.closedAt ||
+          !current.hostData.closedAt ||
+          current.hostData.closedAt === detail.closedAt)
+          ? current.hostData.baseAtClosure
+          : undefined;
+      const tip = commit(previous?.tip) ?? baseTip;
+      const baseRefName = previous?.name ?? detail.baseRefName;
+      const sameHead = head === current.head;
+      const openBase =
+        open && sameHead && tip && !waitsForBase
+          ? await mergeBase(current.mainCheckout, head, tip)
+          : null;
+      if (open && sameHead && tip && !waitsForBase && !openBase)
+        this.log(`the head ${head} of ${review.url} has no commit in common with its base`);
+      const checkApproval =
+        !open &&
+        !current.isOwn &&
+        [...listed, ...current.hostData.sentReviews].some(({ state }) => state === 'approved');
+      const verified = head && head === current.hostData.headRefOid ? previous?.mergeBase : null;
+      const openTarget =
+        tip || baseRefName !== current.baseRefName
+          ? { name: baseRefName, mergeBase: openBase }
+          : current.hostData.openTarget;
+      const target = open
+        ? openTarget
+          ? { openTarget }
+          : {}
+        : {
+            baseAtClosure: {
+              name: baseRefName,
+              tip,
+              mergeBase:
+                verified ??
+                (checkApproval ? await this.closingBase(current, head, tip, merge) : null),
+            },
+          };
+      // After a merge, the base branch holds the pull request, so its tip gives no merge base.
+      const reviewTip = newReview && detail.state !== 'merged' ? tip : null;
+      const waits = open
+        ? waitsForBase
+        : reviewTip &&
+          !(await fetchCommits(current.mainCheckout, [reviewTip], this.fetchTimeoutMs));
       const sameBranch = baseRefName === current.baseRefName;
       const patch: Partial<ReviewRecord> = {};
       if (read.title !== current.title) patch.title = read.title;
@@ -321,7 +342,7 @@ export class ReviewPoller {
       const hostData: ReviewHostData = {
         viewer: viewer ?? current.hostData.viewer,
         headRefOid: head ?? current.hostData.headRefOid ?? current.head,
-        ...closure,
+        ...target,
         comments: detail.comments,
         reviews: detail.reviews.filter(
           ({ author, state }) => author.login !== viewer && state !== 'pending',
@@ -336,17 +357,16 @@ export class ReviewPoller {
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
-      else if (!readIsNewer && (patch.state || head !== current.hostData.headRefOid || !open)) {
-        const { baseAtClosure: _old, ...stored } = current.hostData;
+      else if (!readIsNewer) {
+        const { baseAtClosure: _closed, openTarget: _open, ...stored } = current.hostData;
         patch.hostData = {
           ...stored,
           headRefOid: head ?? stored.headRefOid ?? current.head,
-          ...closure,
+          ...target,
         };
       }
       // The lines of the host threads are at the head of the read; the repin stores them. No
       // repin follows once the pull request is merged or closed.
-      const sameHead = head === current.head;
       const threads = sameHead ? detail.threads : atPinnedLines(detail.threads, current);
       if (
         readIsNewer &&
@@ -432,16 +452,16 @@ export class ReviewPoller {
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       this.reviews.closeRounds(review.sessionId);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);
-      if (Object.keys(patch).length === 0 && !tied) return;
+      if (Object.keys(patch).length === 0 && !tied) return openBase;
       this.notifier.changed('reviews', review.sessionId);
       if (patch.title !== undefined || patch.state !== undefined) this.notifier.changed('sessions');
+      return openBase;
     });
     // The pins still tell the next poll that the base moved before the review.
-    if (waits) return;
+    if (waitsForBase || nextBase === undefined) return;
     if (open && head && head !== review.head)
       await this.repin(review, head, baseTip, detail.baseRefName, detail.threads, start);
-    else if (open && head === review.head && baseTip)
-      await this.retarget(review, baseTip, detail.baseRefName, start);
+    else if (nextBase) await this.retarget(review, nextBase, detail.baseRefName, start);
   }
 
   private async closingBase(
@@ -468,26 +488,16 @@ export class ReviewPoller {
   }
 
   /**
-   * Pins the merge base of the pinned head with `baseTip`, the tip of the base branch
-   * `baseRefName`, when the base branch or that merge base changed. The drafts and proposals
-   * whose lines left the diff turn outdated.
+   * Pins the merge base `base` when the target branch or merge base changed. Drafts and
+   * proposals whose lines left the diff turn outdated.
    */
   private async retarget(
     review: ReviewRecord,
-    baseTip: string,
+    base: string,
     baseRefName: string,
     start: ReadStart,
   ) {
     const { sessionId, mainCheckout, head } = review;
-    if (!(await fetchCommits(mainCheckout, [baseTip], this.fetchTimeoutMs))) {
-      this.log(`could not fetch the base ${baseTip} of ${review.url}; the next poll tries again`);
-      return;
-    }
-    const base = await mergeBase(mainCheckout, head, baseTip);
-    if (!base) {
-      this.log(`the head ${head} of ${review.url} has no commit in common with its base`);
-      return;
-    }
     if (base === review.base && baseRefName === review.baseRefName) return;
     const changed = await pinnedDiffChanges(
       mainCheckout,
@@ -573,6 +583,7 @@ export class ReviewPoller {
       this.store.updateReview(sessionId, {
         head,
         base,
+        hostData: { ...current.hostData, openTarget: { name: baseRefName, mergeBase: base } },
         following: {
           ...following,
           concerns,

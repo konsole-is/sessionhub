@@ -943,7 +943,7 @@ export class ReviewSessionService {
   /** Whose turn it is, as `SessionReview.turn` says. */
   private turnOf(sessionId: string): ReviewTurn | undefined {
     const review = this.store.review(sessionId);
-    if (!review || !isFollowed(review)) return undefined;
+    if (!review) return undefined;
     return reviewTurn(review, this.momentOf(sessionId));
   }
 
@@ -2200,14 +2200,16 @@ export class ReviewSessionService {
     const ownReviews = [...new Set([...(following.ownReviews ?? []), reviewId])];
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
-      reviewedHead: review.head,
-      reviewedBase: review.base,
+      reviewedHead: repliesOnly ? (review.reviewedHead ?? review.head) : review.head,
+      reviewedBase: repliesOnly ? review.reviewedBase : review.base,
       coveredReview: reviewId,
       following: {
-        ...afterReview(following, {
-          reviewedCode: following.code,
-          reviewedBaseRef: review.baseRefName,
-        }),
+        ...(repliesOnly
+          ? following
+          : afterReview(following, {
+              reviewedCode: following.code,
+              reviewedBaseRef: review.baseRefName,
+            })),
         ...(!repliesOnly && { submitted: { id: reviewId, event, head } }),
         ownReviews,
         permission: afterSubmit(following.permission, approveWhenSettled),

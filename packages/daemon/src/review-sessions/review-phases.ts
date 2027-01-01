@@ -18,9 +18,9 @@ import { reviewEvents } from './review-events.ts';
 function pendingSubmission(review: ReviewRecord) {
   const { submitted, assessment } = review.following;
   if (!submitted || review.hostData.sentReviews.some(({ id }) => id === submitted.id)) return null;
-  if (submitted.event === 'request_changes') return submitted.event;
+  if (submitted.event !== 'approve') return submitted.event;
   if ((submitted.head ?? review.reviewedHead) !== review.head) return null;
-  if (submitted.event === 'approve' && assessment && assessment.outcome !== 'approve') return null;
+  if (assessment && assessment.outcome !== 'approve') return null;
   return submitted.event;
 }
 
@@ -41,8 +41,13 @@ export function reviewTurn(
   moment: Moment,
   { wait, pending } = reviewDecision(review, moment),
 ): ReviewTurn | undefined {
-  const { headRefOid } = review.hostData;
-  if (review.endedAt === null && headRefOid && headRefOid !== review.head)
+  const { headRefOid, openTarget } = review.hostData;
+  if (
+    review.endedAt === null &&
+    ((headRefOid && headRefOid !== review.head) ||
+      (openTarget &&
+        (openTarget.name !== review.baseRefName || openTarget.mergeBase !== review.base)))
+  )
     return moment.agentRuns ? 'agent' : 'stopped';
   if (!isFollowed(review)) return undefined;
   // An open concern or an earlier approval can hide a change that the agent still has to check.
@@ -199,7 +204,7 @@ export function reviewProgress(
       )
         continue;
     } else if (before === 'waiting' && !old.reviewPhase) {
-      if (active && update?.state !== 'done') saved.state = 'waiting';
+      if (!end && update?.state !== 'done') saved.state = 'waiting';
     } else if (saved.stepId && (before !== 'done' || old.reviewPhase === 'linked')) {
       saved.reviewPhase = 'linked';
       saved.state = active?.state ?? 'done';
@@ -237,8 +242,9 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
     const later = sentReviews.slice(sentReviews.indexOf(latest) + 1);
     if (
       unreadComments(review).some(({ id, at, kind }) => {
-        if (kind === 'review') return later.some((sent) => sent.id === id);
-        const edited = comments.find((comment) => comment.id === id)?.editedAt;
+        if (kind === 'review' && later.some((sent) => sent.id === id)) return true;
+        const source = kind === 'review' ? sentReviews : comments;
+        const edited = source.find((entry) => entry.id === id)?.editedAt;
         return (edited ?? at) > latest.submittedAt;
       })
     )

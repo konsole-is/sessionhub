@@ -630,6 +630,8 @@ export interface HostReview {
   /** Markdown source. */
   body: string;
   submittedAt: number;
+  /** The last edit to the review body, when reported by the host. */
+  editedAt?: number;
   /** The commit that the review was made at, or null when the host does not say. Missing in older stored data. */
   commitOid?: string | null;
   /** How many comments on lines it has, with replies. Missing in older stored data. */
@@ -1609,6 +1611,8 @@ export interface ReviewHostData {
   viewer: string | null;
   /** The latest head reported by the host. A closed PR can be pinned to an earlier commit. */
   headRefOid?: string;
+  /** The target of the open PR. A null merge base still needs verification. */
+  openTarget?: { name: string; mergeBase: string | null };
   /** The first target seen at closure. A missing merge base leaves approval unverified. */
   baseAtClosure?: { name: string; tip?: string | null; mergeBase: string | null };
   /** The comments on the whole pull request, oldest first. */
