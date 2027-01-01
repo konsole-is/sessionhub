@@ -41,17 +41,17 @@ const verdicts = {
   comment: 'commented',
 } as const;
 
-/** The demo data of the reviews tour. What the user does in the review of #221 changes it. */
-export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
+/** The tour edits #221. A story can make the other review interactive instead. */
+export function reviewsWorld(emit: FakeBridge['emit'], activeId = GIFT_REVIEW): FakeHandlers {
   const now = Date.now();
   let sessions = [...demoSessions(now), ...demoReviews(now)];
-  let gift = giftView(now);
-  let delivery = deliveryView(now);
+  let active = activeId === DELIVERY_REVIEW ? deliveryView(now) : giftView(now);
+  let other = activeId === DELIVERY_REVIEW ? giftView(now) : deliveryView(now);
   let lastId = 100;
   /** The state of each rejected comment before the user rejected it. */
   const before = new Map<number, ReviewCommentState>();
   const threads = demoThreads({
-    sessionId: GIFT_REVIEW,
+    sessionId: activeId,
     root: REVIEW_ROOT,
     answer:
       'This answer is part of the demo. In your own review, the agent reads the code and answers here.',
@@ -59,13 +59,13 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
   });
 
   const viewOf = (sessionId: string): ReviewView =>
-    sessionId === DELIVERY_REVIEW ? delivery : { ...gift, threads: threads.list() };
+    sessionId === activeId ? { ...active, threads: threads.list() } : other;
   const change = (patch: Partial<ReviewView>) => {
-    gift = { ...gift, ...patch };
-    const waiting = undecided(gift).length;
-    const turn = gift.approval!.waitsOn === 'approved' ? 'approved' : 'author';
+    active = { ...active, ...patch };
+    const waiting = undecided(active).length;
+    const turn = active.approval!.waitsOn === 'approved' ? 'approved' : 'author';
     sessions = sessions.map((session) =>
-      session.id === GIFT_REVIEW
+      session.id === activeId
         ? {
             ...session,
             state: waiting > 0 ? 'needs_you' : 'idle',
@@ -74,15 +74,15 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
                 ? `${waiting} ${waiting === 1 ? 'suggestion' : 'suggestions'} to decide`
                 : null,
             attentionKind: waiting > 0 ? 'review' : null,
-            review: { ...session.review!, ...(gift.reviewedHead && waiting === 0 && { turn }) },
+            review: { ...session.review!, ...(active.reviewedHead && waiting === 0 && { turn }) },
           }
         : session,
     );
-    emit('changed', { topic: 'sessions', sessionId: GIFT_REVIEW });
-    emit('changed', { topic: 'changes', sessionId: GIFT_REVIEW });
+    emit('changed', { topic: 'sessions', sessionId: activeId });
+    emit('changed', { topic: 'changes', sessionId: activeId });
   };
   const concernsWith = (id: string, group: ConcernGroup) =>
-    gift.concerns!.map((concern) => (concern.id === id ? { ...concern, group } : concern));
+    active.concerns!.map((concern) => (concern.id === id ? { ...concern, group } : concern));
   const hostComment = (body: string) => ({
     id: `demo-comment-${++lastId}`,
     author: { login: 'you', bot: false },
@@ -125,8 +125,11 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       const mark = (file: ChangeFile) => (file.path === path ? { ...file, reviewed } : file);
       change({
         workspace: {
-          ...gift.workspace,
-          changes: gift.workspace.changes.map((each) => ({ ...each, files: each.files.map(mark) })),
+          ...active.workspace,
+          changes: active.workspace.changes.map((each) => ({
+            ...each,
+            files: each.files.map(mark),
+          })),
         },
       });
       return null;
@@ -158,7 +161,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
     'reviews.markSeen': () => null,
     'reviews.addDraft': (draft) => {
       const thread =
-        'replyTo' in draft ? gift.hostThreads.find(({ id }) => id === draft.replyTo) : undefined;
+        'replyTo' in draft ? active.hostThreads.find(({ id }) => id === draft.replyTo) : undefined;
       const added: ReviewComment = {
         id: ++lastId,
         ...('replyTo' in draft
@@ -176,13 +179,13 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
-      change({ comments: [...gift.comments, added] });
+      change({ comments: [...active.comments, added] });
       return added;
     },
     'reviews.updateComment': ({ id, action, body, proposed }) => {
-      const comment = gift.comments.find((each) => each.id === id)!;
+      const comment = active.comments.find((each) => each.id === id)!;
       if (action === 'delete') {
-        change({ comments: gift.comments.filter((each) => each !== comment) });
+        change({ comments: active.comments.filter((each) => each !== comment) });
         return null;
       }
       if (action === 'reject') before.set(id, comment.state);
@@ -199,7 +202,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
         body: action === 'edit' && body !== undefined ? body : comment.body,
         updatedAt: Date.now(),
       };
-      change({ comments: gift.comments.map((each) => (each === comment ? updated : each)) });
+      change({ comments: active.comments.map((each) => (each === comment ? updated : each)) });
       return updated;
     },
     'reviews.propose': () => {
@@ -214,11 +217,11 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       change({
         overall: {
           body,
-          event: gift.proposedReview?.event ?? gift.overall?.event ?? null,
+          event: active.proposedReview?.event ?? active.overall?.event ?? null,
           by: 'you',
           at: Date.now(),
-          head: gift.head,
-          base: gift.base,
+          head: active.head,
+          base: active.base,
           ...(proposed ? { proposed } : {}),
         },
         proposedReview: null,
@@ -226,7 +229,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       return null;
     },
     'reviews.useProposedOverall': () => {
-      const { body, event, at, head, base } = gift.proposedReview!;
+      const { body, event, at, head, base } = active.proposedReview!;
       change({ overall: { body, event, by: 'agent', at, head, base }, proposedReview: null });
       return null;
     },
@@ -239,19 +242,19 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       if (target.kind === 'thread')
         change({
           concerns: concernsWith(target.threadId, settle ? 'settled' : 'waiting'),
-          hostThreads: gift.hostThreads.map((thread) =>
+          hostThreads: active.hostThreads.map((thread) =>
             thread.id === target.threadId
               ? { ...thread, comments: [...thread.comments, added] }
               : thread,
           ),
         });
-      else change({ host: { ...gift.host!, comments: [...gift.host!.comments, added] } });
+      else change({ host: { ...active.host!, comments: [...active.host!.comments, added] } });
       return null;
     },
     'reviews.resolveThread': ({ threadId, resolved }) => {
       change({
         concerns: concernsWith(threadId, resolved ? 'settled' : 'waiting'),
-        hostThreads: gift.hostThreads.map((thread) =>
+        hostThreads: active.hostThreads.map((thread) =>
           thread.id === threadId
             ? { ...thread, resolved, resolvedBy: resolved ? 'you' : null }
             : thread,
@@ -266,18 +269,18 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
     'reviews.setWriting': () => null,
     'reviews.setPermission': ({ sessionId, permission }) => {
       const approval = { ...viewOf(sessionId).approval!, permission };
-      if (sessionId === GIFT_REVIEW) change({ approval });
+      if (sessionId === activeId) change({ approval });
       else {
-        delivery = { ...delivery, approval };
+        other = { ...other, approval };
         emit('changed', { topic: 'changes', sessionId });
       }
       return null;
     },
     'reviews.setReminder': ({ sessionId, on }) => {
       const reminder = { ...viewOf(sessionId).reminder!, on };
-      if (sessionId === GIFT_REVIEW) change({ reminder });
+      if (sessionId === activeId) change({ reminder });
       else {
-        delivery = { ...delivery, reminder };
+        other = { ...other, reminder };
         emit('changed', { topic: 'changes', sessionId });
       }
       return null;
@@ -291,7 +294,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
       remindEarly = false,
     }) => {
       const reviewId = `demo-sent-${++lastId}`;
-      const drafts = gift.comments.filter(({ state }) => state === 'draft');
+      const drafts = active.comments.filter(({ state }) => state === 'draft');
       const threadOf = ({ id }: ReviewComment) => `demo-thread-${id}`;
       const started = drafts.filter(({ replyTo }) => replyTo === null);
       const replies = (threadId: string) =>
@@ -302,25 +305,25 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
         reviewedHead: head,
         changedSinceReview: [],
         approval: {
-          ...gift.approval!,
+          ...active.approval!,
           permission: approveWhenSettled ? 'after_review' : 'ask',
           onSubmit: approveWhenSettled,
           waitsOn: event === 'approve' ? 'approved' : started.length > 0 ? 'concerns' : 'author',
         },
-        reminder: { ...gift.reminder!, on: remindEarly, onSubmit: remindEarly },
+        reminder: { ...active.reminder!, on: remindEarly, onSubmit: remindEarly },
         overall: null,
         proposedReview: null,
-        comments: gift.comments.filter(
+        comments: active.comments.filter(
           ({ id, state }) => state === 'proposed' && !dropped.includes(id),
         ),
         concerns: [
-          ...gift.concerns!,
+          ...active.concerns!,
           ...started.map(
             (draft) => ({ id: threadOf(draft), kind: 'thread', group: 'waiting' }) as const,
           ),
         ],
         hostThreads: [
-          ...gift.hostThreads.map((thread) => ({
+          ...active.hostThreads.map((thread) => ({
             ...thread,
             comments: [...thread.comments, ...replies(thread.id)],
           })),
@@ -338,9 +341,9 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
           })),
         ],
         host: {
-          ...gift.host!,
+          ...active.host!,
           sentReviews: [
-            ...gift.host!.sentReviews,
+            ...active.host!.sentReviews,
             {
               id: reviewId,
               author: { login: 'you', bot: false },

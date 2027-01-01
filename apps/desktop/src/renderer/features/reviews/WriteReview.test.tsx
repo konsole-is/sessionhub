@@ -203,6 +203,10 @@ describe('the list of the new review', () => {
     expect(screen.getByRole('tab', { name: /^Your review/, selected: true })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Overall comment' })).toBeNull();
     expect(await entry(/retry\.go/)).toHaveAttribute('aria-current', 'true');
+    const row = screen.getByTitle('retry.go');
+    expect(scrolled.mock.contexts).not.toContain(row);
+    await user.click(screen.getByRole('tab', { name: 'Files' }));
+    expect(scrolled.mock.contexts).toContain(row);
   });
 
   it('keeps an edit and a private message while another file shows, and holds Submit', async () => {

@@ -734,6 +734,7 @@ export function ReviewView({
     if (!allFiles.some(({ file }) => file.path === target)) return;
     selectFile(target);
     if (!shownPaths.includes(target)) setChangedOnly(false);
+    setReveal((count) => count + 1);
   };
 
   const openEntry = (next: DraftEntry | undefined) => {

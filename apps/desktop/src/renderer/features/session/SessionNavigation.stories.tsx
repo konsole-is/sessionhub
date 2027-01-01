@@ -22,32 +22,28 @@ import styles from './SessionNavigation.module.css';
 const now = Date.now();
 const shop = { repo: 'acme/storefront', ownerSessionId: CART, sessionIds: [CART] };
 function handlers(emit: FakeBridge['emit']): StoryHandlers {
-  const demo = sessionsWorld(emit);
+  const question = thread({
+    sessionId: CART,
+    root: STOREFRONT,
+    path: 'src/cart/guest-cart.ts',
+    fromLine: 8,
+    toLine: 8,
+    messages: [
+      {
+        id: 1,
+        threadId: 1,
+        author: 'you',
+        authorName: 'You',
+        body: 'When does the saved cart expire?',
+        at: now,
+        postedToHost: false,
+        fromTranscript: false,
+      },
+    ],
+  });
+  const demo = sessionsWorld(emit, [question]);
   return {
     ...demo,
-    'changes.get': async (params) => {
-      const data = await demo['changes.get']!(params);
-      const question = thread({
-        sessionId: CART,
-        root: STOREFRONT,
-        path: 'src/cart/guest-cart.ts',
-        fromLine: 8,
-        toLine: 8,
-        messages: [
-          {
-            id: 1,
-            threadId: 1,
-            author: 'you',
-            authorName: 'You',
-            body: 'When does the saved cart expire?',
-            at: now,
-            postedToHost: false,
-            fromTranscript: false,
-          },
-        ],
-      });
-      return { ...data, threads: [question, ...data.threads] };
-    },
     'git.get': async (params) => {
       const data = await demo['git.get']!(params);
       const title = 'Expire saved carts after 30 days';
@@ -85,8 +81,8 @@ function handlers(emit: FakeBridge['emit']): StoryHandlers {
   };
 }
 
-function reviewHandlers(emit: FakeBridge['emit']): StoryHandlers {
-  const reviews = reviewsWorld(emit);
+function deliveryHandlers(emit: FakeBridge['emit']): StoryHandlers {
+  const reviews = reviewsWorld(emit, DELIVERY_REVIEW);
   return {
     ...reviews,
     'overview.get': async (params) => {
@@ -108,6 +104,7 @@ function reviewHandlers(emit: FakeBridge['emit']): StoryHandlers {
         host: {
           ...view.host,
           comments: [
+            ...view.host.comments,
             {
               id: 'delivery-mobile',
               author: { login: 'maya', bot: false },
@@ -207,17 +204,17 @@ export const Changes: Story = { args: { start: 'changes' } };
 export const Git: Story = { args: { start: 'git' } };
 export const ReviewChanges: Story = {
   args: { start: 'review', sessionId: GIFT_REVIEW },
-  parameters: { bridge: { handlers: reviewHandlers } },
+  parameters: { bridge: { handlers: reviewsWorld } },
 };
 export const ReviewDraft: Story = {
   args: { start: 'review', sessionId: GIFT_REVIEW, reviewPanel: 'review' },
-  parameters: { bridge: { handlers: reviewHandlers } },
+  parameters: { bridge: { handlers: reviewsWorld } },
 };
 export const ReviewConcerns: Story = {
   args: { start: 'review', sessionId: DELIVERY_REVIEW, reviewPanel: 'review' },
-  parameters: { bridge: { handlers: reviewHandlers } },
+  parameters: { bridge: { handlers: deliveryHandlers } },
 };
 export const Reviews: Story = {
   args: { start: 'reviews', sessionId: DELIVERY_REVIEW },
-  parameters: { bridge: { handlers: reviewHandlers } },
+  parameters: { bridge: { handlers: deliveryHandlers } },
 };

@@ -1,5 +1,5 @@
 import { composeStories, setProjectAnnotations } from '@storybook/react-vite';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentType } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,31 +43,55 @@ describe('stories', () => {
     expect(Object.keys(files).length).toBeGreaterThan(0);
   });
 
-  it('starts each review story with a fresh draft after a discard', async () => {
-    vi.stubGlobal('matchMedia', () => ({
-      matches: false,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }));
-    const { ReviewDraft, ReviewChanges } = composeStories(sessionStories);
-    const first = render(<ReviewDraft />);
-    const user = userEvent.setup();
-    const suggestion = () => screen.queryByRole('button', { name: /pay\.ts · line 6/ });
-    await user.click(await screen.findByRole('button', { name: 'Discard review' }));
-    expect(suggestion()).toBeVisible();
-    await user.click(await screen.findByRole('button', { name: 'Discard' }));
-    await waitFor(() => expect(suggestion()).toBeNull());
-    first.unmount();
-    for (const Story of [ReviewChanges, ReviewDraft]) {
-      const next = render(<Story />);
-      await user.click(await screen.findByRole('tab', { name: /Your review/ }));
-      await waitFor(() => expect(suggestion()).toBeVisible());
-      next.unmount();
-    }
-  });
+  describe('session navigation', () => {
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', () => ({
+        matches: false,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      }));
+    });
 
+    it('removes a resolved question from the Changes count', async () => {
+      const { Changes } = composeStories(sessionStories);
+      render(<Changes />);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: /guest-cart\.ts/ }));
+      expect(screen.getAllByText('1 open comment').length).toBeGreaterThan(0);
+      await user.click(await screen.findByRole('button', { name: 'Resolve' }));
+      await waitFor(() => expect(screen.queryAllByText('1 open comment')).toHaveLength(0));
+    });
+
+    it('removes a resolved concern from Your review', async () => {
+      const { ReviewConcerns } = composeStories(sessionStories);
+      render(<ReviewConcerns />);
+      const user = userEvent.setup();
+      const concerns = within(await screen.findByRole('region', { name: 'Open concerns' }));
+      expect(concerns.getAllByRole('button')).toHaveLength(2);
+      await user.click(screen.getAllByRole('button', { name: 'Resolve' })[0]!);
+      await waitFor(() => expect(concerns.getAllByRole('button')).toHaveLength(1));
+    });
+
+    it('starts each review story with a fresh draft after a discard', async () => {
+      const { ReviewDraft, ReviewChanges } = composeStories(sessionStories);
+      const first = render(<ReviewDraft />);
+      const user = userEvent.setup();
+      const suggestion = () => screen.queryByRole('button', { name: /pay\.ts · line 6/ });
+      await user.click(await screen.findByRole('button', { name: 'Discard review' }));
+      expect(suggestion()).toBeVisible();
+      await user.click(await screen.findByRole('button', { name: 'Discard' }));
+      await waitFor(() => expect(suggestion()).toBeNull());
+      first.unmount();
+      for (const Story of [ReviewChanges, ReviewDraft]) {
+        const next = render(<Story />);
+        await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+        await waitFor(() => expect(suggestion()).toBeVisible());
+        next.unmount();
+      }
+    });
+  });
   describe.each(Object.entries(files))('%s', (_path, module) => {
     // A composed story renders with the decorators and parameters of its file and of the preview.
     const stories = Object.entries(composeStories(module)) as Array<[string, ComponentType]>;
