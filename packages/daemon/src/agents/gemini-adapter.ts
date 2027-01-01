@@ -113,7 +113,6 @@ function predatesSubmission(launch: Launch, at: number, revision = launch.turnRe
 }
 
 function recordIdle(launch: Launch, at: number, revision: number) {
-  delete launch.unconfirmedDelivery;
   launch.idleAt = at;
   launch.idleRevision = revision;
 }
@@ -195,7 +194,7 @@ function unfinishedGeminiRequest(path: string | null) {
 export class GeminiAdapter {
   private revision = 0;
   private readonly launches = new Map<string, Launch>();
-  private readonly sending = new Set<string>();
+  private readonly sending = new Map<string, { pending?: DeliveryAttempt }>();
   private readonly store: Store;
   private readonly sessions: SessionService;
   private readonly notifier: Notifier;
@@ -450,6 +449,7 @@ export class GeminiAdapter {
     } else if (idle) {
       delete launch.backgroundAt;
       delete launch.nonIdleStop;
+      delete launch.unconfirmedDelivery;
       recordIdle(launch, reportedAt, revision);
       if (launch.turn) launch.turn.afterIdle = true;
       else launch.activitySinceIdle = false;
@@ -551,6 +551,16 @@ export class GeminiAdapter {
       launch.unconfirmedDelivery !== undefined ||
       launch.pendingSubmissionAt !== undefined
     );
+  }
+
+  private pendingDelivery(launch: Launch) {
+    return this.sending.get(launch.sessionId)?.pending ?? launch.unconfirmedDelivery;
+  }
+
+  private retireDelivery(launch: Launch) {
+    delete launch.unconfirmedDelivery;
+    const sender = this.sending.get(launch.sessionId);
+    if (sender) delete sender.pending;
   }
 
   private attached(sessionId: string) {
@@ -655,9 +665,9 @@ export class GeminiAdapter {
   recoveredSubmission(sessionId: string, deliveryId: string, at: number) {
     const launch = this.current(sessionId);
     if (!launch) return;
-    const attempt =
-      launch.unconfirmedDelivery?.id === deliveryId ? launch.unconfirmedDelivery : undefined;
-    if (attempt) delete launch.unconfirmedDelivery;
+    const delivery = this.pendingDelivery(launch);
+    const attempt = delivery?.id === deliveryId ? delivery : undefined;
+    if (attempt) this.retireDelivery(launch);
     if (!isNewReceipt(launch, deliveryId, at, attempt)) return;
     if (
       launch.reconnect &&
@@ -687,16 +697,16 @@ export class GeminiAdapter {
     const launch = this.find(delivery.conversationId);
     if (!launch || delivery.signal?.aborted) return false;
     const { sessionId } = launch;
-    this.sending.add(sessionId);
+    const attempt = {
+      id: delivery.id,
+      at: Date.now(),
+      revision: ++this.revision,
+      idleBeforeSend: launch.idleAt,
+    };
+    delete launch.unconfirmedDelivery;
+    this.sending.set(sessionId, { pending: attempt });
     try {
       invalidateStatus(launch);
-      const attempt = {
-        id: delivery.id,
-        at: Date.now(),
-        revision: ++this.revision,
-        idleBeforeSend: launch.idleAt,
-      };
-      launch.unconfirmedDelivery = attempt;
       let submittedAt = attempt.at;
       const accepted = await sendToGemini({
         ...delivery,
@@ -706,7 +716,7 @@ export class GeminiAdapter {
         },
       });
       if (!accepted) return false;
-      if (launch.unconfirmedDelivery === attempt) delete launch.unconfirmedDelivery;
+      this.retireDelivery(launch);
       if (isNewReceipt(launch, delivery.id, submittedAt, attempt)) {
         const current = this.running(sessionId) ?? launch;
         if (current === launch || isNewReceipt(current, delivery.id, submittedAt, attempt))
@@ -714,7 +724,12 @@ export class GeminiAdapter {
       }
       return true;
     } finally {
+      const pending = this.sending.get(sessionId)?.pending;
       this.sending.delete(sessionId);
+      if (pending) {
+        const current = this.attached(sessionId);
+        if (current) current.unconfirmedDelivery = pending;
+      }
       for (const client of this.launches.values())
         if (client.sessionId === sessionId) invalidateStatus(client);
     }
@@ -823,7 +838,7 @@ export class GeminiAdapter {
 
   private newerWork(launch: Launch, at: number, revision: number) {
     const backgroundAt = this.latestBackgroundAt(launch);
-    const delivery = launch.unconfirmedDelivery;
+    const delivery = this.pendingDelivery(launch);
     return (
       predatesSubmission(launch, at, revision) ||
       predates(at, revision, delivery?.at, delivery?.revision) ||
@@ -903,6 +918,7 @@ export class GeminiAdapter {
       launch.status = { ...launch.status, toolConfirmationPending: false };
     this.advanceTurn(launch);
     delete launch.reconnect;
+    this.retireDelivery(launch);
     recordIdle(launch, at, launch.turnRevision);
     launch.turnEnd = latestObservation(launch.turnEnd, at, launch.turnRevision);
     delete launch.pendingSubmissionAt;
@@ -1092,6 +1108,7 @@ export class GeminiAdapter {
             )
               this.finishBackground(launch, at);
             else {
+              this.retireDelivery(launch);
               if (!predates(at, revision, launch.idleAt, launch.idleRevision))
                 recordIdle(launch, at, revision);
               launch.turnEnd = latestObservation(launch.turnEnd, at, revision);

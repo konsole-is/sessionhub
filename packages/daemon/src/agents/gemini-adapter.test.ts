@@ -4178,7 +4178,11 @@ it.each([
   'idle only',
   'working then idle',
   'final Stop',
-  'failed delivery',
+  'unconfirmed',
+  'unconfirmed with a question',
+  'unconfirmed after final Stop',
+  'reconnect unconfirmed',
+  'reconnect unconfirmed after final Stop',
   'reconnect',
   'reconnect then Stop',
 ])(
@@ -4186,6 +4190,8 @@ it.each([
   async (during) => {
     let a = await start();
     await a.status('a');
+    const unconfirmed = during.includes('unconfirmed');
+    if (during === 'unconfirmed with a question') await askWhichBranch();
     const { gemini } = daemon.sessions;
     const safe = async () => (await daemon.sessions.restartStatus()).safe;
     const send = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async (delivery) => {
@@ -4201,8 +4207,8 @@ it.each([
       expect.soft(await safe()).toBe(false);
       expect.soft(gemini.stopCheck(a.id)()).toBeUndefined();
       expect.soft(gemini.idleForReplyRecovery(a.session())).toBe(false);
-      if (during === 'failed delivery') return false;
-      if (during === 'final Stop' || during === 'reconnect then Stop') await stop('a');
+      if (during.endsWith('Stop')) await stop('a');
+      if (unconfirmed) return false;
       if (during === 'working then idle') {
         await a.status('a', { agent_state: 'working' });
         await a.status('a');
@@ -4212,10 +4218,17 @@ it.each([
     });
     onTestFinished(() => send.mockRestore());
     const delivery = followUpDelivery();
-    expect(await gemini.deliver(delivery)).toBe(during !== 'failed delivery');
+    expect(await gemini.deliver(delivery)).toBe(!unconfirmed);
     const pending = during === 'idle only' || during === 'reconnect';
-    expect(await safe()).toBe(!pending);
+    const uncertain = unconfirmed && !during.endsWith('Stop');
+    expect(await safe()).toBe(!pending && !uncertain);
+    if (uncertain) {
+      expect(gemini.stopCheck(a.id)()).toBeUndefined();
+      expect(gemini.idleForReplyRecovery(a.session())).toBe(false);
+    }
     await a.status('a');
+    if (during === 'unconfirmed with a question')
+      expect(a.session().attention).toBe('Which branch?');
     expect(gemini.idleForReplyRecovery(a.session())).toBe(!pending);
     expect(gemini.stopCheck(a.id)()?.agentState).toBe(pending ? undefined : 'idle');
     if (pending) {
@@ -8975,6 +8988,25 @@ it.each(finalReports)(
   },
 );
 
+it('rejects an idle refresh started before an unconfirmed Gemini send returned', async () => {
+  const a = await start();
+  await a.status('a');
+  const result = Promise.withResolvers<boolean>();
+  const send = vi.spyOn(geminiInbox, 'sendToGemini').mockReturnValueOnce(result.promise);
+  onTestFinished(() => send.mockRestore());
+  const delivery = daemon.sessions.gemini.deliver(followUpDelivery());
+  await delayRefresh(
+    () => a.status('a'),
+    async () => {
+      result.resolve(false);
+      expect(await delivery).toBe(false);
+    },
+  );
+  expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+  await a.status('a');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+});
+
 it.each(['idle status', 'final Stop', 'receipt'])(
   'blocks restart after an unconfirmed Gemini send until a matching %s arrives',
   async (next) => {
@@ -8983,7 +9015,12 @@ it.each(['idle status', 'final Stop', 'receipt'])(
     const { gemini, geminiMessages: queue } = daemon.sessions;
     const safe = async () => (await daemon.sessions.restartStatus()).safe;
     const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
-    const send = vi.spyOn(geminiInbox, 'sendToGemini').mockResolvedValueOnce(false);
+    let receiptAt: number;
+    const send = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async () => {
+      receiptAt = Date.now();
+      if (next === 'receipt') await a.status('a');
+      return false;
+    });
     onTestFinished(() => {
       send.mockRestore();
       support.mockRestore();
@@ -9018,7 +9055,7 @@ it.each(['idle status', 'final Stop', 'receipt'])(
           type: 'USER_INPUT',
           source: 'USER_EXPLICIT',
           content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
-          at: Date.now(),
+          at: receiptAt!,
         },
       ]);
       queue.wake(a.id);
