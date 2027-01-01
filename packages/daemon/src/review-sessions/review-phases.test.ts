@@ -322,6 +322,23 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
   });
 
+  it('shows a pending review on the host until the owner discards it', async () => {
+    await report();
+    const approval = world.ownReview(
+      'R_1',
+      'APPROVED',
+      world.env.repo.head,
+      new Date().toISOString(),
+    );
+    const reviews = { nodes: [approval] };
+    await poll([], { reviews });
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+    await poll([], { reviews, ownPending: { totalCount: 1 } });
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    await poll([], { reviews, ownPending: { totalCount: 0 } });
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+  });
+
   it('shows a confirmed approval despite a leftover outdated draft', async () => {
     const { client, repo, daemon } = world.env;
     const sessionId = world.session.id;

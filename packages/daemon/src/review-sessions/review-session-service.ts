@@ -899,7 +899,8 @@ export class ReviewSessionService {
     return {
       agentRuns: this.sessions.agentRunning(sessionId),
       now: Date.now(),
-      writing: editing || overall || drafts.some(({ outdated }) => !outdated),
+      writing:
+        review.pendingReview || editing || overall || drafts.some(({ outdated }) => !outdated),
       unsent: {
         // The text can be an edit of a comment that counts already.
         comments: Math.max(drafts.length + Number(overall), editing ? 1 : 0),
