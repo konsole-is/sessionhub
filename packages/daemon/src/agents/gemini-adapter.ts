@@ -64,6 +64,7 @@ interface Launch {
   backgroundAt?: number;
   backgroundRevision?: number;
   idleAt?: number;
+  idleRevision?: number;
   turnEndedAt?: number;
   activitySinceIdle?: boolean;
   pendingSubmissionAt?: number;
@@ -92,12 +93,13 @@ function invalidateStatus(launch: Launch) {
   if (launch.status) launch.staleStatus = launch.status;
 }
 
+function predates(at: number, revision: number, otherAt: number | undefined, otherRevision = 0) {
+  return otherAt !== undefined && (at < otherAt || (at === otherAt && revision < otherRevision));
+}
+
 function predatesSubmission(launch: Launch, at: number, revision = launch.turnRevision) {
   const submittedAt = launch.pendingSubmissionAt ?? launch.turn?.submittedAt;
-  return (
-    submittedAt !== undefined &&
-    (at < submittedAt || (at === submittedAt && revision < launch.turnRevision))
-  );
+  return predates(at, revision, submittedAt, launch.turnRevision);
 }
 
 function isNewReceipt(launch: Launch, deliveryId: string, at: number, idleAt: number | undefined) {
@@ -379,7 +381,8 @@ export class GeminiAdapter {
     if (
       this.launches.get(launchId) !== launch ||
       generation !== launch.generation ||
-      (!background && launch.nonIdleStop && reportedAt < launch.nonIdleStop.at) ||
+      (!background &&
+        predates(reportedAt, revision, launch.nonIdleStop?.at, launch.backgroundRevision)) ||
       !this.live(launchId, id)
     )
       return null;
@@ -430,6 +433,7 @@ export class GeminiAdapter {
       delete launch.backgroundAt;
       delete launch.nonIdleStop;
       launch.idleAt = reportedAt;
+      launch.idleRevision = revision;
       if (launch.turn) launch.turn.afterIdle = true;
       else launch.activitySinceIdle = false;
     }
@@ -642,6 +646,7 @@ export class GeminiAdapter {
         launch.status.transcriptPath,
         { deliveryId, at },
         launch.startedAt,
+        this.store.geminiStops(sessionId),
       )
     )
       return;
@@ -788,8 +793,7 @@ export class GeminiAdapter {
     const backgroundAt = this.latestBackgroundAt(launch);
     return (
       predatesSubmission(launch, at, revision) ||
-      (backgroundAt !== undefined && at < backgroundAt) ||
-      (at === backgroundAt && (launch.backgroundRevision ?? 0) > revision)
+      predates(at, revision, backgroundAt, launch.backgroundRevision)
     );
   }
 
@@ -817,6 +821,7 @@ export class GeminiAdapter {
   private advanceTurn(launch: Launch, backgroundAt?: number, alreadySubmitted = false) {
     launch.backgroundAt = backgroundAt;
     delete launch.idleAt;
+    delete launch.idleRevision;
     delete launch.nonIdleStop;
     delete launch.savedAttention;
     if (!alreadySubmitted) launch.turnRevision = ++this.revision;
@@ -863,6 +868,7 @@ export class GeminiAdapter {
     this.advanceTurn(launch);
     delete launch.reconnect;
     launch.idleAt = at;
+    launch.idleRevision = launch.turnRevision;
     launch.turnEndedAt = Math.max(launch.turnEndedAt ?? at, at);
     delete launch.pendingSubmissionAt;
     delete launch.turn;
@@ -1023,7 +1029,7 @@ export class GeminiAdapter {
         if (partial) {
           const submittedAt = launch.turn?.submittedAt;
           if (stale || (submittedAt !== undefined && at < submittedAt)) return;
-          const newerIdle = launch.idleAt !== undefined && at < launch.idleAt;
+          const newerIdle = predates(at, revision, launch.idleAt, launch.idleRevision);
           const awaitingStop = launch.turn?.afterIdle && launch.pendingSubmissionAt === undefined;
           if (newerIdle && (!canceled || !awaitingStop)) return;
           if (!newerIdle) {
@@ -1050,7 +1056,10 @@ export class GeminiAdapter {
             )
               this.finishBackground(launch, at);
             else {
-              launch.idleAt = Math.max(launch.idleAt ?? at, at);
+              if (!predates(at, revision, launch.idleAt, launch.idleRevision)) {
+                launch.idleAt = at;
+                launch.idleRevision = revision;
+              }
               launch.turnEndedAt = Math.max(launch.turnEndedAt ?? at, at);
             }
           }

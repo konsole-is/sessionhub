@@ -91,11 +91,19 @@ function geminiMessage(entry: RawEntry, receipt?: Receipt): TranscriptEntry | un
     return { role: 'assistant', text: content.trim(), at };
 }
 
-export function geminiDeliveryAnsweredBefore(file: string, receipt: Receipt, before: number) {
+export function geminiDeliveryAnsweredBefore(
+  file: string,
+  receipt: Receipt,
+  before: number,
+  stoppedAt: readonly number[],
+) {
   if (receipt.at >= before) return false;
-  for (const { prompt, answer } of readGeminiTurns(file, [], Number.MAX_SAFE_INTEGER, receipt)) {
+  const stops = stoppedAt.filter((at) => at > receipt.at && at < before);
+  const turns = readGeminiTurns(file, stops, Number.MAX_SAFE_INTEGER, receipt);
+  for (const { prompt, answer, turnStop, nextPromptAt } of turns) {
     if (prompt.at !== receipt.at || geminiDeliveryId(prompt.text) !== receipt.deliveryId) continue;
-    return answer !== undefined && answer.at >= prompt.at && answer.at < before;
+    const end = turnStop ?? nextPromptAt;
+    return answer !== undefined && answer.at >= prompt.at && answer.at <= end && end < before;
   }
   return false;
 }

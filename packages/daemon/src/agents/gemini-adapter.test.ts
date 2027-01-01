@@ -1633,6 +1633,7 @@ it.skipIf(process.platform === 'win32').each(['working status', 'final Stop'])(
 
 it.skipIf(process.platform === 'win32').each([
   { kind: 'local', state: 'idle', recovery: 'restart' },
+  { kind: 'local', state: 'idle', recovery: 'progress before restart' },
   { kind: 'local', state: 'idle', recovery: 'progress after restart' },
   { kind: 'local', state: 'idle', recovery: 'a later prompt' },
   { kind: 'local', state: 'working', recovery: 'restart' },
@@ -1736,6 +1737,7 @@ it.skipIf(process.platform === 'win32').each([
       await daemon.stop();
       await rejected;
     }
+    const earlyProgress = recovery === 'progress before restart';
     const lateProgress = recovery === 'progress after restart';
     const records: Parameters<typeof writeGeminiTurns>[1] = [
       {
@@ -1746,7 +1748,7 @@ it.skipIf(process.platform === 'win32').each([
     ];
     if (!lateProgress)
       records.push({
-        ...(state === 'working' ? progress : finalAnswer),
+        ...(state === 'working' || earlyProgress ? progress : finalAnswer),
         ...(recovery === 'equal timestamps' && { at }),
         ...(lateReceipt && { at: Date.now() + 1 }),
       });
@@ -1790,6 +1792,15 @@ it.skipIf(process.platform === 'win32').each([
       records.push({ ...finalAnswer, at: Date.now() });
       save();
       await resumed.status('a');
+    } else if (recovery !== 'a later prompt' && !newThread) {
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      expect(messages()).not.toContain(earlyProgress ? progress.content : finalAnswer.content);
+      if (earlyProgress) {
+        records.push({ ...finalAnswer, at: Date.now() });
+        save();
+      }
+      await stop('a');
+      expect((await daemon.sessions.restartStatus()).safe).toBe(true);
     }
     if (newThread) {
       expect(messages()).toEqual(['Explain.', 'Sent directly.']);
@@ -6061,46 +6072,60 @@ it.each(['before', 'after', 'retry after'])(
   },
 );
 
-it.each(['pending', 'answered', 'answered before another prompt'])(
-  'reconciles an undated choice on reconnect (%s)',
-  async (state) => {
-    const { a, queue, send, text } = await uncertainDelivery();
-    await detachGemini(a);
-    const [{ transcriptPath }] = send.mock.calls[0]!;
-    const time = new Date().toISOString();
-    const prompt = {
-      type: 'USER_INPUT',
-      source: 'USER_EXPLICIT',
-      status: 'DONE',
-      content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
-    };
-    const answer = { ...finalAnswer, status: 'DONE', created_at: time };
-    const rows = [JSON.stringify(prompt)];
-    if (state !== 'pending') rows.push(JSON.stringify(answer));
-    if (state === 'answered before another prompt')
-      rows.push(
-        JSON.stringify({
-          ...prompt,
-          content: '<USER_REQUEST>Next</USER_REQUEST>',
-          created_at: time,
-        }),
-      );
-    writeFileSync(transcriptPath, rows.join('\n') + '\n');
-    await daemon.sessions.reopen(a.id);
-    const resumed = await waitForLaunch(a.id);
-    await resumed.status('a');
-    await queue.settle();
-    expect(queue.pending(a.id)).toBeUndefined();
-    await resumed.status('a');
-    if (state === 'pending') {
-      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
-      await call('a', 'end_turn', completionReport);
-      await stop('a');
-      expect(a.session().done?.summary).toBe('Finished');
-    }
-    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
-  },
-);
+it.each([
+  'pending',
+  'progress',
+  'undated progress',
+  'progress tied with previous Stop',
+  'answered at Stop',
+  'answered before another prompt',
+])('reconciles a recovered choice on reconnect (%s)', async (state) => {
+  const { a, queue, send, text } = await uncertainDelivery();
+  await detachGemini(a);
+  const [{ transcriptPath }] = send.mock.calls[0]!;
+  const tied = state === 'progress tied with previous Stop';
+  const time = new Date(tied ? daemon.store.geminiStops(a.id).at(-1)! : Date.now()).toISOString();
+  const prompt = {
+    type: 'USER_INPUT',
+    source: 'USER_EXPLICIT',
+    status: 'DONE',
+    content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+    ...((tied || state === 'progress') && { created_at: time }),
+  };
+  const unfinished = state === 'pending' || state.includes('progress');
+  const answer = { ...(unfinished ? progress : finalAnswer), status: 'DONE', created_at: time };
+  const rows = [JSON.stringify(prompt)];
+  if (state !== 'pending') rows.push(JSON.stringify(answer));
+  if (state === 'answered before another prompt')
+    rows.push(
+      JSON.stringify({
+        ...prompt,
+        content: '<USER_REQUEST>Next</USER_REQUEST>',
+        created_at: time,
+      }),
+    );
+  writeFileSync(transcriptPath, rows.join('\n') + '\n');
+  if (state === 'answered at Stop') await stop('a');
+  const written = Date.now();
+  await waitFor(() => Date.now() > written);
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  await resumed.status('a');
+  await queue.settle();
+  expect(queue.pending(a.id)).toBeUndefined();
+  await resumed.status('a');
+  if (unfinished) {
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    expect(daemon.sessions.gemini.stopCheck(a.id)()).toBeUndefined();
+    await call('a', 'end_turn', completionReport);
+    await stop('a');
+    expect(a.session().done?.summary).toBe('Finished');
+  } else
+    await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({
+      code: 'invalid',
+    });
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+});
 
 it.each(['retained turn', 'matching invocation'])(
   'records a recovered comment once when a subagent keeps the parent turn open (%s)',
@@ -8227,6 +8252,30 @@ it.each(['repeated', 'out of order', 'fork'])(
     await hook('a', 'Stop', { fullyIdle: true }, 400);
     expect(a.session().state).toBe('idle');
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['NO_TOOL_CALL', 'USER_CANCELED', 'ERROR'])(
+  'orders a partial %s Stop and an idle refresh in the same millisecond',
+  async (terminationReason) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const idle = () => a.status('a');
+    const partial = () => stop('a', { terminationReason, fullyIdle: false });
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      await delayRefresh(idle, partial);
+      expect(a.session().state).toBe('working');
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      expect(daemon.sessions.gemini.stopCheck(a.id)()).toBeUndefined();
+      await delayRefresh(partial, idle);
+      expect(a.session().state).toBe('idle');
+      expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+      expect(daemon.sessions.gemini.stopCheck(a.id)()?.agentState).toBe('idle');
+    } finally {
+      clock.mockRestore();
+    }
   },
 );
 
