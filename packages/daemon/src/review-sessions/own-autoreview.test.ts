@@ -364,7 +364,7 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
     expect(alerts()).toHaveLength(1);
   });
 
-  it('recognizes draft thread replies submitted via reviews.submit as reviewer replies', async () => {
+  it('attributes submitted thread replies by review id across edits and identical author text', async () => {
     await pr.propose('Check nullability.');
     await pr.assess(wait);
     await pr.world.env.client.request('reviews.setPermission', {
@@ -388,6 +388,34 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
     });
     await pr.read();
     expect((await pr.concern('T_1')).group).toBe('waiting');
+
+    // Editing the submitted reply on GitHub must keep it attributed to the reviewer side.
+    const submittedId = pr.world
+      .record()
+      .hostThreads.find((t) => t.id === 'T_1')!
+      .comments.at(-1)!.id;
+    await pr.editReply('T_1', submittedId, 'Please also guard undefined and empty string.');
+    expect((await pr.concern('T_1')).group).toBe('waiting');
+
+    // Re-enable autoreview and hit the 3-reply limit; an author posting the exact same text
+    // as the submitted reply must still count as an author answer and must not reset the limit.
+    await pr.world.env.client.request('reviews.setPermission', {
+      sessionId: pr.world.session.id,
+      permission: 'autoreview',
+    });
+    await pr.read();
+    await pr.assess({ ...wait, concerns: [decide('T_1', { decision: 'waiting' })] });
+    for (let round = 1; round <= 3; round += 1) {
+      await pr.say('T_1', 'owner', `[Claude]\n\nAttempt ${round}.`);
+      await pr.assess({ ...wait, concerns: [reply('T_1', `Autoreview reply ${round}.`)] });
+    }
+    await pr.say('T_1', 'owner', 'Please also guard undefined and empty string.');
+    expect(sends().at(-1)).toContain('answered in the thread T_1');
+    expect(sends().at(-1)).not.toContain('The owner replied in the thread T_1');
+    await pr.assess({ ...wait, concerns: [reply('T_1', 'Would be reply 4.')] });
+    expect(pr.submitted()).toHaveLength(5);
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({ review: { concerns: ['T_1'] } });
   });
 
   it('tracks owner thread resolves separately from in-app settle and follow-up replies', async () => {
@@ -499,5 +527,40 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
     expect(sends().at(-1)).toContain('Addressed earlier notes.');
     expect(sends().at(-1)).not.toContain('Read these comments of the owner');
     expect(sends().at(-1)).not.toContain('The base branch changed');
+  });
+
+  it('wakes the agent when the owner posts PR-level replies via reviews.reply on an own PR', async () => {
+    await pr.propose('Check nullability.');
+    await pr.assess(wait);
+
+    // A general PR note posted from Reviews triggers an own-comment follow-up event.
+    await pr.world.env.client.request('reviews.reply', {
+      sessionId: pr.world.session.id,
+      target: { kind: 'pullRequest' },
+      body: 'Also verify the retry backoff path.',
+    });
+    const note = pr.world.record().hostData.comments.at(-1)!;
+    await pr.syncComment(note.id, note.body);
+    expect(sends().at(-1)).toContain('Read these comments of the owner');
+    expect(sends().at(-1)).toContain('Also verify the retry backoff path.');
+    await pr.assess({
+      ...wait,
+      concerns: [decide('T_1', { decision: 'waiting' })],
+      comments: [{ id: note.id, points: [] }],
+    });
+
+    // Replying to an author PR comment from Reviews also triggers an own-comment follow-up event.
+    await pr.comment('IC_AUTHOR', 'owner', 'I kept the fallback path simple.');
+    await pr.assess({ ...wait, concerns: [decide('T_1', { decision: 'waiting' })] });
+    await pr.world.env.client.request('reviews.reply', {
+      sessionId: pr.world.session.id,
+      target: { kind: 'comment', commentId: 'IC_AUTHOR' },
+      body: 'Keep the fallback, just add a test for it.',
+    });
+    const answer = pr.world.record().hostData.comments.at(-1)!;
+    await pr.syncComment(answer.id, answer.body);
+    expect(sends().at(-1)).toContain('Read these comments of the owner');
+    expect(sends().at(-1)).toContain('Keep the fallback, just add a test for it.');
+    expect((await pr.world.view()).unreadComments).toEqual([answer.id]);
   });
 });

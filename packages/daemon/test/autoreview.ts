@@ -3,7 +3,9 @@ import { NOT_FOLLOWED } from '../src/review-sessions/following.ts';
 import type { AssessmentInput } from '../src/review-sessions/review-follower.ts';
 import { followedReview } from './followed-review.ts';
 
-type Comment = ReturnType<ReturnType<typeof followedReview>['comment']>;
+type Comment = ReturnType<ReturnType<typeof followedReview>['comment']> & {
+  pullRequestReview?: { id: string } | null;
+};
 
 /** The label of the fake agent, before each text that it sends alone. */
 export const LABEL = '[Fake Autoreview]\n\n';
@@ -122,12 +124,20 @@ export function autoreview({ isOwn = false }: { isOwn?: boolean } = {}) {
       sent += 1;
       for (const each of threads)
         talks.set(`T_${talks.size + 1}`, {
-          nodes: [written(`C_${talks.size + 1}`, 'owner', each.body)],
+          nodes: [
+            {
+              ...written(`C_${talks.size + 1}`, 'owner', each.body),
+              pullRequestReview: { id: reviewId },
+            },
+          ],
           resolvedBy: null,
           reviewId,
         });
       for (const [at, reply] of replies.entries())
-        talks.get(reply.threadId)!.nodes.push(written(`A_${index}_${at}`, 'owner', reply.body));
+        talks.get(reply.threadId)!.nodes.push({
+          ...written(`A_${index}_${at}`, 'owner', reply.body),
+          pullRequestReview: { id: reviewId },
+        });
     }
     for (const write of all.slice(writes)) {
       const [what, id] = write.split(' ') as [string, string];
@@ -254,6 +264,13 @@ export function autoreview({ isOwn = false }: { isOwn?: boolean } = {}) {
     /** Records an already-posted reply from `reviews.reply` on the fake host. */
     syncReply: async (threadId: string, id: string, body: string) => {
       talks.get(threadId)!.nodes.push(written(id, 'owner', body));
+      await read();
+    },
+    /** Edits a reply in `threadId` on the fake host. */
+    editReply: async (threadId: string, id: string, body: string) => {
+      const node = talks.get(threadId)!.nodes.find((each) => each.id === id)!;
+      node.body = body;
+      node.lastEditedAt = new Date().toISOString();
       await read();
     },
     /** Adds an existing thread started by `login`, outside autoreview. */

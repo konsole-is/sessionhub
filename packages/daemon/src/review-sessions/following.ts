@@ -313,8 +313,6 @@ export interface Following {
   sentReplies?: string[];
   /** The ids of the reviews that the owner submitted from sessionhub. */
   ownReviews?: string[];
-  /** Replies in threads that the owner submitted via a review from sessionhub. */
-  ownThreadReplies?: Array<{ threadId: string; body: string }>;
   /** The ids of the threads that the owner resolved from sessionhub. */
   resolvedThreads?: string[];
   /** The `commentKey` of each comment that an assessment covers. */
@@ -431,15 +429,11 @@ export function isAutoreviewComment(
 ): boolean {
   const { viewer } = review.hostData;
   if (viewer === null || comment.author.login !== viewer) return false;
-  if (isAutoreviewText(comment.body)) return true;
-  const first = published(thread)[0];
-  if (
-    first?.id === comment.id &&
-    thread.reviewId !== null &&
-    review.following.rounds.some(({ reviewId }) => reviewId === thread.reviewId)
-  )
+  const reviewId =
+    comment.reviewId ?? (published(thread)[0]?.id === comment.id ? thread.reviewId : null);
+  if (reviewId !== null && review.following.rounds.some((round) => round.reviewId === reviewId))
     return true;
-  return repliesIn(thread.id, review.following).some((reply) => isSameText(reply, comment.body));
+  return isAutoreviewText(comment.body);
 }
 
 /** Whether `comment` in `thread` was written by the owner from sessionhub on an own autoreview. */
@@ -451,13 +445,9 @@ function isOwnSessionComment(
   const { viewer } = review.hostData;
   if (viewer === null || comment.author.login !== viewer) return false;
   if (isSentReply(comment.id, review.following)) return true;
-  if (published(thread)[0]?.id === comment.id && isSubmittedReview(thread.reviewId, review))
-    return true;
-  return (
-    review.following.ownThreadReplies?.some(
-      ({ threadId, body }) => threadId === thread.id && isSameText(body, comment.body),
-    ) ?? false
-  );
+  const reviewId =
+    comment.reviewId ?? (published(thread)[0]?.id === comment.id ? thread.reviewId : null);
+  return isSubmittedReview(reviewId, review);
 }
 
 /** Whether `comment` in `thread` belongs to the reviewer side. */

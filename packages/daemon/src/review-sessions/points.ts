@@ -6,6 +6,7 @@ import {
   authorComments,
   commentKey,
   isOwnAutoreview,
+  isSentReply,
   isSubmittedReview,
   type Following,
   type Point,
@@ -39,14 +40,27 @@ export function ownerComments(review: ReviewIdentity): OwnerComment[] {
   const found =
     viewer === review.author
       ? isOwnAutoreview(review)
-        ? sentReviews
-            .filter(({ id }) => withOverall.has(id) || isSubmittedReview(id, review))
-            .map(({ id, body, submittedAt }) => ({
-              id,
-              kind: 'review' as const,
-              body,
-              at: submittedAt,
-            }))
+        ? [
+            ...sentReviews
+              .filter(({ id }) => withOverall.has(id) || isSubmittedReview(id, review))
+              .map(({ id, body, submittedAt }) => ({
+                id,
+                kind: 'review' as const,
+                body,
+                at: submittedAt,
+              })),
+            ...comments
+              .filter(
+                ({ id, author }) =>
+                  author.login === viewer && isSentReply(id, review.following) && !(id in updates),
+              )
+              .map(({ id, body, createdAt }) => ({
+                id,
+                kind: 'comment' as const,
+                body,
+                at: createdAt,
+              })),
+          ]
         : []
       : (() => {
           const withoutOverall = rounds.filter(({ overallAt }) => overallAt === null);

@@ -609,6 +609,8 @@ export interface HostComment {
   editedAt: number | null;
   /** The owner wrote it in a review that is not submitted, so only the owner sees it there. */
   pending?: boolean;
+  /** The review that this thread comment belongs to, when the host reports it. */
+  reviewId?: string;
 }
 
 /** A review of a pull request. `body` can be empty only in the reviews of the owner. */

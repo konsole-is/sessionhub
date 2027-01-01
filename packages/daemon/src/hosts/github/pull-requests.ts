@@ -80,7 +80,7 @@ export function stateOf(node: StateNode): PullRequestState {
 const reviewFields = `id url state body submittedAt createdAt commit { oid } viewerDidAuthor comments { totalCount } ${userFields}`;
 const page = 'pageInfo { hasNextPage endCursor }';
 const threadFields = `id isResolved resolvedBy { login } isOutdated path line startLine originalLine originalStartLine diffSide
-  comments(first: 50) { ${page} nodes { ${commentFields} state } }
+  comments(first: 50) { ${page} nodes { ${commentFields} state pullRequestReview { id } } }
   reviewOf: comments(first: 1) { nodes { pullRequestReview { id } } }`;
 
 const ruleFields = 'requiredApprovingReviewCount requireLastPushApproval';
@@ -341,7 +341,7 @@ export async function fetchRemainingPages(
     while (comments?.hasNextPage && comments.endCursor) {
       const data = (await graphql(
         `query($id: ID!, $after: String!) { node(id: $id) { ... on PullRequestReviewThread {
-          comments(first: 100, after: $after) { ${page} nodes { ${commentFields} state } } } } }`,
+          comments(first: 100, after: $after) { ${page} nodes { ${commentFields} state pullRequestReview { id } } } } } }`,
         { id: thread.id, after: comments.endCursor },
       )) as { node: { comments: ThreadNode['comments'] } | null };
       if (!data.node) break;
@@ -488,7 +488,10 @@ export function toSnapshot(
     ...(thread.resolvedBy === undefined ? {} : { resolvedBy: thread.resolvedBy?.login ?? null }),
     outdated: thread.isOutdated,
     comments: thread.comments.nodes.map(toComment),
-    reviewId: thread.reviewOf?.nodes[0]?.pullRequestReview?.id ?? null,
+    reviewId:
+      thread.reviewOf?.nodes[0]?.pullRequestReview?.id ??
+      thread.comments.nodes[0]?.pullRequestReview?.id ??
+      null,
   }));
   const reviewDecision = node.reviewDecision ? (decisions[node.reviewDecision] ?? null) : null;
   const history = node.history?.nodes ?? [];
