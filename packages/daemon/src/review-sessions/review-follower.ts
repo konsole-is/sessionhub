@@ -643,8 +643,7 @@ export class ReviewFollower {
     ]);
     const before = this.shown.get(review.sessionId);
     this.shown.set(review.sessionId, shows);
-    if (before !== undefined && before !== shows)
-      this.deps.notifier.changed('reviews', review.sessionId);
+    if (before !== shows) this.deps.notifier.changed('reviews', review.sessionId);
   }
 }
 

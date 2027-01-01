@@ -3,7 +3,7 @@ import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, type Moment } from './approval.ts';
 import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
 import { concernsOf } from './concerns.ts';
-import { approvalCounts, isFollowed } from './following.ts';
+import { approvalCounts, approvedAt, isFollowed, lastRoundAt } from './following.ts';
 import { reviewEvents } from './review-events.ts';
 
 /** Whose turn it is in the sidebar and the review phases. */
@@ -75,7 +75,11 @@ export function reviewProgress(
   }
   const active = phases.find(({ state }) => state === 'doing' || state === 'waiting');
   for (const old of previous) {
-    if (old.fromReview || !(old.note || old.items || old.stepId || old.links || old.pullRequest))
+    if (old.fromReview) continue;
+    if (
+      old.state !== 'done' &&
+      !(old.note || old.items || old.stepId || old.links || old.pullRequest)
+    )
       continue;
     const saved: Phase = { ...old, state: old.stepId ? (active?.state ?? 'done') : 'done' };
     if (isEnd(old) || skipped.has(old.title)) saved.title = `Earlier review (${old.title})`;
@@ -127,8 +131,11 @@ function reviewPhases(
   const phases = [first, author, changes, approve];
   const writing = moment.unsent.comments > 0;
   // The host can keep the owner's approval even after a later review asks for a fix.
+  const approvalTime = turn === 'approved' ? approvedAt(review) : null;
   const openConcern =
-    turn === 'approved' && concernsOf(review, moment).some(({ group }) => group !== 'settled');
+    approvalTime !== null &&
+    lastRoundAt(review) > approvalTime &&
+    concernsOf(review, moment).some(({ group }) => group !== 'settled');
   const ready = !needsOwner && !writing && !openConcern && (turn === 'approved' || wait === null);
   if (!review.isOwn && !checking && (ready || advice?.outcome === 'approve')) {
     if (turn === 'approved') approve.state = approvalCounts(review) ? 'done' : 'doing';

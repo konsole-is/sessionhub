@@ -114,6 +114,17 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await phases())[2]).toEqual(['Review changes', 'waiting']);
   });
 
+  it('shows approval even if the approving review includes an open suggestion', async () => {
+    await report();
+    const nit = comment('nit', 'owner', 'Consider renaming this later.');
+    const approval = world.ownReview('R_2', 'APPROVED', world.env.repo.head, nit.createdAt);
+    const { concerns } = await poll([thread('T_2', [nit])], {
+      reviews: { nodes: [...world.ownReviews(), approval] },
+    });
+    expect(concerns).toMatchObject([{ group: 'waiting' }]);
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+  });
+
   it('reopens the review when the author edits an answer after approval', async () => {
     await report();
     const q = asked();
@@ -139,6 +150,21 @@ describe('the phases of a review session', manyGitCommands, () => {
     await poll([thread('T_1', [q])], { ...wide(edited), reviews });
     await handOver();
     expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+  });
+
+  it('recognizes a running agent on the first refresh after startup', async () => {
+    const { daemon } = world.env;
+    const running = vi.spyOn(daemon.sessions, 'agentRunning').mockReturnValue(false);
+    try {
+      world.setFollowing({ permission: 'autoreview', owedSince: Date.now() });
+      await report();
+      expect(await phases()).toContainEqual(['Review the pull request', 'waiting']);
+      running.mockReturnValue(true);
+      daemon.reviewFollower.announce(world.session.id);
+      expect(await phases()).toContainEqual(['Review the pull request', 'doing']);
+    } finally {
+      running.mockRestore();
+    }
   });
 
   it('updates the phase when the agent stops and restarts with an unanswered reply', async () => {
@@ -202,6 +228,15 @@ describe('the phases of a review session', manyGitCommands, () => {
       ['Review the pull request', 'done'],
       ['Review changes', 'doing'],
     ]);
+  });
+
+  it('keeps completed titles from earlier reports after a refresh and a new report', async () => {
+    const { daemon } = world.env;
+    const saved = { title: 'Check retry behavior', state: 'done' as const };
+    daemon.store.setStatus(world.session.id, 'Export changes.', [saved], null);
+    daemon.reviewSessions.reviewChanged(world.session.id, daemon.projects);
+    await report();
+    expect(await phases()).toContainEqual([saved.title, 'done']);
   });
 
   it.each(['Review #1', 'Review the pull request', 'Review changes'])(
