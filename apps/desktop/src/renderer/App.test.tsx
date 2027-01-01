@@ -2657,6 +2657,11 @@ describe('App thread focus', () => {
     expect(totals.getByRole('button')).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expect(tab).toHaveFocus();
+    for (const name of ['Files', /Your review/]) {
+      await user.click(screen.getByRole('tab', { name }));
+      await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+      expect(tab).toHaveFocus();
+    }
   });
 
   it('leaves Alt+Down to a comment field instead of moving to the next session', async () => {
@@ -4615,6 +4620,31 @@ describe('App phase links', () => {
         at: 1,
       },
     });
+
+  it('reveals a PR opened from Phases when Git navigation shows again', async () => {
+    const item = prItem(7, { title: 'Retry restores' });
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'pr', url: item.url, number: 7 }]),
+      'git.get': () => ({ items: [prItem(5), item], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    const row = await screen.findByRole('button', { name: /Retry restores/ });
+    const scroll = vi.fn();
+    row.scrollIntoView = scroll;
+    const phases = screen.getByRole('tab', { name: /Phases/ });
+    const navigation = screen.getByRole('tab', { name: 'Navigation' });
+    await user.click(phases);
+    await user.click(await screen.findByRole('link', { name: /#7$/ }));
+    await screen.findByRole('heading', { name: /Retry restores/ });
+    expect(row).not.toBeVisible();
+    expect(scroll).not.toHaveBeenCalled();
+    await user.click(navigation);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    await user.click(phases);
+    await user.click(navigation);
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
 
   it('restores a file link in an expanded Git phase on Back from Changes', async () => {
     setup([session()], {
@@ -7976,25 +8006,35 @@ describe('Back in filtered views', () => {
     expect(toggles[0]).toHaveAttribute('aria-expanded', 'true');
     expect(toggles[1]).toHaveAttribute('aria-expanded', 'false');
   });
-  it('goes from the Phases tab to the phases with Shift+Down, past a track with no own step', async () => {
-    setup([session({ projectId: 'p1' })], {
-      'projects.list': () => [projectView().project],
-      'projects.get': () => projectView({ sessionIds: ['s1'], steps: [projectStep({ id: 'a' })] }),
-      'overview.get': () =>
-        overviewOf({
-          status: {
-            summary: 'Working',
-            diagram: null,
-            at: 1,
-            phases: [{ title: 'Build', state: 'done', items: [{ title: 'Test', state: 'done' }] }],
-          },
-        }),
-    });
-    await screen.findByRole('group', { name: 'Steps of the project' });
-    act(() => screen.getByRole('tab', { name: 'Phases' }).focus());
-    await userEvent.setup().keyboard('{Shift>}{ArrowDown}{/Shift}');
-    expect(screen.getByRole('button', { name: /Build/ })).toHaveFocus();
-  });
+  it.each(['Terminal', 'Git', 'Changes'])(
+    'goes from Phases to the phases with Shift+Down in %s, past a track with no own step',
+    async (tab) => {
+      setup([session({ projectId: 'p1' })], {
+        'git.get': () => ({ items: [], hosts: [], threads: [] }),
+        'changes.get': () => changesView(),
+        'projects.list': () => [projectView().project],
+        'projects.get': () =>
+          projectView({ sessionIds: ['s1'], steps: [projectStep({ id: 'a' })] }),
+        'overview.get': () =>
+          overviewOf({
+            status: {
+              summary: 'Working',
+              diagram: null,
+              at: 1,
+              phases: [
+                { title: 'Build', state: 'done', items: [{ title: 'Test', state: 'done' }] },
+              ],
+            },
+          }),
+      });
+      await screen.findByRole('group', { name: 'Steps of the project' });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('tab', { name: tab }));
+      await user.click(screen.getByRole('tab', { name: 'Phases' }));
+      await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+      expect(screen.getByRole('button', { name: /Build/ })).toHaveFocus();
+    },
+  );
   it('opens the project from the Phases side, and comes back to the session', async () => {
     setup([session({ projectId: 'p1' })], {
       'projects.list': () => [projectView().project],

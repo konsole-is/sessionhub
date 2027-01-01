@@ -604,12 +604,8 @@ export function App({
       let zone = zones.zoneOf(from);
       const verticalShellMove =
         (zone?.kind === 'shell' || zone?.kind === 'shellBar') && (move === 'up' || move === 'down');
-      const acrossTabs =
-        zone?.kind === 'sideTabs' &&
-        tab !== 'overview' &&
-        tab !== 'terminal' &&
-        (move === 'left' || move === 'right');
-      if (!plain && !verticalShellMove && !acrossTabs && claimMove(from, move)) return true;
+      const navigationTabs = zone?.kind === 'sideTabs' && tab !== 'overview' && tab !== 'terminal';
+      if (!plain && !verticalShellMove && !navigationTabs && claimMove(from, move)) return true;
       // With the focus on no control, a move starts from the page or the open tab.
       if (!zone) {
         if (from !== document.body || plain) return false;

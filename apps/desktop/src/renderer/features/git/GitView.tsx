@@ -297,9 +297,15 @@ export function GitBrowser({
       setPhaseFirst(saved.phaseFirst ?? true);
     },
   );
+  const revealRow = useRef(false);
   useLayoutEffect(() => {
-    rows.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
+    revealRow.current = true;
   }, [selected?.key, repoFirst, byPhase, repo, chosenSession, filter]);
+  useLayoutEffect(() => {
+    if (!revealRow.current || !rows.current || rows.current.closest('[hidden]')) return;
+    revealRow.current = false;
+    rows.current.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
+  });
   const chooseFilters = (next: GitFilter, repository: string | null, owner: string | null) => {
     setFilter(next);
     setRepoFilter(repository);

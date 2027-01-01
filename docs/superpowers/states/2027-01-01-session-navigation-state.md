@@ -20,3 +20,5 @@ Round two reviewed e3c823f3. The fixes keep the active filter or review page foc
 Round three reviewed 3c425c9a. Back restores the session panel and expanded phases. Tracked issues open in the browser in review sessions. The Submit review menu fits the main column at a window width of 960 pixels. No findings were declined.
 
 Round four reviewed 0d050906. Back restores the scroll position in Phases. Files waits to scroll to a new selection until the list is visible. No findings were declined.
+
+Round five reviewed 25bae457. Shift+Up from a navigation tab reaches the session tabs, and Shift+Down from Phases uses the same focus order as Terminal. The Git list waits until it is visible to show a linked item. No findings were declined.

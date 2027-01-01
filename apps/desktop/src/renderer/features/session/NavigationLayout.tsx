@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import { focusFirstInOrder, useFocusZone, useOwnMoves } from '../../keys/FocusZones.tsx';
+import { focusFirstInOrder, useFocusZone } from '../../keys/FocusZones.tsx';
 import { nextSide } from '../terminal/side.ts';
 import { PaneResizer } from '../terminal/PaneResizer.tsx';
 import {
@@ -71,8 +71,9 @@ export function NavigationLayout({
   const choose = session?.onSide ?? setLocal;
   const active = session && !minimized;
   useFocusZone(active ? { kind: 'sideTabs' } : null, bar);
-  useFocusZone(active ? { kind: 'sideBody' } : null, body, () => focusContents(body.current));
-  useOwnMoves(bar, (move) => move === 'down' && side === first && focusFirstInOrder(body.current));
+  useFocusZone(active ? { kind: 'sideBody' } : null, body, () => {
+    if (side !== first || !focusFirstInOrder(body.current)) focusContents(body.current);
+  });
   useImperativeHandle(ref, () => ({ showReview: () => choose('review') }));
   if (marked && (!session || !sides.includes(marked))) setMarked(null);
   useImperativeHandle(session?.actions, () => ({
