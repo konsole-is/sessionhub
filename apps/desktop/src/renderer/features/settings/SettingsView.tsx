@@ -373,6 +373,14 @@ function Section({
               speech: { ...current.speech, model },
             }))
           }
+          muteOthers={config.speech.muteOthers}
+          muteOthersError={errors['speech.muteOthers']}
+          onSaveMuteOthers={(muteOthers) =>
+            save('speech.muteOthers', (current) => ({
+              ...current,
+              speech: { ...current.speech, muteOthers },
+            }))
+          }
         />
       );
     case 'windows':

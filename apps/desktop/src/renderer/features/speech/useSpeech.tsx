@@ -64,10 +64,19 @@ interface Run {
   levels: number[];
   /** The samples that came from the microphone. */
   samples: number;
+  /** Whether this run silenced the other apps. */
+  mutedOthers: boolean;
   ended: boolean;
 }
 
 const ignore = () => {};
+
+/** Brings the sound of the other apps back. Call it after the microphone of the run closes. */
+function unmuteOthers(run: Run): void {
+  if (!run.mutedOthers) return;
+  run.mutedOthers = false;
+  void bridge().speech.muteOthers(false).catch(ignore);
+}
 
 async function agentTerminal(sessionId: string): Promise<string | null> {
   const terminals = await request('terminals.list', { sessionId });
@@ -94,6 +103,7 @@ export function useSpeechController(): SpeechController {
     run.opening.abort();
     run.recorder?.close();
     run.recorder = null;
+    unmuteOthers(run);
     if (current.current !== run) return;
     current.current = null;
     holding.current = null;
@@ -136,6 +146,13 @@ export function useSpeechController(): SpeechController {
         if (run.ended) {
           if (!current.current) void speech.cancel().catch(ignore);
           return;
+        }
+        // A daemon from before the setting leaves it out.
+        if (config.speech.muteOthers !== false) {
+          run.mutedOthers = true;
+          // A headset changes to call mode when the microphone opens, so the mute comes first.
+          await speech.muteOthers(true).catch(ignore);
+          if (run.ended) return;
         }
         const recorder = await openRecorder(
           (samples) => {
@@ -203,6 +220,7 @@ export function useSpeechController(): SpeechController {
         heard: false,
         levels: [],
         samples: 0,
+        mutedOthers: false,
         ended: false,
       };
       current.current = run;
@@ -234,6 +252,7 @@ export function useSpeechController(): SpeechController {
       show(run, { phase: 'transcribing', levels: run.levels });
       speech.stop().catch((error: unknown) => fail(run, error));
     });
+    unmuteOthers(run);
   }, [end, fail, show]);
 
   const cancelDraft = useCallback(

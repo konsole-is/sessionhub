@@ -191,7 +191,7 @@ export const settingsTabs: readonly SettingsTab[] = [
       {
         id: 'speech-model',
         title: 'Speech model',
-        words: ['speech', 'voice', 'model', 'moonshine', 'parakeet', 'download'],
+        words: ['speech', 'voice', 'model', 'moonshine', 'parakeet', 'download', 'mute', 'music'],
       },
     ],
   },

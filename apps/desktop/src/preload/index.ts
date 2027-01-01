@@ -160,6 +160,7 @@ const bridge: Bridge = {
     listModels: () => messageCall(channels.speechListModels),
     deleteModel: (model) => messageCall(channels.speechDeleteModel, model),
     requestMicrophone: () => messageCall(channels.speechRequestMicrophone),
+    muteOthers: (muted) => messageCall(channels.speechMuteOthers, muted),
   },
 };
 
