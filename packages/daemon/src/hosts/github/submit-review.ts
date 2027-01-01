@@ -7,9 +7,10 @@ import {
   PENDING_LEFT_TEXT,
   PENDING_REVIEW_TEXT,
   RateLimitError,
+  type ReviewTarget,
   type SubmitReviewInput,
 } from '../code-host.ts';
-import { GraphqlError, type GraphqlRunner } from './pull-requests.ts';
+import { GraphqlError, stateOf, type GraphqlRunner, type StateNode } from './pull-requests.ts';
 
 const EVENTS: Record<ReviewEvent, string> = {
   approve: 'APPROVE',
@@ -112,6 +113,7 @@ export async function submitReview(
     if (held && !isOnlyOurs(held, input)) throw new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
     if (held?.comments.length !== input.threads.length + input.replies.length)
       throw new RpcError(PENDING_CHANGED_TEXT, 'unavailable');
+    await input.checkPendingTarget?.(held.target);
     return await publish(
       async () => {
         await graphql(
@@ -151,6 +153,7 @@ interface HeldReview {
   state: string;
   body: string;
   comments: string[];
+  target: ReviewTarget | null;
 }
 
 /** Null when GitHub does not have the review `reviewId`. */
@@ -165,6 +168,13 @@ async function readReview(graphql: GraphqlRunner, reviewId: string): Promise<Hel
             ... on PullRequestReview {
               state
               body
+              pullRequest {
+                state
+                isDraft
+                headRefOid
+                baseRefName
+                baseRefOid
+              }
               comments(first: 100, after: $after) {
                 pageInfo {
                   hasNextPage
@@ -183,6 +193,7 @@ async function readReview(graphql: GraphqlRunner, reviewId: string): Promise<Hel
       node: {
         state: string;
         body: string;
+        pullRequest: (StateNode & Omit<ReviewTarget, 'state'>) | null;
         comments: {
           pageInfo: { hasNextPage: boolean; endCursor: string | null };
           nodes: Array<{ body: string }>;
@@ -190,9 +201,19 @@ async function readReview(graphql: GraphqlRunner, reviewId: string): Promise<Hel
       } | null;
     };
     if (!data.node) return null;
-    const { state, body, comments: page } = data.node;
+    const { state, body, comments: page, pullRequest } = data.node;
     comments.push(...page.nodes.map((comment) => comment.body));
-    if (!page.pageInfo.hasNextPage) return { state, body, comments };
+    if (!page.pageInfo.hasNextPage) {
+      const target = pullRequest
+        ? {
+            state: stateOf(pullRequest),
+            headRefOid: pullRequest.headRefOid,
+            baseRefName: pullRequest.baseRefName,
+            baseRefOid: pullRequest.baseRefOid,
+          }
+        : null;
+      return { state, body, comments, target };
+    }
     after = page.pageInfo.endCursor;
   }
 }

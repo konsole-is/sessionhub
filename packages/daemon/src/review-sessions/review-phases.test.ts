@@ -62,6 +62,7 @@ describe('the phases of a review session', manyGitCommands, () => {
 
   it('updates the review before the agent writes its first report', async () => {
     const { client } = world.env;
+    world.answer([], { reviews: { nodes: [] } });
     const sessionId = world.session.id;
     const overview = () => client.request('overview.get', { sessionId });
     expect(await overview()).toMatchObject({
@@ -109,6 +110,7 @@ describe('the phases of a review session', manyGitCommands, () => {
 
   it('updates the overview when the owner submits feedback from the app', async () => {
     const { client } = world.env;
+    world.answer([], { reviews: { nodes: [] } });
     const sessionId = world.session.id;
     await client.request('mcp.call', {
       caller: { sessionEnv: sessionId, parentPid: 0 },
@@ -2505,6 +2507,32 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(move).toHaveBeenCalledWith(first.sessionId);
     expect(announce).toHaveBeenCalledWith(first.sessionId);
   });
+
+  it.each(['new', 'existing'])(
+    'keeps approval pending while the host omits the base of the pinned head (%s approval)',
+    async (when) => {
+      const { daemon, client, repo } = world.env;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: world.session.id,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const reviews = {
+        nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())],
+      };
+      await poll([], { reviews: when === 'existing' ? reviews : { nodes: [] } });
+      await status();
+      if (when === 'existing') expect(step().state).toBe('done');
+      await poll([], { reviews, baseRefOid: null });
+      expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('next');
+      expect(world.record().hostData.openTarget?.mergeBase).toBeNull();
+      await poll([], { reviews });
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('done');
+    },
+  );
 
   it.each(['same', 'moved'])(
     'keeps the fallback diff unverified until the host supplies the %s base',

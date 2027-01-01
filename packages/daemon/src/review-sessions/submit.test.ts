@@ -275,19 +275,35 @@ describe('reviews.submit', manyGitCommands, () => {
     },
   );
 
-  it.each(['approve', 'comment'] as const)(
-    'rechecks the diff before publishing a review with replies (%s)',
-    async (event) => {
-      const { host } = env;
+  it.each([
+    ['approve', 'branch'],
+    ['approve', 'merge base'],
+    ['comment', 'head'],
+    ['comment', 'missing target'],
+  ] as const)(
+    'rechecks the diff in the final pending review read (%s, %s)',
+    async (event, change) => {
+      const { host, repo } = env;
       comment({ replyTo: 'PRRT_1', toLine: null });
       if (event === 'comment') comment();
-      const pr = host.reviewable.get('acme/widgets#1')!;
-      vi.spyOn(host, 'pullRequestForReview').mockImplementation(async () =>
-        host.unpublished ? { ...pr, baseRefName: 'develop' } : pr,
+      const send = host.submitReview.bind(host);
+      vi.spyOn(host, 'submitReview').mockImplementationOnce((input) =>
+        send({
+          ...input,
+          beforePublish: async () => {
+            await input.beforePublish?.();
+            const pr = host.reviewable.get('acme/widgets#1')!;
+            if (change === 'branch') pr.baseRefName = 'develop';
+            if (change === 'merge base') pr.baseRefOid = repo.head;
+            if (change === 'head') pr.headRefOid = repo.baseTip;
+            if (change === 'missing target') host.reviewable.delete('acme/widgets#1');
+          },
+        }),
       );
       await expect(submit({ event })).rejects.toMatchObject({ code: 'outdated' });
       expect(host.submitted).toEqual([]);
       expect(host.unpublished).toBeNull();
+      expect(env.daemon.store.review(session.id)!.following.approvedDiff).toBeUndefined();
       expect(states()).toEqual(event === 'approve' ? ['draft'] : ['draft', 'draft']);
     },
   );

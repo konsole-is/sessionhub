@@ -623,6 +623,7 @@ describe('GithubHost.submitReview', () => {
   interface Held {
     body?: string;
     comments: string[];
+    baseRefName?: string;
   }
   /**
    * A host whose GraphQL answers each call by its operation, and records each call. `held` gives
@@ -654,13 +655,20 @@ describe('GithubHost.submitReview', () => {
           repository: { pullRequest: { reviews: { nodes: reviews(reads++) } } },
         };
       if (query.includes('node(id:')) {
-        const { body = '', comments } = held(sentTexts());
+        const { body = '', comments, baseRefName = 'main' } = held(sentTexts());
         const end = Number(variables.after ?? 0) + 100;
         const page = {
           pageInfo: { hasNextPage: end < comments.length, endCursor: String(end) },
           nodes: comments.slice(end - 100, end).map((text) => ({ body: text })),
         };
-        return { node: { state: reviewState, body, comments: page } };
+        const pullRequest = {
+          state: 'OPEN',
+          isDraft: false,
+          headRefOid: 'c'.repeat(40),
+          baseRefName,
+          baseRefOid: 'b'.repeat(40),
+        };
+        return { node: { state: reviewState, body, comments: page, pullRequest } };
       }
       if (query.includes('pullRequest(number: 7)'))
         return { repository: { pullRequest: { id: 'PR_7' } } };
@@ -736,6 +744,35 @@ describe('GithubHost.submitReview', () => {
     expect(steps[1]!.variables).toEqual({ review: 'PRR_1', thread: 'PRRT_1', body: 'Agreed.' });
     expect(flat(steps[2]!.query)).toContain('event: COMMENT');
     expect(steps[2]!.variables).toEqual({ review: 'PRR_1', body: 'Looks good.' });
+  });
+
+  it('checks the target from the final page of pending comments before publishing', async () => {
+    let first = true;
+    const { host, calls } = recordingHost(undefined, undefined, 'PENDING', (comments) => {
+      const baseRefName = first ? 'main' : 'release';
+      first = false;
+      return { comments, baseRefName };
+    });
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    const threads = Array.from({ length: 100 }, () => input().threads[0]!);
+    const checkPendingTarget = vi.fn(async (target) => {
+      if (target?.baseRefName !== 'main') throw new Error('target changed');
+    });
+    await expect(
+      host.submitReview(input({ replies, threads, checkPendingTarget })),
+    ).rejects.toThrow('target changed');
+    expect(checkPendingTarget).toHaveBeenCalledExactlyOnceWith({
+      state: 'open',
+      headRefOid: 'c'.repeat(40),
+      baseRefName: 'release',
+      baseRefOid: 'b'.repeat(40),
+    });
+    const pages = calls.filter(({ query }) => query.includes('node(id:'));
+    expect(flat(pages[1]!.query)).toContain(
+      'pullRequest { state isDraft headRefOid baseRefName baseRefOid }',
+    );
+    expect(calls.some(({ query }) => query.includes('submitPullRequestReview'))).toBe(false);
+    expect(calls.at(-1)!.query).toContain('deletePullRequestReview');
   });
 
   it('deletes the pending review when a reply fails, and rejects', async () => {

@@ -53,6 +53,7 @@ import {
   type CodeHost,
   type PullRequestForReview,
   type RepoRef,
+  type ReviewTarget,
   PENDING_REVIEW_TEXT,
 } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
@@ -170,9 +171,8 @@ function reading<T>(host: CodeHost, read: Promise<T>): Promise<T> {
   });
 }
 
-async function verifyLiveDiff(host: CodeHost, review: ReviewRecord): Promise<void> {
-  const { slug, number, head, baseRefName, mainCheckout, base } = review;
-  const live = await reading(host, host.pullRequestForReview(slug, number));
+async function verifyLiveDiff(review: ReviewRecord, live: ReviewTarget | null): Promise<void> {
+  const { head, baseRefName, mainCheckout, base } = review;
   if (
     !live ||
     (live.state !== 'open' && live.state !== 'draft') ||
@@ -2199,7 +2199,7 @@ export class ReviewSessionService {
         'the pull request target needs verification before submission',
         'outdated',
       );
-    const verify = checkDiff ? () => verifyLiveDiff(host, review) : undefined;
+    const verify = (live: ReviewTarget | null) => verifyLiveDiff(review, live);
     const submission = host.submitReview({
       slug: review.slug,
       number: review.number,
@@ -2207,8 +2207,11 @@ export class ReviewSessionService {
       event,
       body: typeof body === 'string' ? body : '',
       threads,
-      beforeWrite: verify,
-      beforePublish: verify,
+      beforeWrite: checkDiff
+        ? async () =>
+            verify(await reading(host, host.pullRequestForReview(review.slug, review.number)))
+        : undefined,
+      checkPendingTarget: checkDiff ? verify : undefined,
       replies: drafts.flatMap((draft) =>
         draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
       ),

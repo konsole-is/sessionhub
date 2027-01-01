@@ -167,6 +167,24 @@ describe('the replies of autoreview', manyGitCommands, () => {
       expect(pr.submitted()).toHaveLength(1);
     });
 
+    it('holds back a reply and new inline comment when the final read shows a retarget', async () => {
+      await answered();
+      await pr.propose('And here?');
+      const send = host().submitReview.bind(host());
+      vi.spyOn(host(), 'submitReview').mockImplementationOnce((input) =>
+        send({
+          ...input,
+          beforePublish: async () => {
+            await input.beforePublish?.();
+            host().reviewable.get('acme/widgets#1')!.baseRefName = 'release';
+          },
+        }),
+      );
+      await answer();
+      expect(pr.submitted()).toHaveLength(1);
+      expect(pr.world.record().following.rounds).toHaveLength(1);
+    });
+
     it('do not go out when the owner takes over before the last request', async () => {
       await answered();
       const { client } = pr.world.env;

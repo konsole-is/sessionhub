@@ -306,8 +306,7 @@ export class ReviewPoller {
         )
           return current;
         const changed = headRefOid !== current.head || name !== current.baseRefName;
-        if (current.endedAt === null && !changed && openTarget?.mergeBase !== null) {
-          if (!tip) return current;
+        if (tip && current.endedAt === null && !changed && openTarget?.mergeBase !== null) {
           const base = await mergeBase(mainCheckout, headRefOid, tip);
           if (base === current.base) return current;
         }
@@ -438,11 +437,10 @@ export class ReviewPoller {
       // A write after the read stored something that the read does not have.
       const readIsNewer = this.reviews.writes(sessionId) === start.writes;
       const sameBranch = baseRefName === current.baseRefName;
-      let openTarget = current.hostData.openTarget;
-      if (readIsNewer && sameBranch && openBase === current.base)
-        openTarget = { name: baseRefName, mergeBase: openBase };
-      else if (tip || !sameBranch || !readIsNewer)
-        openTarget = { ...observed, mergeBase: readIsNewer ? openBase : null };
+      const openTarget =
+        readIsNewer && sameBranch && openBase === current.base
+          ? { name: baseRefName, mergeBase: openBase }
+          : { ...observed, mergeBase: readIsNewer ? openBase : null };
       const target = closure
         ? {
             baseAtClosure: {
@@ -450,9 +448,7 @@ export class ReviewPoller {
               mergeBase: readIsNewer ? (closure.mergeBase ?? closingBase) : null,
             },
           }
-        : openTarget
-          ? { openTarget }
-          : {};
+        : { openTarget };
       const patch: Partial<ReviewRecord> = {};
       if (read.title !== current.title) patch.title = read.title;
       if (detail.state !== current.state) patch.state = detail.state;
