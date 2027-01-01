@@ -1,4 +1,10 @@
-import type { Phase, PhaseItem, ReviewTurn } from '@sessionhub/protocol';
+import {
+  firstPullRequest,
+  phaseLinks,
+  type Phase,
+  type PhaseItem,
+  type ReviewTurn,
+} from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, type Moment } from './approval.ts';
 import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
@@ -239,6 +245,21 @@ export function reviewProgress(
       }
     }
     phases.push(saved);
+  }
+  if (target?.stepId) {
+    const stepId = target.stepId;
+    const links = previous
+      .flatMap((phase) => [phase, ...(phase.items ?? [])])
+      .filter(
+        (entry) =>
+          entry.stepId === stepId &&
+          [approval, earlierApproval, skippedApproval].includes(entry.title),
+      )
+      .flatMap(phaseLinks);
+    if (links.length) {
+      target.links = [...new Map(links.map((link) => [JSON.stringify(link), link])).values()];
+      target.pullRequest = firstPullRequest(target.links);
+    }
   }
   return { turn, calls, phases };
 }

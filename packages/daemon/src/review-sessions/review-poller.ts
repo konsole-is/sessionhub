@@ -416,10 +416,12 @@ export class ReviewPoller {
       !waits &&
       (commits.includes(reviewed) || (await this.reviews.ensureCommit(snapshot, reviewed)));
     // The first parent is the target just before the pull request landed.
-    const closingBase =
+    const candidate =
       !waits && head && wanted && checkApproval
         ? await mergeBase(snapshot.mainCheckout, head, merge ? `${merge}^1` : wanted)
         : null;
+    const closingBase =
+      detail.state === 'merged' && !merge && candidate === head ? null : candidate;
     const nextBase = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
       if (!current || this.superseded(sessionId, start)) return;
@@ -437,12 +439,12 @@ export class ReviewPoller {
         open && sameHead && tip && !waits ? await mergeBase(current.mainCheckout, head, tip) : null;
       if (open && sameHead && tip && !waits && !openBase)
         this.log(`the head ${head} of ${review.url} has no commit in common with its base`);
-      const openTarget =
-        tip || baseRefName !== current.baseRefName
-          ? { name: baseRefName, mergeBase: openBase }
-          : current.hostData.openTarget;
       // A write after the read stored something that the read does not have.
       const readIsNewer = this.reviews.writes(sessionId) === start.writes;
+      const openTarget =
+        tip || baseRefName !== current.baseRefName || !readIsNewer
+          ? { name: baseRefName, mergeBase: readIsNewer ? openBase : null }
+          : current.hostData.openTarget;
       const target = closure
         ? {
             baseAtClosure: {
@@ -540,10 +542,26 @@ export class ReviewPoller {
       if (isNew) {
         const following = patch.following ?? this.followingOf(sessionId);
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
-        const reviewedBaseRef = sameBranch ? current.baseRefName : null;
+        const predatesTarget =
+          approved &&
+          following.retargetedAt !== undefined &&
+          approved.submittedAt <= following.retargetedAt;
+        const needsCheck = predatesTarget && newest?.id === approved.id;
+        const reviewedBaseRef = sameBranch && !needsCheck ? current.baseRefName : null;
         patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
+        if (needsCheck) {
+          const { assessment } = following;
+          if (
+            assessment?.head === current.head &&
+            assessment.base === current.base &&
+            assessment.baseRefName === current.baseRefName
+          )
+            patch.following.assessment = assessment;
+          else patch.following.owedSince ??= Date.now();
+        }
         if (
           approved &&
+          !predatesTarget &&
           approved.commitOid === reviewed &&
           reviewedBase &&
           !baseMoved &&
@@ -644,7 +662,11 @@ export class ReviewPoller {
       if (this.superseded(sessionId, start)) return false;
       // An archived session pins nothing.
       if (!(await this.reviews.pinNow(current, reviewRefs(sessionId).base, base))) return false;
-      const following = { ...this.followingOf(sessionId), ...codeAfter(changed, { base, head }) };
+      const following = {
+        ...this.followingOf(sessionId),
+        ...codeAfter(changed, { base, head }),
+        retargetedAt: Date.now(),
+      };
       this.store.updateReview(sessionId, { base, baseRefName, following });
       this.clearReviewed(sessionId, changed);
       await this.reviews.outdateOutsideDiffNow(sessionId);
@@ -701,12 +723,12 @@ export class ReviewPoller {
       };
       // The owner can review a new head on the host before sessionhub pins it.
       if (current.reviewedHead === head) following.reviewedCode = following.code;
-      const threads =
-        this.reviews.writes(sessionId) === start.writes
-          ? hostThreads
-          : withStoredWrites(hostThreads, current, (threadId) =>
-              this.reviews.resolvedSince(sessionId, threadId, start.writes),
-            );
+      const readIsNewer = this.reviews.writes(sessionId) === start.writes;
+      const threads = readIsNewer
+        ? hostThreads
+        : withStoredWrites(hostThreads, current, (threadId) =>
+            this.reviews.resolvedSince(sessionId, threadId, start.writes),
+          );
       const concerns = withReopened(following.concerns, threads);
       const resolvedThreads = resolvedThreadsAfter(
         following.resolvedThreads,
@@ -718,7 +740,7 @@ export class ReviewPoller {
         base,
         hostData: {
           ...current.hostData,
-          openTarget: { name: baseRefName, mergeBase: baseTip ? base : null },
+          openTarget: { name: baseRefName, mergeBase: baseTip && readIsNewer ? base : null },
         },
         following: {
           ...following,
