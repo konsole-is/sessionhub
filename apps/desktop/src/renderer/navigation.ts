@@ -234,6 +234,7 @@ function destination(detail: Detail | null) {
       detail.path,
       detail.testPath,
       detail.thread,
+      [...(detail.openThreads ?? [])].sort(),
       detail.draftEntry,
     ]);
   return JSON.stringify(detail);

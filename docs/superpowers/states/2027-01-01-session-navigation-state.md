@@ -51,3 +51,5 @@ Round sixteen found no issues on da2ade3c.
 Review base: da2ade3c3b9950f6914d02c1eea962b8611086cc
 
 Round one found that switching tabs discarded older Activity pages and reset the Phases scroll position. Both tabs now stay mounted after the first visit. Activity pauses refreshes while hidden.
+
+Round two confirmed the first fix and found that Back skipped a concern after a Phases link reopened the same file. History now compares the open thread IDs and treats an empty selection the same as no selection.

@@ -4610,6 +4610,14 @@ describe('App requests of the agent', () => {
   });
 });
 
+function stubScrollIntoView() {
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  onTestFinished(() => {
+    Element.prototype.scrollIntoView = original;
+  });
+}
+
 describe('App phase links', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
 
@@ -4736,12 +4744,52 @@ describe('App phase links', () => {
     expect(await screen.findByRole('link', { name: 'retry.go' })).toHaveFocus();
   });
 
-  it('resumes Next to decide at the saved suggestion after Back from a phase link', async () => {
-    const original = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = vi.fn();
-    onTestFinished(() => {
-      Element.prototype.scrollIntoView = original;
+  const reviewWithPhaseLink = async () => {
+    stubScrollIntoView();
+    const current = session({
+      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
     });
+    const thread = hostThread();
+    setup([current], {
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'file', path: thread.path }]),
+        session: current,
+      }),
+      'reviews.get': () => reviewView(concerns([thread, 'needs_you'])),
+      'files.locate': () => [{ root: '/work/widgets-api', path: thread.path }],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    return { user, path: thread.path };
+  };
+
+  it('restores the selected concern on Back when a phase link reopens the same file', async () => {
+    const { user, path } = await reviewWithPhaseLink();
+    await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+    const concern = await screen.findByRole('button', { name: /retry\.go · line 20/ });
+    await user.click(concern);
+    expect(concern).toHaveAttribute('aria-current', 'true');
+    await user.click(screen.getByRole('tab', { name: /Phases/ }));
+    const link = await screen.findByRole('link', { name: path });
+    await user.click(link);
+    await waitFor(() => expect(concern).not.toHaveAttribute('aria-current', 'true'));
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(link).toHaveFocus());
+    await user.click(screen.getByRole('tab', { name: /Your review/ }));
+    expect(concern).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('skips the same file on Back when no concern was selected before the phase link', async () => {
+    const { user, path } = await reviewWithPhaseLink();
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('link', { name: path }));
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    expect(await screen.findByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+  });
+
+  it('resumes Next to decide at the saved suggestion after Back from a phase link', async () => {
+    stubScrollIntoView();
     const current = session({
       review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
     });
@@ -6232,15 +6280,9 @@ describe('App: starting a session', () => {
     expect(others).toHaveFocus();
   });
 
-  it('returns to Your review after opening a whole PR concern in Reviews', async ({
-    onTestFinished,
-  }) => {
+  it('returns to Your review after opening a whole PR concern in Reviews', async () => {
     localStorage.setItem('sessionhub.lastSession', reviewed.id);
-    const original = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = vi.fn();
-    onTestFinished(() => {
-      Element.prototype.scrollIntoView = original;
-    });
+    stubScrollIntoView();
     const text = 'Move the retry to the queue.';
     const thread = hostThread();
     setupReview(
@@ -6274,6 +6316,7 @@ describe('App: starting a session', () => {
 
   it('clears the current concern when Back restores another file', async () => {
     localStorage.setItem('sessionhub.lastSession', reviewed.id);
+    stubScrollIntoView();
     const other = hostThread({ path: 'backoff.go', line: 5 });
     setupReview(
       async () => reviewed,
