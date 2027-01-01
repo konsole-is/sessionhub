@@ -272,7 +272,7 @@ function reviewPhases(
   }
   const manual =
     wait === 'review' &&
-    following.permission === 'after_review' &&
+    following.permission !== null &&
     !review.reviewedHead &&
     hostData.sentReviews.length === 0;
   const current = reviewed && !manual ? changes : first;

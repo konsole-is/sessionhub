@@ -903,18 +903,21 @@ describe('the phases of autoreview', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Review changes', 'doing']);
   });
 
-  it('waits for the first manual review when the owner takes back a clean draft', async () => {
-    await pr.change({ isDraft: true });
-    await report();
-    await pr.assess({ outcome: 'approve', reason: 'Everything is settled.' });
-    await pr.world.env.client.request('reviews.setPermission', {
-      sessionId: pr.world.session.id,
-      permission: 'after_review',
-    });
-    await pr.change({ isDraft: false });
-    expect((await pr.world.view()).approval?.waitsOn).toBe('review');
-    expect(await phases()).toContainEqual(['Review the pull request', 'waiting']);
-  });
+  it.each(['ask', 'after_review'] as const)(
+    'waits for the first manual review when the owner takes back a clean draft (%s)',
+    async (permission) => {
+      await pr.change({ isDraft: true });
+      await report();
+      await pr.assess({ outcome: 'approve', reason: 'Everything is settled.' });
+      await pr.world.env.client.request('reviews.setPermission', {
+        sessionId: pr.world.session.id,
+        permission,
+      });
+      await pr.change({ isDraft: false });
+      expect((await pr.world.view()).approval?.waitsOn).toBe('review');
+      expect(await phases()).toContainEqual(['Review the pull request', 'waiting']);
+    },
+  );
 
   it('skips the wait for a clean approval and checks again after a push', async () => {
     await report();
