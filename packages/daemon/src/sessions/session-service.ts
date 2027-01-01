@@ -1857,6 +1857,7 @@ export class SessionService {
       : undefined;
     return {
       connected: watch?.connected,
+      ...(watch && { stillIdle: watch.idle }),
       inUse() {
         return (
           !before || (before.length > 0 && !watch?.idle()) || !isDeepStrictEqual(before, claims())
@@ -2443,7 +2444,9 @@ export class SessionService {
       () => {
         if (!checkout.unchanged(gemini.connected ? sessionId : undefined)) return false;
         sessionUses = gemini.inUse() || otherSessionUses();
-        return !this.startsClosed && !sessionUses && !reserved() && !isHeldOpen(folder);
+        if (this.startsClosed || sessionUses || reserved() || isHeldOpen(folder)) return false;
+        sessionUses = !!gemini.stillIdle && !gemini.stillIdle();
+        return !sessionUses;
       },
       refresh,
     );

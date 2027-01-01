@@ -650,6 +650,16 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(join(home, 'conversation.input'))).toBe(false);
       });
 
+      const sendConversationStatus = () => {
+        const command = readFileSync(join(home, 'conversation.command'), 'utf8');
+        return (
+          spawnSync(command, {
+            shell: true,
+            input: readFileSync(join(home, 'conversation')),
+          }).status === 0
+        );
+      };
+
       const pauseReport = async () => {
         const ready = join(home, 'reading');
         const preload = join(home, 'preload.cjs');
@@ -665,13 +675,7 @@ describe('starting agents and typing to them', () => {
           await closed;
         });
         await waitFor(() => existsSync(ready));
-        const sendIdle = () => {
-          const result = spawnSync(command, {
-            shell: true,
-            input: readFileSync(join(home, 'conversation')),
-          });
-          expect(result.status).toBe(0);
-        };
+        const sendIdle = () => expect(sendConversationStatus()).toBe(true);
         return { sendIdle, child, closed };
       };
 
@@ -734,12 +738,7 @@ describe('starting agents and typing to them', () => {
           });
           const report = async () => {
             conversation(update);
-            const command = readFileSync(join(home, 'conversation.command'), 'utf8');
-            const result = spawnSync(command, {
-              shell: true,
-              input: readFileSync(join(home, 'conversation')),
-            });
-            reported = result.status === 0;
+            reported = sendConversationStatus();
             return [];
           };
           let reported = false;
@@ -755,6 +754,38 @@ describe('starting agents and typing to them', () => {
             scan.mockImplementationOnce(report);
             await daemon.sessions.archive(id, 'archive');
             expect(existsSync(cwd)).toBe(true);
+          }
+          expect(reported).toBe(true);
+        },
+      );
+
+      it.each([
+        ['manual', 'approval', { tool_confirmation_pending: true }],
+        ['automatic', 'approval', { tool_confirmation_pending: true }],
+        ['manual', 'subagent', { subagents: [{ status: 'running' }] }],
+        ['automatic', 'subagent', { subagents: [{ status: 'running' }] }],
+      ] as const)(
+        'keeps the checkout during %s cleanup when a late %s arrives in the final folder check',
+        async (mode, _, update) => {
+          const held = vi.spyOn(folderUse, 'isHeldOpen').mockReturnValue(false);
+          onTestFinished(() => held.mockRestore());
+          let reported = false;
+          if (mode === 'automatic') held.mockReturnValueOnce(false);
+          held.mockImplementationOnce(() => {
+            conversation(update);
+            reported = sendConversationStatus();
+            return false;
+          });
+          if (mode === 'manual') {
+            const { path, remove } = await archivedWorktree();
+            conversation();
+            await expect(remove()).rejects.toThrow(/Antigravity/);
+            expect(existsSync(join(path, '.git'))).toBe(true);
+          } else {
+            const { id, cwd, status } = await geminiWorktree();
+            await status(0);
+            await daemon.sessions.archive(id, 'archive');
+            expect(existsSync(join(cwd, '.git'))).toBe(true);
           }
           expect(reported).toBe(true);
         },
