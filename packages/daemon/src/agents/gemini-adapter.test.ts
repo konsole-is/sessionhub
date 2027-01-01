@@ -548,7 +548,6 @@ it.each(
   async ({ state, activity }) => {
     const a = await start();
     if (state !== 'starting') await a.status('a');
-    await daemon.host.refreshForeground();
     const fork = state === 'fork';
     const approval = activity === 'approval';
     const sample = approval ? { tool_confirmation_pending: true } : { agent_state: activity };
@@ -5547,7 +5546,11 @@ it.each(['at startup', 'after idle', 'after a missed Stop'])(
 
 async function delayRefresh<T>(send: () => Promise<T>, during: () => Promise<unknown>) {
   const pending = Promise.withResolvers<void>();
-  const refresh = vi.spyOn(daemon.sessions, 'refreshAgents').mockReturnValueOnce(pending.promise);
+  const refreshAgents = daemon.sessions.refreshAgents.bind(daemon.sessions);
+  const refresh = vi.spyOn(daemon.sessions, 'refreshAgents').mockImplementationOnce(async () => {
+    await pending.promise;
+    await refreshAgents();
+  });
   const old = send();
   try {
     await waitFor(() => refresh.mock.calls.length > 0);
