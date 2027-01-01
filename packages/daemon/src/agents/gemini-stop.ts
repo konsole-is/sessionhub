@@ -37,7 +37,7 @@ export function geminiIdle(state: Conversation | undefined, conversationId: stri
   );
 }
 
-interface ArchivedConversation {
+interface StoppedConversation {
   conversationId: string;
   transcriptPath: string | null;
 }
@@ -60,7 +60,7 @@ const startupStatus = idleStatus.extend({
   agent_state: z.enum(['authenticating', 'initializing']),
 });
 
-function idleReports(file: string, { conversationId, transcriptPath }: ArchivedConversation) {
+function idleReports(file: string, { conversationId, transcriptPath }: StoppedConversation) {
   const data = readRegularFile(file, 256 * 1024);
   if (!data) return;
   const text = data.bytes.toString('utf8');
@@ -115,12 +115,14 @@ function statusSettings(file: string) {
 
 /**
  * Watch without sending input. Check the connection after setup and read idle
- * immediately before removal. Keep the watch open until Git finishes.
+ * just before archiving or removing a worktree. For removal, watch from outside
+ * the worktree until Git finishes.
  */
-export async function watchArchivedGemini(
-  conversations: ArchivedConversation[],
+export async function watchStoppedGemini(
+  conversations: StoppedConversation[],
   environment: NodeJS.ProcessEnv,
-  mainCheckout?: string,
+  folder: string | undefined,
+  canStart: () => boolean,
   timeoutMs = 5000,
 ) {
   if (!conversations.length) return;
@@ -130,9 +132,9 @@ export async function watchArchivedGemini(
     await using resources = new AsyncDisposableStack();
     const dir = resources.use(mkdtempDisposableSync(join(tmpdir(), 'sessionhub-agy-')));
     // The session's own checkout can disappear before its other workspaces.
-    const cwd = mainCheckout ?? dir.path;
-    const connected = () => geminiServerRunning(environment, cwd, timeoutMs);
-    if (!(await connected())) return;
+    const cwd = folder ?? dir.path;
+    const connected = async () => canStart() && geminiServerRunning(environment, cwd, timeoutMs);
+    if (!(await connected()) || !canStart()) return;
     const checks: { id: string; idle: () => boolean | undefined }[] = [];
     resources.defer(async () => {
       for (const { id } of checks) client.kill(id);

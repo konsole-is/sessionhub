@@ -20,7 +20,7 @@ const phases: Phase[] = [
       {
         title: 'Add a retry with backoff',
         state: 'done',
-        links: [{ kind: 'file', path: 'src/restore.ts' }],
+        links: [{ kind: 'file', path: 'docs/retry-design.md' }],
       },
       { title: 'Test the retry limits', state: 'doing' },
       {

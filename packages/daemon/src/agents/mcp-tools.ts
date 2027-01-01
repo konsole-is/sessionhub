@@ -53,7 +53,7 @@ import {
   openStatus,
   unexcused,
 } from './done-check.ts';
-import { phaseLinkText, readPhaseLink } from './phase-links.ts';
+import { isSourceFile, omitSourceLinks, phaseLinkText, readPhaseLink } from './phase-links.ts';
 import type { UpdateEntry } from '../review-sessions/author-update.ts';
 import type { AssessmentInput } from '../review-sessions/review-follower.ts';
 import type { ThemeProposals } from '../themes/theme-proposals.ts';
@@ -853,6 +853,7 @@ export class McpTools {
         : none;
     }
     const artifacts = this.store.artifactsOf([session.id]);
+    omitSourceLinks(status.phases, artifacts);
     return JSON.stringify(
       {
         summary: status.summary,
@@ -875,13 +876,15 @@ export class McpTools {
     args: z.infer<typeof toolSchemas.report_status>,
   ): string {
     const artifacts = this.store.artifactsOf([session.id]);
+    const linkable = artifacts.filter((a) => !a.path || !isSourceFile(a.path));
     const reported = (args.phases ?? []).map((phase) => ({
-      ...modelStep(phase, artifacts),
-      ...(phase.items ? { items: phase.items.map((item) => modelStep(item, artifacts)) } : {}),
+      ...modelStep(phase, linkable),
+      ...(phase.items ? { items: phase.items.map((item) => modelStep(item, linkable)) } : {}),
     }));
     const previous = this.store.getStatus(session.id);
     const history = keepPhaseHistory(previous?.phases ?? [], reported);
     const kept = history.kept;
+    const omittedSource = omitSourceLinks(history.phases, artifacts);
     const { phases, refused } = linkPhases(this.projects, this.store, session, history.phases);
     const review = isReviewSession(this.store, session.id);
     const briefing = args.briefing && review ? toBriefing(args.briefing) : null;
@@ -924,6 +927,11 @@ export class McpTools {
       .map((artifact) => artifact.url);
     return [
       'Status recorded.',
+      ...(omittedSource
+        ? [
+            'Skipped source file links. Use explain_changes for code and link only results the owner needs to open.',
+          ]
+        : []),
       ...(kept.length > 0
         ? [
             `Kept from the earlier report, because this one left them out: ${kept.join('; ')}. Send them in your next report.`,

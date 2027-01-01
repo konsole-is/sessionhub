@@ -4342,9 +4342,10 @@ it.each([
     const a = await start();
     await a.status('a');
     await invoke('a');
-    const stopAt = Date.now() + 1;
-    const acceptedAt = stopAt + offset;
+    let acceptedAt: number | undefined;
     const send = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async (delivery) => {
+      const stopAt = Date.now() + 1;
+      acceptedAt = stopAt + offset;
       await waitFor(() => Date.now() > stopAt + 1);
       await hook('a', 'Stop', { fullyIdle, terminationReason, continuationActive: true }, stopAt);
       delivery.onAccepted?.(acceptedAt);
