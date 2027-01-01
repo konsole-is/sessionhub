@@ -129,6 +129,7 @@ export function reviewProgress(
 
 /** Whether feedback still needs a response despite the approval on the host. */
 function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
+  const concerns = concernsOf(review, moment);
   const { assessment } = review.following;
   const latest = review.hostData.sentReviews.findLast(({ state }) => state === 'approved');
   if (
@@ -141,15 +142,14 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
       ([, found]) => found.at === assessment.at && found.decision !== 'settled',
     );
     const resolved = outstanding.every(([id]) => {
-      const mark = review.concernMarks[id];
-      if (mark?.group === 'settled' && mark.at >= assessment.at) return true;
+      if (concerns.some((concern) => concern.id === id && concern.settledBy === 'you')) return true;
       return review.following.points.some(
         (point) => point.id === id && point.removed && (point.changedAt ?? 0) >= assessment.at,
       );
     });
     if (outstanding.length === 0 || !resolved) return true;
   }
-  const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
+  const open = concerns.filter(({ group }) => group !== 'settled');
   if (open.length === 0) return false;
   const approval = ownApproval(review);
   if (!approval || lastRoundAt(review) > approval.submittedAt) return true;
@@ -230,7 +230,7 @@ function reviewPhases(
     turn === 'agent' ||
     turn === 'stopped' ||
     moment.sendsRound ||
-    review.suggestions?.state === 'asked';
+    (moment.agentRuns && review.suggestions?.state === 'asked');
   const needsOwner = calls.length > 0 || moment.unsent.suggestions > 0;
   const phases = [first, author, changes, approve];
   const { writing } = moment;

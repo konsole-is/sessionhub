@@ -224,6 +224,13 @@ describe('the phases of a review session', manyGitCommands, () => {
     });
     await client.request('reviews.propose', { sessionId });
     expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    const stopped = vi.spyOn(daemon.sessions, 'agentRunning').mockReturnValue(false);
+    try {
+      await poll([]);
+      expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    } finally {
+      stopped.mockRestore();
+    }
     daemon.reviewSessions.turnEnded(sessionId, false);
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
   });
@@ -292,6 +299,25 @@ describe('the phases of a review session', manyGitCommands, () => {
       settled: true,
     });
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+  });
+
+  it('recognizes a resolution on the host after approval', async () => {
+    await report();
+    const approval = world.ownReview(
+      'R_2',
+      'APPROVED',
+      world.env.repo.head,
+      new Date().toISOString(),
+    );
+    const reviews = { nodes: [...world.ownReviews(), approval] };
+    await poll([], { reviews });
+    const comments = [asked(), comment('answer', world.author, 'I will fix it.')];
+    await poll([thread('T_1', comments)], { reviews });
+    await assess({ concerns: [decide('T_1', { decision: 'waiting' })], outcome: 'wait' });
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    const { concerns } = await poll([thread('T_1', comments, 'owner')], { reviews });
+    expect(concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
   });
 
   it('waits for a promised fix after approval even without an open thread', async () => {
