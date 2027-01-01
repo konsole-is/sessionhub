@@ -287,6 +287,7 @@ export class ReviewPoller {
     { state, baseRefName: name, closedAt, viewerReviews }: PullRequestSnapshot['detail'],
     head: string | null,
     tip: string | null,
+    at: number,
   ) {
     return this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
@@ -298,6 +299,7 @@ export class ReviewPoller {
         const headRefOid = head ?? previousHead ?? current.head;
         if (
           openTarget?.name === name &&
+          openTarget.tip === tip &&
           openTarget.mergeBase === null &&
           headRefOid === hostData.headRefOid &&
           current.state === state
@@ -323,7 +325,7 @@ export class ReviewPoller {
             ...stored,
             headRefOid,
             closedAt: null,
-            openTarget: { name, mergeBase: null },
+            openTarget: { ...observedTarget(openTarget, name, tip, at), mergeBase: null },
           },
         });
       } else {
@@ -332,10 +334,14 @@ export class ReviewPoller {
           (!closedAt || !hostData.closedAt || hostData.closedAt === closedAt);
         const previous = sameClosure ? baseAtClosure : undefined;
         const headRefOid = head ?? (previous && previousHead);
-        const at = closedAt ?? (sameClosure ? hostData.closedAt : null);
+        const ended = closedAt ?? (sameClosure ? hostData.closedAt : null);
         const captured = {
-          name: previous?.name ?? name,
-          tip: previous ? commit(previous.tip) : tip,
+          ...observedTarget(
+            previous ?? openTarget,
+            previous?.name ?? name,
+            previous ? commit(previous.tip) : tip,
+            at,
+          ),
           mergeBase:
             headRefOid && headRefOid === previousHead ? (previous?.mergeBase ?? null) : null,
         };
@@ -343,7 +349,7 @@ export class ReviewPoller {
           previous &&
           previous.tip === captured.tip &&
           headRefOid === previousHead &&
-          at === hostData.closedAt
+          ended === hostData.closedAt
         )
           return current;
         this.store.updateReview(sessionId, {
@@ -352,7 +358,7 @@ export class ReviewPoller {
           hostData: {
             ...stored,
             ...(headRefOid && { headRefOid }),
-            closedAt: at,
+            closedAt: ended,
             baseAtClosure: captured,
           },
         });
@@ -380,12 +386,14 @@ export class ReviewPoller {
     const baseTip = commit(detail.baseRefOid);
     const merge = detail.state === 'merged' ? commit(read.status.mergeCommitOid) : null;
     const reportedHead = commit(detail.headRefOid);
-    const snapshot = await this.captureTarget(sessionId, start, detail, reportedHead, baseTip);
+    const at = Date.now();
+    const snapshot = await this.captureTarget(sessionId, start, detail, reportedHead, baseTip, at);
     if (!snapshot) return;
     const closure = open ? undefined : snapshot.hostData.baseAtClosure;
     const head = closure ? commit(snapshot.hostData.headRefOid) : reportedHead;
     const tip = closure ? commit(closure.tip) : baseTip;
     const baseRefName = closure?.name ?? detail.baseRefName;
+    const observed = observedTarget(closure ?? snapshot.hostData.openTarget, baseRefName, tip, at);
     const newest = newestReview(snapshot, read);
     const reviewed = commit(newest?.commitOid);
     const newReview = reviewed !== null && hasNewReview(snapshot, read, viewer);
@@ -436,10 +444,12 @@ export class ReviewPoller {
         this.log(`the head ${head} of ${review.url} has no commit in common with its base`);
       // A write after the read stored something that the read does not have.
       const readIsNewer = this.reviews.writes(sessionId) === start.writes;
-      const openTarget =
-        tip || baseRefName !== current.baseRefName || !readIsNewer
-          ? { name: baseRefName, mergeBase: readIsNewer ? openBase : null }
-          : current.hostData.openTarget;
+      const sameBranch = baseRefName === current.baseRefName;
+      let openTarget = current.hostData.openTarget;
+      if (readIsNewer && sameBranch && openBase === current.base)
+        openTarget = { name: baseRefName, mergeBase: openBase };
+      else if (tip || !sameBranch || !readIsNewer)
+        openTarget = { ...observed, mergeBase: readIsNewer ? openBase : null };
       const target = closure
         ? {
             baseAtClosure: {
@@ -450,7 +460,6 @@ export class ReviewPoller {
         : openTarget
           ? { openTarget }
           : {};
-      const sameBranch = baseRefName === current.baseRefName;
       const patch: Partial<ReviewRecord> = {};
       if (read.title !== current.title) patch.title = read.title;
       if (detail.state !== current.state) patch.state = detail.state;
@@ -523,16 +532,24 @@ export class ReviewPoller {
         : current;
       let reviewedBase = (await reviewedBaseOf(reviewOfRead)) ?? reviewOfRead.reviewedBase;
       let baseMoved = !sameBranch;
-      if (isNew && reviewTip && sameBranch) {
-        reviewedBase = (await mergeBase(current.mainCheckout, reviewed, reviewTip)) ?? reviewTip;
+      const approved = listed.findLast(({ state }) => state === 'approved');
+      // An earlier read can have seen this target but failed to fetch it.
+      const approvedDuringFetch =
+        observed.observedAt < at &&
+        approved &&
+        approved.id === newest?.id &&
+        approved.commitOid === head &&
+        approved.submittedAt > observed.observedAt;
+      if (isNew && reviewTip && (sameBranch || approvedDuringFetch)) {
+        const base = await mergeBase(current.mainCheckout, reviewed, reviewTip);
+        reviewedBase = base ?? reviewTip;
         // The base branch took commits that the pull request had at the pinned head.
-        baseMoved = await mergeBaseMoved(current, reviewTip);
+        baseMoved = approvedDuringFetch ? !base : await mergeBaseMoved(current, reviewTip);
       }
       // Nothing says which base the owner saw. Without a difference to its base, the review
       // covers no file, so each file of the pull request counts as changed.
       if (isNew && baseMoved) reviewedBase = reviewed;
       if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
-      const approved = listed.findLast(({ state }) => state === 'approved');
       if (isNew) {
         const following = patch.following ?? this.followingOf(sessionId);
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
@@ -541,7 +558,7 @@ export class ReviewPoller {
           following.retargetedAt !== undefined &&
           approved.submittedAt <= following.retargetedAt;
         const needsCheck = predatesTarget && newest?.id === approved.id;
-        const reviewedBaseRef = sameBranch && !needsCheck ? current.baseRefName : null;
+        const reviewedBaseRef = !baseMoved && !needsCheck ? baseRefName : null;
         patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
         if (needsCheck) {
           const { assessment } = following;
@@ -659,9 +676,20 @@ export class ReviewPoller {
       const following = {
         ...this.followingOf(sessionId),
         ...codeAfter(changed, { base, head }),
-        retargetedAt: Date.now(),
+        retargetedAt: current.hostData.openTarget?.observedAt ?? Date.now(),
       };
-      this.store.updateReview(sessionId, { base, baseRefName, following });
+      this.store.updateReview(sessionId, {
+        base,
+        baseRefName,
+        following,
+        hostData: {
+          ...current.hostData,
+          openTarget: {
+            name: baseRefName,
+            mergeBase: current.hostData.openTarget?.mergeBase ?? null,
+          },
+        },
+      });
       this.clearReviewed(sessionId, changed);
       await this.reviews.outdateOutsideDiffNow(sessionId);
       return true;
@@ -717,7 +745,8 @@ export class ReviewPoller {
         ...codeAfter(changed, { base, head }),
         headAt: Date.now(),
       };
-      if (retargeted) following.retargetedAt = following.headAt;
+      if (retargeted)
+        following.retargetedAt = current.hostData.openTarget?.observedAt ?? following.headAt;
       // The owner can review a new head on the host before sessionhub pins it.
       if (current.reviewedHead === head) following.reviewedCode = following.code;
       const readIsNewer = this.reviews.writes(sessionId) === start.writes;
@@ -773,6 +802,16 @@ async function atMost(work: Promise<void>, ms: number): Promise<void> {
     timer = setTimeout(resolve, ms);
   });
   await Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+function observedTarget(
+  previous: ReviewHostData['openTarget'],
+  name: string,
+  tip: string | null,
+  at: number,
+) {
+  const same = previous?.name === name && previous.tip === tip;
+  return { name, tip, observedAt: same ? (previous.observedAt ?? at) : at };
 }
 
 async function mergeBaseMoved({ mainCheckout, head, base }: ReviewRecord, tip: string) {

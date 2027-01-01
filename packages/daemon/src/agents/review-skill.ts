@@ -167,6 +167,9 @@ The \`note\` tells the owner what you found, in the words of the domain, such as
 stop after 5 attempts now. The delay between them is still fixed." Do not write what you did.
 When a reply to the author helps, put it in \`suggested_reply\`. The owner sends it, or not.
 
+Set \`concerns_only\` to true only when settling the listed concerns would leave nothing else
+to do. Leave it out if the pull request also needs a separate fix or decision.
+
 ### Before the owner's review
 
 The owner can let you approve a pull request that they did not review. The message then says

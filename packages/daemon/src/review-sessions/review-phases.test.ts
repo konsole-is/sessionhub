@@ -569,7 +569,21 @@ describe('the phases of a review session', manyGitCommands, () => {
     await poll([], { reviews });
     const comments = [asked(), comment('answer', world.author, 'I will fix it.')];
     await poll([thread('T_1', comments)], { reviews });
-    await assess({ concerns: [decide('T_1', { decision: 'waiting' })], outcome: 'wait' });
+    const { following, head, baseRefName, base } = world.record();
+    await world.env.daemon.mcp.call(
+      { sessionEnv: world.session.id, parentPid: 0 },
+      'assess_review',
+      {
+        message: following.message,
+        head,
+        base_branch: baseRefName,
+        base,
+        concerns: [decide('T_1', { decision: 'waiting' })],
+        concerns_only: true,
+        outcome: 'wait',
+        reason: 'Only the requested change remains.',
+      },
+    );
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
     const { concerns } = await poll([thread('T_1', comments, 'owner')], { reviews });
     expect(concerns).toMatchObject([{ group: 'settled', settledBy: 'you' }]);
@@ -672,7 +686,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         answers: [],
         commits: [],
       };
-      await assess({ comments: [{ id: 'mine', points: [point] }] });
+      await assess({ comments: [{ id: 'mine', points: [point] }], concerns_only: true });
       if (action === 'restored') {
         const id = (await world.view()).concerns![0]!.id;
         const edit = (action: 'remove' | 'restore') =>
@@ -686,7 +700,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
         await edit('restore');
         await poll([], { ...talk, ...approved });
-        await assess({ concerns: [decide(id, { decision: 'waiting' })] });
+        await assess({ concerns: [decide(id, { decision: 'waiting' })], concerns_only: true });
       }
       const { concerns } = await world.view();
       expect(concerns).toMatchObject([{ group: 'waiting' }]);
@@ -2765,6 +2779,94 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(step().state).toBe('done');
     },
   );
+
+  it.each([false, true])(
+    'keeps a separate fix open after the owner resolves a thread (reassessed %s)',
+    async (reassessed) => {
+      const { daemon, client, repo } = world.env;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: world.session.id,
+      });
+      const approval = world.ownReview('R_2', 'APPROVED', repo.head, new Date().toISOString());
+      const reviews = { nodes: [...world.ownReviews(), approval] };
+      await poll([], { reviews });
+      const comments = [asked(), comment('answer', world.author, 'I will fix it.')];
+      await poll([thread('T_1', comments)], { reviews });
+      await assess({
+        concerns: [decide('T_1', { decision: 'waiting' })],
+        outcome: 'wait',
+        reason: 'The author also needs to fix the export of blank rows.',
+      });
+      const resolved = thread('T_1', comments, 'owner');
+      await poll([resolved], { reviews });
+      expect(await turn()).toBe('author');
+      expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+      if (reassessed)
+        await assess({
+          concerns: [decide('T_1')],
+          outcome: 'approve',
+          reason: 'Both fixes work.',
+        });
+      await poll([resolved], { reviews, ...closePullRequest('CLOSED') });
+      await status();
+      expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe(
+        reassessed ? 'done' : 'waiting',
+      );
+    },
+  );
+
+  it.each([
+    ['same head', 'first fetch'],
+    ['new head', 'first fetch'],
+    ['same head', 'during retry'],
+    ['new head', 'during retry'],
+    ['new head', 'after retry'],
+    ['same head', 'closed on retry'],
+    ['new head', 'different tip'],
+  ])('counts an approval made while fetching only for that target (%s, %s)', async (push, when) => {
+    const { daemon, client, repo } = world.env;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: world.session.id,
+    });
+    const empty = { nodes: [] };
+    await poll([], { reviews: empty });
+    const headRefOid =
+      push === 'new head' ? world.push({ 'changed.txt': 'one\nTHREE\nthree\n' }) : repo.head;
+    const target = { headRefOid, baseRefName: 'develop', baseRefOid: repo.baseTip };
+    const fetch = vi.mocked(fetchCommits);
+    const original = fetch.getMockImplementation()!;
+    let approvedAt = 0;
+    fetch.mockImplementationOnce(async (...args) => {
+      const before = Date.now();
+      await waitFor(() => Date.now() > before);
+      approvedAt = Date.now();
+      await waitFor(() => Date.now() > approvedAt);
+      return when === 'first fetch' ? original(...args) : false;
+    });
+    await poll([], { ...target, reviews: empty });
+    expect(approvedAt).toBeGreaterThan(0);
+    const reviews = {
+      nodes: [world.ownReview('R_1', 'APPROVED', headRefOid, new Date(approvedAt).toISOString())],
+    };
+    if (when === 'after retry') await poll([], { ...target, reviews: empty });
+    if (when === 'different tip') target.baseRefOid = repo.head;
+    if (when !== 'closed on retry') {
+      await poll([], { ...target, reviews });
+      await status();
+      expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe(
+        when === 'different tip' ? 'next' : 'done',
+      );
+    }
+    await poll([], { ...target, reviews, ...closePullRequest('CLOSED') });
+    await status();
+    expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe(
+      when === 'different tip' ? 'waiting' : 'done',
+    );
+  });
 });
 
 describe('the phases of autoreview', manyGitCommands, () => {

@@ -144,6 +144,8 @@ export interface Assessment {
   reason: string;
   authorDone: boolean;
   authorAsks: boolean;
+  /** The ids of the outstanding concerns, only when they account for all remaining work. */
+  blockingConcerns?: string[];
   /** The ids of the concerns that the agent asked the owner about. */
   asked: string[];
   /** `Heard.comments` that the agent knew. */

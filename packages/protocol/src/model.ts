@@ -1607,6 +1607,14 @@ export type ReviewReplyTarget =
   | { kind: 'point'; id: string }
   | { kind: 'pullRequest' };
 
+interface ReviewTarget {
+  name: string;
+  mergeBase: string | null;
+  tip?: string | null;
+  /** When the host first reported this branch and tip, before fetching the commits. */
+  observedAt?: number;
+}
+
 /** What the code host holds of a pull request under review, beside its threads. */
 export interface ReviewHostData {
   /** The login of the owner, or null before a read gave it. */
@@ -1614,9 +1622,9 @@ export interface ReviewHostData {
   /** The latest head reported by the host. A closed PR can be pinned to an earlier commit. */
   headRefOid?: string;
   /** The target of the open PR. A null merge base still needs verification. */
-  openTarget?: { name: string; mergeBase: string | null };
+  openTarget?: ReviewTarget;
   /** The first target seen at closure. A missing merge base leaves approval unverified. */
-  baseAtClosure?: { name: string; tip?: string | null; mergeBase: string | null };
+  baseAtClosure?: ReviewTarget;
   /** The comments on the whole pull request, oldest first. */
   comments: HostComment[];
   /** The reviews of other people that have a text, oldest first. */

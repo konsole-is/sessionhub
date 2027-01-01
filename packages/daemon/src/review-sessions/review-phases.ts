@@ -301,14 +301,8 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
     assessment.outcome !== 'approve' &&
     assessment.at > latest.submittedAt
   ) {
-    const outstanding = Object.entries(review.following.concerns).filter(
-      ([, found]) => found.at === assessment.at && found.decision !== 'settled',
-    );
-    if (
-      outstanding.length === 0 ||
-      outstanding.some(([id]) => open.some((concern) => concern.id === id))
-    )
-      return true;
+    const outstanding = assessment.blockingConcerns;
+    if (!outstanding?.length || open.some(({ id }) => outstanding.includes(id))) return true;
   }
   if (open.length === 0) return false;
   const approval = ownApproval(review);

@@ -86,6 +86,7 @@ export interface AssessmentInput {
   comments: Array<{ id: string; points: Array<FindingInput & { text: string; quote: string }> }>;
   outcome: ReviewOutcome;
   reason: string;
+  concerns_only?: boolean;
   author_asks: boolean;
   author_done: boolean;
   /** The ids of the concerns and of the comments that the owner answered in the chat. */
@@ -395,6 +396,12 @@ export class ReviewFollower {
         );
       const decided = current.filter(({ id }) => decisions.has(id));
       const unsettled = decided.filter(({ id }) => decisions.get(id)!.decision !== 'settled');
+      const concernsOnly =
+        input.concerns_only &&
+        (input.outcome === 'wait' || input.outcome === 'ask_owner') &&
+        !input.author_asks &&
+        replies.length === 0 &&
+        unsettled.length > 0;
       const closed = unsettled.filter(({ id, thread }) => {
         const { decision, suggested_reply } = decisions.get(id)!;
         const byOther = thread?.resolved && !resolvedByReviewer(thread, review);
@@ -497,6 +504,7 @@ export class ReviewFollower {
           reason: input.reason,
           authorAsks: input.author_asks,
           authorDone: input.author_done,
+          ...(concernsOnly && { blockingConcerns: unsettled.map(({ id }) => id) }),
           asked: [...decisions].flatMap(([id, { decision }]) =>
             decision === 'ask_owner' ? id : [],
           ),

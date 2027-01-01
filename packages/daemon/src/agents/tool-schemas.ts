@@ -590,6 +590,12 @@ export const toolSchemas = {
       .describe(
         'Why, for the owner, in one to three plain sentences. For review_again: what changed, and the files to look at.',
       ),
+    concerns_only: z
+      .boolean()
+      .optional()
+      .describe(
+        'True only when settling the listed concerns would leave no other work or decision.',
+      ),
     author_asks: z
       .boolean()
       .default(false)
