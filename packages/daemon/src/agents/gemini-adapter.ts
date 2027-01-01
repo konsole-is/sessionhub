@@ -55,7 +55,7 @@ interface Launch {
   claim?: {
     conversationId: string;
     pending: boolean;
-    parentIdle: boolean;
+    parentActive: boolean;
     toolConfirmationPending: boolean;
     backgroundAt?: number;
   };
@@ -360,7 +360,7 @@ export class GeminiAdapter {
     const claim = {
       conversationId,
       pending: true,
-      parentIdle: agentState === 'idle',
+      parentActive,
       toolConfirmationPending,
       backgroundAt: confirmsWork(ownerLaunch ?? launch) ? reportedAt : undefined,
     };
@@ -557,7 +557,7 @@ export class GeminiAdapter {
       !!launch &&
       (launch.reconnect !== undefined ||
         this.inputPending(launch) ||
-        this.pendingClaim(launch)?.toolConfirmationPending === true ||
+        this.pendingClaim(launch)?.parentActive === true ||
         this.latestBackgroundAt(launch) !== undefined)
     );
   }

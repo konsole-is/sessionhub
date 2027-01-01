@@ -539,15 +539,21 @@ it.each([
   },
 );
 
-it.each(['starting', 'idle', 'fork'])(
-  'checks the matching approval during Gemini status refresh (%s)',
-  async (state) => {
+it.each(
+  ['starting', 'idle', 'fork'].flatMap((state) =>
+    ['approval', 'working', 'tool_use', 'reviewing'].map((activity) => ({ state, activity })),
+  ),
+)(
+  'checks matching parent activity during Gemini status refresh ($state, $activity)',
+  async ({ state, activity }) => {
     const a = await start();
     if (state !== 'starting') await a.status('a');
     await daemon.host.refreshForeground();
     const fork = state === 'fork';
+    const approval = activity === 'approval';
+    const sample = approval ? { tool_confirmation_pending: true } : { agent_state: activity };
     await delayRefresh(
-      () => a.status(fork ? 'fork' : 'a', { tool_confirmation_pending: true }),
+      () => a.status(fork ? 'fork' : 'a', sample),
       async () => {
         expect(a.session().state).toBe(fork ? 'idle' : state);
         const { safe, midTurn } = await daemon.sessions.restartStatus();
@@ -558,7 +564,10 @@ it.each(['starting', 'idle', 'fork'])(
         job.mockRestore();
       },
     );
-    expect(a.session().attentionKind).toBe(fork ? null : 'permission');
+    expect(a.session()).toMatchObject({
+      state: fork ? 'idle' : approval ? 'needs_you' : 'working',
+      attentionKind: !fork && approval ? 'permission' : null,
+    });
     expect((await daemon.sessions.restartStatus()).safe).toBe(fork);
     await a.status('a');
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
