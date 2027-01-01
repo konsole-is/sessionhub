@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -62,7 +62,7 @@ it.skipIf(process.platform === 'win32')(
       const [terminal] = await client.request('terminals.list', { sessionId });
       const type = (data: string) =>
         client.request('terminals.write', { terminalId: terminal!.id, data });
-      await type('stop\r');
+      writeFileSync(join(home, 'finish-turn'), '');
       await waitFor(
         async () => (await overview()).session.state === 'needs_you',
         'Missing question',

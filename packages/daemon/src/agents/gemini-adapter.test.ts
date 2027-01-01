@@ -4271,20 +4271,24 @@ it.each(['Stop', 'idle status', 'Stop without a partial Stop'])(
   },
 );
 
-it.skipIf(process.platform === 'win32')(
-  'keeps the current report when a follow-up is accepted before Stop',
-  async () => {
+it.skipIf(process.platform === 'win32').each(['before', 'after'])(
+  'keeps only a Done report for the accepted follow-up at Stop (report %s input)',
+  async (timing) => {
     const a = await start();
     await a.status('a');
     await invoke('a');
-    await call('a', 'end_turn', completionReport);
+    if (timing === 'before') await call('a', 'end_turn', completionReport);
     const sent = await daemon.sessions.deliverToAgent(a.id, 'Follow up', {
       label: { from: 'owner', purpose: 'comment' },
     });
     expect(sent).toBe(true);
+    if (timing === 'after') await call('a', 'end_turn', completionReport);
     await stop('a');
     await a.status('a', { agent_state: 'working' });
-    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+    expect(a.session()).toMatchObject({
+      state: 'idle',
+      done: timing === 'after' ? { summary: 'Finished' } : null,
+    });
   },
 );
 
@@ -8926,5 +8930,25 @@ it.each(['idle status', 'final Stop', 'receipt'])(
       await stop('a');
     }
     expect(await safe()).toBe(true);
+  },
+);
+
+it.each(finalReports)(
+  'drops the old $report.waiting_for report when Stop follows input to a working parent directly',
+  async ({ report }) => {
+    const a = await start();
+    await a.status('a', { agent_state: 'working' });
+    await invoke('a');
+    await call('a', 'end_turn', report);
+    daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'idle',
+      attention: null,
+      attentionOptions: null,
+      waitingSince: null,
+      done: null,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );

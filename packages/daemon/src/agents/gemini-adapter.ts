@@ -607,10 +607,6 @@ export class GeminiAdapter {
       delete launch.nonIdleStop;
     }
     if (launch.backgroundAt !== undefined && at > launch.backgroundAt) launch.backgroundAt = at;
-    const parentIdle =
-      this.pendingClaim(launch)?.parentIdle ??
-      (launch.backgroundAt !== undefined && launch.status?.agentState === 'idle');
-    if (launch.turn && parentIdle) launch.turn.afterIdle = true;
     if (!recovered) delete launch.savedAttention;
     launch.pendingSubmissionAt = Math.max(launch.pendingSubmissionAt ?? at, at);
     launch.turnRevision = ++this.revision;
@@ -1109,7 +1105,7 @@ export class GeminiAdapter {
             'info',
             at,
           );
-        } else if (launch.pendingSubmissionAt !== undefined && launch.turn?.afterIdle)
+        } else if (launch.pendingSubmissionAt !== undefined)
           this.startTurnWithoutHook(launch, resetTurn, at);
         break;
       }
