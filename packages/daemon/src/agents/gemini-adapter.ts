@@ -547,15 +547,17 @@ export class GeminiAdapter {
   questionAnswered(sessionId: string, submittedAt?: number) {
     for (const launch of this.launches.values()) {
       if (launch.sessionId !== sessionId) continue;
-      const stop = launch.nonIdleStop;
+      const cutoffs = [launch.idleAt, launch.nonIdleStop?.canceledAt, launch.pendingSubmissionAt];
       if (
         !launch.turn &&
-        stop &&
         submittedAt !== undefined &&
         Number.isFinite(submittedAt) &&
-        (stop.canceledAt === undefined || submittedAt > stop.canceledAt)
-      )
+        this.latestBackgroundAt(launch) !== undefined &&
+        cutoffs.every((at) => at === undefined || submittedAt > at)
+      ) {
+        invalidateStatus(launch);
         this.submitted(launch, submittedAt);
+      }
       if (launch.savedAttention?.attentionKind === 'question') delete launch.savedAttention;
     }
   }

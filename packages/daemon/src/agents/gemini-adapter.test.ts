@@ -5301,6 +5301,69 @@ it.skipIf(process.platform === 'win32').each([
   }
 });
 
+async function uncertainChoice() {
+  const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+  onTestFinished(() => support.mockRestore());
+  const a = await start();
+  await a.status('a');
+  await askWhichBranch();
+  const { gemini, geminiMessages: queue } = daemon.sessions;
+  const send = vi.spyOn(gemini, 'deliver').mockResolvedValueOnce(false);
+  expect(await chooseOption(a.id, 0)).toBe(true);
+  await queue.settle();
+  expect(queue.pending(a.id)?.state).toBe('uncertain');
+  const [{ text, transcriptPath }] = send.mock.calls[0]!;
+  const writeReceipt = (at: number) =>
+    writeGeminiTurns(transcriptPath, [
+      {
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+        at,
+      },
+    ]);
+  return { a, queue, send, text, writeReceipt };
+}
+
+it.each([
+  'delayed Stop',
+  'pending idle after partial Stop',
+  'pending idle after subagent',
+  'already idle',
+])('checks restart safety when recovering a choice from the transcript (%s)', async (timing) => {
+  const { a, queue, send, writeReceipt } = await uncertainChoice();
+  const beforeIdle = Date.now();
+  if (timing === 'already idle') await a.status('a');
+  if (timing === 'pending idle after partial Stop') await stop('a', { fullyIdle: false });
+  else await a.status('a', { subagents: [{ status: 'running' }] });
+  await queue.settle();
+  const recover = async () => {
+    writeReceipt(timing === 'already idle' ? beforeIdle : Date.now());
+    queue.wake(a.id);
+    await queue.settle();
+    expect(queue.pending(a.id)).toBeUndefined();
+    expect(send).toHaveBeenCalledOnce();
+  };
+  if (timing === 'delayed Stop') {
+    const earlier = Date.now();
+    await waitFor(() => Date.now() > earlier);
+    await recover();
+    await hook('a', 'Stop', { fullyIdle: true }, earlier);
+  } else await delayRefresh(() => a.status('a'), recover);
+  if (timing === 'already idle') {
+    expect(a.session().state).toBe('idle');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    return;
+  }
+  expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+  expect(a.session()).toMatchObject({ state: 'working', attention: null });
+  await a.status('a', { subagents: [{ status: 'running' }] });
+  await call('a', 'end_turn', completionReport);
+  await stop('a');
+  expect(a.session().done?.summary).toBe('Finished');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+});
+
 it.each([
   { timing: 'after an ordinary Stop', offset: 2, accepted: true, ordinary: true },
   { timing: 'newer', offset: 1, accepted: true },
@@ -5312,17 +5375,7 @@ it.each([
 ])(
   'reconciles an uncertain choice receipt after a partial Stop ($timing)',
   async ({ offset, accepted, invoked, later, ordinary }) => {
-    const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
-    onTestFinished(() => support.mockRestore());
-    const a = await start();
-    await a.status('a');
-    await askWhichBranch();
-    const { gemini, geminiMessages: queue } = daemon.sessions;
-    const send = vi.spyOn(gemini, 'deliver').mockResolvedValueOnce(false);
-    expect(await chooseOption(a.id, 0)).toBe(true);
-    await queue.settle();
-    expect(queue.pending(a.id)?.state).toBe('uncertain');
-    const [{ text, transcriptPath }] = send.mock.calls[0]!;
+    const { a, queue, send, text, writeReceipt } = await uncertainChoice();
     const stopAt = Date.now();
     const terminationReason = ordinary ? 'NO_TOOL_CALL' : 'USER_CANCELED';
     await hook('a', 'Stop', { fullyIdle: false, terminationReason }, stopAt);
@@ -5333,14 +5386,7 @@ it.each([
       await hook('a', 'PreInvocation', { lastUserInput: text }, submittedAt);
       await call('a', 'end_turn', completionReport);
     }
-    writeGeminiTurns(transcriptPath, [
-      {
-        type: 'USER_INPUT',
-        source: 'USER_EXPLICIT',
-        content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
-        at: submittedAt,
-      },
-    ]);
+    writeReceipt(submittedAt);
     const running = () => a.status('a', { subagents: [{ status: 'running' }] });
     if (ordinary) await a.status('a', { agent_state: 'unknown' });
     else await running();
