@@ -525,14 +525,19 @@ export class ReviewPoller {
         await this.reviews
           .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
           .catch(() => {});
-      const covered = isNew ? newest!.id : coveredBy(current, viewer);
+      const approved = listed.findLast(({ state }) => state === 'approved');
+      const waitsForMerge =
+        detail.state === 'merged' &&
+        approved?.commitOid === reviewed &&
+        !hostData.baseAtClosure?.mergeBase;
+      const covered = isNew ? (waitsForMerge ? null : newest!.id) : coveredBy(current, viewer);
       if (readIsNewer && covered !== current.coveredReview) patch.coveredReview = covered;
       const reviewOfRead = isNew
         ? { ...current, reviewedHead: reviewed, reviewedBase: null }
         : current;
       let reviewedBase = (await reviewedBaseOf(reviewOfRead)) ?? reviewOfRead.reviewedBase;
+      let verifiedBase: string | null = null;
       let baseMoved = !sameBranch;
-      const approved = listed.findLast(({ state }) => state === 'approved');
       // An earlier read can have seen this target but failed to fetch it.
       const approvedDuringFetch =
         observed.observedAt < at &&
@@ -541,10 +546,13 @@ export class ReviewPoller {
         approved.commitOid === head &&
         approved.submittedAt > observed.observedAt;
       if (isNew && reviewTip && (sameBranch || approvedDuringFetch)) {
-        const base = await mergeBase(current.mainCheckout, reviewed, reviewTip);
-        reviewedBase = base ?? reviewTip;
+        verifiedBase = await mergeBase(current.mainCheckout, reviewed, reviewTip);
+        reviewedBase = verifiedBase ?? reviewTip;
         // The base branch took commits that the pull request had at the pinned head.
-        baseMoved = approvedDuringFetch ? !base : await mergeBaseMoved(current, reviewTip);
+        baseMoved = approvedDuringFetch ? !verifiedBase : await mergeBaseMoved(current, reviewTip);
+      } else if (isNew && detail.state === 'merged' && reviewed === head) {
+        verifiedBase = hostData.baseAtClosure?.mergeBase ?? null;
+        if (verifiedBase && verifiedBase !== reviewedBase) baseMoved = true;
       }
       // Nothing says which base the owner saw. Without a difference to its base, the review
       // covers no file, so each file of the pull request counts as changed.
@@ -558,7 +566,7 @@ export class ReviewPoller {
           following.retargetedAt !== undefined &&
           approved.submittedAt <= following.retargetedAt;
         const needsCheck = predatesTarget && newest?.id === approved.id;
-        const reviewedBaseRef = !baseMoved && !needsCheck ? baseRefName : null;
+        const reviewedBaseRef = verifiedBase && !baseMoved && !needsCheck ? baseRefName : null;
         patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
         if (needsCheck) {
           const { assessment } = following;
@@ -574,7 +582,7 @@ export class ReviewPoller {
           approved &&
           !predatesTarget &&
           approved.commitOid === reviewed &&
-          reviewedBase &&
+          verifiedBase &&
           !baseMoved &&
           approved.id !== following.approvedDiff?.reviewId &&
           (newest?.id === approved.id ||
@@ -583,7 +591,7 @@ export class ReviewPoller {
           patch.following.approvedDiff = {
             reviewId: approved.id,
             head: reviewed,
-            base: reviewedBase,
+            base: verifiedBase,
             baseRefName,
           };
       }
@@ -610,7 +618,9 @@ export class ReviewPoller {
         patch.following = withFoundUpdates(following, patch.hostData);
       }
       const { submitted, approvedDiff } = patch.following ?? current.following;
-      if (readIsNewer && approvedDiff?.unconfirmed && approved?.id === approvedDiff.reviewId) {
+      const listsApproval = (reviewId: string | null) =>
+        listed.some(({ id, state }) => id === reviewId && state === 'approved');
+      if (readIsNewer && approvedDiff?.unconfirmed && listsApproval(approvedDiff.reviewId)) {
         const { unconfirmed: _, ...confirmed } = approvedDiff;
         patch.following = {
           ...(patch.following ?? this.followingOf(sessionId)),
@@ -624,9 +634,7 @@ export class ReviewPoller {
           covered === null ||
           read.viewerReviewIds.includes(submitted.id) ||
           (patch.following ?? current.following).approvals.some(
-            ({ reviewId, supersedes }) =>
-              supersedes === submitted.id &&
-              listed.some(({ id, state }) => id === reviewId && state === 'approved'),
+            ({ reviewId, supersedes }) => supersedes === submitted.id && listsApproval(reviewId),
           ))
       ) {
         patch.following = { ...(patch.following ?? this.followingOf(sessionId)) };

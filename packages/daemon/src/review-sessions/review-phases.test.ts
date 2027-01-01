@@ -734,6 +734,37 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it('confirms an automatic approval listed before a browser approval without a commit', async () => {
+    const { client, daemon, repo } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: sessionId,
+    });
+    await poll([]);
+    await client.request('reviews.setPermission', { sessionId, permission: 'after_review' });
+    await assess({ outcome: 'approve', reason: 'Everything is settled.' });
+    await daemon.reviewApprover.run(sessionId);
+    expect(await phases()).toContainEqual(['Approve the pull request', 'doing']);
+    const sent = world.ownReviews();
+    const browser = world.ownReview(
+      'R_2',
+      'APPROVED',
+      repo.head,
+      new Date(Date.now() + 1000).toISOString(),
+    );
+    const reviews = { nodes: [...sent, { ...browser, commit: null }] };
+    await poll([], { reviews, reviewDecision: 'APPROVED' });
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+    expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe('done');
+    expect(await turn()).toBe('approved');
+    await poll([], { reviews, reviewDecision: 'APPROVED' });
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+    await poll([], { reviews, reviewDecision: 'REVIEW_REQUIRED' });
+    expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+  });
+
   it('shows new feedback sent after Sessionhub approved a review', async () => {
     await report();
     await poll([]);
@@ -2653,6 +2684,43 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(step().state).toBe('done');
     },
   );
+
+  it.each(['CLOSED', 'MERGED'])(
+    'keeps the approval step blocked on a %s PR if the approval arrived without a target tip',
+    async (state) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const reviews = {
+        nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())],
+      };
+      await poll([], { reviews, baseRefOid: null });
+      expect(world.record().coveredReview).toBe('R_1');
+      await poll([], { reviews, ...closePullRequest(state) });
+      await status();
+      expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe('waiting');
+      expect(world.record().following.approvedDiff).toBeUndefined();
+    },
+  );
+
+  it('checks an approval first seen at merge when GitHub supplies the merge commit later', async () => {
+    const { daemon, repo } = world.env;
+    await report();
+    const merged = {
+      ...closePullRequest('MERGED'),
+      reviews: { nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())] },
+    };
+    await poll([], { ...merged, mergeCommit: null });
+    expect(world.record().reviewedHead).toBe(repo.head);
+    expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+    world.answer([], merged);
+    await daemon.reviewPoller.read(world.session.id);
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+  });
 
   it.each(['same', 'moved'])(
     'keeps the fallback diff unverified until the host supplies the %s base',
