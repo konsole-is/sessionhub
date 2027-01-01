@@ -471,7 +471,10 @@ describe('starting agents and typing to them', () => {
               exec node -e '
                 const fs = require("node:fs");
                 const file = process.env.HOME + "/conversation" + (process.argv[2] === "second" ? ".second" : "");
-                const input = fs.readFileSync(file);
+                const trusted = file + ".trusted";
+                let input = fs.readFileSync(file);
+                if (fs.existsSync(trusted) && fs.realpathSync(fs.readFileSync(trusted, "utf8")) !== fs.realpathSync("."))
+                  input = JSON.stringify({ ...JSON.parse(input), agent_state: "initializing" });
                 if (fs.existsSync(file + ".next")) fs.renameSync(file + ".next", file);
                 process.stdin.setRawMode?.(true);
                 process.stdin.on("data", () => fs.writeFileSync(file + ".input", ""));
@@ -1405,13 +1408,50 @@ describe('starting agents and typing to them', () => {
         },
       );
 
+      it('clears a stopped Gemini session when only its own folder is trusted', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        writeFileSync(join(home, 'conversation.trusted'), cwd);
+        expect(await client.request('sessions.archiveEnded', { sessionIds: [id] })).toBe(1);
+        expect(daemon.sessions.get(id).state).toBe('archived');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        expect(existsSync(join(home, 'conversation.input'))).toBe(false);
+      });
+
+      it('archives an idle Gemini session after Stop and a daemon restart', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        await useGemini();
+        await daemon.sessions.archive(id, 'archive');
+        expect(daemon.sessions.get(id).state).toBe('archived');
+        expect(existsSync(cwd)).toBe(false);
+      });
+
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
         const { id, cwd, status } = await geminiWorktree();
         await status(0);
         await daemon.sessions.stop(id);
+        rmSync(join(home, 'conversation'));
         await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
         expect(daemon.store.getSession(id)?.state).toBe('ended');
         expect(existsSync(join(cwd, '.git'))).toBe(true);
+      });
+
+      it.each([
+        ['a running subagent', { subagents: [{ status: 'running' }] }],
+        ['a different transcript', { transcript_path: '/another.jsonl' }],
+        ['a different conversation', { conversation_id: 'fork' }],
+      ] as const)('leaves a stopped Gemini session ended when it finds %s', async (_, patch) => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        conversation(patch);
+        await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+        expect(daemon.sessions.get(id).state).toBe('ended');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
+        expect(existsSync(join(home, 'conversation.input'))).toBe(false);
       });
 
       it('keeps the Gemini worktree if the server disappears between Stop and Archive', async () => {

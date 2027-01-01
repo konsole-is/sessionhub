@@ -43,7 +43,7 @@ import {
 import { shellQuote, type CliCommand } from '@sessionhub/protocol/node';
 import { windowsProcessExit, type WindowsProcess } from '@sessionhub/protocol/windows';
 import {
-  watchArchivedGemini,
+  watchStoppedGemini,
   geminiIdle,
   geminiServerRunning,
   stopGemini,
@@ -1836,16 +1836,31 @@ export class SessionService {
   }
 
   /** Recheck the connection after setup and call inUse just before removal. */
-  async checkGeminiUse(folder: string, mainCheckout?: string) {
+  checkGeminiUse(folder: string, mainCheckout?: string) {
+    return this.watchGeminiUse({ state: 'archived', folder }, mainCheckout);
+  }
+
+  private async stoppedGeminiIdle({ id, cwd }: SessionRecord) {
+    // Stop closed the visible client. Antigravity can ask for trust outside its original folder.
+    await using watch = await this.watchGeminiUse({ state: 'ended', id }, cwd);
+    return !!(await watch.connected?.()) && !watch.inUse();
+  }
+
+  private async watchGeminiUse(
+    target: { state: 'ended'; id: string } | { state: 'archived'; folder: string },
+    clientFolder?: string,
+  ) {
     const claims = () => {
       const sessions = this.store.listSessions();
-      const archived = [];
-      for (const session of sessions) {
+      const candidates = target.state === 'ended' ? [this.get(target.id)] : sessions;
+      const conversations = [];
+      for (const session of candidates) {
         const marker = this.geminiConversation(session);
-        if (!marker || !sessionUsesFolder(session, folder)) continue;
+        if (target.state === 'archived' && (!marker || !sessionUsesFolder(session, target.folder)))
+          continue;
         const { id, cwd, agentSessionId: conversationId, transcriptPath } = session;
         if (
-          session.state !== 'archived' ||
+          session.state !== target.state ||
           marker !== 'stopped' ||
           session.agent !== 'gemini' ||
           !conversationId ||
@@ -1859,13 +1874,13 @@ export class SessionService {
           )
         )
           return null;
-        archived.push({ id, cwd, conversationId, transcriptPath });
+        conversations.push({ id, cwd, conversationId, transcriptPath });
       }
-      return archived;
+      return conversations;
     };
     const before = claims();
     const watch = before?.length
-      ? await watchArchivedGemini(before, this.env, mainCheckout)
+      ? await watchStoppedGemini(before, this.env, clientFolder)
       : undefined;
     return {
       connected: watch?.connected,
@@ -1966,7 +1981,7 @@ export class SessionService {
       }
       const recheck =
         native === 'stopped' && this.archiving.has(sessionId) && this.usesSessionWorktree(session);
-      const current = native === 'active' || recheck ? this.gemini.stopCheck(sessionId) : undefined;
+      const current = native === 'active' ? this.gemini.stopCheck(sessionId) : undefined;
       const stopPrograms = await trackSessionPrograms(
         sessionId,
         this.shellIdentities(terminals),
@@ -1977,23 +1992,24 @@ export class SessionService {
         scanned.resolve('skipped');
         return false;
       }
-      if (current) {
+      if (current || recheck) {
         const { agentSessionId: conversationId, cwd } = session;
         await this.geminiMessages.stopSession(sessionId);
         await this.refreshAgents();
-        if (
-          !conversationId ||
-          !(await stopGemini({ cwd, env: this.env, conversationId }, current)) ||
-          !geminiIdle(current(), conversationId)
-        )
+        const stopped = current
+          ? !!conversationId &&
+            (await stopGemini({ cwd, env: this.env, conversationId }, current)) &&
+            geminiIdle(current(), conversationId)
+          : await this.stoppedGeminiIdle(session);
+        if (!stopped)
           throw new RpcError(
             'Could not confirm that Antigravity stopped. Reconnect to the original conversation and check its tasks. The worktree is safe.',
             'unavailable',
           );
-      }
-      if (current && eligible && !eligible(this.get(sessionId))) {
-        scanned.resolve('skipped');
-        return false;
+        if (eligible && !eligible(this.get(sessionId))) {
+          scanned.resolve('skipped');
+          return false;
+        }
       }
       this.closing.set(sessionId, reason);
       scanned.resolve('closing');
@@ -2061,6 +2077,8 @@ export class SessionService {
    * Stops and archives the session and sessions below it. With 'archive' for running, those
    * are all the sessions below it. With 'keep', they are the ended ones only: a session below
    * that still runs is not changed, and its activity names the parent that was archived.
+   * A stopped Antigravity session that uses a session worktree stays ended if the original
+   * conversation cannot confirm it is idle. Other sessions can still archive.
    */
   archive(sessionId: string, running: 'keep' | 'archive'): Promise<void> {
     return this.trackStop(() => this.archiveNow(sessionId, running));
@@ -2551,6 +2569,7 @@ export class SessionService {
    * returns how many it archived. Unlike archive, it leaves the sessions that they started
    * alone, so a session that still runs stays open. Like archive, it then removes the worktree
    * that sessionhub created for an archived session when nothing was done in it.
+   * If a stop or an Antigravity check fails, the request fails after the other sessions finish.
    */
   archiveEnded(sessionIds: string[]): Promise<number> {
     return this.trackStop(() => this.archiveEndedNow(sessionIds));
