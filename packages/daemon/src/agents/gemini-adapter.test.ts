@@ -3967,6 +3967,60 @@ it.skipIf(process.platform === 'win32')(
 );
 
 it.each([
+  'idle only',
+  'working then idle',
+  'final Stop',
+  'failed delivery',
+  'reconnect',
+  'reconnect then Stop',
+])(
+  'protects a Gemini follow-up across idle reports during sender shutdown (%s)',
+  async (during) => {
+    let a = await start();
+    await a.status('a');
+    const { gemini } = daemon.sessions;
+    const safe = async () => (await daemon.sessions.restartStatus()).safe;
+    const send = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async (delivery) => {
+      const at = Date.now();
+      await waitFor(() => Date.now() > at);
+      if (during.startsWith('reconnect')) {
+        await detachGemini(a);
+        await daemon.sessions.reopen(a.id);
+        a = await waitForLaunch(a.id);
+        await a.status('a');
+      }
+      await a.status('a');
+      expect.soft(await safe()).toBe(false);
+      expect.soft(gemini.stopCheck(a.id)()).toBeUndefined();
+      expect.soft(gemini.idleForReplyRecovery(a.session())).toBe(false);
+      if (during === 'failed delivery') return false;
+      if (during === 'final Stop' || during === 'reconnect then Stop') await stop('a');
+      if (during === 'working then idle') {
+        await a.status('a', { agent_state: 'working' });
+        await a.status('a');
+      }
+      delivery.onAccepted?.(at);
+      return true;
+    });
+    onTestFinished(() => send.mockRestore());
+    const delivery = followUpDelivery();
+    expect(await gemini.deliver(delivery)).toBe(during !== 'failed delivery');
+    const pending = during === 'idle only' || during === 'reconnect';
+    expect(await safe()).toBe(!pending);
+    await a.status('a');
+    expect(gemini.idleForReplyRecovery(a.session())).toBe(!pending);
+    expect(gemini.stopCheck(a.id)()?.agentState).toBe(pending ? undefined : 'idle');
+    if (pending) {
+      await a.status('a', { agent_state: 'working' });
+      await call('a', 'end_turn', completionReport);
+      await stop('a');
+      expect(a.session().done?.summary).toBe('Finished');
+    }
+    expect(await safe()).toBe(true);
+  },
+);
+
+it.each([
   { terminationReason: 'USER_CANCELED', fullyIdle: false, offset: -1 },
   { terminationReason: 'ERROR', fullyIdle: false, offset: -1 },
   { terminationReason: 'USER_CANCELED', fullyIdle: false, offset: 0 },
