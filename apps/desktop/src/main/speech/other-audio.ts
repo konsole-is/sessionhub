@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { pipeWire as realPipeWire, type PipeWire, type PipeWireObject } from './pipewire.ts';
 
 /** A sound that an app plays now. */
@@ -7,6 +7,7 @@ interface Stream {
   /** PipeWire gives the id of a stream that ended to a new one, but never its serial. */
   serial: number;
   softMute: boolean;
+  softVolumes: number[];
   /** The volume of each channel that the app or the owner set. */
   volumes: number[];
 }
@@ -31,9 +32,14 @@ export class OtherAudio {
   private readonly file: string;
   private readonly pipeWire: PipeWire;
   private owner: number | null = null;
-  /** The volumes that each stream had when it was muted, by serial. */
-  private readonly muted = new Map<number, string>();
-  private cookie = 0;
+  /**
+   * The last mute of each stream, by serial. `mark` is its number, and `seen` says whether
+   * PipeWire reported it.
+   */
+  private readonly muted = new Map<number, { mark: number; seen: boolean }>();
+  private marks = 0;
+  /** The run of PipeWire that the serials of `muted` belong to. */
+  private cookie?: number;
   private watching: { ready: Promise<void>; stop: () => void } | null = null;
   private restoring?: NodeJS.Timeout;
   private disposed = false;
@@ -131,24 +137,53 @@ export class OtherAudio {
   }
 
   private async muteStreams(objects: PipeWireObject[]): Promise<void> {
-    this.cookie = cookieOf(objects) ?? this.cookie;
-    const streams = streamsOf(objects).filter(({ serial, softMute, volumes }) => {
-      const known = this.muted.get(serial);
-      // A change of the volume ends a soft mute, but PipeWire still reports it as on. It sets
-      // the volume of each new stream just after the stream starts.
-      return !softMute || (known !== undefined && known !== String(volumes));
-    });
-    if (streams.length === 0) return;
-    const before = this.muted.size;
-    for (const { serial, volumes } of streams) this.muted.set(serial, String(volumes));
-    // The file comes before the mute, so a crash between the two leaves nothing muted.
-    if (this.muted.size > before) {
-      const record: MutedRecord = { cookie: this.cookie, serials: [...this.muted.keys()] };
-      await writeFile(this.file, JSON.stringify(record));
+    const cookie = cookieOf(objects);
+    if (cookie !== undefined && cookie !== this.cookie) {
+      this.cookie = cookie;
+      this.muted.clear();
     }
-    // PipeWire's session manager saves an ordinary mute for the app, so a stream that ends
-    // during the dictation would leave the app muted the next time that it plays.
-    await Promise.all(streams.map(({ id }) => this.pipeWire.setProps(id, '{ softMute: true }')));
+    const streams = streamsOf(objects).filter((stream) => this.needsMute(stream));
+    const added = streams.filter(({ serial }) => !this.muted.has(serial));
+    // The record comes before the mute, so a crash between the two leaves nothing muted.
+    if (added.length > 0)
+      await this.save([...this.muted.keys(), ...added.map(({ serial }) => serial)]);
+    await Promise.all(streams.map((stream) => this.muteStream(stream)));
+  }
+
+  /**
+   * A write of the volume ends a soft mute, but PipeWire still reports the mute as on. So each
+   * report of a muted stream after the one of the mute itself asks for a new mute.
+   */
+  private needsMute({ serial, softMute, softVolumes, volumes }: Stream): boolean {
+    // A stream gets its volumes before it plays.
+    if (volumes.length === 0) return false;
+    const last = this.muted.get(serial);
+    if (!last) return !softMute;
+    if (last.seen) return true;
+    last.seen = softMute && softVolumes[0] !== undefined && markOf(softVolumes[0]) === last.mark;
+    return false;
+  }
+
+  private async muteStream({ id, serial, volumes }: Stream): Promise<void> {
+    const mute = { mark: ++this.marks, seen: false };
+    this.muted.set(serial, mute);
+    // The soft volumes carry the mark. They make no sound while the soft mute is on.
+    const marked = volumes.map(() => mute.mark * MARK_STEP).join(', ');
+    try {
+      // PipeWire's session manager saves an ordinary mute for the app, so a stream that ends
+      // during the dictation would leave the app muted the next time that it plays.
+      await this.pipeWire.setProps(id, `{ softMute: true, softVolumes: [ ${marked} ] }`);
+    } catch (error) {
+      mute.seen = true;
+      throw error;
+    }
+  }
+
+  private async save(serials: number[]): Promise<void> {
+    const record: MutedRecord = { cookie: this.cookie ?? 0, serials };
+    const partial = `${this.file}.partial`;
+    await writeFile(partial, JSON.stringify(record));
+    await rename(partial, this.file);
   }
 
   private restoreLater(tries: number): void {
@@ -163,9 +198,11 @@ export class OtherAudio {
     this.watching = null;
     if (this.muted.size === 0) return;
     try {
-      const streams = streamsOf(await this.pipeWire.dump());
-      const ours = streams.filter(({ serial }) => this.muted.has(serial));
-      await Promise.all(ours.map((stream) => this.unmuteStream(stream)));
+      const objects = await this.pipeWire.dump();
+      if (cookieOf(objects) === this.cookie) {
+        const ours = streamsOf(objects).filter(({ serial }) => this.muted.has(serial));
+        await Promise.all(ours.map((stream) => this.unmuteStream(stream)));
+      }
     } catch (error) {
       if (tries > 1 && this.owner === null && !this.disposed) this.restoreLater(tries - 1);
       throw error;
@@ -175,10 +212,9 @@ export class OtherAudio {
   }
 
   private async unmuteStream({ id, volumes }: Stream): Promise<void> {
-    if (volumes.length === 0) return this.pipeWire.setProps(id, '{ softMute: false }');
     const list = `[ ${volumes.join(', ')} ]`;
-    // After a soft mute, PipeWire plays at the soft volumes, which are 100% unless they are set.
-    // Setting the channel volumes makes it use those again.
+    // After a soft mute, PipeWire plays at the soft volumes. Setting the channel volumes makes
+    // it use those again.
     await this.pipeWire.setProps(id, `{ softMute: false, softVolumes: ${list} }`);
     await this.pipeWire.setProps(id, `{ channelVolumes: ${list} }`);
   }
@@ -191,6 +227,10 @@ export class OtherAudio {
   }
 }
 
+/** PipeWire prints a volume with six decimals. */
+const MARK_STEP = 0.0001;
+const markOf = (volume: number) => Math.round(volume / MARK_STEP);
+
 const cookieOf = (objects: PipeWireObject[]) =>
   objects.find(({ info }) => info?.cookie !== undefined)?.info?.cookie;
 
@@ -202,6 +242,7 @@ function streamsOf(objects: PipeWireObject[]): Stream[] {
       id,
       serial: Number(info.props['object.serial']),
       softMute: params.some((each) => each.softMute === true),
+      softVolumes: params.find((each) => each.softVolumes)?.softVolumes ?? [],
       volumes: params.find((each) => each.channelVolumes)?.channelVolumes ?? [],
     };
   });

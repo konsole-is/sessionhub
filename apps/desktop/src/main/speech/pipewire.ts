@@ -9,7 +9,9 @@ export interface PipeWireObject {
     /** Only on the core: a number that changes when PipeWire starts again. */
     cookie?: number;
     props?: Record<string, unknown>;
-    params?: { Props?: { softMute?: boolean; channelVolumes?: number[] }[] };
+    params?: {
+      Props?: { softMute?: boolean; softVolumes?: number[]; channelVolumes?: number[] }[];
+    };
   } | null;
 }
 

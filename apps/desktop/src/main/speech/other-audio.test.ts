@@ -1,5 +1,13 @@
 // @vitest-environment node
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -31,8 +39,13 @@ class FakePipeWire implements PipeWire {
     return this.objects();
   });
 
-  add(id: number, volume: number, mediaClass = 'Stream/Output/Audio') {
-    const props = { softMute: false, softVolumes: [1, 1], channelVolumes: [volume, volume] };
+  add(
+    id: number,
+    volume: number,
+    mediaClass = 'Stream/Output/Audio',
+    channelVolumes = [volume, volume],
+  ) {
+    const props = { softMute: false, softVolumes: [1, 1], channelVolumes };
     this.nodes.set(id, { serial: this.serials++, mediaClass, soft: false, props });
     this.report(id);
   }
@@ -162,6 +175,34 @@ describe('OtherAudio', () => {
     expect(loudness(10)).toEqual([0.5]);
   });
 
+  it('keeps an app silent that sets the same volume again, more than once', async () => {
+    await audio.mute(WINDOW);
+    for (let times = 0; times < 3; times++) {
+      pipeWire.change(10, { channelVolumes: [0.3, 0.3] });
+      expect(loudness(10)).toEqual([0.3]);
+      await vi.waitFor(() => expect(loudness(10)).toEqual([0]));
+    }
+    await finish();
+    expect(loudness(10)).toEqual([0.3]);
+  });
+
+  it('mutes each app once while nothing else changes', async () => {
+    const setProps = vi.spyOn(pipeWire, 'setProps');
+    await audio.mute(WINDOW);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(setProps).toHaveBeenCalledTimes(2);
+  });
+
+  it('silences a new app that gets its volume after it appears', async () => {
+    await audio.mute(WINDOW);
+    pipeWire.add(12, 0.6, undefined, []);
+    pipeWire.change(12, { channelVolumes: [0.6, 0.6] });
+    pipeWire.change(12, { channelVolumes: [0.6, 0.6] });
+    await vi.waitFor(() => expect(loudness(12)).toEqual([0]));
+    await finish();
+    expect(loudness(12)).toEqual([0.6]);
+  });
+
   it('stops muting new sounds after the end', async () => {
     await audio.mute(WINDOW);
     await finish();
@@ -259,6 +300,33 @@ describe('OtherAudio', () => {
     await new OtherAudio(file, pipeWire).recover();
     expect(loudness(10)).toEqual([0]);
     expect(existsSync(file)).toBe(false);
+  });
+
+  it('unmutes nothing at the end when PipeWire started again during the dictation', async () => {
+    await audio.mute(WINDOW);
+    // The new run gave the serials of the muted streams to streams that something else muted.
+    pipeWire.cookie = 43;
+    await finish();
+    expect(loudness(10, 11)).toEqual([0, 0]);
+    await vi.waitFor(() => expect(existsSync(file)).toBe(false));
+  });
+
+  it('mutes no app that it cannot record, and tries again at the next change', async () => {
+    mkdirSync(`${file}.partial`);
+    await audio.mute(WINDOW);
+    expect(loudness(10, 11)).toEqual([0.3, 0.8]);
+    rmdirSync(`${file}.partial`);
+    pipeWire.change(10, { channelVolumes: [0.3, 0.3] });
+    await vi.waitFor(() => expect(loudness(10)).toEqual([0]));
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ cookie: 42, serials: [100] });
+  });
+
+  it('keeps the last whole record when the save of the next one fails', async () => {
+    await audio.mute(WINDOW);
+    mkdirSync(`${file}.partial`);
+    pipeWire.add(12, 0.6);
+    await vi.waitFor(() => expect(console.warn).toHaveBeenCalled());
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ cookie: 42, serials: [100, 101] });
   });
 
   it('does not ask PipeWire for anything at a normal startup', async () => {
