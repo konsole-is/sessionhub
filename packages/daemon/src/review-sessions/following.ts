@@ -253,6 +253,8 @@ export interface SentUpdate {
 
 /** What sessionhub keeps to follow a pull request after the owner's review. */
 export interface Following {
+  /** Versions of comments and review bodies that the host replaced after closure. */
+  atClosure?: { at: number; originals: Record<string, { body: string; editedAt?: number | null }> };
   /** The last unconfirmed review from the app, excluding submissions of replies alone. */
   submitted?: { id: string; event: ReviewEvent; head?: string };
   approvedDiff?: {
@@ -405,6 +407,72 @@ export const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>)
 
 export const published = (thread: HostReviewThread) =>
   thread.comments.filter(({ pending }) => !pending);
+
+function discussion({ hostData, hostThreads }: Pick<ReviewRecord, 'hostData' | 'hostThreads'>) {
+  const { comments, reviews, sentReviews } = hostData;
+  return [
+    ...comments,
+    ...reviews,
+    ...sentReviews,
+    ...hostThreads.flatMap((thread) => thread.comments),
+  ];
+}
+
+export function editsAtClosure(
+  current: ReviewRecord,
+  next: Pick<ReviewRecord, 'hostData' | 'hostThreads'>,
+): Following['atClosure'] {
+  const at = next.hostData.closedAt ?? current.endedAt;
+  if (at === null) return;
+  const saved = current.following.atClosure;
+  const prior = saved?.at === at ? saved : undefined;
+  const edited = new Set(
+    discussion(next)
+      .filter((entry) => (entry.editedAt ?? 0) > at)
+      .map(({ id }) => id),
+  );
+  if (!edited.size) return;
+  let additions: NonNullable<Following['atClosure']> | undefined;
+  for (const { id, body, editedAt } of discussion(current)) {
+    if (!edited.has(id) || prior?.originals[id] || (editedAt ?? 0) > at) continue;
+    additions ??= { at, originals: { ...prior?.originals } };
+    additions.originals[id] = { body, editedAt };
+  }
+  return additions ?? prior;
+}
+
+/** Limit feedback to the closed discussion without hiding later activity in the review view. */
+export function discussionAtClosure(review: ReviewRecord): ReviewRecord {
+  const { hostData, following } = review;
+  const at = hostData.closedAt ?? review.endedAt;
+  if (at === null) return review;
+  const originals = following.atClosure?.at === at ? following.atClosure.originals : undefined;
+  const before = <T extends HostComment | HostReview>(entries: T[]): T[] => {
+    return entries.flatMap((entry) => {
+      const submitted = 'submittedAt' in entry ? entry.submittedAt : shownAt(entry);
+      if (submitted > at) {
+        if ('state' in entry && entry.state !== 'commented') return [{ ...entry, body: '' }];
+        return [];
+      }
+      if ((entry.editedAt ?? 0) <= at) return [entry];
+      return [
+        { ...entry, editedAt: 'submittedAt' in entry ? undefined : null, ...originals?.[entry.id] },
+      ];
+    });
+  };
+  return {
+    ...review,
+    hostData: {
+      ...hostData,
+      comments: before(hostData.comments),
+      reviews: before(hostData.reviews),
+      sentReviews: before(hostData.sentReviews),
+    },
+    hostThreads: review.hostThreads
+      .map((thread) => ({ ...thread, comments: before(thread.comments) }))
+      .filter((thread) => thread.comments.length > 0),
+  };
+}
 
 /** The fields of a review needed to distinguish autoreview, owner, and author on the host. */
 export type ReviewIdentity = Pick<

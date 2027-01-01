@@ -14,6 +14,7 @@ import {
   approvalCounts,
   authorComments,
   commentKey,
+  discussionAtClosure,
   isFollowed,
   matchedAnswers,
   ownApproval,
@@ -62,11 +63,11 @@ export function needsTargetCheck(review: ReviewRecord): boolean {
 /** Whose turn it is in the sidebar and the review phases. */
 export function reviewTurn(
   review: ReviewRecord,
-  moment: Moment,
+  moment: ReviewMoment,
   { wait, pending } = reviewDecision(review, moment),
 ): ReviewTurn | undefined {
-  if (review.endedAt === null && needsTargetCheck(review))
-    return moment.agentRuns ? 'agent' : 'stopped';
+  if (moment.handoff === 'answer') return undefined;
+  if (review.endedAt === null && needsTargetCheck(review)) return 'verifying';
   if (!isFollowed(review)) return undefined;
   // An open concern or an earlier approval can hide a change that the agent still has to check.
   if (
@@ -372,7 +373,10 @@ function reviewPhases(
   steps: Map<string, string>,
   previous: Phase[],
 ): Phase[] {
-  const { url, number, following, hostData, state } = review;
+  const { url, number, following, state } = review;
+  const closed = state === 'merged' || state === 'closed';
+  const discussion = closed ? discussionAtClosure(review) : review;
+  const { hostData } = discussion;
   const first: Phase = {
     title: firstReview,
     state: 'done',
@@ -401,7 +405,7 @@ function reviewPhases(
     review.reviewedHead !== null ||
     hostData.sentReviews.length > 0 ||
     following.rounds.some(({ reviewId }) => reviewId !== null);
-  if (state === 'merged' || state === 'closed') {
+  if (closed) {
     const end: Phase = { title: `Pull request ${state}`, state: 'done' };
     if (!reviewed) return [{ ...end, links: first.links, pullRequest: url }];
     const history = [first];
@@ -409,7 +413,7 @@ function reviewPhases(
       if (!review.isOwn) history.push({ ...author, state: 'done' });
       history.push({ ...changes, state: 'done' });
     }
-    if (approvedAtClosure(review, moment)) history.push({ ...approve, state: 'done' });
+    if (approvedAtClosure(discussion, moment)) history.push({ ...approve, state: 'done' });
     return [...history, end];
   }
   const actions = review.isOwn
@@ -417,6 +421,8 @@ function reviewPhases(
     : calls;
   const advice = actions.find((call) => call.advice)?.advice;
   const checking =
+    moment.handoff === 'answer' ||
+    turn === 'verifying' ||
     turn === 'agent' ||
     turn === 'stopped' ||
     moment.sendsRound ||
@@ -446,13 +452,21 @@ function reviewPhases(
   const current = reviewed && !manual ? changes : first;
   if (current === changes) author.state = 'done';
   const handoff = !reviewed && !checking && !writing && moment.handoff;
-  if (needsOwner || turn === 'stopped' || handoff || (manual && !checking && !writing)) {
+  if (moment.handoff === 'answer') {
+    current.state = 'waiting';
+    current.note = 'Answer the agent’s question.';
+  } else if (turn === 'verifying') {
+    current.state = 'doing';
+    current.note = 'Waiting to verify the pull request target.';
+  } else if (needsOwner || turn === 'stopped' || handoff || (manual && !checking && !writing)) {
     current.state = 'waiting';
     if (advice) current.note = ADVICE_TEXT[advice.outcome];
     else if (turn === 'stopped') current.note = 'Restart the agent to check the changes.';
     else if (handoff === 'restart') current.note = 'Restart the agent to review the pull request.';
-    else if (handoff === 'answer') current.note = 'Answer the agent’s question.';
-    else if (manual || handoff === 'submit') current.note = 'Submit your review first.';
+    else if (manual || handoff === 'submit')
+      current.note = review.isOwn
+        ? 'Finish your self-review in Changes.'
+        : 'Submit your review first.';
     else current.note = 'Your decision is needed.';
   } else if (checking || writing || (review.isOwn && pending === 'comment')) {
     current.state = 'doing';

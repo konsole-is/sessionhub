@@ -76,7 +76,10 @@ import { ReviewFollower } from './review-sessions/review-follower.ts';
 import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewReminder } from './review-sessions/review-reminder.ts';
 import { RoundSender } from './review-sessions/round-sender.ts';
-import { ReviewSessionService } from './review-sessions/review-session-service.ts';
+import {
+  ReviewSessionService,
+  ReviewTargetChanged,
+} from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
 import {
@@ -1442,6 +1445,10 @@ export class Daemon {
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
       'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
+      'reviews.finishSelfReview': async (params) => {
+        if (!(await this.reviewPoller.refresh(params.sessionId))) throw new ReviewTargetChanged();
+        return this.reviewSessions.finishSelfReview(params);
+      },
       'reviews.setPermission': async (params) => {
         const result = await this.reviewSessions.setPermission(params);
         // The next poll tries again when the agent does not take the message now.
@@ -1455,7 +1462,10 @@ export class Daemon {
         // What the agent sent already must not go out again with the comments of the owner.
         if (this.reviewSessions.hasOpenRound(params.sessionId))
           await this.reviewPoller.refresh(params.sessionId);
-        const sent = await this.reviewSessions.submit(params);
+        const sent = await this.reviewSessions.submit(params).catch(async (error: unknown) => {
+          if (error instanceof ReviewTargetChanged) await this.reviewPoller.read(params.sessionId);
+          throw error;
+        });
         this.keepSubmitChoices(params);
         // The owner allows it with an approval of their own.
         if (params.event === 'approve') await this.reviewApprover.resolveForOwner(params.sessionId);

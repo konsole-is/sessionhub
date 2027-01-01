@@ -374,6 +374,26 @@ describe('SubmitBar', () => {
     expect(screen.getByRole('button', { name: 'Submit review…' })).toHaveFocus();
   });
 
+  it('finishes a clean manual self-review on the displayed diff without posting a review', async () => {
+    const view = reviewView({
+      pullRequest: reviewPullRequest({ isOwn: true }),
+      canFinishSelfReview: true,
+    });
+    const { user, request, on } = show(view, { 'reviews.finishSelfReview': () => null });
+    const finish = screen.getByRole('button', { name: 'Finish self-review' });
+    expect(screen.getByRole('status')).toHaveTextContent('Nothing will be posted to GitHub.');
+    await user.click(finish);
+    await waitFor(() => expect(on.onSent).toHaveBeenCalledOnce());
+    expect(request).toHaveBeenCalledWith('reviews.finishSelfReview', {
+      sessionId: view.sessionId,
+      head: view.head,
+      base: view.base,
+      baseRefName: view.pullRequest.baseRefName,
+    });
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    expect(screen.queryByText(/Your review is on GitHub/)).toBeNull();
+  });
+
   it('offers only Comment on the pull request of the owner', async () => {
     const { user } = show(reviewView({ overall, pullRequest: reviewPullRequest({ isOwn: true }) }));
     expect(within(await openMenu(user)).getAllByRole('menuitem')).toHaveLength(1);

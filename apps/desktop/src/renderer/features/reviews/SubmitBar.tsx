@@ -78,6 +78,7 @@ export function SubmitBar({
   const open = menuTarget !== null;
   if (open && menuTarget !== target) setMenuTarget(null);
   const [sent, setSent] = useState<'nothing' | 'replies' | 'comments'>('nothing');
+  const [finished, setFinished] = useState<string | null>(null);
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -148,6 +149,26 @@ export function SubmitBar({
     next.focus();
   };
   const queryKey = keys.review(view.sessionId);
+  const finishSelfReview = () => {
+    void submit
+      .run(async () => {
+        try {
+          await request('reviews.finishSelfReview', {
+            sessionId: view.sessionId,
+            head: view.head,
+            base: view.base,
+            baseRefName: pr.baseRefName,
+          });
+        } finally {
+          await queryClient.invalidateQueries({ queryKey });
+        }
+      })
+      .then((ok) => {
+        if (!ok) return;
+        setFinished(target);
+        onSent();
+      });
+  };
   const send = (event: ReviewEvent) => {
     close();
     void submit
@@ -208,7 +229,11 @@ export function SubmitBar({
         <p className={styles.words} role="status">
           {sent !== 'nothing' && 'Your review is on GitHub. '}
           {sent === 'comments' && `Its comments are now concerns that wait for ${pr.author}. `}
-          {all ? `Your new review, not sent: ${all}.` : sent === 'nothing' && !waiting && idle}
+          {all
+            ? `Your new review, not sent: ${all}.`
+            : sent === 'nothing' &&
+              !waiting &&
+              (finished === target ? 'Self-review finished locally.' : idle)}
           {decide}
         </p>
         {sent === 'comments' && !inTour && (
@@ -217,10 +242,32 @@ export function SubmitBar({
         <Button
           onClick={() => {
             setSent('nothing');
+            setFinished(null);
             onWrite();
           }}
         >
           {isUnsent(view) ? 'Continue your review' : 'Write a review'}
+        </Button>
+      </footer>
+    );
+  if (pr.isOwn && view.canFinishSelfReview && !ended && !view.pendingReview && !isUnsent(view))
+    return (
+      <footer
+        className={styles.bar}
+        aria-label="Your review"
+        role="group"
+        data-part
+        data-tour="review-submit"
+      >
+        <div className={styles.words}>
+          <p role="status">
+            {submit.busy ? 'Finishing self-review…' : 'Nothing will be posted to GitHub.'}
+          </p>
+          {stale && <StaleReview sessionId={view.sessionId} />}
+          <ErrorText error={submit.error} />
+        </div>
+        <Button key={target} variant="primary" disabled={blocked} onClick={finishSelfReview}>
+          Finish self-review
         </Button>
       </footer>
     );

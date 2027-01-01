@@ -60,6 +60,8 @@ describe('statusText', () => {
     expect(of('agent')).toBe('Claude is checking');
     expect(of('author')).toBe('Waiting for the author');
     expect(of('approved')).toBe('Approved');
+    expect(of('verifying', 'ended')).toBe('Waiting to verify the pull request target');
+    expect(of('verifying')).toBe('Waiting to verify the pull request target');
     expect(of('stopped')).toBe('Needs you: the pull request changed, and the agent does not run');
     expect(of('stopped', 'ended')).toBe(of('stopped'));
     expect(of('author', 'ended')).toBe('Ended');

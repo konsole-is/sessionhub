@@ -14,7 +14,7 @@ import { approvalsAfter } from './approval.ts';
 import type { AutomaticReviewer } from './automatic-review.ts';
 import { marksAfterRead, resolvedThreadsAfter, withReopened } from './concerns.ts';
 import { withFoundUpdates } from './author-update.ts';
-import { afterReview, isOwnAutoreview, type Following } from './following.ts';
+import { afterReview, editsAtClosure, isOwnAutoreview, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
 import { withRoundPoints } from './points.ts';
@@ -620,12 +620,16 @@ export class ReviewPoller {
       const { submitted, approvedDiff } = patch.following ?? current.following;
       const listsApproval = (reviewId: string | null) =>
         listed.some(({ id, state }) => id === reviewId && state === 'approved');
-      if (readIsNewer && approvedDiff?.unconfirmed && listsApproval(approvedDiff.reviewId)) {
-        const { unconfirmed: _, ...confirmed } = approvedDiff;
-        patch.following = {
-          ...(patch.following ?? this.followingOf(sessionId)),
-          approvedDiff: confirmed,
-        };
+      if (readIsNewer && approvedDiff?.unconfirmed) {
+        const verdict = listed.find(({ id }) => id === approvedDiff.reviewId)?.state;
+        if (verdict === 'dismissed' || verdict === 'approved') {
+          patch.following = { ...(patch.following ?? this.followingOf(sessionId)) };
+          if (verdict === 'dismissed') delete patch.following.approvedDiff;
+          else {
+            const { unconfirmed: _, ...confirmed } = approvedDiff;
+            patch.following.approvedDiff = confirmed;
+          }
+        }
       }
       if (
         readIsNewer &&
@@ -639,6 +643,16 @@ export class ReviewPoller {
       ) {
         patch.following = { ...(patch.following ?? this.followingOf(sessionId)) };
         delete patch.following.submitted;
+      }
+      if (readIsNewer && (!open || current.following.atClosure)) {
+        const atClosure = open
+          ? undefined
+          : editsAtClosure(current, { hostData, hostThreads: threads });
+        if (atClosure !== current.following.atClosure) {
+          patch.following = { ...(patch.following ?? this.followingOf(sessionId)) };
+          if (atClosure) patch.following.atClosure = atClosure;
+          else delete patch.following.atClosure;
+        }
       }
       if (Object.keys(patch).length > 0) this.store.updateReview(sessionId, patch);
       this.reviews.closeRounds(sessionId);
@@ -888,7 +902,11 @@ function newestReview(review: ReviewRecord, { detail }: PullRequestSnapshot) {
   const automatic = new Set(
     [...approvals, ...reminders, ...rounds].map(({ reviewId }) => reviewId),
   );
-  return listed.findLast(({ id }) => !automatic.has(id));
+  const closedAt = review.hostData.closedAt ?? review.endedAt;
+  return listed.findLast(
+    ({ id, state, submittedAt }) =>
+      !automatic.has(id) && (state !== 'commented' || closedAt === null || submittedAt <= closedAt),
+  );
 }
 
 /**

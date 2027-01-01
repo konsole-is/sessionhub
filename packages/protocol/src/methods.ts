@@ -713,6 +713,11 @@ export interface Methods {
    * proposed one, and the private discussions about them. A rejection can no longer be undone.
    */
   'reviews.discard': { params: { sessionId: string }; result: null };
+  /** Records a clean self-review locally. A changed diff or new feedback fails with `outdated`. */
+  'reviews.finishSelfReview': {
+    params: { sessionId: string; head: string; base: string; baseRefName: string };
+    result: null;
+  };
   /** Changes what sessionhub can do on the code host on its own in the review. */
   'reviews.setPermission': {
     params: { sessionId: string; permission: ReviewPermission };

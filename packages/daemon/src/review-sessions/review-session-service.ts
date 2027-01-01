@@ -172,6 +172,12 @@ function reading<T>(host: CodeHost, read: Promise<T>): Promise<T> {
   });
 }
 
+export class ReviewTargetChanged extends RpcError {
+  constructor() {
+    super('Refresh the review to verify the current pull request diff.', 'outdated');
+  }
+}
+
 async function verifyLiveDiff(review: ReviewRecord, live: ReviewTarget | null): Promise<void> {
   const { head, baseRefName, mainCheckout, base } = review;
   if (
@@ -182,7 +188,7 @@ async function verifyLiveDiff(review: ReviewRecord, live: ReviewTarget | null): 
     !isCommitId(live.baseRefOid) ||
     (await mergeBase(mainCheckout, head, live.baseRefOid)) !== base
   )
-    throw new RpcError('Refresh the review to verify the current pull request diff.', 'outdated');
+    throw new ReviewTargetChanged();
 }
 
 /**
@@ -516,6 +522,7 @@ export class ReviewSessionService {
       head: review.head,
       base: review.base,
       reviewedHead: review.reviewedHead,
+      ...(this.canFinishSelfReview(review) && { canFinishSelfReview: true }),
       changedSinceReview,
       workspace: await this.workspace(sessionId, root, review, files, unknown),
       threads: this.privateThreads(sessionId, root),
@@ -842,9 +849,9 @@ export class ReviewSessionService {
    * working turn can wait for the next one, and the end of the first turn closed or removed it.
    */
   promptStarted(sessionId: string, prompt: unknown): void {
-    if (typeof prompt !== 'string') return;
     const review = this.store.review(sessionId);
-    if (review && !isFollowed(review)) this.notifier.changed('reviews', sessionId);
+    if (review) this.notifier.changed('reviews', sessionId);
+    if (typeof prompt !== 'string') return;
     if (review && asksForUpdate(prompt) && review.following.update?.state !== 'asked')
       this.openUpdate(review);
     if (!asksForProposals(prompt)) return;
@@ -856,7 +863,7 @@ export class ReviewSessionService {
   /** Closes each request of the owner when the turn of the agent ends, complete or `stopped`. */
   turnEnded(sessionId: string, stopped: boolean): void {
     const review = this.store.review(sessionId);
-    if (review && !isFollowed(review)) this.notifier.changed('reviews', sessionId);
+    if (review) this.notifier.changed('reviews', sessionId);
     if (review?.following.update?.state === 'asked')
       this.storeUpdate(sessionId, unanswered(review.following.update));
     const suggestions = review?.suggestions;
@@ -941,12 +948,16 @@ export class ReviewSessionService {
     const overall = !!review.overall?.body && !review.overall.proposed;
     const editing = this.isWriting(sessionId);
     const agentRuns = this.sessions.agentRunning(sessionId);
-    const session = !isFollowed(review) && this.store.getSession(sessionId);
+    const session = this.store.getSession(sessionId);
     let handoff: ReviewMoment['handoff'];
-    if (session && session.state !== 'starting') {
+    if (
+      session?.state === 'needs_you' &&
+      session.attentionKind === 'question' &&
+      !session.needsReopen
+    )
+      handoff = 'answer';
+    else if (session && session.state !== 'starting' && !isFollowed(review)) {
       if (session.state === 'ended' || session.needsReopen) handoff = 'restart';
-      else if (session.state === 'needs_you' && session.attentionKind === 'question')
-        handoff = 'answer';
       else if (session.state === 'idle' && this.store.getReport(sessionId))
         handoff = agentRuns ? 'submit' : 'restart';
     }
@@ -2091,6 +2102,51 @@ export class ReviewSessionService {
     } finally {
       this.submitting.delete(params.sessionId);
     }
+  }
+
+  private canFinishSelfReview(review: ReviewRecord): boolean {
+    if (!review.isOwn || review.endedAt !== null || isFollowed(review)) return false;
+    const { sessionId } = review;
+    return (
+      !needsTargetCheck(review) &&
+      !review.pendingReview &&
+      !review.following.submitted &&
+      !review.overall?.body &&
+      !this.proposedNow(review) &&
+      !this.isWriting(sessionId) &&
+      !(review.suggestions?.state === 'asked' && this.sessions.agentRunning(sessionId)) &&
+      !this.store
+        .reviewComments(sessionId)
+        .some(({ state }) => state === 'draft' || state === 'proposed') &&
+      unreadComments(review).length === 0 &&
+      concernsOf(review).every(({ group }) => group === 'settled')
+    );
+  }
+
+  finishSelfReview({ sessionId, head, base, baseRefName }: ParamsOf<'reviews.finishSelfReview'>) {
+    return this.inOwnerTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      if (
+        review.head !== head ||
+        review.base !== base ||
+        review.baseRefName !== baseRefName ||
+        !this.canFinishSelfReview(review)
+      )
+        throw new RpcError(
+          'Check the current diff and comments before finishing the self-review.',
+          'outdated',
+        );
+      this.store.updateReview(sessionId, {
+        reviewedHead: head,
+        reviewedBase: base,
+        following: afterReview(review.following, {
+          reviewedCode: review.following.code,
+          reviewedBaseRef: baseRefName,
+        }),
+      });
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
   }
 
   /** Deletes the review in progress, as `reviews.discard` says. */

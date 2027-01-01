@@ -1303,9 +1303,9 @@ export interface SessionReview {
 
 /**
  * `agent` has to look at a change, `stopped` is the same while the agent does not run, `author`
- * must act, and `approved` leaves nothing to do.
+ * must act, `verifying` waits for the host target, and `approved` leaves nothing to do.
  */
-export type ReviewTurn = 'agent' | 'stopped' | 'author' | 'approved';
+export type ReviewTurn = 'agent' | 'stopped' | 'author' | 'approved' | 'verifying';
 
 /**
  * Where a comment of a review is: `proposed` waits for the owner to accept it, `draft` goes out
@@ -1368,6 +1368,8 @@ export interface ReviewView {
    * review. Replies alone do not count.
    */
   reviewedHead: string | null;
+  /** The owner can finish this review without sending anything to the host. */
+  canFinishSelfReview?: true;
   /**
    * The files that the pull request itself changed since `reviewedHead`, without what a merge of
    * the base branch brought. Null without an earlier review, or when its commit is gone.

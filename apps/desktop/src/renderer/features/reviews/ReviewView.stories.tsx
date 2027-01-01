@@ -217,6 +217,35 @@ export const RenamedSinceReview: Story = {
 /** The first look: no comments yet, and no earlier review. */
 export const Fresh: Story = { parameters: { bridge: bridgeFor(reviewView()) } };
 
+const selfReview = reviewView({
+  pullRequest: reviewPullRequest({ isOwn: true, author: 'owner' }),
+  canFinishSelfReview: true,
+});
+let selfView = selfReview;
+
+export const CleanSelfReview: Story = {
+  beforeEach: () => {
+    selfView = selfReview;
+  },
+  parameters: {
+    bridge: {
+      handlers: {
+        ...bridgeFor(selfReview).handlers,
+        'reviews.get': () => selfView,
+        'reviews.finishSelfReview': () => {
+          selfView = {
+            ...selfReview,
+            reviewedHead: selfReview.head,
+            changedSinceReview: [],
+            canFinishSelfReview: undefined,
+          };
+          return null;
+        },
+      },
+    } satisfies StoryBridgeOptions,
+  },
+};
+
 const by = (login: string) => ({ login, bot: false });
 
 /** After a sent review: a concern of each group, and a new review that is not sent. */
