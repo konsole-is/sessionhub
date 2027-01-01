@@ -5311,8 +5311,8 @@ it('ignores a delayed Stop when a later status starts new work', async () => {
   expect(a.session().state).toBe('working');
 });
 
-it.each(['fork', 'working parent'])(
-  'keeps the existing report when input overlaps a pending status for a %s',
+it.each(['fork', 'draft', 'submitted'])(
+  'replaces a report during status refresh only for input submitted to this conversation (%s)',
   async (source) => {
     const a = await start();
     await a.status('a');
@@ -5325,11 +5325,19 @@ it.each(['fork', 'working parent'])(
         source === 'fork'
           ? a.status('fork', running)
           : a.status('a', { ...running, agent_state: 'working' }),
-      async () => daemon.sessions.ownerTypes(a.terminal.id, 'More detail\r'),
+      async () =>
+        daemon.sessions.ownerTypes(
+          a.terminal.id,
+          source === 'draft' ? 'More detail' : 'More detail\r',
+        ),
     );
     await a.status('a', running);
     await stop('a');
-    expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+    expect(a.session()).toMatchObject(
+      source === 'submitted'
+        ? { state: 'idle', attention: null }
+        : { state: 'needs_you', attention: 'Continue?' },
+    );
   },
 );
 
@@ -8833,3 +8841,25 @@ it('keeps the new report when the parent stays working and end_turn precedes the
     done: { summary: 'Finished' },
   });
 });
+
+it.each(finalReports)(
+  'drops the old $report.waiting_for report when only a subagent runs after input to a working parent',
+  async ({ report }) => {
+    const a = await start();
+    await a.status('a', { agent_state: 'working' });
+    await invoke('a');
+    await call('a', 'end_turn', report);
+    daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    expect(a.session().state).toBe('working');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'idle',
+      attention: null,
+      attentionOptions: null,
+      done: null,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);

@@ -325,9 +325,11 @@ export class GeminiAdapter {
     const { conversationId, transcriptPath, toolConfirmationPending, agentState } = status;
     if (launch.status?.conversationId !== conversationId) delete launch.status;
     const listedWork = hasGeminiBackgroundWork(status);
-    const parentWorking =
-      agentState === 'working' || agentState === 'tool_use' || agentState === 'reviewing';
-    const parentActive = parentWorking || toolConfirmationPending;
+    const parentActive =
+      agentState === 'working' ||
+      agentState === 'tool_use' ||
+      agentState === 'reviewing' ||
+      toolConfirmationPending;
     const owner =
       listedWork || parentActive ? this.store.findSessionByAgentId('gemini', conversationId) : null;
     const ownerLaunch = owner && (owner.id === id ? launch : this.attached(owner.id));
@@ -416,12 +418,10 @@ export class GeminiAdapter {
     const continuingBackground =
       savedReport && background && (agentState === 'idle' || toolConfirmationPending);
     const firstStatus = launch.activitySinceIdle === undefined;
-    const startsSubmission =
-      submittedAt !== undefined && (!launch.turn || launch.turn.afterIdle || parentWorking);
     const newWork =
       active &&
       !continuesAfterStop &&
-      (startsSubmission ||
+      (submittedAt !== undefined ||
         (launch.turn
           ? launch.turn.afterIdle && parentActive && !confirmsWork(launch)
           : backgroundInIdleSession || (!launch.activitySinceIdle && !continuingBackground)));
