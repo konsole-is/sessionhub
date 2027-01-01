@@ -88,6 +88,7 @@ export function reviewProgress(
     if (old.reviewPhase === 'automatic') continue;
     if (
       old.state !== 'done' &&
+      old.state !== 'waiting' &&
       !(old.note || old.items || old.stepId || old.links || old.pullRequest)
     )
       continue;
@@ -95,12 +96,22 @@ export function reviewProgress(
     if (isEnd(old) || skipped.has(old.title)) saved.title = `Earlier review (${old.title})`;
     const stepId = steps.get(saved.title);
     if (stepId) saved.stepId = stepId;
-    if (saved.stepId && (old.state !== 'done' || old.reviewPhase === 'linked')) {
+    const update = reported.find(({ title }) => title === saved.title);
+    if (old.state === 'waiting' && !old.reviewPhase) {
+      if (active && update?.state !== 'done') saved.state = 'waiting';
+    } else if (saved.stepId && (old.state !== 'done' || old.reviewPhase === 'linked')) {
       saved.reviewPhase = 'linked';
       saved.state = active?.state ?? 'done';
     }
-    if (!active && old.items) saved.items = old.items.map((item) => ({ ...item, state: 'done' }));
-    else if (old.items?.some((item) => item.state === 'waiting')) saved.state = 'waiting';
+    if (old.items) {
+      saved.items = old.items.map((item) =>
+        !active ||
+        update?.items?.some(({ title, state }) => title === item.title && state === 'done')
+          ? { ...item, state: 'done' }
+          : item,
+      );
+      if (saved.items.some((item) => item.state === 'waiting')) saved.state = 'waiting';
+    }
     phases.push(saved);
   }
   return { turn, calls, phases };
@@ -177,13 +188,14 @@ function reviewPhases(
     pending === 'comment' ||
     hostData.sentReviews.some((sent) => sent.state !== 'approved');
   const showFollowUp = feedback || steps.has(author.title) || steps.has(changes.title);
-  const sent =
+  const reviewed =
+    following.assessment?.outcome === 'wait' ||
     review.reviewedHead !== null ||
     hostData.sentReviews.length > 0 ||
     following.rounds.some(({ reviewId }) => reviewId !== null);
   if (state === 'merged' || state === 'closed') {
     const end: Phase = { title: `Pull request ${state}`, state: 'done' };
-    if (!sent) return [{ ...end, links: first.links, pullRequest: url }];
+    if (!reviewed) return [{ ...end, links: first.links, pullRequest: url }];
     const history = [first];
     if (showFollowUp && !review.isOwn) {
       history.push({ ...author, state: 'done' }, { ...changes, state: 'done' });
@@ -210,8 +222,8 @@ function reviewPhases(
     changes.state = 'done';
     return phases;
   }
-  const current = sent ? changes : first;
-  if (sent) author.state = 'done';
+  const current = reviewed ? changes : first;
+  if (reviewed) author.state = 'done';
   if (needsOwner || turn === 'stopped') {
     current.state = 'waiting';
     if (advice) current.note = ADVICE_TEXT[advice.outcome];
@@ -219,11 +231,7 @@ function reviewPhases(
     else current.note = 'Your decision is needed.';
   } else if (checking || writing) {
     current.state = 'doing';
-  } else if (
-    !sent &&
-    following.assessment?.outcome !== 'wait' &&
-    !(wait === 'draft' && following.assessment?.outcome === 'approve')
-  ) {
+  } else if (!reviewed && !(wait === 'draft' && following.assessment?.outcome === 'approve')) {
     first.state = 'doing';
   } else if (review.isOwn) {
     changes.state = 'done';
@@ -231,6 +239,6 @@ function reviewPhases(
     author.state = 'doing';
     if (wait === 'draft') author.note = 'The pull request is still a draft.';
   }
-  if (review.isOwn) return sent ? [first, changes] : [first];
+  if (review.isOwn) return reviewed ? [first, changes] : [first];
   return phases;
 }

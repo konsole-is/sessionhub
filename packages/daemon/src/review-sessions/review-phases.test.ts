@@ -438,6 +438,25 @@ describe('the phases of a review session', manyGitCommands, () => {
     ]);
   });
 
+  it('keeps unanswered decisions from older reports until the owner settles them', async () => {
+    const { daemon } = world.env;
+    const id = world.session.id;
+    const older = [
+      { title: 'Accept the compatibility risk?', state: 'waiting' as const },
+      { title: 'Keep the fallback?', state: 'waiting' as const, note: 'It still has callers.' },
+    ];
+    daemon.store.setStatus(id, 'Export changes.', older, null);
+    daemon.reviewSessions.reviewChanged(id, daemon.projects);
+    await report();
+    expect((await status()).phases).toEqual(expect.arrayContaining(older));
+    await daemon.mcp.call({ sessionEnv: id, parentPid: 0 }, 'report_status', {
+      summary: 'Export changes.',
+      phases: [{ title: older[0]!.title, state: 'done' }],
+    });
+    expect(await phases()).toContainEqual([older[0]!.title, 'done']);
+    expect(await phases()).toContainEqual([older[1]!.title, 'waiting']);
+  });
+
   it('keeps completed titles from earlier reports after a refresh and a new report', async () => {
     const { daemon } = world.env;
     const saved = { title: 'Check retry behavior', state: 'done' as const };
@@ -647,6 +666,8 @@ describe('the phases of autoreview', manyGitCommands, () => {
     await pr.assess({ outcome: 'wait', reason: 'The author is preparing a fix.' });
     expect(pr.submitted()).toEqual([]);
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    await pr.push('one\nTHREE\nthree\n');
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
   });
 
   it('waits for the author to mark a clean draft ready', async () => {
