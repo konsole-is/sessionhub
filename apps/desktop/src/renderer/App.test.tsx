@@ -4616,6 +4616,63 @@ describe('App phase links', () => {
       },
     });
 
+  it('restores a file link in an expanded Git phase on Back from Changes', async () => {
+    setup([session()], {
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Ready',
+            diagram: null,
+            at: 1,
+            phases: [
+              {
+                title: 'Build',
+                state: 'done',
+                items: [
+                  { title: 'Compile', state: 'done', links: [{ kind: 'file', path: 'retry.go' }] },
+                ],
+              },
+            ],
+          },
+        }),
+      'git.get': () => ({ items: [prItem(7)], hosts: [], threads: [] }),
+      'changes.get': () => changesView(),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('button', { name: /Build/ }));
+    await user.click(await screen.findByRole('link', { name: 'retry.go' }));
+    await screen.findByRole('tab', { name: 'Changes', selected: true });
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await screen.findByRole('tab', { name: 'Git', selected: true });
+    await screen.findByRole('tab', { name: /Phases/, selected: true });
+    await waitFor(() => expect(screen.getByRole('link', { name: 'retry.go' })).toHaveFocus());
+  });
+
+  it('opens a tracked issue from Phases in the browser in a review session', async () => {
+    const item = issueItem(8, { url: 'https://github.com/acme/api/issues/8' });
+    const current = session({
+      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+    });
+    setup([current], {
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'issue', url: item.url, number: 8 }]),
+        session: current,
+      }),
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+      'reviews.get': () => reviewView({ sessionId: current.id }),
+    });
+    const open = vi.spyOn(window.sessionhub!, 'openUrl');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('link', { name: /#8$/ }));
+    expect(open).toHaveBeenCalledWith(item.url);
+    expect(screen.getByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
+  });
+
   it.each(['backoff.go', '/work/widgets-api/backoff.go'])(
     'opens a linked file in the Changes tab, by the path %s',
     async (path) => {
@@ -5810,6 +5867,29 @@ describe('App: starting a session', () => {
     expect(screen.getByRole('tab', { name: 'Navigation' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(others).toHaveFocus();
+  });
+
+  it('returns to Your review after opening a whole PR concern in Reviews', async () => {
+    const text = 'Move the retry to the queue.';
+    setupReview(
+      async () => reviewed,
+      false,
+      [reviewed],
+      undefined,
+      () => ({
+        concerns: [{ id: 'P1', kind: 'point', group: 'needs_you' }],
+        points: [{ id: 'P1', commentId: 'IC_1', text, quote: text, by: 'agent', since: [] }],
+      }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+    const concern = screen.getByRole('button', { name: /Whole pull request.*Move the retry/ });
+    await user.click(concern);
+    await screen.findByRole('tab', { name: /Reviews/, selected: true });
+    press({ key: 'Backspace', code: 'Backspace', shiftKey: true });
+    await screen.findByRole('tab', { name: /Your review/, selected: true });
+    await waitFor(() => expect(concern).toHaveFocus());
   });
 
   it('clears the current concern when Back restores another file', async () => {

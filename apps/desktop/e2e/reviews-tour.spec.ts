@@ -52,9 +52,14 @@ test('the empty Reviews section offers its tour once, and the tour knows the def
       }
       await shot(title);
       if (title !== 'Send your review') continue;
+      const browser = await app.app.browserWindow(page);
+      const size = await browser.evaluate((window) => window.getSize());
+      await browser.evaluate((window) => window.setSize(960, 800));
       await page.getByRole('button', { name: 'Submit review…' }).click();
+      await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
       await page.getByRole('menuitem', { name: /Request changes/ }).click();
       await expect(page.getByText(/^Your review is on GitHub/)).toBeVisible();
+      await browser.evaluate((window, [width, height]) => window.setSize(width!, height!), size);
     }
 
     await page.getByRole('button', { name: 'Open this setting' }).click();

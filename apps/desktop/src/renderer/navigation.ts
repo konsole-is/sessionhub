@@ -11,6 +11,7 @@ import {
 import type { ProjectFile } from '@sessionhub/protocol';
 import { dialogOrInboxOpen } from './components/Dialog.tsx';
 import type { RepositorySelection } from './features/terminal/Repositories.tsx';
+import type { NavigationSide } from './features/terminal/SideColumn.tsx';
 import type { Side } from './features/terminal/side.ts';
 import type { Tab } from './features/session/SessionView.tsx';
 import type { SectionId } from './features/settings/SettingsView.tsx';
@@ -163,7 +164,17 @@ function capturePosition() {
   };
 }
 
-type Entry = { route: Route; detail: Detail | null; position: ReturnType<typeof capturePosition> };
+type SessionPanel = {
+  side: NavigationSide | null;
+  minimized: boolean;
+  phases: Map<string, boolean>;
+};
+type Entry = {
+  route: Route;
+  detail: Detail | null;
+  panel: SessionPanel | null;
+  position: ReturnType<typeof capturePosition>;
+};
 
 function restorePosition(
   {
@@ -233,9 +244,26 @@ function samePlace(entry: Entry, route: Route, detail: Detail | null) {
 interface Navigation {
   restoringRepositoryItem: string | undefined;
   remember: () => void;
+  registerPanel: (panel: SessionPanel | null) => SessionPanel | null;
   register: (detail: Detail | null) => Detail | null;
 }
 export const NavigationContext = createContext<Navigation | null>(null);
+
+/** The session panel can change independently of the file or Git item in the main view. */
+export function usePanelHistory(
+  panel: SessionPanel | null,
+  restore: (saved: SessionPanel) => void,
+) {
+  const navigation = useContext(NavigationContext);
+  useLayoutEffect(() => {
+    if (!navigation || !panel) return;
+    const saved = navigation.registerPanel(panel);
+    if (saved) restore(saved);
+    return () => {
+      navigation.registerPanel(null);
+    };
+  });
+}
 
 /** Only the visible panel registers its selection. Call the returned function before opening another item. */
 export function useNavigationDetail<T extends Detail>(
@@ -257,6 +285,8 @@ export function useNavigationDetail<T extends Detail>(
 /** Saves the current route on explicit navigation. Back consumes entries until it finds a different, valid destination. */
 export function useNavigation(route: Route) {
   const current = useRef(route);
+  const panel = useRef<SessionPanel | null>(null);
+  const pendingPanel = useRef<SessionPanel | null>(null);
   const detail = useRef<Detail | null>(null);
   const stack = useRef<Entry[]>([]);
   const pending = useRef<Detail | null>(null);
@@ -295,6 +325,13 @@ export function useNavigation(route: Route) {
   );
   if (reading && (reading.sessionId !== route.sessionId || route.view !== 'session'))
     setReading(null);
+  const registerPanel = useCallback((active: SessionPanel | null) => {
+    panel.current = active;
+    if (!active) return null;
+    const saved = pendingPanel.current;
+    pendingPanel.current = null;
+    return saved;
+  }, []);
   const register = useCallback((active: Detail | null) => {
     detail.current = active;
     if (!active) return null;
@@ -310,13 +347,14 @@ export function useNavigation(route: Route) {
       setPosition(null);
       const route = current.current;
       const selection = detail.current;
+      const side = panel.current;
       const position = reading?.origin ?? capturePosition();
       return () => {
         if (route.view === 'session' && (!route.sessionId || route.sessionId === nextSessionId))
           return;
         const previous = stack.current.at(-1);
         if (previous && samePlace(previous, route, selection)) stack.current.pop();
-        stack.current.push({ route, detail: selection, position });
+        stack.current.push({ route, detail: selection, panel: side, position });
         if (stack.current.length > 100) stack.current.shift();
       };
     },
@@ -336,6 +374,7 @@ export function useNavigation(route: Route) {
     ) {
       stack.current.pop();
       pending.current = origin.detail;
+      pendingPanel.current = origin.panel;
       setPosition(origin.position);
     }
   }, []);
@@ -345,6 +384,7 @@ export function useNavigation(route: Route) {
       if (!valid(entry.route)) continue;
       if (samePlace(entry, current.current, detail.current)) continue;
       const origin = entry.position.control?.entry;
+      pendingPanel.current = entry.panel;
       pending.current =
         entry.detail?.kind === 'git' && entry.detail.tab === 'conversation' && origin
           ? { ...entry.detail, entryId: origin }
@@ -383,8 +423,8 @@ export function useNavigation(route: Route) {
   }, [position]);
   const restoringRepositoryItem = position?.control?.repositoryItem;
   const navigation = useMemo(
-    () => ({ remember, register, restoringRepositoryItem }),
-    [remember, register, restoringRepositoryItem],
+    () => ({ remember, register, registerPanel, restoringRepositoryItem }),
+    [remember, register, registerPanel, restoringRepositoryItem],
   );
   return {
     reader,

@@ -16,3 +16,5 @@ Single PR from the Session Hub worktree. The owner approved the Storybook design
 Round one reviewed 44dad099 against dfd2cf56. The fixes keep keyboard focus in the correct column, include project steps and requested file tracking in Phases, and keep the code gutter clear during tours. No findings were declined. The project Git view keeps its existing list.
 
 Round two reviewed e3c823f3. The fixes keep the active filter or review page focused, allow large keyboard steps on the divider, and clear the highlighted concern on Back. The architecture notes describe the current layout. No findings were declined.
+
+Round three reviewed 3c425c9a. Back restores the session panel and expanded phases. Tracked issues open in the browser in review sessions. The Submit review menu fits the main column at a window width of 960 pixels. No findings were declined.

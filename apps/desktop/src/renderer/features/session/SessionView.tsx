@@ -5,7 +5,8 @@ import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { Activity } from '../overview/Activity.tsx';
-import { phaseLinkContext } from '../overview/Phases.tsx';
+import { usePanelHistory } from '../../navigation.ts';
+import { PhaseChoices, phaseLinkContext, usePhaseKeys } from '../overview/Phases.tsx';
 import { SessionPhases } from '../projects/SessionPhases.tsx';
 import type { NavigationSide } from '../terminal/SideColumn.tsx';
 import { NavigationContext } from './NavigationLayout.tsx';
@@ -229,6 +230,17 @@ export function SessionView({
   });
 
   const phases = overview?.status?.phases;
+  const choices = useState<Map<string, boolean>>(new Map());
+  const phaseKeys = usePhaseKeys(phases ?? []);
+  usePanelHistory(
+    workspace
+      ? null
+      : { side: navigation.side, minimized: navigation.minimized, phases: choices[0] },
+    (saved) => {
+      setNavigation({ ...navigation, side: saved.side, minimized: saved.minimized });
+      choices[1](saved.phases);
+    },
+  );
   const controls = {
     tabBarSlot,
     side: navigation.side,
@@ -248,18 +260,20 @@ export function SessionView({
     ),
     phases:
       phases?.length || (session.projectId && !overviewPending) ? (
-        <SessionPhases
-          session={session}
-          onOpenProject={onOpenProject}
-          phases={phases ?? []}
-          links={phaseLinkContext(overview?.artifacts ?? [], items, {
-            sessionId: session.id,
-            cwd: session.cwd,
-            asked: overview?.artifactRequest,
-            onOpenFile,
-            onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
-          })}
-        />
+        <PhaseChoices value={[...choices, phaseKeys]}>
+          <SessionPhases
+            session={session}
+            onOpenProject={onOpenProject}
+            phases={phases ?? []}
+            links={phaseLinkContext(overview?.artifacts ?? [], items, {
+              sessionId: session.id,
+              cwd: session.cwd,
+              asked: overview?.artifactRequest,
+              onOpenFile,
+              onOpenGitItem: !isReview && onOpenGit ? (url) => onOpenGit({ url }) : undefined,
+            })}
+          />
+        </PhaseChoices>
       ) : null,
   };
   const panel = (id: Tab) => ({
