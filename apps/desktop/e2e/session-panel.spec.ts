@@ -66,6 +66,10 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
                 state: 'doing',
                 links: ['tests/export-recovery.test.ts', 'tests/streaming.test.ts'],
               },
+              ...Array.from({ length: 25 }, (_, index) => ({
+                title: `Verify export batch ${index + 1}`,
+                state: 'next',
+              })),
             ],
           },
         ],
@@ -150,10 +154,19 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       await page.keyboard.press('Shift+Backspace');
       await expect(panel.getByRole('tab', { name: /Phases/, selected: true })).toBeVisible();
       await expect(testFile).toBeFocused();
+      const phases = page
+        .getByRole('region', { name: 'Phases' })
+        .locator('[data-list-scroller]:visible');
+      await phases.evaluate((list) => {
+        list.scrollTop = 96;
+      });
+      await expect(phases).toHaveJSProperty('scrollTop', 96);
       await page.getByRole('tab', { name: 'Changes' }).click();
       await expect(navigation).toHaveAttribute('aria-selected', 'true');
       await expect(page.getByRole('navigation', { name: 'Changed files' })).toBeVisible();
       expect((await navigation.boundingBox())!.x).toBe(position!.x);
+      await panel.getByRole('tab', { name: 'Phases' }).click();
+      await expect(phases).toHaveJSProperty('scrollTop', 96);
       const overview = page.getByRole('tab', { name: 'Overview' });
       await overview.focus();
       await page.keyboard.press('Enter');

@@ -32,8 +32,8 @@ interface SessionNavigation {
   side: NavigationSide | null;
   onSide: (side: NavigationSide) => void;
   actions: Ref<SideActions> | undefined;
-  activity: ReactNode;
-  phases: ReactNode;
+  panelSlot: (slot: HTMLElement | null) => void;
+  hasPhases: boolean;
 }
 
 export const NavigationVisible = createContext(true);
@@ -66,13 +66,10 @@ export function NavigationLayout({
   const first = review === undefined ? 'navigation' : 'files';
   // Keep navigation at the far left so opening another tab never moves it.
   const sides: NavigationSide[] = first === 'files' ? ['files', 'review'] : ['navigation'];
-  if (session?.activity) sides.push('activity');
-  if (session?.phases) sides.push('phases');
+  if (session) sides.push('activity');
+  if (session?.hasPhases) sides.push('phases');
   const chosen = session ? session.side : local;
   const side = chosen && sides.includes(chosen) ? chosen : first;
-  const [opened, setOpened] = useState({ activity: false, phases: false });
-  if ((side === 'activity' || side === 'phases') && !opened[side])
-    setOpened({ ...opened, [side]: true });
   const choose = session?.onSide ?? setLocal;
   const active = session && !minimized;
   useFocusZone(active ? { kind: 'sideTabs' } : null, bar);
@@ -140,21 +137,45 @@ export function NavigationLayout({
             {review}
           </div>
         )}
-        {opened.activity && session?.activity && (
-          <div className={terminal.sideBody} hidden={side !== 'activity'}>
-            {session.activity}
-          </div>
-        )}
-        {opened.phases && session?.phases && (
-          <div
-            className={terminal.sideBody}
-            hidden={side !== 'phases'}
-            data-list-scroller={side === 'phases' ? true : undefined}
-          >
-            {session.phases}
-          </div>
-        )}
+        <div
+          className={styles.navigationList}
+          ref={session?.panelSlot}
+          hidden={side !== 'activity' && side !== 'phases'}
+        />
       </SidePanel>
+    </div>
+  );
+}
+
+export function SessionPanelBody({
+  active,
+  listScroller = false,
+  children,
+}: {
+  active: boolean;
+  listScroller?: boolean;
+  children: ReactNode;
+}) {
+  const [opened, setOpened] = useState(active);
+  if (active && !opened) setOpened(true);
+  // Moving the panel between session tabs can reset its scroll position in Chromium.
+  const scroll = useRef<{ list: HTMLElement; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const saved = scroll.current;
+    if (active && saved?.list.isConnected) saved.list.scrollTop = saved.top;
+  }, [active]);
+  if (!opened) return null;
+  return (
+    <div
+      className={terminal.sideBody}
+      hidden={!active}
+      data-list-scroller={listScroller && active ? true : undefined}
+      onScrollCapture={({ target }) => {
+        if (active && target instanceof HTMLElement && target.hasAttribute('data-list-scroller'))
+          scroll.current = { list: target, top: target.scrollTop };
+      }}
+    >
+      {children}
     </div>
   );
 }

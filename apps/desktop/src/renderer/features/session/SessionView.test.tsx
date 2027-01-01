@@ -53,10 +53,11 @@ describe('SessionView', () => {
     expect(screen.getByRole('button', { name: 'Minimize session panel' })).toBeVisible();
   });
 
-  it('keeps older Activity pages while Navigation is open and pauses refreshes', async () => {
+  it('keeps older Activity pages across panel and session tabs and pauses hidden refreshes', async () => {
     const { request } = installBridge({
       'terminals.list': () => [],
       'changes.get': () => changesView(),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
       'activity.list': ({ before }) => ({
         entries: [
           {
@@ -80,7 +81,7 @@ describe('SessionView', () => {
       }),
     });
     const user = userEvent.setup();
-    const { client } = renderWithQueries(view('changes'));
+    const { client, rerender } = renderWithQueries(view('changes'));
     await user.click(await screen.findByRole('tab', { name: 'Activity' }));
     await user.click(await screen.findByRole('button', { name: 'Show older' }));
     expect(await screen.findByText('Started the build')).toBeVisible();
@@ -90,6 +91,19 @@ describe('SessionView', () => {
     await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
     expect(request).not.toHaveBeenCalledWith('activity.list', expect.anything());
     await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    expect(screen.getByText('Started the build')).toBeVisible();
+
+    rerender(view('git'));
+    expect(await screen.findByRole('tab', { name: 'Navigation', selected: true })).toBeVisible();
+    request.mockClear();
+    await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+    expect(request).not.toHaveBeenCalledWith('activity.list', expect.anything());
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    expect(screen.getByText('Started the build')).toBeVisible();
+
+    rerender(view('terminal'));
+    rerender(view('git'));
+    await user.click(await screen.findByRole('tab', { name: 'Activity' }));
     expect(screen.getByText('Started the build')).toBeVisible();
   });
 
@@ -267,7 +281,7 @@ describe('SessionView', () => {
         'reviews.readFile': () => ({ content: fileContent }),
       });
 
-    it('keeps the Phases scroll position across switches to Files and Activity', async () => {
+    it('keeps the Phases scroll position across panel tabs and review views', async () => {
       installBridge({
         'terminals.list': () => [],
         'reviews.get': () => reviewView(),
@@ -287,7 +301,7 @@ describe('SessionView', () => {
         }),
       });
       const user = userEvent.setup();
-      renderWithQueries(view('review', vi.fn(), reviewSession));
+      const { rerender } = renderWithQueries(view('review', vi.fn(), reviewSession));
       const scroller = () =>
         within(screen.getByRole('region', { name: 'Phases' }))
           .getByText('Build the column')
@@ -298,6 +312,15 @@ describe('SessionView', () => {
       await user.click(screen.getByRole('tab', { name: 'Activity' }));
       await user.click(screen.getByRole('tab', { name: 'Phases' }));
       expect(scroller().scrollTop).toBe(137);
+
+      rerender(view('reviews', vi.fn(), reviewSession));
+      await user.click(await screen.findByRole('tab', { name: 'Phases' }));
+      expect(scroller().scrollTop).toBe(137);
+      scroller().scrollTop = 218;
+      rerender(view('review', vi.fn(), reviewSession));
+      expect(await screen.findByRole('tab', { name: 'Files', selected: true })).toBeVisible();
+      await user.click(screen.getByRole('tab', { name: 'Phases' }));
+      expect(scroller().scrollTop).toBe(218);
     });
 
     it('shows the Changes tab and no Git tab', () => {

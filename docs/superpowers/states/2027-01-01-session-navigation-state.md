@@ -55,3 +55,5 @@ Round one found that switching tabs discarded older Activity pages and reset the
 Round two confirmed the first fix and found that Back skipped a concern after a Phases link reopened the same file. History now compares the open thread IDs and treats an empty selection the same as no selection.
 
 Round three confirmed the Phases fix and asked about Files. Reselecting the current file also cleared the concern. The review now saves the selection before opening a file, and Back skips unchanged destinations.
+
+Round four found that moving between session tabs also discarded older Activity pages and the Phases scroll position. Changes, Git and Reviews now share the same Activity and Phases panels. Each view still opens its own navigation first. Terminal and Overview keep their separate panel.

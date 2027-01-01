@@ -11,7 +11,7 @@ import { usePanelHistory } from '../../navigation.ts';
 import { PhaseChoices, phaseLinkContext, usePhaseKeys } from '../overview/Phases.tsx';
 import { SessionPhases } from '../projects/SessionPhases.tsx';
 import type { NavigationSide } from '../terminal/SideColumn.tsx';
-import { NavigationContext } from './NavigationLayout.tsx';
+import { NavigationContext, SessionPanelBody } from './NavigationLayout.tsx';
 import { PanelWidths, usePanelWidths } from './panelWidth.ts';
 import { requestsFor } from '../overview/AgentRequest.tsx';
 import { keys, useGit, useOverview, useReview, useSessions } from '../../api/queries.ts';
@@ -114,6 +114,12 @@ interface SessionViewProps {
   onOpenPromptSettings?: () => void;
 }
 
+function createPortalHost() {
+  const host = document.createElement('div');
+  host.className = styles.portalHost!;
+  return host;
+}
+
 /** One session: its header, and its terminal, overview and changes as tabs. */
 export function SessionView({
   session,
@@ -202,11 +208,15 @@ export function SessionView({
     (overview.artifactRequest || requestsFor(overview.session, items).length > 0);
   const tabRow = useRef<HTMLDivElement>(null);
   // Move one tab row between the active views to keep its state and keyboard focus.
-  const [barHost] = useState(() => {
-    const host = document.createElement('div');
-    host.className = styles.barHost!;
-    return host;
-  });
+  const [barHost] = useState(createPortalHost);
+  const [panelHost] = useState(createPortalHost);
+  const panelSlot = useCallback(
+    (slot: HTMLElement | null) => {
+      if (slot) slot.append(panelHost);
+      else panelHost.remove();
+    },
+    [panelHost],
+  );
   const focusedTab = useRef<HTMLElement | null>(null);
   const tabBarSlot = useCallback(
     (slot: HTMLElement | null) => {
@@ -256,6 +266,7 @@ export function SessionView({
       choices[1](saved.phases);
     },
   );
+  const hasPhases = !!phases?.length || (!!session.projectId && !overviewPending);
   const controls = {
     tabBarSlot,
     side: navigation.side,
@@ -265,32 +276,40 @@ export function SessionView({
         setNavigation({ ...navigation, side, minimized: false });
     },
     actions: sideActions,
-    activity: (
-      <Activity
-        sessionId={session.id}
-        activity={overview?.activity ?? []}
-        paged={!!overview?.activitySummary}
-        visible={visible && !collapsed && navigation.side === 'activity'}
-      />
-    ),
-    phases:
-      phases?.length || (session.projectId && !overviewPending) ? (
-        <PhaseChoices value={[...choices, phaseKeys]}>
-          <SessionPhases
-            session={session}
-            onOpenProject={onOpenProject}
-            phases={phases ?? []}
-            links={phaseLinkContext(overview?.artifacts ?? [], items, {
-              sessionId: session.id,
-              cwd: session.cwd,
-              asked: overview?.artifactRequest,
-              onOpenFile: isReview && reader ? (path) => void openReviewFile(path) : onOpenFile,
-              onOpenGitItem: !isReview && onOpenGit ? (url) => onOpenGit({ url }) : undefined,
-            })}
-          />
-        </PhaseChoices>
-      ) : null,
+    panelSlot,
+    hasPhases,
   };
+  const activeSide = visible && !collapsed && !workspace ? navigation.side : null;
+  const panels = (
+    <>
+      <SessionPanelBody active={activeSide === 'activity'}>
+        <Activity
+          sessionId={session.id}
+          activity={overview?.activity ?? []}
+          paged={!!overview?.activitySummary}
+          visible={activeSide === 'activity'}
+        />
+      </SessionPanelBody>
+      {hasPhases && (
+        <SessionPanelBody active={activeSide === 'phases'} listScroller>
+          <PhaseChoices value={[...choices, phaseKeys]}>
+            <SessionPhases
+              session={session}
+              onOpenProject={onOpenProject}
+              phases={phases ?? []}
+              links={phaseLinkContext(overview?.artifacts ?? [], items, {
+                sessionId: session.id,
+                cwd: session.cwd,
+                asked: overview?.artifactRequest,
+                onOpenFile: isReview && reader ? (path) => void openReviewFile(path) : onOpenFile,
+                onOpenGitItem: !isReview && onOpenGit ? (url) => onOpenGit({ url }) : undefined,
+              })}
+            />
+          </PhaseChoices>
+        </SessionPanelBody>
+      )}
+    </>
+  );
   const panel = (id: Tab) => ({
     id: panelId(id),
     role: 'tabpanel',
@@ -477,6 +496,7 @@ export function SessionView({
           )}
         </div>
       </PanelWidths>
+      {createPortal(panels, panelHost)}
     </main>
   );
 }
