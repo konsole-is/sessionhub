@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { autoreview, LABEL } from '../../test/autoreview.ts';
 
@@ -403,7 +403,7 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
       sessionId: pr.world.session.id,
       permission: 'autoreview',
     });
-    await pr.read();
+    await vi.waitFor(() => expect(pr.world.record().following.heard).not.toBeNull());
     await pr.assess({ ...wait, concerns: [decide('T_1', { decision: 'waiting' })] });
     for (let round = 1; round <= 3; round += 1) {
       await pr.say('T_1', 'owner', `[Claude]\n\nAttempt ${round}.`);
@@ -518,7 +518,7 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
       sessionId: pr.world.session.id,
       permission: 'autoreview',
     });
-    await pr.read();
+    await vi.waitFor(() => expect(pr.world.record().following.heard).not.toBeNull());
     expect(pr.world.record().reviewedHead).toBeNull();
     expect(pr.world.record().coveredReview).toBeNull();
     expect(pr.world.record().following.reviewedBaseRef).toBeNull();
