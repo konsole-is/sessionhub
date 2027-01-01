@@ -3353,9 +3353,15 @@ it.skipIf(process.platform === 'win32').each(['accepted', 'failed', 'aborted'])(
   },
 );
 
-it.each(['idle', 'saved question'])(
-  'blocks restart when a competing client first reports background work (%s)',
-  async (state) => {
+it.each([
+  ['idle', 'subagent'],
+  ['saved question', 'subagent'],
+  ['idle', 'approval'],
+  ['saved question', 'approval'],
+  ['idle', 'approval before foreground check'],
+])(
+  'blocks restart when a competing client reports work for the original session (%s, %s)',
+  async (state, work) => {
     const a = await start();
     const b = await start();
     await a.status('a');
@@ -3369,13 +3375,23 @@ it.each(['idle', 'saved question'])(
       expect(midTurn.map((session) => session.id)).toEqual([a.id]);
     };
     const before = Date.now();
-    await delayRefresh(() => b.status('a', { subagents: [{ status: 'running' }] }), blocked);
+    const report =
+      work === 'subagent'
+        ? { subagents: [{ status: 'running' }] }
+        : { tool_confirmation_pending: true };
+    const job =
+      work === 'approval before foreground check'
+        ? vi.spyOn(daemon.host, 'runsJob').mockReturnValue(null)
+        : undefined;
+    await delayRefresh(() => b.status('a', report), blocked);
+    job?.mockRestore();
     await blocked();
     expect(daemon.sessions.geminiStatus(a.id)).toBeUndefined();
     expect(daemon.sessions.geminiStatus(b.id)).toBeUndefined();
-    await a.status('a');
+    if (!job) await a.status('a');
     await b.status('b');
     await blocked();
+    expect(daemon.sessions.gemini.stopCheck(a.id)()).toBeUndefined();
     await hook('a', 'Stop', { fullyIdle: true }, before);
     await blocked();
     await a.status('a', { agent_state: 'unknown' });
@@ -5295,6 +5311,46 @@ it.each(['fork', 'working parent'])(
     await a.status('a', running);
     await stop('a');
     expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Continue?' });
+  },
+);
+
+it.each(['pending report', 'checkout', 'first active status', 'after Enter'])(
+  'protects a newer approval from an older idle Stop without prior background work (%s)',
+  async (timing) => {
+    const a = await start();
+    await a.status('a');
+    const activeTurn = timing === 'pending report' || timing === 'checkout';
+    if (activeTurn) {
+      await invoke('a');
+      await call('a', 'end_turn', completionReport);
+    } else if (timing === 'after Enter')
+      daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    const at = Date.now();
+    await waitFor(() => Date.now() > at);
+    const delayed = () =>
+      hook('a', 'Stop', { fullyIdle: true, terminationReason: 'NO_TOOL_CALL' }, at);
+    const approval = () => a.status('a', { tool_confirmation_pending: true });
+    if (timing === 'checkout') {
+      vi.spyOn(daemon['checkoutWatch'], 'check').mockImplementationOnce(async () => {
+        await approval();
+        return null;
+      });
+      await delayed();
+    } else if (timing === 'first active status') {
+      await approval();
+      await delayed();
+    } else await delayRefresh(approval, delayed);
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+      done: null,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    expect(daemon.store.geminiStops(a.id)).not.toContain(at);
+    await stop('a');
+    expect(a.session().state).toBe('idle');
+    if (activeTurn) expect(a.session().done?.summary).toBe('Finished');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
 

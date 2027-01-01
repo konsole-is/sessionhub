@@ -326,10 +326,16 @@ export class GeminiAdapter {
       toolConfirmationPending;
     const owner =
       listedWork || parentActive ? this.store.findSessionByAgentId('gemini', conversationId) : null;
-    const ownerLaunch = owner && (owner.id === id ? launch : this.running(owner.id));
+    const ownerLaunch = owner && (owner.id === id ? launch : this.attached(owner.id));
     const workInProgress = (client: Launch) =>
       client.nonIdleStop !== undefined || client.backgroundAt !== undefined;
-    const confirmsWork = (client: Launch) => listedWork || (parentActive && workInProgress(client));
+    const confirmsWork = (client: Launch) =>
+      listedWork ||
+      (parentActive && workInProgress(client)) ||
+      (toolConfirmationPending &&
+        (client !== launch ||
+          client.turn !== undefined ||
+          client.pendingSubmissionAt !== undefined));
     const reportedAt = Date.now();
     if (launch.reconnect === 'awaitingStatus' && (parentActive || listedWork) && owner?.id === id)
       launch.reconnect = 'confirmingIdle';
@@ -341,7 +347,7 @@ export class GeminiAdapter {
       backgroundAt: confirmsWork(ownerLaunch ?? launch) ? reportedAt : undefined,
     };
     launch.claim = claim;
-    if (claim.backgroundAt !== undefined && this.live(launchId, id)) {
+    if (claim.backgroundAt !== undefined && this.attached(id) === launch) {
       if (ownerLaunch) ownerLaunch.backgroundAt = claim.backgroundAt;
       else if (this.store.getSession(id)?.agentSessionId === null)
         launch.backgroundAt = claim.backgroundAt;
@@ -350,7 +356,7 @@ export class GeminiAdapter {
       if (
         other !== launch &&
         other.claim?.conversationId === conversationId &&
-        (other.claim.pending || this.live(terminalId, other.sessionId))
+        (other === ownerLaunch || other.claim.pending || this.live(terminalId, other.sessionId))
       ) {
         invalidateStatus(other);
         invalidateStatus(launch);
@@ -409,7 +415,8 @@ export class GeminiAdapter {
           ? launch.turn.afterIdle && parentActive && !confirmsWork(launch)
           : backgroundInIdleSession || (!launch.activitySinceIdle && !continuingBackground)));
     if (active) {
-      if (continuesAfterStop || confirmsWork(launch)) launch.backgroundAt = reportedAt;
+      if (continuesAfterStop || confirmsWork(launch) || (newWork && toolConfirmationPending))
+        launch.backgroundAt = reportedAt;
       launch.activitySinceIdle = !continuesAfterStop;
     } else if (idle) {
       delete launch.backgroundAt;
