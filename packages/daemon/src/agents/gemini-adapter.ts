@@ -62,6 +62,7 @@ interface Launch {
   status?: GeminiStatus;
   staleStatus?: GeminiStatus;
   backgroundAt?: number;
+  backgroundRevision?: number;
   idleAt?: number;
   turnEndedAt?: number;
   activitySinceIdle?: boolean;
@@ -91,9 +92,12 @@ function invalidateStatus(launch: Launch) {
   if (launch.status) launch.staleStatus = launch.status;
 }
 
-function predatesSubmission(launch: Launch, at: number) {
+function predatesSubmission(launch: Launch, at: number, revision = launch.turnRevision) {
   const submittedAt = launch.pendingSubmissionAt ?? launch.turn?.submittedAt;
-  return submittedAt !== undefined && at < submittedAt;
+  return (
+    submittedAt !== undefined &&
+    (at < submittedAt || (at === submittedAt && revision < launch.turnRevision))
+  );
 }
 
 function isNewReceipt(launch: Launch, deliveryId: string, at: number, idleAt: number | undefined) {
@@ -337,6 +341,11 @@ export class GeminiAdapter {
           client.turn !== undefined ||
           client.pendingSubmissionAt !== undefined));
     const reportedAt = Date.now();
+    const revision = ++this.revision;
+    const recordWork = (client: Launch) => {
+      this.observeBackground(client, reportedAt, revision);
+      client.backgroundAt = reportedAt;
+    };
     if (launch.reconnect === 'awaitingStatus' && (parentActive || listedWork) && owner?.id === id)
       launch.reconnect = 'confirmingIdle';
     const claim = {
@@ -348,9 +357,8 @@ export class GeminiAdapter {
     };
     launch.claim = claim;
     if (claim.backgroundAt !== undefined && this.attached(id) === launch) {
-      if (ownerLaunch) ownerLaunch.backgroundAt = claim.backgroundAt;
-      else if (this.store.getSession(id)?.agentSessionId === null)
-        launch.backgroundAt = claim.backgroundAt;
+      if (ownerLaunch) recordWork(ownerLaunch);
+      else if (this.store.getSession(id)?.agentSessionId === null) recordWork(launch);
     }
     for (const [terminalId, other] of this.launches) {
       if (
@@ -416,7 +424,7 @@ export class GeminiAdapter {
           : backgroundInIdleSession || (!launch.activitySinceIdle && !continuingBackground)));
     if (active) {
       if (continuesAfterStop || confirmsWork(launch) || (newWork && toolConfirmationPending))
-        launch.backgroundAt = reportedAt;
+        recordWork(launch);
       launch.activitySinceIdle = !continuesAfterStop;
     } else if (idle) {
       delete launch.backgroundAt;
@@ -509,6 +517,13 @@ export class GeminiAdapter {
       (time) => time !== undefined,
     );
     return timestamps.length ? Math.max(...timestamps) : undefined;
+  }
+
+  private observeBackground(launch: Launch, at: number, revision: number) {
+    const latest = this.latestBackgroundAt(launch);
+    if (latest !== undefined && at < latest) return;
+    launch.backgroundRevision =
+      at === latest ? Math.max(launch.backgroundRevision ?? 0, revision) : revision;
   }
 
   private inputPending(launch: Launch) {
@@ -769,15 +784,19 @@ export class GeminiAdapter {
     return this.running(id)?.turn;
   }
 
-  private newerWork(launch: Launch, at: number) {
+  private newerWork(launch: Launch, at: number, revision: number) {
     const backgroundAt = this.latestBackgroundAt(launch);
-    return predatesSubmission(launch, at) || (backgroundAt !== undefined && at < backgroundAt);
+    return (
+      predatesSubmission(launch, at, revision) ||
+      (backgroundAt !== undefined && at < backgroundAt) ||
+      (at === backgroundAt && (launch.backgroundRevision ?? 0) > revision)
+    );
   }
 
-  stopStatus(id: string, turn: Launch['turn'], at: number) {
+  private stopStatus(id: string, turn: Launch['turn'], at: number, revision: number) {
     const launch = this.running(id);
     if (!launch || (launch.turn?.prompt && at < launch.turn.prompt.at)) return 'turnChanged';
-    if (this.newerWork(launch, at)) return 'newerWork';
+    if (this.newerWork(launch, at, revision)) return 'newerWork';
     return launch.turn && launch.turn === turn ? 'current' : 'turnChanged';
   }
 
@@ -806,11 +825,12 @@ export class GeminiAdapter {
 
   private recordNonIdleStop(
     launch: Launch,
-    { at, canceled }: { at: number; canceled: boolean },
+    { at, canceled, revision }: { at: number; canceled: boolean; revision: number },
     patch: Partial<SessionRecord>,
     permissionPending: boolean,
   ) {
     const previous = launch.nonIdleStop;
+    this.observeBackground(launch, at, revision);
     launch.nonIdleStop = {
       at: Math.max(previous?.at ?? at, at),
       canceledAt: canceled ? Math.max(previous?.canceledAt ?? at, at) : previous?.canceledAt,
@@ -897,7 +917,7 @@ export class GeminiAdapter {
       payload.fullyIdle === true &&
       launch &&
       !beforePrompt &&
-      this.newerWork(launch, at);
+      this.newerWork(launch, at, revision);
     if (canceled) {
       const session = visible ? this.store.getSession(visible.sessionId) : original;
       if (
@@ -1010,7 +1030,7 @@ export class GeminiAdapter {
             const claim = visible?.claim ?? this.pendingClaim(launch);
             this.recordNonIdleStop(
               launch,
-              { at, canceled },
+              { at, canceled, revision },
               patch,
               !!claim?.toolConfirmationPending,
             );
@@ -1074,7 +1094,13 @@ export class GeminiAdapter {
         return;
     }
     this.update(id, patch);
-    return { session: this.store.getSession(id)!, takeInstructions, turn: launch.turn };
+    const { turn } = launch;
+    return {
+      session: this.store.getSession(id)!,
+      takeInstructions,
+      turn,
+      stopStatus: () => this.stopStatus(id, turn, at, revision),
+    };
   }
 
   finish(id: string, turns: TurnReports, at: number) {

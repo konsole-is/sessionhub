@@ -963,7 +963,7 @@ it('counts a Gemini launch prompt until the first turn reaches idle', async () =
   expect(starts.mock.calls[0]![0].stepIds).toEqual([stepId]);
 });
 
-it.each(['before status', 'after status', 'during checkout'])(
+it.each(['before status', 'after status', 'during checkout', 'tied during checkout'])(
   'ignores a Stop older than confirmed input without background work (%s)',
   async (timing) => {
     const a = await start();
@@ -974,9 +974,17 @@ it.each(['before status', 'after status', 'during checkout'])(
     const earlier = Date.now();
     await waitFor(() => Date.now() > earlier);
     const submit = () => daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
-    if (timing === 'during checkout') {
+    if (timing === 'during checkout' || timing === 'tied during checkout') {
       vi.spyOn(daemon['checkoutWatch'], 'check').mockImplementationOnce(async () => {
-        submit();
+        const clock =
+          timing === 'tied during checkout'
+            ? vi.spyOn(Date, 'now').mockReturnValue(earlier)
+            : undefined;
+        try {
+          submit();
+        } finally {
+          clock?.mockRestore();
+        }
         return null;
       });
     } else submit();
@@ -5351,6 +5359,55 @@ it.each(['pending report', 'checkout', 'first active status', 'after Enter'])(
     expect(a.session().state).toBe('idle');
     if (activeTurn) expect(a.session().done?.summary).toBe('Finished');
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each([
+  ['checkout', 'approval'],
+  ['checkout', 'subagent'],
+  ['checkout', 'partial Stop'],
+  ['refresh', 'approval'],
+  ['refresh', 'subagent'],
+  ['refresh', 'partial Stop'],
+])(
+  'orders a Stop and work reported in the same millisecond during %s (%s)',
+  async (timing, work) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', completionReport);
+    const report = () => {
+      if (work === 'partial Stop') return stop('a', { fullyIdle: false });
+      return a.status(
+        'a',
+        work === 'approval'
+          ? { tool_confirmation_pending: true }
+          : { subagents: [{ status: 'running' }] },
+      );
+    };
+    const at = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(at);
+    try {
+      if (timing === 'checkout') {
+        vi.spyOn(daemon['checkoutWatch'], 'check').mockImplementationOnce(async () => {
+          await report();
+          return null;
+        });
+        await stop('a');
+      } else await delayRefresh(() => stop('a'), report);
+      expect(a.session()).toMatchObject(
+        work === 'approval'
+          ? { state: 'needs_you', attentionKind: 'permission', done: null }
+          : { state: 'working', done: null },
+      );
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      expect(daemon.store.geminiStops(a.id)).not.toContain(at);
+      await stop('a');
+      expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+      expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
   },
 );
 

@@ -1003,8 +1003,7 @@ export class Daemon {
           new Promise<null>((done) => setTimeout(done, this.reminderTimeoutMs, null).unref()),
         ]).catch(() => null),
       ]);
-      const geminiStop =
-        gemini && this.sessions.gemini.stopStatus(session.id, gemini.turn, event.at);
+      const geminiStop = gemini?.stopStatus?.();
       // An interrupt, another turn or a replacement terminal makes this answer stale.
       if (
         this.pendingStops.get(session.id) !== event ||
