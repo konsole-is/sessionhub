@@ -41,9 +41,10 @@ const statusSchema = launchSchema.extend({
 
 type ResetTurn = (id: string, startedAt: number | 'canceled') => void;
 
-type Prompt = { text: string; revision: number; at: number };
-type NonIdleStop = { at: number; canceledAt: number | undefined };
-type DeliveryAttempt = { id: string; at: number; revision: number; idleBeforeSend?: number };
+type Observation = { at: number; revision: number };
+type Prompt = Observation & { text: string };
+type NonIdleStop = { at: number; cancellation?: Observation };
+type DeliveryAttempt = Observation & { id: string; idleBeforeSend?: number };
 
 interface Launch {
   sessionId: string;
@@ -66,7 +67,7 @@ interface Launch {
   backgroundRevision?: number;
   idleAt?: number;
   idleRevision?: number;
-  turnEndedAt?: number;
+  turnEnd?: Observation;
   activitySinceIdle?: boolean;
   pendingSubmissionAt?: number;
   unconfirmedDelivery?: DeliveryAttempt;
@@ -77,7 +78,7 @@ interface Launch {
   >;
   instructed?: boolean;
   turn?: {
-    startedAt: number;
+    start: Observation;
     reminder?: 'pending' | 'continued';
     earlierPrompts?: Set<number>;
     hooksSeen: boolean;
@@ -99,6 +100,12 @@ function predates(at: number, revision: number, otherAt: number | undefined, oth
   return otherAt !== undefined && (at < otherAt || (at === otherAt && revision < otherRevision));
 }
 
+function latestObservation(previous: Observation | undefined, at: number, revision: number) {
+  return previous && predates(at, revision, previous.at, previous.revision)
+    ? previous
+    : { at, revision };
+}
+
 function predatesSubmission(launch: Launch, at: number, revision = launch.turnRevision) {
   const submittedAt = launch.pendingSubmissionAt ?? launch.turn?.submittedAt;
   return predates(at, revision, submittedAt, launch.turnRevision);
@@ -111,17 +118,14 @@ function recordIdle(launch: Launch, at: number, revision: number) {
 }
 
 function isNewReceipt(launch: Launch, deliveryId: string, at: number, attempt?: DeliveryAttempt) {
-  if (geminiDeliveryId(launch.turn?.prompt?.text) === deliveryId) return false;
+  const { turn } = launch;
+  if (!Number.isFinite(at) || geminiDeliveryId(turn?.prompt?.text) === deliveryId) return false;
   if (attempt?.idleBeforeSend !== undefined && at < attempt.idleBeforeSend) return false;
-  const cutoffs = [
-    attempt ? undefined : launch.idleAt,
-    launch.turnEndedAt,
-    launch.nonIdleStop?.canceledAt,
-    launch.pendingSubmissionAt,
-    launch.turn?.startedAt,
-    launch.turn?.prompt?.at,
-  ];
-  return Number.isFinite(at) && cutoffs.every((cutoff) => cutoff === undefined || at > cutoff);
+  if (!attempt && launch.idleAt !== undefined && at <= launch.idleAt) return false;
+  if (launch.pendingSubmissionAt !== undefined && at <= launch.pendingSubmissionAt) return false;
+  const revision = attempt?.at === at ? attempt.revision : 0;
+  const cutoffs = [launch.turnEnd, launch.nonIdleStop?.cancellation, turn?.start, turn?.prompt];
+  return cutoffs.every((event) => !event || predates(event.at, event.revision, at, revision));
 }
 
 function hasSavedReport(session: SessionRecord) {
@@ -418,7 +422,7 @@ export class GeminiAdapter {
       !launch.turn &&
       submittedAt === undefined &&
       active &&
-      (launch.nonIdleStop?.canceledAt !== undefined ||
+      (launch.nonIdleStop?.cancellation !== undefined ||
         ((savedReport || launch.savedAttention !== undefined) &&
           (launch.reconnect !== undefined || workInProgress(launch))));
     if (active || idle) delete launch.reconnect;
@@ -574,7 +578,10 @@ export class GeminiAdapter {
     delete launch.savedAttention;
     launch.activitySinceIdle = true;
     launch.turn = {
-      startedAt: pendingSubmissionAt ?? reportedAt,
+      start: {
+        at: pendingSubmissionAt ?? reportedAt,
+        revision: pendingSubmissionAt === undefined ? ++this.revision : launch.turnRevision,
+      },
       hooksSeen: false,
       earlierPrompts: new Set(
         this.store.recoveredGeminiReplies(sessionId).map((reply) => reply.promptAt),
@@ -585,8 +592,8 @@ export class GeminiAdapter {
       delete launch.pendingSubmissionAt;
       if (launch.nonIdleStop) launch.backgroundAt = this.latestBackgroundAt(launch);
       delete launch.nonIdleStop;
-    } else if (!firstStatus) launch.turn.statusStartRevision = ++this.revision;
-    resetTurn(sessionId, launch.turn.startedAt);
+    } else if (!firstStatus) launch.turn.statusStartRevision = launch.turn.start.revision;
+    resetTurn(sessionId, launch.turn.start.at);
   }
 
   beginToolCall(launch: Launch, resetTurn: ResetTurn) {
@@ -861,7 +868,9 @@ export class GeminiAdapter {
     this.observeBackground(launch, at, revision);
     launch.nonIdleStop = {
       at: Math.max(previous?.at ?? at, at),
-      canceledAt: canceled ? Math.max(previous?.canceledAt ?? at, at) : previous?.canceledAt,
+      cancellation: canceled
+        ? latestObservation(previous?.cancellation, at, revision)
+        : previous?.cancellation,
     };
     const session = this.store.getSession(launch.sessionId)!;
     saveAttention(launch, session);
@@ -891,7 +900,7 @@ export class GeminiAdapter {
     this.advanceTurn(launch);
     delete launch.reconnect;
     recordIdle(launch, at, launch.turnRevision);
-    launch.turnEndedAt = Math.max(launch.turnEndedAt ?? at, at);
+    launch.turnEnd = latestObservation(launch.turnEnd, at, launch.turnRevision);
     delete launch.pendingSubmissionAt;
     delete launch.turn;
   }
@@ -962,8 +971,8 @@ export class GeminiAdapter {
       promptLaunch === launch &&
       !launch.turn &&
       launch.pendingSubmissionAt === undefined &&
-      launch.turnEndedAt !== undefined &&
-      at > launch.turnEndedAt;
+      launch.turnEnd !== undefined &&
+      at > launch.turnEnd.at;
     const stale =
       !launch ||
       (launch.turnRevision > revision && !promptAfterStop) ||
@@ -997,11 +1006,11 @@ export class GeminiAdapter {
         const previous = launch.turn?.prompt;
         const submittedAt = launch.pendingSubmissionAt;
         if (
-          (launch.turnEndedAt !== undefined && at < launch.turnEndedAt) ||
+          (launch.turnEnd !== undefined && at < launch.turnEnd.at) ||
           (!initial &&
             !launch.turn &&
             submittedAt === undefined &&
-            launch.nonIdleStop?.canceledAt !== undefined) ||
+            launch.nonIdleStop?.cancellation !== undefined) ||
           predatesSubmission(launch, at) ||
           (previous && previous.revision > revision)
         )
@@ -1014,7 +1023,7 @@ export class GeminiAdapter {
           if (!launch.turn && event.event === 'PostToolUse' && submittedAt === undefined) return;
           this.advanceTurn(launch, this.latestBackgroundAt(launch), submittedAt !== undefined);
           launch.activitySinceIdle = true;
-          launch.turn = { hooksSeen: true, startedAt: at };
+          launch.turn = { hooksSeen: true, start: { at, revision } };
           if (submittedAt !== undefined) launch.turn.submittedAt = submittedAt;
           resetTurn(id, at);
           patch.done = null;
@@ -1047,7 +1056,7 @@ export class GeminiAdapter {
           payload.fullyIdle === false ||
           (missingIdle && this.latestBackgroundAt(launch) !== undefined);
         if (canceled && !stale && !predatesSubmission(launch, at))
-          launch.turnEndedAt = Math.max(launch.turnEndedAt ?? at, at);
+          launch.turnEnd = latestObservation(launch.turnEnd, at, revision);
         if (partial) {
           const submittedAt = launch.turn?.submittedAt;
           if (stale || (submittedAt !== undefined && at < submittedAt)) return;
@@ -1080,7 +1089,7 @@ export class GeminiAdapter {
             else {
               if (!predates(at, revision, launch.idleAt, launch.idleRevision))
                 recordIdle(launch, at, revision);
-              launch.turnEndedAt = Math.max(launch.turnEndedAt ?? at, at);
+              launch.turnEnd = latestObservation(launch.turnEnd, at, revision);
             }
           }
           if (canceled) return;

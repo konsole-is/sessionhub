@@ -9044,3 +9044,85 @@ it.each([
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   }
 });
+
+it.each([
+  { before: 'working', during: 'none', pending: true },
+  { before: 'idle then working', during: 'none', pending: true },
+  { before: 'invocation', during: 'none', pending: true },
+  { before: 'final Stop', during: 'none', pending: true },
+  { before: 'cancellation', during: 'none', pending: true },
+  { before: 'idle', during: 'working', pending: false },
+  { before: 'unknown', during: 'working', pending: false },
+  { before: 'idle', during: 'invocation', pending: false },
+  { before: 'working', during: 'final Stop', pending: false },
+  { before: 'working', during: 'cancellation', pending: false },
+])(
+  'orders an undated send and a turn in the same millisecond (initial $before, during send $during)',
+  async ({ before, during, pending }) => {
+    const a = await start();
+    const { gemini } = daemon.sessions;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+    const working = () => a.status('a', { agent_state: 'working' });
+    const startsDuringSend = during === 'working' || during === 'invocation';
+    const send = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async (input) => {
+      if (startsDuringSend) {
+        if (during === 'invocation') await invoke('a');
+        else await working();
+        await call('a', 'end_turn', completionReport);
+      }
+      if (during === 'final Stop') await stop('a', { continuationActive: true });
+      if (during === 'cancellation') await stop('a', { terminationReason: 'USER_CANCELED' });
+      input.onAccepted?.(Number.NaN);
+      return true;
+    });
+    onTestFinished(() => {
+      send.mockRestore();
+      clock.mockRestore();
+    });
+    if (before !== 'working')
+      await a.status('a', { agent_state: before === 'unknown' ? 'unknown' : 'idle' });
+    if (before === 'working' || before === 'idle then working') await working();
+    if (before === 'invocation') await invoke('a');
+    if (before === 'final Stop') await stop('a');
+    if (before === 'cancellation')
+      await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: false });
+    expect(await gemini.deliver(followUpDelivery())).toBe(true);
+    await a.status('a');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(!pending);
+    expect(gemini.stopCheck(a.id)()?.agentState).toBe(pending ? undefined : 'idle');
+    expect(gemini.idleForReplyRecovery(a.session())).toBe(!pending);
+    if (pending) await call('a', 'end_turn', completionReport);
+    if (pending || startsDuringSend) {
+      await stop('a');
+      expect(a.session().done?.summary).toBe('Finished');
+      expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    }
+  },
+);
+
+it('keeps the turn canceled when a retry finds an earlier receipt tied with cancellation', async () => {
+  const a = await start();
+  const { gemini } = daemon.sessions;
+  const delivery = followUpDelivery();
+  const at = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(at);
+  const send = vi
+    .spyOn(geminiInbox, 'sendToGemini')
+    .mockResolvedValueOnce(false)
+    .mockImplementationOnce(async (input) => {
+      input.onAccepted?.(at);
+      return true;
+    });
+  onTestFinished(() => {
+    send.mockRestore();
+    clock.mockRestore();
+  });
+  await a.status('a');
+  expect(await gemini.deliver(delivery)).toBe(false);
+  await stop('a', { terminationReason: 'USER_CANCELED' });
+  clock.mockReturnValue(at + 1);
+  expect(await gemini.deliver(delivery)).toBe(true);
+  await a.status('a');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({ code: 'invalid' });
+});
