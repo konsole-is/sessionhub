@@ -196,6 +196,7 @@ export class GeminiQueue {
   }
 
   private recovered(sessionId: string, message: Message, receiptAt: number) {
+    if (message.questionId && !this.matchingQuestion(sessionId, message)) return;
     const at = Number.isFinite(receiptAt) ? receiptAt : message.attemptedAt;
     if (at !== undefined) this.deliveryEvents?.recovered(sessionId, message.id, at);
   }

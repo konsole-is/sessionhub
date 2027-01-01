@@ -4684,7 +4684,8 @@ export class SessionService {
     removeOldMcpLaunches(this.shellStateDir);
     this.recoverRegistrations();
     const interrupted = new Map<string, Interrupted>();
-    for (const session of this.store.listSessions()) {
+    for (const stored of this.store.listSessions()) {
+      const session = stored.agent === 'gemini' ? this.gemini.recoverQuestion(stored) : stored;
       if (this.store.value(pendingLaunchKey(session.id)) === '1') {
         this.endPendingLaunch(session.id);
         continue;

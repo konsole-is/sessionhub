@@ -3103,6 +3103,80 @@ it.each([
   expect((await daemon.sessions.restartStatus()).safe).toBe(true);
 });
 
+async function restartWithoutDetach(a: Awaited<ReturnType<typeof start>>) {
+  vi.spyOn(daemon.sessions.gemini, 'detach').mockImplementation(() => {});
+  rpc.close();
+  await daemon.stop();
+  await boot();
+  await waitFor(() => !a.session().needsReopen);
+  return waitForLaunch(a.id);
+}
+
+it.each(['idle', 'another approval', 'new invocation', 'answered'])(
+  'recovers only unanswered questions after a daemon crash during approval (%s)',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    await askWhichBranch();
+    const { questionId, attentionOptions } = daemon.overview(a.id).session;
+    const subagents = [{ status: 'running' }];
+    await a.status('a', { subagents, tool_confirmation_pending: true });
+    expect(a.session()).toMatchObject({ attentionKind: 'permission', attentionOptions: null });
+    if (next === 'new invocation') await invoke('a');
+    if (next === 'answered') {
+      await a.status('a', { subagents });
+      daemon.sessions.ownerTypes(a.terminal.id, 'Use main\r');
+    }
+
+    const resumed = await restartWithoutDetach(a);
+    if (next === 'another approval') {
+      await resumed.status('a', { tool_confirmation_pending: true });
+      expect(a.session().attentionKind).toBe('permission');
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    }
+    await resumed.status('a');
+    await resumed.status('a');
+    if (next === 'new invocation' || next === 'answered') {
+      expect(a.session()).toMatchObject({ attention: null, attentionOptions: null });
+      return;
+    }
+    expect(daemon.overview(a.id).session).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Which branch?',
+      attentionOptions,
+      questionId,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['original', 'replacement'])(
+  'matches a recovered choice to the hidden question after a daemon crash (%s)',
+  async (question) => {
+    const { a, writeReceipt } = await uncertainDelivery();
+    const submittedAt = Date.now();
+    if (question === 'replacement') await askWhichBranch();
+    const { questionId } = daemon.overview(a.id).session;
+    const approval = { subagents: [{ status: 'running' }], tool_confirmation_pending: true };
+    await a.status('a', approval);
+    const resumed = await restartWithoutDetach(a);
+    writeReceipt(submittedAt);
+    await resumed.status('a', approval);
+    await daemon.sessions.geminiMessages.settle();
+    expect(daemon.sessions.geminiMessages.pending(a.id)).toBeUndefined();
+    expect(a.session().attentionKind).toBe('permission');
+    await resumed.status('a');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(question === 'replacement');
+    await stop('a');
+    expect(daemon.overview(a.id).session).toMatchObject(
+      question === 'replacement'
+        ? { questionId, attention: 'Which branch?', attentionOptions: ['main', 'release'] }
+        : { attention: null, attentionOptions: null },
+    );
+  },
+);
+
 it.each([
   { report: 'question', finish: 'idle' },
   { report: 'question', finish: 'Stop' },
@@ -3722,38 +3796,49 @@ it.each(['accepted', 'pending', 'overlapping Stop'])(
   },
 );
 
-it.each(['stale sample', 'idle report', 'final Stop', 'working report', 'running subagent'])(
-  'shows an approval without listed work only after confirmed background activity (%s)',
-  async (next) => {
+it.each([
+  ['final Stop', 'idle', 'idle report'],
+  ['final Stop', 'tool_use', 'final Stop'],
+  ['idle report', 'idle', 'final Stop'],
+  ['subagent', 'idle', 'idle report'],
+  ['subagent', 'idle', 'final Stop'],
+  ['subagent', 'idle', 'working report'],
+  ['subagent', 'idle', 'running subagent'],
+])(
+  'shows an approval without listed work over a finalized question (%s → %s → %s)',
+  async (before, parent, next) => {
     const a = await start();
     await a.status('a');
     await askWhichBranch();
     const { questionId, attentionOptions } = daemon.overview(a.id).session;
-    if (next !== 'stale sample') await a.status('a', { subagents: [{ status: 'running' }] });
-    const approval = { task_count: 0, tool_confirmation_pending: true };
+    if (before === 'idle report') await a.status('a');
+    if (before === 'subagent') await a.status('a', { subagents: [{ status: 'running' }] });
+    const approval = {
+      agent_state: parent,
+      task_count: 0,
+      tool_confirmation_pending: true,
+    };
     await a.status('a', approval);
-    if (next !== 'stale sample') {
-      expect(a.session()).toMatchObject({
-        state: 'needs_you',
-        attentionKind: 'permission',
-        attentionOptions: null,
-      });
+    expect(a.session()).toMatchObject({
+      state: 'needs_you',
+      attentionKind: 'permission',
+      attentionOptions: null,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await a.status('a', approval);
+    expect(a.session().attentionKind).toBe('permission');
+    if (next === 'working report' || next === 'running subagent') {
+      await a.status(
+        'a',
+        next === 'working report'
+          ? { agent_state: 'working' }
+          : { subagents: [{ status: 'running' }] },
+      );
+      expect(a.session()).toMatchObject({ state: 'working', attention: null });
       expect((await daemon.sessions.restartStatus()).safe).toBe(false);
-      await a.status('a', approval);
-      expect(a.session().attentionKind).toBe('permission');
-      if (next === 'working report' || next === 'running subagent') {
-        await a.status(
-          'a',
-          next === 'working report'
-            ? { agent_state: 'working' }
-            : { subagents: [{ status: 'running' }] },
-        );
-        expect(a.session()).toMatchObject({ state: 'working', attention: null });
-        expect((await daemon.sessions.restartStatus()).safe).toBe(false);
-      }
-      if (next === 'idle report') await a.status('a');
-      else await stop('a');
     }
+    if (next === 'idle report') await a.status('a');
+    else await stop('a');
     expect(daemon.overview(a.id).session).toMatchObject({
       state: 'needs_you',
       attentionKind: 'question',
