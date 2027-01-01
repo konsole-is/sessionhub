@@ -39,6 +39,12 @@ export class ReviewApprover extends AutomaticReviewer {
       }),
       sent: ({ approvals }, reviewId) => ({
         approvals: answered(approvals, reviewId),
+        approvedDiff: {
+          reviewId,
+          head: review.head,
+          base: review.base,
+          baseRefName: review.baseRefName,
+        },
         refused: null,
       }),
       refused: ({ approvals, refused }, error) => ({

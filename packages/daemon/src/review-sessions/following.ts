@@ -251,6 +251,7 @@ export interface SentUpdate {
 export interface Following {
   /** The last unconfirmed review from the app, excluding submissions of replies alone. */
   submitted?: { id: string; event: ReviewEvent; head?: string };
+  approvedDiff?: { reviewId: string; head: string; base: string; baseRefName: string };
   /** Null until the owner chose, which is the same as `ask`. */
   permission: ReviewPermission | null;
   /** Oldest first. */

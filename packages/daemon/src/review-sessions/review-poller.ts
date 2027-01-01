@@ -78,6 +78,7 @@ export class ReviewPoller {
   private readsStarted = 0;
   /** The number of the newest read that each review took, by session id. */
   private readonly takenRead = new Map<string, number>();
+  private readonly refreshing = new Map<number, Promise<void>>();
 
   constructor(options: ReviewPollerDeps) {
     this.store = options.store;
@@ -167,7 +168,9 @@ export class ReviewPoller {
     const read = (await host.fetchItems([item], true)).get(itemKey(item));
     if (read instanceof Error) throw read;
     if (!read || read === 'missing' || read.kind !== 'pr') return null;
-    await this.follow(review, read, start, host.viewer());
+    const updating = this.follow(review, read, start, host.viewer());
+    this.refreshing.set(start.read, updating);
+    await updating.finally(() => this.refreshing.delete(start.read));
     const now = this.store.review(sessionId);
     const { headRefOid, baseRefName, baseRefOid } = read.detail;
     const isTaken =
@@ -236,6 +239,9 @@ export class ReviewPoller {
           if (read instanceof Error) throw read;
           if (read && read !== 'missing' && read.kind === 'pr') {
             await this.follow(review, read, starts.get(review.sessionId)!, host.viewer());
+            // A refresh can take over this poll, but only the poll tells the agent about new replies.
+            const latest = this.takenRead.get(review.sessionId);
+            if (latest && latest > number) await this.refreshing.get(latest);
           }
           await this.reviews.moveToHead(review.sessionId);
         } catch (error) {
@@ -258,36 +264,38 @@ export class ReviewPoller {
   private captureTarget(
     sessionId: string,
     start: ReadStart,
-    { state, baseRefName: name, closedAt }: PullRequestSnapshot['detail'],
+    { state, baseRefName: name, closedAt, viewerReviews }: PullRequestSnapshot['detail'],
     head: string | null,
     tip: string | null,
   ) {
     return this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
       if (!current || this.superseded(sessionId, start)) return;
+      this.takenRead.set(sessionId, start.read);
       const { hostData, mainCheckout } = current;
-      const { openTarget, baseAtClosure, ...stored } = hostData;
-      const headRefOid = head ?? current.head;
+      const { openTarget, baseAtClosure, headRefOid: previousHead, ...stored } = hostData;
       if (state === 'open' || state === 'draft') {
+        const headRefOid = head ?? previousHead ?? current.head;
         if (
           openTarget?.name === name &&
           openTarget.mergeBase === null &&
           headRefOid === hostData.headRefOid &&
           current.state === state
-        ) {
-          this.takenRead.set(sessionId, start.read);
-          return current;
-        }
-        const changed = headRefOid !== current.head || name !== current.baseRefName;
-        const approved = hostData.sentReviews.some(({ state }) => state === 'approved');
-        // An unchanged open target must not suppress a poll that can still deliver a new reply.
-        if (
-          current.endedAt === null &&
-          !changed &&
-          openTarget?.mergeBase !== null &&
-          (!approved || !tip || (await mergeBase(mainCheckout, headRefOid, tip)) === current.base)
         )
           return current;
+        const changed = headRefOid !== current.head || name !== current.baseRefName;
+        if (current.endedAt === null && !changed && openTarget?.mergeBase !== null) {
+          if (!tip) return current;
+          const base = await mergeBase(mainCheckout, headRefOid, tip);
+          if (base === current.base) return current;
+          if (
+            !base &&
+            ![...hostData.sentReviews, ...(viewerReviews ?? [])].some(
+              ({ state }) => state === 'approved',
+            )
+          )
+            return current;
+        }
         this.store.updateReview(sessionId, {
           state,
           endedAt: null,
@@ -299,27 +307,36 @@ export class ReviewPoller {
           },
         });
       } else {
-        const previous =
+        const sameClosure =
           state === current.state &&
-          (!closedAt || !hostData.closedAt || hostData.closedAt === closedAt)
-            ? baseAtClosure
-            : undefined;
+          (!closedAt || !hostData.closedAt || hostData.closedAt === closedAt);
+        const previous = sameClosure ? baseAtClosure : undefined;
+        const headRefOid = head ?? (previous && previousHead);
+        const at = closedAt ?? (sameClosure ? hostData.closedAt : null);
         const captured = {
           name: previous?.name ?? name,
           tip: commit(previous?.tip) ?? tip,
-          mergeBase: head && head === hostData.headRefOid ? (previous?.mergeBase ?? null) : null,
+          mergeBase:
+            headRefOid && headRefOid === previousHead ? (previous?.mergeBase ?? null) : null,
         };
-        if (previous && previous.tip === captured.tip && head === hostData.headRefOid) {
-          this.takenRead.set(sessionId, start.read);
+        if (
+          previous &&
+          previous.tip === captured.tip &&
+          headRefOid === previousHead &&
+          at === hostData.closedAt
+        )
           return current;
-        }
         this.store.updateReview(sessionId, {
           state,
-          endedAt: current.endedAt ?? Date.now(),
-          hostData: { ...stored, headRefOid, closedAt: closedAt ?? null, baseAtClosure: captured },
+          endedAt: sameClosure ? (current.endedAt ?? Date.now()) : Date.now(),
+          hostData: {
+            ...stored,
+            ...(headRefOid && { headRefOid }),
+            closedAt: at,
+            baseAtClosure: captured,
+          },
         });
       }
-      this.takenRead.set(sessionId, start.read);
       this.notifier.changed('reviews', sessionId);
       if (state !== current.state) this.notifier.changed('sessions');
       return this.store.review(sessionId);
@@ -339,19 +356,19 @@ export class ReviewPoller {
     const { detail } = read;
     const { sessionId } = review;
     const listed = detail.viewerReviews ?? [];
-    const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
     const baseTip = commit(detail.baseRefOid);
     const merge = detail.state === 'merged' ? commit(read.status.mergeCommitOid) : null;
-    const snapshot = await this.captureTarget(sessionId, start, detail, head, baseTip);
+    const reportedHead = commit(detail.headRefOid);
+    const snapshot = await this.captureTarget(sessionId, start, detail, reportedHead, baseTip);
     if (!snapshot) return;
     const closure = open ? undefined : snapshot.hostData.baseAtClosure;
+    const head = closure ? commit(snapshot.hostData.headRefOid) : reportedHead;
     const tip = closure?.tip ?? baseTip;
     const baseRefName = closure?.name ?? detail.baseRefName;
     const newest = newestReview(snapshot, read);
     const reviewed = commit(newest?.commitOid);
     const newReview = reviewed !== null && hasNewReview(snapshot, read, viewer);
-    const fetched = newReview && (await this.reviews.ensureCommit(snapshot, reviewed));
     // After a merge, the base branch holds the pull request, so its tip gives no merge base.
     const reviewTip = newReview && detail.state !== 'merged' ? tip : null;
     const checkApproval =
@@ -365,11 +382,19 @@ export class ReviewPoller {
       : open && head === snapshot.head
         ? tip
         : reviewTip;
+    const commits = wanted ? [wanted] : [];
+    if (checkApproval && head && wanted && head !== wanted) commits.push(head);
     const waits =
-      wanted !== null &&
-      !(await fetchCommits(snapshot.mainCheckout, [wanted], this.fetchTimeoutMs));
+      commits.length > 0 &&
+      !(await fetchCommits(snapshot.mainCheckout, commits, this.fetchTimeoutMs));
     if (waits)
-      this.log(`could not fetch the base ${wanted} of ${review.url}; the next poll tries again`);
+      this.log(
+        `could not fetch ${commits.join(' and ')} for ${review.url}; the next poll tries again`,
+      );
+    const fetched =
+      newReview &&
+      !waits &&
+      (commits.includes(reviewed) || (await this.reviews.ensureCommit(snapshot, reviewed)));
     // The first parent is the target just before the pull request landed.
     const closingBase =
       !waits && head && wanted && checkApproval
@@ -387,7 +412,6 @@ export class ReviewPoller {
           current.hostData.baseAtClosure.tip !== closure.tip)
       )
         return;
-      this.takenRead.set(sessionId, start.read);
       const sameHead = head === current.head;
       const openBase =
         open && sameHead && tip && !waits ? await mergeBase(current.mainCheckout, head, tip) : null;
@@ -411,9 +435,10 @@ export class ReviewPoller {
       const readIsNewer = this.reviews.writes(sessionId) === start.writes;
       if (readIsNewer && !open) this.endedReads.set(sessionId, Date.now());
       else this.endedReads.delete(sessionId);
+      const headRefOid = open ? (head ?? current.hostData.headRefOid ?? current.head) : head;
       const hostData: ReviewHostData = {
         viewer: viewer ?? current.hostData.viewer,
-        headRefOid: head ?? current.hostData.headRefOid ?? current.head,
+        ...(headRefOid && { headRefOid }),
         ...target,
         comments: detail.comments,
         reviews: detail.reviews.filter(
@@ -422,7 +447,7 @@ export class ReviewPoller {
         sentReviews: listed,
         reviewRequest: detail.viewerReviewRequest ?? null,
         readyAt: detail.readyAt ?? null,
-        closedAt: detail.closedAt ?? null,
+        closedAt: open ? null : snapshot.hostData.closedAt,
         // Without an answer about the last push, a missing review can be the one of the owner.
         headNeedsApproval:
           detail.reviewDecision === 'review_required' && detail.lastPushApproval !== false,
@@ -433,7 +458,7 @@ export class ReviewPoller {
         const { baseAtClosure: _closed, openTarget: _open, ...stored } = current.hostData;
         patch.hostData = {
           ...stored,
-          headRefOid: head ?? stored.headRefOid ?? current.head,
+          ...(head && { headRefOid: head }),
           ...target,
         };
       }
@@ -491,6 +516,22 @@ export class ReviewPoller {
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
         const reviewedBaseRef = sameBranch ? current.baseRefName : null;
         patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
+        const approved = listed.findLast(({ state }) => state === 'approved');
+        if (
+          approved &&
+          approved.commitOid === reviewed &&
+          reviewedBase &&
+          !baseMoved &&
+          approved.id !== following.approvedDiff?.reviewId &&
+          (newest?.id === approved.id ||
+            !current.hostData.sentReviews.some(({ id }) => id === approved.id))
+        )
+          patch.following.approvedDiff = {
+            reviewId: approved.id,
+            head: reviewed,
+            base: reviewedBase,
+            baseRefName,
+          };
       }
       const { approvals, reminders, rounds } = current.following;
       const automatic = [...approvals, ...reminders, ...rounds];

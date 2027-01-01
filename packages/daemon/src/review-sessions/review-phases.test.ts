@@ -795,6 +795,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     await poll([], { reviews });
     await assess({ outcome: 'approve', reason: 'Everything is settled.' });
     expect(await phases()).toContainEqual(['Review the pull request', 'done']);
+    expect(await turn()).toBeUndefined();
     expect((await phases()).flat()).not.toContain('Approve the pull request');
     const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
     await poll([], { headRefOid, reviews });
@@ -1781,7 +1782,17 @@ describe('the phases of a review session', manyGitCommands, () => {
     daemon.store.updateSession(sessionId, { state: 'working' });
     await report();
     expect((await phases())[0]).toEqual(['Review the pull request', 'doing']);
-    daemon.store.updateSession(sessionId, { state: 'idle' });
+    daemon.store.updateSession(sessionId, {
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Check the old exporter too?',
+    });
+    daemon.reviewSessions.turnEnded(sessionId, false);
+    expect((await status()).phases[0]).toMatchObject({
+      state: 'waiting',
+      note: 'Answer the agent’s question.',
+    });
+    daemon.store.updateSession(sessionId, { state: 'idle', attentionKind: null, attention: null });
     daemon.reviewSessions.turnEnded(sessionId, false);
     expect((await status()).phases[0]).toMatchObject({
       state: 'waiting',
@@ -2118,6 +2129,171 @@ describe('the phases of a review session', manyGitCommands, () => {
       );
     },
   );
+
+  it('keeps standalone questions open across approval and reopening', async () => {
+    const { daemon, repo } = world.env;
+    const id = world.session.id;
+    const title = 'Compatibility';
+    const items = ['Keep the fallback?', 'Allow empty rows?'].map((title) => ({
+      title,
+      state: 'waiting' as const,
+    }));
+    daemon.store.setStatus(id, 'Export changes.', [{ title, state: 'waiting', items }], null);
+    const states = async () =>
+      (await status()).phases
+        .find((phase) => phase.title === title)!
+        .items!.map((item) => item.state);
+    const reviews = {
+      nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())],
+    };
+    await poll([], { reviews });
+    expect(await states()).toEqual(['waiting', 'waiting']);
+    await daemon.mcp.call({ sessionEnv: id, parentPid: 0 }, 'report_status', {
+      summary: 'Export changes.',
+      phases: [{ title, state: 'waiting', items: [{ title: items[0]!.title, state: 'done' }] }],
+    });
+    await poll([], { reviews, state: 'CLOSED', closedAt: new Date().toISOString() });
+    expect(await states()).toEqual(['done', 'done']);
+    world.answer([], { reviews });
+    await daemon.reviewPoller.read(id);
+    expect(await states()).toEqual(['done', 'waiting']);
+  });
+
+  it('does not count a resolved inline comment as approval of a new target', async () => {
+    const { client, repo } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+    const reviews = { nodes: [approval] };
+    await poll([], { reviews });
+    const baseRefName = 'develop';
+    await poll([], { reviews, baseRefName });
+    const request = asked();
+    await client.request('reviews.addDraft', {
+      sessionId,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      body: request.body,
+      origin: 'you',
+      head: repo.head,
+    });
+    const { reviewId } = await client.request('reviews.submit', {
+      sessionId,
+      event: 'comment',
+      body: '',
+      head: repo.head,
+    });
+    const resolved = {
+      ...thread('T_1', [request], 'owner'),
+      reviewOf: { nodes: [{ pullRequestReview: { id: reviewId! } }] },
+    };
+    const confirmed = { nodes: [approval, world.ownReviews().at(-1)!] };
+    await poll([resolved], { baseRefName, reviews: confirmed });
+    expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+    await poll([resolved], {
+      baseRefName,
+      reviews: confirmed,
+      state: 'CLOSED',
+      closedAt: new Date().toISOString(),
+    });
+    expect((await phases()).flat()).not.toContain('Approve the pull request');
+  });
+
+  it.each(['approval', 'closure'])(
+    'discards late %s while a newer open read verifies its target',
+    async (late) => {
+      const { daemon, host, repo } = world.env;
+      await report();
+      const reviews = { nodes: [] };
+      await poll([], { reviews });
+      const earlier = Promise.withResolvers<void>();
+      const newer = Promise.withResolvers<void>();
+      const fetch = host.fetchItems.bind(host);
+      const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      world.answer([], {
+        reviews: { nodes: [approval] },
+        ...(late === 'closure' && { state: 'CLOSED', closedAt: new Date().toISOString() }),
+      });
+      vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+        const read = await fetch(refs);
+        await earlier.promise;
+        return read;
+      });
+      const old = daemon.reviewPoller.poll();
+      const git = vi
+        .mocked(fetchCommits)
+        .mockClear()
+        .mockImplementationOnce(async () => {
+          await newer.promise;
+          return true;
+        });
+      world.answer([], { reviews, baseRefOid: late === 'closure' ? repo.baseTip : repo.head });
+      const latest = daemon.reviewPoller.read(world.session.id);
+      try {
+        await waitFor(() => git.mock.calls.length > 0);
+        earlier.resolve();
+        await old;
+        expect(world.record().state).toBe('open');
+        expect((await phases()).flat()).not.toContain('done');
+        if (late === 'approval') expect(world.record().hostData.openTarget?.mergeBase).toBeNull();
+      } finally {
+        earlier.resolve();
+        newer.resolve();
+        await Promise.all([old, latest]);
+      }
+    },
+  );
+
+  it('preserves a verified head only for the same closure and restarts the polling window', async () => {
+    const { daemon, repo } = world.env;
+    const id = world.session.id;
+    await report();
+    const reviews = {
+      nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())],
+    };
+    const first = {
+      reviews,
+      state: 'CLOSED',
+      closedAt: new Date(Date.now() - 86400000).toISOString(),
+    };
+    await poll([], first);
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+    world.answer([], { ...first, headRefOid: null });
+    await daemon.reviewPoller.read(id);
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+    const now = Date.now();
+    daemon.store.updateReview(id, { endedAt: now - 86400000 });
+    world.answer([], { ...first, closedAt: new Date(now).toISOString(), headRefOid: null });
+    await daemon.reviewPoller.read(id);
+    expect(world.record().endedAt).toBeGreaterThanOrEqual(now);
+    expect((await phases()).flat()).not.toContain('Approve the pull request');
+    await daemon.reviewPoller.read(id);
+    expect((await phases()).flat()).not.toContain('Approve the pull request');
+  });
+
+  it('retries an unpinned head after the first closure fetch fails', async () => {
+    const { daemon, repo } = world.env;
+    await report();
+    const { git, fork } = repo;
+    const headRefOid = git(
+      fork,
+      'commit-tree',
+      `${repo.head}^{tree}`,
+      '-p',
+      repo.head,
+      '-m',
+      'Final push',
+    );
+    const reviews = {
+      nodes: [world.ownReview('R_1', 'APPROVED', headRefOid, new Date().toISOString())],
+    };
+    await poll([], { reviews, headRefOid, state: 'CLOSED', closedAt: new Date().toISOString() });
+    expect((await phases()).flat()).not.toContain('Approve the pull request');
+    git(fork, 'push', '-q', 'origin', `${headRefOid}:refs/pull/1/head`);
+    await daemon.reviewPoller.read(world.session.id);
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+  });
 });
 
 describe('the phases of autoreview', manyGitCommands, () => {

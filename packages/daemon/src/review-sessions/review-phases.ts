@@ -60,7 +60,7 @@ export function reviewTurn(
     reviewEvents(review.following.heard, review).length > 0
   )
     return moment.agentRuns ? 'agent' : 'stopped';
-  if (pending === 'approve') return undefined;
+  if (pending === 'approve' || wait === 'own') return undefined;
   if (wait === 'approved') return approvalCounts(review) ? 'approved' : undefined;
   return 'author';
 }
@@ -83,7 +83,7 @@ const isEnd = (phase: Phase) =>
   phase.title === 'Pull request closed' || phase.title === 'Pull request merged';
 
 /** An active editor or a draft that could go out in the next review counts as writing. */
-export type ReviewMoment = Moment & { writing: boolean; handoff?: 'submit' | 'restart' };
+export type ReviewMoment = Moment & { writing: boolean; handoff?: 'submit' | 'restart' | 'answer' };
 
 /** The sidebar and the phases use the same assessment and owner decisions. */
 export function reviewProgress(
@@ -215,10 +215,16 @@ export function reviewProgress(
       saved.items = old.items.map((item, index) => {
         const change = update?.items?.find(({ title }) => title === item.title);
         const state = reviewBeforeClose?.items[index] ?? item.state;
+        const unanswered =
+          !end &&
+          state === 'waiting' &&
+          saved.reviewPhase !== 'linked' &&
+          !item.stepId &&
+          !change?.stepId;
         const kept: PhaseItem = {
           ...item,
           ...(change?.stepId && { stepId: change.stepId }),
-          state: !active || change?.state === 'done' ? 'done' : state,
+          state: (active || unanswered) && change?.state !== 'done' ? state : 'done',
         };
         if ((state !== 'done' || item.followsApproval) && moveApproval(kept)) {
           if (kept.stepId) kept.followsApproval = true;
@@ -313,7 +319,7 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
   const { headRefOid: head, baseAtClosure } = hostData;
   if (!head || !baseAtClosure?.mergeBase) return false;
   if (review.isOwn || following.submitted || !approvalCounts({ head, hostData })) return false;
-  const { assessment } = following;
+  const { assessment, approvedDiff } = following;
   const { mergeBase: base, name: branch } = baseAtClosure;
   const approved = hostData.sentReviews.findLast(({ state }) => state === 'approved');
   const checked =
@@ -321,11 +327,14 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
       assessment.base === base &&
       assessment.baseRefName === branch &&
       assessment.outcome === 'approve') ||
-    (review.reviewedHead === head &&
-      review.reviewedBase === base &&
-      following.reviewedBaseRef === branch &&
-      (approved?.commitOid === head ||
-        hostData.sentReviews.some(({ id }) => id === review.coveredReview)));
+    (approvedDiff && approvedDiff.reviewId === approved?.id
+      ? approvedDiff.head === head &&
+        approvedDiff.base === base &&
+        approvedDiff.baseRefName === branch
+      : approved?.id === review.coveredReview &&
+        review.reviewedHead === head &&
+        review.reviewedBase === base &&
+        following.reviewedBaseRef === branch);
   return checked && !feedbackAfterApproval(review, moment);
 }
 
@@ -418,6 +427,7 @@ function reviewPhases(
     if (advice) current.note = ADVICE_TEXT[advice.outcome];
     else if (turn === 'stopped') current.note = 'Restart the agent to check the changes.';
     else if (handoff === 'restart') current.note = 'Restart the agent to review the pull request.';
+    else if (handoff === 'answer') current.note = 'Answer the agent’s question.';
     else if (manual || handoff === 'submit') current.note = 'Submit your review first.';
     else current.note = 'Your decision is needed.';
   } else if (checking || writing || (review.isOwn && pending === 'comment')) {

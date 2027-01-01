@@ -920,6 +920,8 @@ export class ReviewSessionService {
     let handoff: ReviewMoment['handoff'];
     if (session && session.state !== 'starting') {
       if (session.state === 'ended' || session.needsReopen) handoff = 'restart';
+      else if (session.state === 'needs_you' && session.attentionKind === 'question')
+        handoff = 'answer';
       else if (session.state === 'idle' && this.store.getReport(sessionId))
         handoff = agentRuns ? 'submit' : 'restart';
     }
@@ -2211,6 +2213,9 @@ export class ReviewSessionService {
               reviewedBaseRef: review.baseRefName,
             })),
         ...(!repliesOnly && { submitted: { id: reviewId, event, head } }),
+        ...(event === 'approve' && {
+          approvedDiff: { reviewId, head, base: review.base, baseRefName: review.baseRefName },
+        }),
         ownReviews,
         permission: afterSubmit(following.permission, approveWhenSettled),
         remind: remindEarly ?? following.remind,
