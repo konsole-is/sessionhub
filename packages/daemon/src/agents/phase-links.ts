@@ -10,6 +10,49 @@ import {
 } from '@sessionhub/protocol';
 import { parseItemLink } from '../hosts/links.ts';
 
+const sourceExtensions = new Set(
+  `ts tsx mts cts js jsx mjs cjs vue svelte astro css scss sass less
+   py pyi pyw rb php pl lua r jl java kt kts scala groovy clj cljs dart swift
+   go rs c h cc cpp cxx hpp hh hxx m mm cs fs fsx vb zig asm s hs ex exs erl
+   sh bash zsh fish ps1 bat cmd vim sql tf gradle cmake`.split(/\s+/),
+);
+const buildFiles = new Set(['makefile', 'dockerfile', 'gemfile', 'rakefile', 'justfile']);
+
+function isSourceFile(path: string): boolean {
+  const name = win32
+    .basename(path.trim())
+    .toLowerCase()
+    .replace(/(?::\d+(?::\d+)?|#l\d+(?:-l\d+)?)$/, '');
+  return buildFiles.has(name) || sourceExtensions.has(win32.extname(name).slice(1));
+}
+
+/**
+ * Remove source files from phases and their steps in place. Return true if the agent
+ * needs a reminder. Apply this to older reports too, without changing the event log.
+ */
+export function omitSourceLinks(
+  phases: Phase[],
+  artifacts: Pick<Artifact, 'id' | 'path'>[],
+): boolean {
+  let omitted = false;
+  const paths = new Map(artifacts.map((a) => [a.id, a.path]));
+  for (const phase of phases) {
+    for (const step of [phase, ...(phase.items ?? [])]) {
+      if (!step.links?.length) continue;
+      const links = step.links.filter((link) => {
+        if (link.kind === 'file') return !isSourceFile(link.path);
+        if (link.kind !== 'artifact') return true;
+        const path = paths.get(link.artifactId);
+        return !path || !isSourceFile(path);
+      });
+      if (links.length === step.links.length) continue;
+      omitted = true;
+      step.links = links;
+    }
+  }
+  return omitted;
+}
+
 export function savedCopySuffix(path: string): string {
   return copySuffix(isWindowsPath(path) ? sessionPathKey(path, path) : path);
 }
@@ -27,6 +70,7 @@ export function resolveOverviewLinks(
   artifacts: Artifact[],
   requested: number[],
 ): void {
+  omitSourceLinks(phases, artifacts);
   const windows = isWindowsPath(cwd);
   const paths = windows ? win32 : posix;
   const hasCopies = artifacts.some((a) => a.savedCopy && a.path);
