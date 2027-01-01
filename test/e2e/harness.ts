@@ -273,6 +273,10 @@ export async function startScriptSession(
   return session;
 }
 
+/**
+ * Both modes reject if listing or attaching to the terminal fails. If detach fails,
+ * 'wait' rejects and 'diagnose' returns the observed status with the failure.
+ */
 export async function scriptAgentStatus(
   { client }: TestDaemon,
   sessionId: string,
