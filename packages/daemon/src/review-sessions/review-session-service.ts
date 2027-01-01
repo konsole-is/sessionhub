@@ -170,6 +170,20 @@ function reading<T>(host: CodeHost, read: Promise<T>): Promise<T> {
   });
 }
 
+async function verifyLiveDiff(host: CodeHost, review: ReviewRecord): Promise<void> {
+  const { slug, number, head, baseRefName, mainCheckout, base } = review;
+  const live = await reading(host, host.pullRequestForReview(slug, number));
+  if (
+    !live ||
+    (live.state !== 'open' && live.state !== 'draft') ||
+    live.headRefOid !== head ||
+    live.baseRefName !== baseRefName ||
+    !isCommitId(live.baseRefOid) ||
+    (await mergeBase(mainCheckout, head, live.baseRefOid)) !== base
+  )
+    throw new RpcError('Refresh the review to verify the current pull request diff.', 'outdated');
+}
+
 /**
  * The review sessions: one session per pull request that the owner reviews. Each method
  * answers one `reviews.*` request.
@@ -2053,8 +2067,8 @@ export class ReviewSessionService {
 
   /**
    * Sends one review of the pull request with every draft that is not outdated, and marks
-   * those drafts as submitted. Before calling the host, rejects with `outdated` if the head or
-   * base differs from the pins or an approval needs a target check. Rejects with `invalid` for
+   * those drafts as submitted. Rejects with `outdated` if the head or base differs from the pins
+   * or an approval or new thread cannot be tied to the live diff. Rejects with `invalid` for
    * approval or change requests on the owner's own PR, any review of a merged or closed PR,
    * or a second Submit while one runs. Rejects with `pending_review` while the owner has a pending
    * review on the host. A failure changes no comment and no field of the review. A draft or a
@@ -2148,8 +2162,6 @@ export class ReviewSessionService {
       throw new RpcError('on your own pull request, GitHub takes only a Comment review', 'invalid');
     if (review.state === 'merged' || review.state === 'closed')
       throw new RpcError(`pull request #${review.number} is ${review.state}`, 'invalid');
-    if (event === 'approve' && needsTargetCheck(review))
-      throw new RpcError('the pull request target needs verification before approval', 'outdated');
     const host = this.hostOf(review);
     // A new base can take the lines of a draft out of the diff before the poller sees it.
     if (await this.outdateOutsideDiffNow(sessionId)) this.notifier.changed('reviews', sessionId);
@@ -2162,24 +2174,34 @@ export class ReviewSessionService {
       (seen.size !== drafts.length || !drafts.every((draft) => seen.get(draft.id) === draft.body))
     )
       throw new RpcError('the comments to send changed since the owner read them', 'outdated');
+    const threads = drafts.flatMap((draft) =>
+      draft.replyTo === null && draft.toLine !== null
+        ? [
+            {
+              path: draft.path,
+              line: draft.toLine,
+              startLine: draft.fromLine,
+              body: draft.body,
+            },
+          ]
+        : [],
+    );
+    const checkDiff = event === 'approve' || threads.length > 0;
+    if (checkDiff && needsTargetCheck(review))
+      throw new RpcError(
+        'the pull request target needs verification before submission',
+        'outdated',
+      );
+    const verify = checkDiff ? () => verifyLiveDiff(host, review) : undefined;
     const submission = host.submitReview({
       slug: review.slug,
       number: review.number,
       commit: review.head,
       event,
       body: typeof body === 'string' ? body : '',
-      threads: drafts.flatMap((draft) =>
-        draft.replyTo === null && draft.toLine !== null
-          ? [
-              {
-                path: draft.path,
-                line: draft.toLine,
-                startLine: draft.fromLine,
-                body: draft.body,
-              },
-            ]
-          : [],
-      ),
+      threads,
+      beforeWrite: verify,
+      beforePublish: verify,
       replies: drafts.flatMap((draft) =>
         draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
       ),

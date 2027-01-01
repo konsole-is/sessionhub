@@ -41,19 +41,21 @@ describe('the review poller', manyGitCommands, () => {
   };
   /** Makes GitHub answer with the pull request at the head `head`, with `patch` on its node. */
   const answer = (head: string, patch: Record<string, unknown> = {}) => {
-    env.host.answer = () =>
-      toSnapshot(
-        {
-          ...prNode(),
-          title: 'Faster export',
-          headRefOid: head,
-          baseRefOid: env.repo.baseTip,
-          reviewThreads: { nodes: [] },
-          ...patch,
-        } as PullRequestNode,
-        Date.now(),
-        { owner: 'acme', repo: 'widgets' },
-      );
+    const node = {
+      ...prNode(),
+      title: 'Faster export',
+      headRefOid: head,
+      baseRefOid: env.repo.baseTip,
+      reviewThreads: { nodes: [] },
+      ...patch,
+    } as PullRequestNode;
+    env.host.answer = () => toSnapshot(node, Date.now(), { owner: 'acme', repo: 'widgets' });
+    const { headRefOid, baseRefName, baseRefOid } = node;
+    Object.assign(env.host.reviewable.get('acme/widgets#1')!, {
+      headRefOid,
+      baseRefName,
+      baseRefOid,
+    });
   };
   /** Reviews of the owner, oldest first. GitHub gives also each earlier one with every read. */
   const ownReviews = (...reviews: Array<{ oid: string; id?: string; state?: string }>) => ({
@@ -334,11 +336,10 @@ describe('the review poller', manyGitCommands, () => {
 
     it('lets Submit outdate and hold back a draft whose lines left the diff', async () => {
       const { first, head } = await twoCommits();
+      answer(head, { baseRefOid: first });
+      await env.daemon.reviewPoller.poll();
       const left = draft({ path: 'changed.txt', toLine: 3, writtenAt: head });
       draft({ path: 'fresh.txt', toLine: 1, writtenAt: head, body: 'Sent.' });
-      // A new base that the poller did not see yet.
-      env.repo.git(env.repo.dir, 'update-ref', `refs/sessionhub/reviews/${session.id}/base`, first);
-      env.daemon.store.updateReview(session.id, { base: first });
       expect(
         await env.client.request('reviews.submit', {
           sessionId: session.id,

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError, type ParamsOf, type Session } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { reviewDaemon } from '../../test/review-daemon.ts';
@@ -224,6 +224,87 @@ describe('reviews.submit', manyGitCommands, () => {
       expect(states()).toEqual(['submitted']);
     },
   );
+
+  it.each(['head', 'branch', 'merge base', 'unknown tip', 'closed'])(
+    'refuses a first approval when the live diff cannot be verified (%s)',
+    async (change) => {
+      const { host, repo } = env;
+      const pr = host.reviewable.get('acme/widgets#1')!;
+      if (change === 'head') pr.headRefOid = repo.baseTip;
+      if (change === 'branch') pr.baseRefName = 'develop';
+      if (change === 'merge base') pr.baseRefOid = repo.head;
+      if (change === 'unknown tip') pr.baseRefOid = 'c'.repeat(40);
+      if (change === 'closed') pr.state = 'closed';
+      await expect(submit()).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      expect(env.daemon.store.review(session.id)!.reviewedHead).toBeNull();
+    },
+  );
+
+  it('accepts a new target tip when the live diff still matches the pins', async () => {
+    env.host.reviewable.get('acme/widgets#1')!.baseRefOid = pinnedBase();
+    await submit();
+    expect(env.host.submitted).toHaveLength(1);
+  });
+
+  it('keeps new inline comments local if the live pull request cannot be read', async () => {
+    comment();
+    env.host.reviewFail = new Error('GitHub is down');
+    await expect(submit({ event: 'request_changes' })).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(env.host.submitted).toEqual([]);
+    expect(states()).toEqual(['draft']);
+  });
+
+  it.each(['before poll', 'during fetch'] as const)(
+    'holds back new inline comments after a retarget (%s)',
+    async (when) => {
+      comment();
+      const { host, daemon } = env;
+      if (when === 'before poll') host.reviewable.get('acme/widgets#1')!.baseRefName = 'develop';
+      else {
+        const { hostData } = daemon.store.review(session.id)!;
+        daemon.store.updateReview(session.id, {
+          hostData: { ...hostData, openTarget: { name: 'develop', mergeBase: null } },
+        });
+      }
+      await expect(submit({ event: 'comment' })).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      expect(states()).toEqual(['draft']);
+    },
+  );
+
+  it.each(['approve', 'comment'] as const)(
+    'rechecks the diff before publishing a review with replies (%s)',
+    async (event) => {
+      const { host } = env;
+      comment({ replyTo: 'PRRT_1', toLine: null });
+      if (event === 'comment') comment();
+      const pr = host.reviewable.get('acme/widgets#1')!;
+      vi.spyOn(host, 'pullRequestForReview').mockImplementation(async () =>
+        host.unpublished ? { ...pr, baseRefName: 'develop' } : pr,
+      );
+      await expect(submit({ event })).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      expect(host.unpublished).toBeNull();
+      expect(states()).toEqual(event === 'approve' ? ['draft'] : ['draft', 'draft']);
+    },
+  );
+
+  it('allows a reply by thread ID while a changed target needs verification', async () => {
+    comment({ replyTo: 'PRRT_1', toLine: null });
+    const { host, daemon } = env;
+    const { hostData } = daemon.store.review(session.id)!;
+    daemon.store.updateReview(session.id, {
+      hostData: { ...hostData, openTarget: { name: 'develop', mergeBase: null } },
+    });
+    host.reviewFail = new Error('The target is unavailable.');
+    await submit({ event: 'comment', body: '' });
+    expect(host.submitted[0]!.replies).toEqual([
+      { threadId: 'PRRT_1', body: 'Keep it lower case.' },
+    ]);
+  });
 
   it('takes only a Comment review on the own pull request of the owner', async () => {
     env.daemon.store.updateReview(session.id, { isOwn: true });
