@@ -8,7 +8,6 @@ import {
   readFileSync,
   rmSync,
   statSync,
-  symlinkSync,
   writeFileSync,
   renameSync,
 } from 'node:fs';
@@ -1449,13 +1448,46 @@ describe('starting agents and typing to them', () => {
         const { id, cwd, status } = await geminiWorktree();
         await status(0);
         await daemon.sessions.stop(id);
-        const review = linkedWorktree();
-        daemon.store.setValue('untrustedWorktree:' + review, 'review');
-        renameSync(cwd, join(home, 'saved'));
-        symlinkSync(review, cwd, 'junction');
+        daemon.store.setValue('untrustedWorktree:' + cwd, 'review');
         await expect(daemon.sessions.archive(id, 'archive')).rejects.toThrow(/Antigravity/);
         expect(daemon.sessions.get(id).state).toBe('ended');
         expect(existsSync(join(home, 'conversation.command'))).toBe(false);
+      });
+
+      it('keeps an open shell when Clear finds a busy Antigravity conversation', async () => {
+        const { id, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        const shell = await daemon.sessions.openShell(id);
+        conversation({ task_count: 1 });
+        await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+        expect(daemon.sessions.get(id).state).toBe('ended');
+        expect(daemon.host.isAlive(shell.id)).toBe(true);
+      });
+
+      it('blocks new shells while Archive checks an ended Gemini child', async () => {
+        await useGeminiWorktree();
+        await setConfig({ agents: { ...fakeWithModel(), gemini: DEFAULT_AGENTS.gemini! } });
+        const parent = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
+        const child = await daemon.sessions.create({
+          cwd: '.',
+          parentId: parent.id,
+          agent: 'gemini',
+        });
+        await launchArgs(child.id);
+        await reportIdle(child.id, 0, null);
+        await daemon.sessions.stop(child.id);
+        conversation();
+        writeFileSync(join(home, 'hold'), '');
+        const archive = daemon.sessions.archive(parent.id, 'keep');
+        try {
+          await waitFor(() => existsSync(join(home, 'checking')));
+          await expect(daemon.sessions.openShell(child.id)).rejects.toThrow(/archived/);
+        } finally {
+          rmSync(join(home, 'hold'));
+          await archive;
+        }
+        expect(daemon.sessions.get(child.id).state).toBe('archived');
       });
 
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {

@@ -740,6 +740,10 @@ interface Continuation {
 
 type StopScan = 'closing' | 'skipped' | 'failed';
 
+interface GeminiWatch {
+  inUse(): boolean;
+}
+
 const isLive = ({ state }: { state: SessionState }) =>
   ['starting', 'working', 'needs_you', 'idle', 'waiting'].includes(state);
 
@@ -1853,12 +1857,16 @@ export class SessionService {
     );
   }
 
-  private markArchived(id: string, watch: { inUse(): boolean } | undefined) {
+  private requireGeminiIdle(watch: GeminiWatch | undefined) {
     if (watch?.inUse())
       throw new RpcError(
         'Could not confirm that Antigravity is idle. Reopen the session and check its tasks. The worktree is safe.',
         'unavailable',
       );
+  }
+
+  private markArchived(id: string, watch: GeminiWatch | undefined) {
+    this.requireGeminiIdle(watch);
     this.store.updateSession(id, { state: 'archived', needsReopen: false });
   }
 
@@ -1975,6 +1983,7 @@ export class SessionService {
     sessionId: string,
     reason: 'Stopped' | 'Ended' = 'Stopped',
     eligible?: (session: SessionRecord) => boolean,
+    watch?: GeminiWatch,
   ): Promise<boolean> {
     let session = this.get(sessionId);
     if (eligible && !eligible(session)) return false;
@@ -2027,6 +2036,7 @@ export class SessionService {
         scanned.resolve('skipped');
         return false;
       }
+      this.requireGeminiIdle(watch);
       this.closing.set(sessionId, reason);
       scanned.resolve('closing');
       for (const terminal of terminals) this.host.kill(terminal.id);
@@ -2172,28 +2182,25 @@ export class SessionService {
             const session = this.get(id);
             const before = session.state;
             if (before === 'archived' && this.geminiConversation(session)) return;
-            await using watch = await this.watchEndedGemini(session);
+            let eligible: ((current: SessionRecord) => boolean) | undefined;
             if (failedStart) {
-              if (
-                !(await this.stopNow(id, 'Stopped', (current) =>
-                  this.canArchiveStart(current, failedStart),
-                ))
-              )
-                return;
+              eligible = (current) => this.canArchiveStart(current, failedStart);
             } else if (running === 'keep' && id !== sessionId) {
               if (before !== 'ended') return;
               if (!this.archiving.has(id)) {
                 marked.push(id);
                 this.archiving.set(id, finished.promise);
               }
-              if (!(await this.stopNow(id, 'Stopped', (current) => current.state === 'ended')))
-                return;
-            } else if (
+              eligible = (current) => current.state === 'ended';
+            }
+            await using watch = await this.watchEndedGemini(session);
+            if (
+              eligible ||
               running !== 'failedStart' ||
               id !== sessionId ||
               this.store.terminalsOf(id).length
             ) {
-              await this.stopNow(id);
+              if (!(await this.stopNow(id, 'Stopped', eligible, watch))) return;
             }
             if (this.startsClosed) return;
             this.markArchived(id, watch);
@@ -2606,7 +2613,7 @@ export class SessionService {
             const session = this.store.getSession(id);
             if (session?.state !== 'ended') return;
             await using watch = await this.watchEndedGemini(session);
-            if (!(await this.stopNow(id, 'Stopped', (current) => current.state === 'ended')))
+            if (!(await this.stopNow(id, 'Stopped', (current) => current.state === 'ended', watch)))
               return;
             this.markArchived(id, watch);
             if (this.projects) projectAnswers.push(this.projects.sessionArchived(id));
