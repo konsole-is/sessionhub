@@ -189,13 +189,15 @@ still \`missing\`. sessionhub makes a draft of it, which only the owner can post
   \`add_artifact\`. When you invite the owner to try, inspect,
   compare or review previews now, register each preview URL or file you have not
   already added. Registration and links in chat or phase details do not request review.
+  Artifacts stay in their own session. A message from a child does not transfer its artifacts.
+  A web link appears in Artifacts only when you include it in \`show_artifacts\` in this session.
 - \`show_artifacts\`: when you ask for review now, including a preview to try or a plan
   to approve, call it once before ending the turn. Include the whole review set,
   starting point first, with a short note on what to check. Each call replaces the
   previous request. For more than ten items, show the first ten and wait for the
   owner to reply before showing the next group. Skip incidental links and work that can wait.
 
-  For example, to compare three Storybook pages when one is already listed, add the
+  For example, to compare three Storybook pages when one is already registered, add the
   other two, then show all three together with “Start with the full list and compare
   the spacing in the loading and empty states.”
 - \`send_to_session\`: send a message to your parent session, or to one of your direct

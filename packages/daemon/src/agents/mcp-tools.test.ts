@@ -533,11 +533,10 @@ describe('McpTools.call', () => {
   it('asks the owner to look at artifacts, by their link or path, and keeps the latest request', async () => {
     const { store, tools } = setup();
     store.insertSession(sessionRecord({ id: 'a', cwd: '/work/widgets-api' }));
-    store.insertSession(sessionRecord({ id: 'below', parentId: 'a' }));
     const url = 'https://example.com/page';
     await tools.call(caller, 'add_artifact', { kind: 'file', title: 'Plan', path: 'docs/plan.md' });
     const [plan] = store.artifactsOf(['a']);
-    const page = store.addArtifact('below', { kind: 'other', title: 'Page', url });
+    const page = store.addArtifact('a', { kind: 'other', title: 'Page', url });
     await tools.call(caller, 'show_artifacts', {
       artifacts: [url, 'docs/plan.md', '/work/widgets-api/docs/plan.md'],
       note: 'Compare them.',
@@ -551,6 +550,27 @@ describe('McpTools.call', () => {
     expect(store.endArtifactRequest('a', first.id)).toBe(false);
     expect(store.endArtifactRequest('a', second.id)).toBe(true);
     expect(store.artifactRequest('a')).toBeNull();
+  });
+
+  it('rejects a child link or file without replacing the parent’s review request', async () => {
+    const { store, tools } = setup();
+    store.insertSession(sessionRecord({ id: 'a', cwd: '/work' }));
+    store.insertSession(sessionRecord({ id: 'below', parentId: 'a' }));
+    const url = 'https://example.com/preview';
+    store.addArtifact('below', { kind: 'other', title: 'Preview', url });
+    store.addArtifact('below', { kind: 'file', title: 'Plan', path: resolve('/work/plan.md') });
+    const own = store.addArtifact('a', {
+      kind: 'file',
+      title: 'Notes',
+      path: resolve('/work/notes.md'),
+    });
+    await tools.call(caller, 'show_artifacts', { artifacts: ['notes.md'] });
+    for (const name of [url, 'plan.md']) {
+      await expect(
+        tools.call(caller, 'show_artifacts', { artifacts: ['notes.md', name] }),
+      ).rejects.toThrow(`this session has no artifact ${name}`);
+      expect(store.artifactRequest('a')?.artifactIds).toEqual([own.id]);
+    }
   });
 
   it('names an artifact that the session does not have, and keeps the request before', async () => {

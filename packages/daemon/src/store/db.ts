@@ -482,6 +482,17 @@ const migrations: string[] = [
   // The ids of the sessions that were archived while in the project, as JSON. Built from project_events.
   `ALTER TABLE projects ADD COLUMN archived_sessions TEXT;`,
   `ALTER TABLE projects ADD COLUMN autopilot TEXT;`,
+  // Older requests can include artifacts of child sessions. Keep the local items in review order.
+  `ALTER TABLE artifacts ADD COLUMN shown INTEGER NOT NULL DEFAULT 0;
+  UPDATE artifact_requests SET artifact_ids = (
+    SELECT json_group_array(a.id ORDER BY ids.key)
+    FROM json_each(artifact_requests.artifact_ids) ids JOIN artifacts a ON a.id = ids.value
+    WHERE a.session_id = artifact_requests.session_id
+  );
+  DELETE FROM artifact_requests WHERE artifact_ids = '[]';
+  UPDATE artifacts SET shown = 1 WHERE id IN (
+    SELECT ids.value FROM artifact_requests r, json_each(r.artifact_ids) ids
+  );`,
 ];
 
 export type Database = DatabaseSync;

@@ -375,7 +375,7 @@ export function TerminalView({
     ? []
     : allArtifacts.filter((a) => a.kind === 'pr' || a.kind === 'issue');
   const gitIds = new Set(gitArtifacts.map((a) => a.id));
-  const artifacts = allArtifacts.filter((a) => !gitIds.has(a.id));
+  const artifacts = allArtifacts.filter((a) => a.listed !== false && !gitIds.has(a.id));
   const artifactRequest = overview.data?.artifactRequest;
   const firstRequested = artifactRequest?.artifactIds[0];
   const requestedSide =

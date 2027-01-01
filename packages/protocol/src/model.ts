@@ -538,6 +538,8 @@ export interface WorktreeRemoval {
 export interface Artifact {
   id: number;
   sessionId: string;
+  /** False for a web link the agent never requested in this overview. Phase links can still open it. */
+  listed?: boolean;
   kind: ArtifactKind;
   title: string;
   url: string | null;
@@ -576,6 +578,7 @@ export interface Overview {
   /** The last message of the agent, read from its transcript, when no report exists. */
   lastMessage: string | null;
   children: Session[];
+  /** Only this session's registrations. The Git tab tracks child sessions separately. */
   artifacts: Artifact[];
   /** Null without a request. An older daemon leaves this out. */
   artifactRequest?: ArtifactRequest | null;

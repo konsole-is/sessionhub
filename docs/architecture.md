@@ -96,7 +96,11 @@ The MCP server gives the agent these tools. Their schemas are in `packages/daemo
 
 Hooks track the issue or pull request a tool creates. They read the URL from the result of `gh issue create`, `gh pr create`, a `gh api` POST to the repository’s issues or pulls endpoint, or a supported GitHub MCP creation call. Issue links in search results, files and logs do not add items to the session. Hooks also collect Markdown files the agent writes under `docs/` or in temporary folders.
 
-Hooks ignore Claude artifact links in tool inputs and outputs. To add a Claude artifact, the agent calls `add_artifact` with the kind `claude`, a title and the URL.
+Sessionhub ignores web links in transcript text and tool output when it builds the Artifacts list. The agent registers a link with `add_artifact` and includes its URL in `show_artifacts` to ask the owner to open it. This applies to web links (`other`) and Claude artifacts (`claude`). Registration alone leaves the link out of Artifacts. A phase can still link to it directly.
+
+Each session keeps its own artifacts. A parent cannot request a file or link that only a child registered. A child can send a URL in a message, but the message does not transfer the artifact. To show that link in the parent, the parent agent must register it and request review there. The Git tab still tracks pull requests and issues from child sessions.
+
+Links stay in Artifacts after **Mark as read** or a new request. Older versions discarded past requests. On upgrade, Sessionhub keeps the items from the active request that belong to that session.
 
 The daemon asks once in the life of a session if its title still names the work. The question is a line in the reply to the first `explain_changes`, or to the first `add_artifact` of a pull request. A session whose agent already replaced its first title, a session that the owner named and a review session do not get it.
 

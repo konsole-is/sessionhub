@@ -13,6 +13,7 @@ import { ACTIVITY_KEPT, Store } from './store.ts';
 function toVersion3(db: Database): void {
   dropProjectTables(db);
   db.exec(`
+    ALTER TABLE artifacts DROP COLUMN shown;
     ALTER TABLE sessions DROP COLUMN independent_origin; ALTER TABLE status_reports DROP COLUMN briefing;
     DROP TABLE turn_results; ALTER TABLE sessions DROP COLUMN uses_codex;
     DROP TABLE artifact_requests;
@@ -109,6 +110,37 @@ describe('Store', () => {
     expect(store.findHostThread('a', 'T1')).toBe(1);
     expect(store.postedHostIds('T1')).toEqual(new Set(['C2']));
     store.db.close();
+  });
+
+  it('keeps only local items in active requests on upgrade and remembers them after dismissal', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');
+    const old = new Store(openDatabase(file));
+    old.insertSession(sessionRecord({ id: 'above' }));
+    old.insertSession(sessionRecord({ id: 'a', parentId: 'above' }));
+    old.insertSession(sessionRecord({ id: 'child', parentId: 'a' }));
+    const page = old.addArtifact('a', { kind: 'other', title: 'Page', url: 'https://a.example' });
+    old.addArtifact('a', { kind: 'other', title: 'Extra', url: 'https://b.example' });
+    const plan = old.addArtifact('a', { kind: 'file', title: 'Plan', path: '/plan.md' });
+    const child = old.addArtifact('child', {
+      kind: 'other',
+      title: 'Child',
+      url: 'https://c.example',
+    });
+    old.setArtifactRequest('a', [plan.id, child.id, page.id], null);
+    old.setArtifactRequest('above', [child.id], null);
+    old.db.exec('ALTER TABLE artifacts DROP COLUMN shown; PRAGMA user_version = 53');
+    old.db.close();
+
+    const upgraded = new Store(openDatabase(file));
+    expect(upgraded.artifactRequest('above')).toBeNull();
+    expect(upgraded.artifactRequest('a')?.artifactIds).toEqual([plan.id, page.id]);
+    upgraded.endArtifactRequest('a', upgraded.artifactRequest('a')!.id);
+    upgraded.db.close();
+    const reopened = new Store(openDatabase(file));
+    const links = reopened.artifactsOf(['a', 'child']).filter((a) => a.url);
+    expect(links).toHaveLength(3);
+    expect(links.filter((a) => a.listed).map((a) => a.title)).toEqual(['Page']);
+    reopened.db.close();
   });
 
   it('keeps sessions across a restart of the database', () => {
@@ -993,6 +1025,7 @@ describe('Store projects', () => {
     const hasTold = source === 'main' || version >= 51;
     const hasNotes = version >= 52 || (source === 'main' && version === 51);
     const hasArchived = source === 'main' && version === 52;
+    old.db.exec('ALTER TABLE artifacts DROP COLUMN shown');
     if (source === 'main') old.db.exec('ALTER TABLE projects DROP COLUMN autopilot');
     if (!hasArchived) old.db.exec('ALTER TABLE projects DROP COLUMN archived_sessions');
     if (!hasTold) old.db.exec('ALTER TABLE ci_results DROP COLUMN told');
