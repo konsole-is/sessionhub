@@ -15,7 +15,7 @@ import { basename, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { RpcClient, Session } from '@sessionhub/protocol';
+import type { RequestOptions, RpcClient, Session } from '@sessionhub/protocol';
 import {
   connectToDaemon,
   isPipe,
@@ -273,15 +273,26 @@ export async function startScriptSession(
   return session;
 }
 
+export async function scriptAgentStatus(
+  { client }: TestDaemon,
+  sessionId: string,
+  options: RequestOptions = {},
+) {
+  const terminals = await client.request('terminals.list', { sessionId }, options);
+  const agent = terminals.find((terminal) => terminal.kind === 'agent');
+  if (!agent) return 'no terminal';
+  if (!agent.alive) return 'terminal exited';
+  const terminal = { terminalId: agent.id };
+  const screen = await client.request('terminals.attach', terminal, options);
+  await client.request('terminals.detach', terminal, options);
+  return screen.buffer.includes('fake agent ready') ? 'ready' : 'terminal open, no ready signal';
+}
+
 export async function waitForScriptAgent(daemon: TestDaemon, sessionId: string): Promise<void> {
-  await waitFor(async () => {
-    const terminals = await daemon.client.request('terminals.list', { sessionId });
-    const agent = terminals.find((terminal) => terminal.kind === 'agent');
-    if (!agent) return false;
-    const screen = await daemon.client.request('terminals.attach', { terminalId: agent.id });
-    await daemon.client.request('terminals.detach', { terminalId: agent.id });
-    return screen.buffer.includes('fake agent ready');
-  }, 'the script agent did not start');
+  await waitFor(
+    async () => (await scriptAgentStatus(daemon, sessionId)) === 'ready',
+    'the script agent did not start',
+  );
 }
 
 /** A git repository with one commit, in the temporary folder of the daemon. */
@@ -302,12 +313,13 @@ export function gitRepo(daemon: TestDaemon, name: string): string {
 /** Waits until `check` is true. Fails with `message` after `timeoutMs`. */
 export async function waitFor(
   check: () => boolean | Promise<boolean>,
-  message: string,
+  message: string | (() => Promise<string>),
   timeoutMs = 10_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(message);
+    if (Date.now() > deadline)
+      throw new Error(typeof message === 'string' ? message : await message());
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }
