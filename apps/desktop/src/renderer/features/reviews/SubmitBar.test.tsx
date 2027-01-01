@@ -97,11 +97,14 @@ describe('SubmitBar', () => {
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
-  it('closes the verdict menu when only the target branch changes', async () => {
+  it('returns focus to Submit review when only the target branch changes', async () => {
     const { request, user, read } = show(reviewView());
-    await openMenu(user);
+    const menu = await openMenu(user);
+    await user.keyboard('{ArrowDown}');
+    expect(within(menu).getByRole('menuitem', { name: /Approve/ })).toHaveFocus();
     read(reviewView({ pullRequest: reviewPullRequest({ baseRefName: 'release' }) }));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit review…' })).toHaveFocus();
     await user.click(
       within(await openMenu(user)).getByRole('menuitem', { name: /Approve.*release/ }),
     );
@@ -109,6 +112,18 @@ describe('SubmitBar', () => {
       'reviews.submit',
       expect.objectContaining({ event: 'approve', baseRefName: 'release' }),
     );
+  });
+
+  it('closes the menu on a new merge base without taking focus from outside', async () => {
+    const { user, read } = show(reviewView());
+    const menu = await openMenu(user);
+    within(menu)
+      .getByRole('menuitem', { name: /^Comment/ })
+      .blur();
+    expect(document.body).toHaveFocus();
+    read(reviewView({ base: 'a-different-base' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(document.body).toHaveFocus();
   });
 
   describe('the choice to approve later', () => {

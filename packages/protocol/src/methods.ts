@@ -741,8 +741,8 @@ export interface Methods {
    */
   'reviews.submit': {
     /**
-     * Send the head, merge base and target branch the owner saw. After a retarget, approvals
-     * and new inline comments require a matching `baseRefName` or fail with `outdated`. `overall`
+     * Send the head, merge base and target branch the owner saw. After a retarget, approvals and
+     * new inline comments require both `base` and `baseRefName` or fail with `outdated`. `overall`
      * and `proposal` hold the overall comment and proposed text the owner saw, or null. `comments`
      * lists the drafts ready to send. A text or draft change also stops submission with `outdated`.
      * `undecided` are the ids of the suggestions that the owner saw and did not decide on. They

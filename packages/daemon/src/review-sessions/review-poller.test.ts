@@ -313,6 +313,34 @@ describe('the review poller', manyGitCommands, () => {
       expect(record()).toEqual({ reviewId, head, base, baseRefName: 'develop' });
     });
 
+    it.each(['approve', 'comment'] as const)(
+      'requires the reviewed base for %s after the merge base moves on the same branch',
+      async (event) => {
+        const { first, head } = await twoCommits();
+        const { base, pullRequest } = await get();
+        const baseRefName = pullRequest.baseRefName;
+        answer(head, { baseRefOid: first, ...ownReviews() });
+        await env.daemon.reviewPoller.poll();
+        expect(await get()).toMatchObject({ head, base: first, pullRequest: { baseRefName } });
+        if (event === 'comment') draft({ path: 'fresh.txt', toLine: 1, writtenAt: head });
+        const send = (base?: string) =>
+          env.client.request('reviews.submit', {
+            sessionId: session.id,
+            event,
+            body: '',
+            head,
+            baseRefName,
+            base,
+          });
+        await expect(send()).rejects.toMatchObject({ code: 'outdated' });
+        await expect(send(base)).rejects.toMatchObject({ code: 'outdated' });
+        expect(env.host.submitted).toEqual([]);
+        await send(first);
+        expect(env.host.submitted).toHaveLength(1);
+        expect(env.host.submitted[0]!.threads).toHaveLength(event === 'comment' ? 1 : 0);
+      },
+    );
+
     it('checks the target branch for new inline drafts but lets replies through', async () => {
       const { head, base, pullRequest } = await get();
       const send = () =>
@@ -393,6 +421,7 @@ describe('the review poller', manyGitCommands, () => {
           event: 'comment',
           body: '',
           head,
+          base: first,
           baseRefName: 'main',
         }),
       ).toMatchObject({ submitted: 1 });

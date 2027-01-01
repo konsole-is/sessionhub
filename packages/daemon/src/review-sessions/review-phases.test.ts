@@ -2252,6 +2252,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       event: 'comment',
       body: '',
       head: repo.head,
+      base: repo.mergeBase,
       baseRefName,
     });
     const resolved = {

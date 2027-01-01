@@ -1,4 +1,4 @@
-import { use, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { use, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { RpcError, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
@@ -72,14 +72,21 @@ export function SubmitBar({
   const inTour = use(InTour);
   const submit = useAction();
   const pr = view.pullRequest;
+  const target = [view.head, view.base, pr.baseRefName].join(':');
   const [menuTarget, setMenuTarget] = useState<string | null>(null);
   const open = menuTarget !== null;
-  if (open && menuTarget !== pr.baseRefName) setMenuTarget(null);
+  if (open && menuTarget !== target) setMenuTarget(null);
   const [sent, setSent] = useState<'nothing' | 'replies' | 'comments'>('nothing');
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const popup = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    return () => {
+      if (element.contains(document.activeElement)) button.current?.focus();
+    };
+  }, []);
   // A disabled entry takes the focus too. Else the menu could open with the focus on Approve.
   const entries = () => [
     ...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
@@ -260,12 +267,13 @@ export function SubmitBar({
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
-          onClick={() => !blocked && setMenuTarget(open ? null : pr.baseRefName)}
+          onClick={() => !blocked && setMenuTarget(open ? null : target)}
         >
           Submit review…
         </Button>
         {open && (
           <div
+            ref={popup}
             data-section="dialogs"
             className={styles.popup}
             data-tour-popup

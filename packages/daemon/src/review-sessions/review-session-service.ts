@@ -2188,12 +2188,15 @@ export class ReviewSessionService {
         : [],
     );
     const checkDiff = event === 'approve' || threads.length > 0;
-    const targetChanged =
-      baseRefName === undefined
-        ? review.following.retargetedAt !== undefined
-        : baseRefName !== review.baseRefName;
-    if (checkDiff && targetChanged)
-      throw new RpcError('Check the new target branch before submitting your review.', 'outdated');
+    const missingTarget =
+      review.following.retargetedAt !== undefined &&
+      (base === undefined || baseRefName === undefined);
+    const changedBranch = baseRefName !== undefined && baseRefName !== review.baseRefName;
+    if (checkDiff && (missingTarget || changedBranch))
+      throw new RpcError(
+        'Check the current diff and target branch before submitting your review.',
+        'outdated',
+      );
     if (checkDiff && needsTargetCheck(review))
       throw new RpcError(
         'the pull request target needs verification before submission',
