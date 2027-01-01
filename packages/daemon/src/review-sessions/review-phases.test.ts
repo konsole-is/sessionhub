@@ -227,6 +227,56 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
   });
 
+  it('shows a confirmed approval despite a leftover outdated draft', async () => {
+    const { client, repo, daemon } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    await poll([]);
+    const draft = await client.request('reviews.addDraft', {
+      sessionId,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      body: 'Why?',
+      origin: 'you',
+      head: repo.head,
+    });
+    daemon.store.updateReviewComment(draft.id, { outdated: true });
+    const result = await client.request('reviews.submit', {
+      sessionId,
+      event: 'approve',
+      body: 'Thanks.',
+      head: repo.head,
+    });
+    expect(result.submitted).toBe(0);
+    await poll([]);
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+  });
+
+  it('keeps waiting for a separate fix after the owner settles a suggestion', async () => {
+    await report();
+    const at = new Date().toISOString();
+    const nit = { ...comment('nit', 'owner', 'Consider renaming this later.'), createdAt: at };
+    const approval = world.ownReview('R_2', 'APPROVED', world.env.repo.head, at);
+    const reviews = { nodes: [...world.ownReviews(), approval] };
+    const threads = [thread('T_2', [nit])];
+    await poll(threads, { reviews });
+    const promise = comment('fix', world.author, 'One more fix is coming.');
+    await poll(threads, { reviews, comments: { totalCount: 1, nodes: [promise] } });
+    await assess({
+      concerns: [decide('T_2')],
+      outcome: 'wait',
+      reason: 'The author is preparing one more fix.',
+    });
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    await world.env.client.request('reviews.settle', {
+      sessionId: world.session.id,
+      id: 'T_2',
+      settled: true,
+    });
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+  });
+
   it('waits for a promised fix after approval even without an open thread', async () => {
     await report();
     const approval = world.ownReview(

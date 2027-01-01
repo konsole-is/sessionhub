@@ -47,10 +47,13 @@ const skipped = new Map([
 const isEnd = (phase: Phase) =>
   phase.title === 'Pull request closed' || phase.title === 'Pull request merged';
 
+/** An active editor or a draft that could go out in the next review counts as writing. */
+export type ReviewMoment = Moment & { writing: boolean };
+
 /** The sidebar and the phases use the same assessment and owner decisions. */
 export function reviewProgress(
   review: ReviewRecord,
-  moment: Moment,
+  moment: ReviewMoment,
   previous: Phase[],
   reported: Phase[] = [],
 ) {
@@ -134,13 +137,17 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
     assessment.outcome !== 'approve' &&
     assessment.at > latest.submittedAt
   ) {
-    const settled = Object.values(review.concernMarks).some(
-      (mark) => mark.group === 'settled' && mark.at >= assessment.at,
+    const outstanding = Object.entries(review.following.concerns).filter(
+      ([, found]) => found.at === assessment.at && found.decision !== 'settled',
     );
-    const removed = review.following.points.some(
-      (point) => point.removed && (point.changedAt ?? 0) >= assessment.at,
-    );
-    if (!settled && !removed) return true;
+    const resolved = outstanding.every(([id]) => {
+      const mark = review.concernMarks[id];
+      if (mark?.group === 'settled' && mark.at >= assessment.at) return true;
+      return review.following.points.some(
+        (point) => point.id === id && point.removed && (point.changedAt ?? 0) >= assessment.at,
+      );
+    });
+    if (outstanding.length === 0 || !resolved) return true;
   }
   const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
   if (open.length === 0) return false;
@@ -170,7 +177,7 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
 /** Each round reuses the same phases. Only a decision or action of the owner uses "waiting". */
 function reviewPhases(
   review: ReviewRecord,
-  moment: Moment,
+  moment: ReviewMoment,
   wait: ApprovalWait | null,
   turn: ReviewTurn | undefined,
   calls: Attention[],
@@ -222,7 +229,7 @@ function reviewPhases(
   const checking = turn === 'agent' || turn === 'stopped' || moment.sendsRound;
   const needsOwner = calls.length > 0 || moment.unsent.suggestions > 0;
   const phases = [first, author, changes, approve];
-  const writing = moment.unsent.comments > 0;
+  const { writing } = moment;
   const openConcern = turn === 'approved' && feedbackAfterApproval(review, moment);
   const ready = !needsOwner && !writing && !openConcern && (turn === 'approved' || wait === null);
   const approving = pending ? pending === 'approve' : ready || advice?.outcome === 'approve';

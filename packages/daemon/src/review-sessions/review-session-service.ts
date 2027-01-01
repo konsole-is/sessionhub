@@ -69,7 +69,7 @@ import {
 } from '../store/store.ts';
 import { endOf, newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
-import { afterSubmit, approvalWait, permissionOf, type Moment } from './approval.ts';
+import { afterSubmit, approvalWait, permissionOf } from './approval.ts';
 import { ADVICE_TEXT, adviceOf, attentionOf, commentsForOwner } from './attention.ts';
 import { withMatches } from './assessed-points.ts';
 import {
@@ -115,7 +115,7 @@ import {
 } from './points.ts';
 import type { ProposalRow } from './proposals.ts';
 import { dueRound, roundWait, takesProposals, type UnsentRound } from './rounds.ts';
-import { reviewProgress, reviewTurn } from './review-phases.ts';
+import { reviewProgress, reviewTurn, type ReviewMoment } from './review-phases.ts';
 import {
   diffLinesRefusal,
   fileAt,
@@ -891,18 +891,18 @@ export class ReviewSessionService {
   }
 
   /** What decides, beside the stored review, what the review waits on. */
-  momentOf(sessionId: string): Moment {
+  momentOf(sessionId: string): ReviewMoment {
     const review = this.reviewOf(sessionId);
-    const drafts = this.store
-      .reviewComments(sessionId)
-      .filter(({ state }) => state === 'draft').length;
-    const comments = drafts + (review.overall?.body && !review.overall.proposed ? 1 : 0);
+    const drafts = this.store.reviewComments(sessionId).filter(({ state }) => state === 'draft');
+    const overall = !!review.overall?.body && !review.overall.proposed;
+    const editing = this.isWriting(sessionId);
     return {
       agentRuns: this.sessions.agentRunning(sessionId),
       now: Date.now(),
+      writing: editing || overall || drafts.some(({ outdated }) => !outdated),
       unsent: {
         // The text can be an edit of a comment that counts already.
-        comments: Math.max(comments, this.isWriting(sessionId) ? 1 : 0),
+        comments: Math.max(drafts.length + Number(overall), editing ? 1 : 0),
         suggestions: this.waitingSuggestions(sessionId, review),
       },
       round: roundWait(review, this.unsentRound(review)),
