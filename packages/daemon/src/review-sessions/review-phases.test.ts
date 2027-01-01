@@ -174,6 +174,56 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
   });
 
+  it.each(['added', 'restored'])(
+    'shows a request %s on the whole PR after approval',
+    async (action) => {
+      await report();
+      const text = 'Retry when the export times out.';
+      const request = comment('mine', 'owner', text);
+      const talk = { comments: { totalCount: 1, nodes: [request] } };
+      const approval = world.ownReview(
+        'R_2',
+        'APPROVED',
+        world.env.repo.head,
+        new Date().toISOString(),
+      );
+      const approved = { reviews: { nodes: [...world.ownReviews(), approval] } };
+      if (action === 'restored') {
+        request.createdAt = new Date(Date.now() - 1000).toISOString();
+        await poll([], talk);
+      } else {
+        await poll([], approved);
+        await poll([], { ...talk, ...approved });
+      }
+      const point = {
+        text,
+        quote: text,
+        decision: 'waiting' as const,
+        author_asks: false,
+        answers: [],
+        commits: [],
+      };
+      await assess({ comments: [{ id: 'mine', points: [point] }] });
+      if (action === 'restored') {
+        const id = (await world.view()).concerns![0]!.id;
+        const edit = (action: 'remove' | 'restore') =>
+          world.env.client.request('reviews.editPoint', {
+            sessionId: world.session.id,
+            id,
+            action,
+          });
+        await edit('remove');
+        await poll([], { ...talk, ...approved });
+        expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+        await edit('restore');
+        await poll([], { ...talk, ...approved });
+        await assess({ concerns: [decide(id, { decision: 'waiting' })] });
+      }
+      expect((await world.view()).concerns).toMatchObject([{ group: 'waiting' }]);
+      expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    },
+  );
+
   it('reopens the review when the author edits an answer after approval', async () => {
     await report();
     const q = asked();

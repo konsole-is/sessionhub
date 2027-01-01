@@ -709,8 +709,8 @@ export function approvedBy(
     : 'owner';
 }
 
-/** The review that `approvedAt` is about, or null. */
-function ownApproval({
+/** The owner's approving review, excluding automatic approvals, or null. */
+export function ownApproval({
   hostData: { sentReviews },
   following: { approvals, rounds },
 }: Pick<ReviewRecord, 'hostData' | 'following'>): HostReview | null {

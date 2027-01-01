@@ -3,7 +3,14 @@ import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, type Moment } from './approval.ts';
 import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
 import { concernsOf } from './concerns.ts';
-import { approvalCounts, approvedAt, isFollowed, lastRoundAt } from './following.ts';
+import {
+  approvalCounts,
+  isFollowed,
+  lastRoundAt,
+  ownApproval,
+  published,
+  shownAt,
+} from './following.ts';
 import { reviewEvents } from './review-events.ts';
 
 /** Whose turn it is in the sidebar and the review phases. */
@@ -99,9 +106,21 @@ export function reviewProgress(
 function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
   const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
   if (open.length === 0) return false;
-  const at = approvedAt(review);
-  if (at === null || lastRoundAt(review) > at) return true;
-  return open.some(({ id }) => (review.concernMarks[id]?.at ?? 0) >= at);
+  const approval = ownApproval(review);
+  if (!approval || lastRoundAt(review) > approval.submittedAt) return true;
+  const at = approval.submittedAt;
+  // A suggestion in the approving review can stay open without holding up approval.
+  return open.some(({ id, kind }) => {
+    if ((review.concernMarks[id]?.at ?? 0) >= at) return true;
+    if (kind === 'point') {
+      const point = review.following.points.find((point) => point.id === id)!;
+      return point.commentId !== approval.id || (point.changedAt ?? 0) >= at;
+    }
+    const thread = review.hostThreads.find((thread) => thread.id === id)!;
+    return published(thread).some(
+      (comment) => Math.max(shownAt(comment), comment.editedAt ?? 0) > at,
+    );
+  });
 }
 
 /** Each round reuses the same phases. Only a decision or action of the owner uses "waiting". */
