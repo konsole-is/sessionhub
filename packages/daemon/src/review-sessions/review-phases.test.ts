@@ -119,6 +119,18 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(world.record().hostData.sentReviews.at(-1)?.id).toBe('R_1');
       const current = event === 'approve' ? 'Approve the pull request' : 'Wait for the author';
       expect(await phases()).toContainEqual([current, 'doing']);
+      if (event === 'approve') {
+        const writing = (writing: boolean) =>
+          client.request('reviews.setWriting', {
+            sessionId: world.session.id,
+            editor: 'review',
+            writing,
+          });
+        await writing(true);
+        expect(await phases()).toContainEqual(['Review changes', 'doing']);
+        await writing(false);
+        expect(await phases()).toContainEqual([current, 'doing']);
+      }
       await poll([], { reviews: { nodes: [...previous, ...world.ownReviews().slice(1)] } });
       expect(await phases()).toContainEqual([current, event === 'approve' ? 'done' : 'doing']);
     },
@@ -803,9 +815,13 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each([false, true])(
-    'reopens the project step created from a closed pull request (reviewed later: %s)',
-    async (reviewed) => {
+  it.each([
+    [false, 'CLOSED'],
+    [true, 'CLOSED'],
+    [true, 'MERGED'],
+  ] as const)(
+    'keeps the project step after reopening (reviewed later: %s, then %s)',
+    async (reviewed, state) => {
       const { client, daemon } = world.env;
       const sessionId = world.session.id;
       await report();
@@ -826,12 +842,14 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(steps()).toMatchObject([{ id, state: 'doing', links }]);
       if (reviewed) await poll([]);
       await poll([], {
-        state: 'CLOSED',
+        state,
         closedAt: new Date().toISOString(),
         reviews: reviewed ? { nodes: world.ownReviews() } : reviews,
       });
+      await status();
+      await report();
       expect((await status()).phases.at(-1)).toMatchObject({
-        title: 'Pull request closed',
+        title: `Pull request ${state.toLowerCase()}`,
         state: 'done',
         stepId: id,
       });

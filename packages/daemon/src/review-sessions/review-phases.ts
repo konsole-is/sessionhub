@@ -94,7 +94,7 @@ export function reviewProgress(
     if (stepId) phase.stepId = stepId;
   }
   const active = phases.find(({ state }) => state === 'doing' || state === 'waiting');
-  const closure = steps.get('Pull request closed');
+  const closure = end?.stepId ?? steps.get('Pull request closed');
   if (closure) {
     const links = phases[0]!.links;
     if (end) {
@@ -260,7 +260,9 @@ function reviewPhases(
   const { writing } = moment;
   const openConcern = wait === 'approved' && feedbackAfterApproval(review, moment);
   const ready = !needsOwner && !writing && !openConcern && (wait === 'approved' || wait === null);
-  const approving = pending ? pending === 'approve' : ready || advice?.outcome === 'approve';
+  const approving = pending
+    ? pending === 'approve' && !writing && !needsOwner
+    : ready || advice?.outcome === 'approve';
   if (!review.isOwn && !checking && approving) {
     if (pending === 'approve') approve.state = 'doing';
     else if (wait === 'approved') approve.state = approvalCounts(review) ? 'done' : 'doing';
