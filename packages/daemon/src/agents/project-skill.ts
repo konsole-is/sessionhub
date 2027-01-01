@@ -57,8 +57,8 @@ each phase that works on a project step the id of that step in \`step_id\`.
 - The links of the step, such as your pull request, come from the linked phases.
 - If you link a free step, it becomes yours. A link to a step of another session is
   refused: the answer says so, and the phase is kept without the link.
-- If a later report leaves out the \`step_id\`, the step stays yours, but it stops
-  following that phase.
+- In a review session, sessionhub keeps the link when you leave out \`step_id\`.
+  In other sessions, the step stays yours but stops following that phase.
 
 ## At the start
 

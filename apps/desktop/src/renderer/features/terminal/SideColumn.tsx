@@ -95,7 +95,10 @@ export function SideColumn({
   onOpenProject?: ((projectId: string) => void) | undefined;
   /** Undefined while it loads. */
   overview:
-    | Pick<Overview, 'status' | 'artifacts' | 'artifactRequest' | 'activity' | 'activitySummary'>
+    | Pick<
+        Overview,
+        'status' | 'reviewPhases' | 'artifacts' | 'artifactRequest' | 'activity' | 'activitySummary'
+      >
     | undefined;
   links: PhaseLinkContext;
   sides: readonly Side[];
@@ -177,7 +180,7 @@ export function SideColumn({
         (side === 'phases' ? (
           <SessionPhases
             session={session}
-            phases={overview?.status?.phases ?? []}
+            phases={overview?.status?.phases ?? overview?.reviewPhases ?? []}
             links={links}
             onOpenProject={onOpenProject}
           />

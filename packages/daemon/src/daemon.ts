@@ -746,6 +746,8 @@ export class Daemon {
         !this.sessions.isCodexSession(session) &&
         !this.sessions.gemini.ownsSession(sessionId),
       status,
+      ...(!status &&
+        session.review && { reviewPhases: this.reviewSessions.phasesOf(sessionId, []) }),
       lastMessage:
         !status && session.transcriptPath
           ? (lastAssistantMessage(

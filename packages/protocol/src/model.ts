@@ -575,6 +575,8 @@ export interface Overview {
   canAnswerPermission?: boolean;
   session: Session;
   status: StatusReport | null;
+  /** Progress of a review before the agent writes its first report. */
+  reviewPhases?: Phase[];
   /** The last message of the agent, read from its transcript, when no report exists. */
   lastMessage: string | null;
   children: Session[];

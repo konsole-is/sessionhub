@@ -30,6 +30,30 @@ describe('the phases of a review session', manyGitCommands, () => {
   const { asked, assess, comment, decide, poll, thread } = world;
   const { report, status, phases, read } = reports(world);
 
+  it('updates the review before the agent writes its first report', async () => {
+    const { client } = world.env;
+    const sessionId = world.session.id;
+    const overview = () => client.request('overview.get', { sessionId });
+    expect(await overview()).toMatchObject({
+      status: null,
+      reviewPhases: expect.arrayContaining([
+        expect.objectContaining({ title: 'Review the pull request', state: 'doing' }),
+      ]),
+    });
+    await client.request('reviews.submit', {
+      sessionId,
+      event: 'request_changes',
+      body: 'Keep empty rows.',
+      head: world.env.repo.head,
+    });
+    const waiting = expect.objectContaining({ title: 'Wait for the author', state: 'doing' });
+    expect((await overview()).reviewPhases).toContainEqual(waiting);
+    expect((await read()).phases).toContainEqual(waiting);
+    await report();
+    expect((await overview()).reviewPhases).toBeUndefined();
+    expect((await status()).phases).toContainEqual(waiting);
+  });
+
   it('updates the overview when the owner submits feedback from the app', async () => {
     const { client } = world.env;
     const sessionId = world.session.id;
@@ -123,6 +147,27 @@ describe('the phases of a review session', manyGitCommands, () => {
     });
     expect(concerns).toMatchObject([{ group: 'waiting' }]);
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+    const bot = { ...comment('check', 'ci'), author: { login: 'ci', __typename: 'Bot' } };
+    await poll([thread('T_2', [nit, bot])], {
+      reviews: { nodes: [...world.ownReviews(), approval] },
+    });
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+  });
+
+  it('waits for a promised fix after approval even without an open thread', async () => {
+    await report();
+    const approval = world.ownReview(
+      'R_2',
+      'APPROVED',
+      world.env.repo.head,
+      new Date().toISOString(),
+    );
+    const reviews = { nodes: [...world.ownReviews(), approval] };
+    await poll([], { reviews });
+    const promise = comment('fix', world.author, 'One more fix is coming.');
+    await poll([], { reviews, comments: { totalCount: 1, nodes: [promise] } });
+    await assess({ outcome: 'wait', reason: 'The author is preparing one more fix.' });
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
   });
 
   it('waits for the author again when the owner reopens an approved concern', async () => {

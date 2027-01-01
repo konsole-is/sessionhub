@@ -1053,6 +1053,19 @@ describe('Overview of a review session', () => {
   const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
   const loading = /The agent is reading the pull request/;
 
+  it('shows the review phases while the agent prepares the first report', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({ state: 'working', review }),
+          reviewPhases: [{ title: 'Review the pull request', state: 'doing' }],
+        }),
+    });
+    renderWithQueries(<Overview sessionId="s1" onShowSession={vi.fn()} />);
+    expect(await screen.findByRole('status')).toHaveTextContent(loading);
+    expect(screen.getByText('Review the pull request')).toBeVisible();
+  });
+
   it.each(['starting', 'working'] as const)(
     'shows that the overview is on its way while the session is %s, not the notes of the agent',
     async (state) => {

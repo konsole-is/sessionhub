@@ -108,21 +108,12 @@ export function reviewProgress(
 
 /** Whether feedback still needs a response despite the approval on the host. */
 function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
-  const approval = ownApproval(review);
-  const round = review.following.rounds.at(-1);
-  // The host acknowledges the review before the next poll brings back its threads.
-  if (
-    approval &&
-    round?.problem &&
-    round.reviewId !== null &&
-    round.known.includes(approval.id) &&
-    round.assessedAt === review.following.assessment?.at &&
-    round.comments.length > 0 &&
-    !review.hostThreads.some((thread) => thread.reviewId === round.reviewId)
-  )
-    return true;
+  const { assessment } = review.following;
+  const latest = review.hostData.sentReviews.findLast(({ state }) => state === 'approved');
+  if (latest && assessment?.outcome === 'wait' && assessment.at > latest.submittedAt) return true;
   const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
   if (open.length === 0) return false;
+  const approval = ownApproval(review);
   if (!approval || lastRoundAt(review) > approval.submittedAt) return true;
   const at = approval.submittedAt;
   // A suggestion in the approving review can stay open without holding up approval.
@@ -140,7 +131,7 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
     const thread = review.hostThreads.find((thread) => thread.id === id)!;
     if (!allWideBefore(matchedAnswers(review, thread), review, at)) return true;
     return published(thread).some(
-      (comment) => Math.max(shownAt(comment), comment.editedAt ?? 0) > at,
+      (comment) => !comment.author.bot && Math.max(shownAt(comment), comment.editedAt ?? 0) > at,
     );
   });
 }

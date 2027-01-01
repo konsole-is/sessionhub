@@ -851,7 +851,8 @@ export class McpTools {
       ...familyFields(this.store, session),
       ...(pending.length ? { pending_questions: pending } : {}),
     };
-    if (!status) {
+    const phases = status?.phases ?? (session.review && this.reviewPhases?.(session.id, []));
+    if (!phases) {
       const none = 'No status yet. report_status writes the first one.';
       return Object.keys(context).length > 0
         ? `${none}\n${JSON.stringify(context, null, 2)}`
@@ -860,14 +861,14 @@ export class McpTools {
     const artifacts = this.store.artifactsOf([session.id]);
     return JSON.stringify(
       {
-        summary: status.summary,
-        phases: status.phases.map((phase) => ({
+        summary: status?.summary,
+        phases: phases.map((phase) => ({
           ...toolStep(phase, artifacts),
           ...(phase.items ? { items: phase.items.map((item) => toolStep(item, artifacts)) } : {}),
         })),
-        ...(status.diagram === null ? {} : { diagram: status.diagram }),
-        ...(status.briefing ? { briefing: toBriefingArgs(status.briefing) } : {}),
-        reportedAt: new Date(status.at).toISOString(),
+        diagram: status?.diagram ?? undefined,
+        ...(status?.briefing ? { briefing: toBriefingArgs(status.briefing) } : {}),
+        reportedAt: status ? new Date(status.at).toISOString() : undefined,
         ...context,
       },
       null,

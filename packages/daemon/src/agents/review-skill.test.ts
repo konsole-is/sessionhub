@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REVIEW_RULE } from '@sessionhub/protocol';
+import { PROJECT_SKILL_MARKDOWN } from './project-skill.ts';
 import { REVIEW_SKILL_MARKDOWN, REVIEW_SKILL_NAME } from './review-skill.ts';
 import { toolSchemas } from './tool-schemas.ts';
 
@@ -78,6 +79,7 @@ describe('the review skill', () => {
   });
 
   it('leaves the review phases to sessionhub with or without the skill', () => {
+    expect(PROJECT_SKILL_MARKDOWN).toContain('In a review session, sessionhub keeps the link');
     for (const instructions of [section('Phases'), REVIEW_RULE]) {
       expect(instructions).toContain('sessionhub updates the review phases');
       expect(instructions).toContain('step_id');
