@@ -1607,6 +1607,8 @@ export type ReviewReplyTarget =
 export interface ReviewHostData {
   /** The login of the owner, or null before a read gave it. */
   viewer: string | null;
+  /** The latest head reported by the host. A closed PR can be pinned to an earlier commit. */
+  headRefOid?: string;
   /** The comments on the whole pull request, oldest first. */
   comments: HostComment[];
   /** The reviews of other people that have a text, oldest first. */

@@ -294,6 +294,7 @@ export class ReviewPoller {
       else this.endedReads.delete(review.sessionId);
       const hostData: ReviewHostData = {
         viewer: viewer ?? current.hostData.viewer,
+        headRefOid: head ?? current.hostData.headRefOid ?? current.head,
         comments: detail.comments,
         reviews: detail.reviews.filter(
           ({ author, state }) => author.login !== viewer && state !== 'pending',
@@ -308,6 +309,8 @@ export class ReviewPoller {
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
+      else if (!readIsNewer && head && head !== current.hostData.headRefOid)
+        patch.hostData = { ...current.hostData, headRefOid: head };
       // The lines of the host threads are at the head of the read; the repin stores them. No
       // repin follows once the pull request is merged or closed.
       const sameHead = head === current.head;

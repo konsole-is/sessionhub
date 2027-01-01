@@ -1006,6 +1006,50 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['before', 'after'])(
+    'keeps the closure step open when approval comes %s reopening',
+    async (when) => {
+      const { client, daemon, repo } = world.env;
+      const sessionId = world.session.id;
+      const approved = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const reviews = { nodes: when === 'before' ? [approved] : [] };
+      await report();
+      await poll([], { state: 'CLOSED', closedAt: new Date().toISOString(), reviews });
+      await status();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const closure = () =>
+        daemon.projects.get(project.id).steps.find((step) => step.title === 'Pull request closed')!;
+      const { id } = closure();
+      const links = (await status()).phases[0]!.links;
+      expect(links).toHaveLength(1);
+      expect(closure().state).toBe('done');
+      world.answer([], { state: 'OPEN', closedAt: null, reviews });
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(closure().state).toBe('doing');
+      const confirmed = { reviews: { nodes: [approved] } };
+      await poll([], confirmed);
+      await report();
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect((await status()).phases.at(-1)).toMatchObject({
+        title: 'Wait for the pull request to close',
+        state: 'doing',
+        stepId: id,
+        links,
+      });
+      expect(closure()).toMatchObject({ id, state: 'doing', links });
+      await poll([], { ...confirmed, state: 'MERGED', closedAt: new Date().toISOString() });
+      expect((await status()).phases.at(-1)).toMatchObject({
+        title: 'Pull request merged',
+        stepId: id,
+      });
+      expect(closure()).toMatchObject({ id, state: 'done', links });
+    },
+  );
+
   it('keeps skipped approval open and reuses the linked steps when the pull request reopens', async () => {
     const { client, daemon } = world.env;
     await report();
@@ -1174,6 +1218,70 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe('done');
     },
   );
+
+  it.each([
+    ['CLOSED', false],
+    ['MERGED', false],
+    ['CLOSED', true],
+    ['MERGED', true],
+  ] as const)(
+    'blocks approval for an unchecked push when the PR is %s (push seen earlier: %s)',
+    async (state, seenEarlier) => {
+      const { client, daemon, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const approval = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const earlier = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const reviews = { nodes: [earlier] };
+      await poll([], { reviews });
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
+      const snapshot = { reviews, headRefOid, reviewDecision: 'APPROVED' };
+      if (seenEarlier) {
+        await poll([], snapshot);
+        expect(await phases()).toContainEqual(['Review changes', 'doing']);
+      }
+      const closed = { ...snapshot, state, closedAt: new Date().toISOString() };
+      await poll([], closed);
+      await report();
+      expect(approval().state).toBe('waiting');
+      expect((await phases()).flat()).not.toContain('Approve the pull request');
+      const later = world.ownReview('R_2', 'APPROVED', headRefOid, new Date().toISOString());
+      world.answer([], {
+        ...closed,
+        reviews: { nodes: [earlier, later] },
+        reviewDecision: 'REVIEW_REQUIRED',
+        baseRef: { branchProtectionRule: { requireLastPushApproval: true } },
+      });
+      await daemon.reviewPoller.read(sessionId);
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect(approval().state).toBe('done');
+    },
+  );
+
+  it('keeps a valid approval on closure after the agent checked the newer push', async () => {
+    await report();
+    const earlier = world.ownReview(
+      'R_1',
+      'APPROVED',
+      world.env.repo.head,
+      new Date().toISOString(),
+    );
+    const reviews = { nodes: [earlier] };
+    await poll([], { reviews });
+    const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
+    const snapshot = { reviews, headRefOid, reviewDecision: 'APPROVED' };
+    await poll([], snapshot);
+    world.setFollowing({ headAt: 0 });
+    await poll([], snapshot);
+    await assess({ outcome: 'approve', reason: 'The new commit looks good.' });
+    await poll([], { ...snapshot, state: 'MERGED', closedAt: new Date().toISOString() });
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+  });
 
   it('returns to waiting for the author when the editor stops reporting typing', async () => {
     await report();

@@ -62,6 +62,7 @@ const waitForAuthor = 'Wait for the author';
 const reviewChanges = 'Review changes';
 const approval = 'Approve the pull request';
 const reopened = 'Reopened pull request';
+const waitForClosure = 'Wait for the pull request to close';
 const skipped = new Map([
   [firstReview, 'Review skipped'],
   [waitForAuthor, 'Author wait skipped'],
@@ -88,7 +89,8 @@ export function reviewProgress(
   const steps = new Map<string, string>();
   const automatic = previous.filter((phase) => phase.reviewPhase === 'automatic');
   for (const phase of [...automatic, ...reported]) {
-    if (phase.stepId) steps.set(phase.title, phase.stepId);
+    if (phase.stepId)
+      steps.set(phase.title === waitForClosure ? 'Pull request closed' : phase.title, phase.stepId);
     const closure = phase.items?.find((item) => item.title === reopened)?.stepId;
     if (closure) steps.set('Pull request closed', closure);
     if (!isEnd(phase)) continue;
@@ -125,9 +127,16 @@ export function reviewProgress(
     if (end) {
       end.stepId ??= closure;
       end.links = links;
+    } else if (active) {
+      active.items = [{ title: reopened, state: active.state, stepId: closure, links }];
     } else {
-      const current = active ?? phases.at(-1)!;
-      current.items = [{ title: reopened, state: current.state, stepId: closure, links }];
+      phases.push({
+        title: waitForClosure,
+        state: 'doing',
+        stepId: closure,
+        links,
+        reviewPhase: 'automatic',
+      });
     }
   }
   for (const old of previous) {
@@ -228,6 +237,20 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
   });
 }
 
+function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
+  const { hostData, following } = review;
+  const head = hostData.headRefOid ?? review.head;
+  if (review.isOwn || following.submitted || !approvalCounts({ head, hostData })) return false;
+  const { assessment } = following;
+  const approved = hostData.sentReviews.findLast(({ state }) => state === 'approved');
+  const checked =
+    approved?.commitOid === head ||
+    (assessment?.head === head && assessment.outcome === 'approve') ||
+    (review.reviewedHead === head &&
+      hostData.sentReviews.some(({ id }) => id === review.coveredReview));
+  return checked && !feedbackAfterApproval(review, moment);
+}
+
 /** Each round reuses the same phases. Only a decision or action of the owner uses "waiting". */
 function reviewPhases(
   review: ReviewRecord,
@@ -275,13 +298,7 @@ function reviewPhases(
       if (!review.isOwn) history.push({ ...author, state: 'done' });
       history.push({ ...changes, state: 'done' });
     }
-    if (
-      !review.isOwn &&
-      !following.submitted &&
-      approvalCounts(review) &&
-      !feedbackAfterApproval(review, moment)
-    )
-      history.push({ ...approve, state: 'done' });
+    if (approvedAtClosure(review, moment)) history.push({ ...approve, state: 'done' });
     return [...history, end];
   }
   const actions = review.isOwn
