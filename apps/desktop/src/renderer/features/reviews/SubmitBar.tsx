@@ -1,6 +1,6 @@
 import { use, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { RpcError, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
+import { RpcError, type ResultOf, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { keys, useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
@@ -152,8 +152,9 @@ export function SubmitBar({
     close();
     void submit
       .run(async () => {
+        let result: ResultOf<'reviews.submit'>;
         try {
-          await request('reviews.submit', {
+          result = await request('reviews.submit', {
             sessionId: view.sessionId,
             event,
             body: overall?.body ?? '',
@@ -176,7 +177,10 @@ export function SubmitBar({
         }
         // A slow or failed read must not offer the sent texts again, in this tab or the other.
         await queryClient.cancelQueries({ queryKey });
-        queryClient.setQueryData<ReviewView>(queryKey, (now) => now && afterSubmit(now, view));
+        queryClient.setQueryData<ReviewView>(
+          queryKey,
+          (now) => now && afterSubmit(now, view, result.reviewId),
+        );
         void queryClient.invalidateQueries({ queryKey });
       })
       .then((ok) => {

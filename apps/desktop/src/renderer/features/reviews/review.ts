@@ -82,17 +82,21 @@ export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | '
   text.head === view.head && text.base === view.base;
 
 /**
- * The review `now` after a Submit sent `sent`, until the next read of it. A text or a
- * rejection that arrived since `sent` stays.
+ * The review until the next read. A null `reviewId` means only replies went out.
+ * A text or rejection that arrived since `sent` stays.
  */
-export function afterSubmit(now: ReviewView, sent: ReviewView): ReviewView {
+export function afterSubmit(
+  now: ReviewView,
+  sent: ReviewView,
+  reviewId: string | null,
+): ReviewView {
   const dropped = sent.comments.filter(
     ({ state }) => state === 'rejected' || (state === 'proposed' && sent.discards),
   );
   const gone = new Set([...sendable(sent), ...dropped].map((comment) => comment.id));
   return {
     ...now,
-    reviewedHead: sent.head,
+    reviewedHead: reviewId === null ? now.reviewedHead : sent.head,
     ...(now.proposedReview?.at === sent.proposedReview?.at ? { proposedReview: null } : {}),
     ...(now.overall && now.overall.at === sent.overall?.at ? { overall: null } : {}),
     comments: now.comments.filter((comment) => !gone.has(comment.id)),

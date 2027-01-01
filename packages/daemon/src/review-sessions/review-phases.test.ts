@@ -247,6 +247,66 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  async function sendReply() {
+    const { client, repo } = world.env;
+    const sessionId = world.session.id;
+    await client.request('reviews.addDraft', {
+      sessionId,
+      replyTo: 'T_1',
+      body: 'Thanks for checking.',
+      origin: 'you',
+    });
+    const result = await client.request('reviews.submit', {
+      sessionId,
+      event: 'comment',
+      body: '',
+      head: repo.head,
+    });
+    expect(result).toEqual({ submitted: 1, reviewId: null });
+    return world.ownReviews().at(-1)!;
+  }
+
+  it('keeps the first review and automatic approval waiting after only a reply', async () => {
+    await report();
+    const threads = [thread('T_1', [comment('c', 'lee')])];
+    await poll(threads, { reviews: { nodes: [] } });
+    await world.env.client.request('reviews.setPermission', {
+      sessionId: world.session.id,
+      permission: 'after_review',
+    });
+    const reply = await sendReply();
+    expect(world.record().following.ownReviews).toContain(reply.id);
+    const check = async () => {
+      expect(await world.view()).toMatchObject({
+        reviewedHead: null,
+        approval: { permission: 'after_review', waitsOn: 'review' },
+      });
+      expect((await phases())[0]).toEqual(['Review the pull request', 'waiting']);
+    };
+    await check();
+    await poll(threads, { reviews: { nodes: [reply] } });
+    await check();
+  });
+
+  it('counts an approval on GitHub first seen at closure after a reply from the app', async () => {
+    const { daemon, client, repo } = world.env;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: world.session.id,
+    });
+    const threads = [thread('T_1', [asked()], 'owner')];
+    await poll(threads);
+    const approval = world.ownReview('R_2', 'APPROVED', repo.head, new Date().toISOString());
+    const reply = await sendReply();
+    await poll(threads, {
+      ...closePullRequest('CLOSED'),
+      reviews: { nodes: [world.ownReviews()[0]!, approval, reply] },
+    });
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+    expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe('done');
+  });
+
   it.each(['confirmed', 'superseded'] as const)(
     'keeps approval pending through a reply until the verdict is %s',
     async (result) => {
@@ -257,18 +317,14 @@ describe('the phases of a review session', manyGitCommands, () => {
       const threads = [thread('T_1', [asked()], 'owner')];
       await poll(threads, { reviews: { nodes: [earlier] } });
       expect(await turn()).toBe('approved');
-      const submit = (event: 'approve' | 'comment') =>
-        client.request('reviews.submit', { sessionId, event, body: '', head: repo.head });
-      const { reviewId } = await submit('approve');
-      await client.request('reviews.addDraft', {
+      const { reviewId } = await client.request('reviews.submit', {
         sessionId,
-        replyTo: 'T_1',
-        body: 'Thanks for checking.',
-        origin: 'you',
+        event: 'approve',
+        body: '',
+        head: repo.head,
       });
-      expect(await submit('comment')).toEqual({ submitted: 1, reviewId: null });
+      const reply = await sendReply();
       expect(await phases()).toContainEqual(['Approve the pull request', 'doing']);
-      const reply = world.ownReviews().at(-1)!;
       await poll(threads, { reviews: { nodes: [earlier, reply] } });
       expect(await turn()).toBeUndefined();
       expect(await phases()).toContainEqual(['Approve the pull request', 'doing']);

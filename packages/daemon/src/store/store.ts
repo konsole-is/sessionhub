@@ -294,17 +294,14 @@ export interface ReviewRecord {
   notifiedHead: string;
   /** The pinned merge base of the head and the base branch. */
   base: string;
-  /** The commit of the owner's newest submitted review, or null before the first. */
+  /** The commit the owner last reviewed, or null before the first review. Replies do not count. */
   reviewedHead: string | null;
   /**
    * The merge base at that review, or null while it is unknown. While git lacks `reviewedHead`,
    * it is the tip of the base branch at that review.
    */
   reviewedBase: string | null;
-  /**
-   * The id on the host of the newest review of the owner that `reviewedHead` covers, also one of
-   * only replies. Null before the first, and while sessionhub does not know it.
-   */
+  /** The host ID of the last review of the diff, or null before the first or if unknown. */
   coveredReview: string | null;
   state: PullRequestStatus['state'];
   isOwn: boolean;
@@ -440,7 +437,7 @@ function toReview(row: Row): ReviewRecord {
     following: { ...NOT_FOLLOWED, ...json<Partial<Following>>(row.following, {}) },
     createdAt: row.created_at as number,
   };
-  // A reply replaces coveredReview, the only link to approval in older records.
+  // In older records only coveredReview ties an approval to the diff the owner saw.
   const { following, coveredReview, reviewedHead, reviewedBase } = review;
   const { reviewedBaseRef } = following;
   if (

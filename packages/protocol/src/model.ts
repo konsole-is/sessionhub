@@ -1364,8 +1364,8 @@ export interface ReviewView {
   /** The merge base of the pinned head and the base branch. */
   base: string;
   /**
-   * The commit of the owner's newest submitted review on GitHub, sent from the browser or from
-   * sessionhub. Null before the first one.
+   * The commit the owner last reviewed on GitHub or in sessionhub, or null before the first
+   * review. Replies alone do not count.
    */
   reviewedHead: string | null;
   /**

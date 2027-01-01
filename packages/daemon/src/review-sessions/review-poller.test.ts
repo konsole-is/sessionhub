@@ -1024,20 +1024,20 @@ describe('the review poller', manyGitCommands, () => {
     expect((await get()).reviewedHead).toBe(mergeBase);
   });
 
-  it('takes a review on GitHub after a Submit of only replies, and none from before it', async () => {
+  it('tracks reviews on GitHub on either side of a reply from the app', async () => {
     const { head, mergeBase } = env.repo;
     draft({ replyTo: 'PRRT_1', toLine: null, body: 'Agreed.' });
     expect(await submit({ event: 'comment', body: '' })).toMatchObject({ reviewId: null });
     const listed = [
       { oid: mergeBase, id: 'R_old' },
-      { oid: head, id: env.daemon.store.review(session.id)!.coveredReview!, state: 'COMMENTED' },
+      { oid: head, id: 'PRR_1', state: 'COMMENTED' },
     ];
     answer(head, ownReviews(...listed));
     await env.daemon.reviewPoller.poll();
-    expect((await get()).reviewedHead).toBe(head);
-    answer(head, ownReviews(...listed, { oid: mergeBase, id: 'R_new' }));
-    await env.daemon.reviewPoller.poll();
     expect((await get()).reviewedHead).toBe(mergeBase);
+    answer(head, ownReviews(...listed, { oid: head, id: 'R_new' }));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(head);
   });
 
   it('waits for the base of a review also in a record without a covered review', async () => {
@@ -1241,7 +1241,7 @@ describe('the review poller', manyGitCommands, () => {
     const submitting = env.client.request('reviews.submit', {
       sessionId: session.id,
       event: 'comment',
-      body: '',
+      body: 'Keep empty rows in the export.',
       head: env.repo.head,
     });
     await new Promise((resolve) => setTimeout(resolve, 100));

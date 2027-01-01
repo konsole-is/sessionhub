@@ -866,8 +866,8 @@ function newestReview(review: ReviewRecord, { detail }: PullRequestSnapshot) {
 }
 
 /**
- * True when the newest review of the owner, `viewer`, in the read `read` of the host is newer than
- * the one that the review `review` covers. False for a read that is older than the last Submit.
+ * True when the host shows that the owner reviewed the diff after the last known review.
+ * A reply alone never counts as a review of the diff.
  */
 function hasNewReview(
   review: ReviewRecord,
@@ -879,5 +879,13 @@ function hasNewReview(
   const covered = coveredBy(review, viewer);
   if (covered === null) return true;
   const order = read.viewerReviewIds;
-  return order.includes(covered) && order.indexOf(newest.id) > order.indexOf(covered);
+  const previous = order.indexOf(covered);
+  const latest = order.indexOf(newest.id);
+  if (previous >= 0) return latest > previous;
+  // GitHub can list a later reply before the review itself. Anything after that reply is newer.
+  const { ownReviews = [] } = review.following;
+  const sent = ownReviews.indexOf(covered);
+  if (sent < 0) return false;
+  const reply = ownReviews.slice(sent + 1).find((id) => order.includes(id));
+  return reply !== undefined && latest > order.indexOf(reply);
 }

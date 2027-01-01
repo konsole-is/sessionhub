@@ -2239,9 +2239,11 @@ export class ReviewSessionService {
     const ownReviews = [...new Set([...(following.ownReviews ?? []), reviewId])];
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
-      reviewedHead: repliesOnly ? (review.reviewedHead ?? review.head) : review.head,
-      reviewedBase: repliesOnly ? review.reviewedBase : review.base,
-      coveredReview: reviewId,
+      ...(!repliesOnly && {
+        reviewedHead: review.head,
+        reviewedBase: review.base,
+        coveredReview: reviewId,
+      }),
       following: {
         ...(repliesOnly
           ? following
