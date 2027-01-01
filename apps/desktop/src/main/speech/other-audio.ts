@@ -65,10 +65,15 @@ export class OtherAudio {
   async mute(owner: number): Promise<void> {
     this.owner = owner;
     clearTimeout(this.restoring);
-    await this.work;
-    if (this.disposed || this.owner !== owner) return;
-    this.watching ??= this.watch();
-    await this.watching.ready;
+    const silent = this.work.then(() => {
+      if (this.disposed || this.owner !== owner) return;
+      this.watching ??= this.watch();
+      return this.watching.ready;
+    });
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, MUTE_MS)));
+    await Promise.race([silent, late]);
+    clearTimeout(timer);
   }
 
   /**
@@ -105,21 +110,16 @@ export class OtherAudio {
 
   private watch(): { ready: Promise<void>; stop: () => void } {
     const ready = Promise.withResolvers<void>();
-    const timer = setTimeout(ready.resolve, MUTE_MS);
-    const done = () => {
-      clearTimeout(timer);
-      ready.resolve();
-    };
     const stop = this.pipeWire.watch(
       (objects) => {
         const mute = async () => {
           // The unmute can run while these objects wait in the queue.
           if (this.watching === watching) await this.muteStreams(objects);
         };
-        void this.queue(mute).then(done);
+        void this.queue(mute).then(ready.resolve);
       },
       () => {
-        done();
+        ready.resolve();
         if (this.watching !== watching) return;
         this.watching = null;
         // PipeWire can start again during the dictation.
@@ -132,7 +132,7 @@ export class OtherAudio {
       ready: ready.promise,
       stop: () => {
         stop();
-        done();
+        ready.resolve();
       },
     };
     return watching;

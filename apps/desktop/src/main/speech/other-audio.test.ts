@@ -383,6 +383,24 @@ describe('OtherAudio', () => {
     expect(loudness(10, 11)).toEqual([0.3, 0.8]);
   });
 
+  it('lets the dictation start after a second when the unmute before it hangs', async () => {
+    await audio.mute(WINDOW);
+    const stuck = Promise.withResolvers<void>();
+    vi.spyOn(pipeWire, 'setProps').mockReturnValueOnce(stuck.promise);
+    audio.unmute(WINDOW);
+    await vi.advanceTimersByTimeAsync(1000);
+    const started = vi.fn();
+    void audio.mute(WINDOW).then(started);
+    await vi.advanceTimersByTimeAsync(900);
+    expect(started).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(started).toHaveBeenCalled();
+    stuck.reject(new Error('timed out'));
+    await vi.waitFor(() => expect(loudness(10, 11)).toEqual([0, 0]));
+    await finish();
+    expect(loudness(10, 11)).toEqual([0.3, 0.8]);
+  });
+
   it('leaves the streams alone at startup when PipeWire started again after the crash', async () => {
     await audio.mute(WINDOW);
     pipeWire.crash();
