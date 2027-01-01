@@ -4744,7 +4744,7 @@ describe('App phase links', () => {
     expect(await screen.findByRole('link', { name: 'retry.go' })).toHaveFocus();
   });
 
-  const reviewWithPhaseLink = async () => {
+  const reviewWithConcern = async () => {
     stubScrollIntoView();
     const current = session({
       review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
@@ -4761,32 +4761,45 @@ describe('App phase links', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Overview' }));
     await user.click(await screen.findByRole('tab', { name: 'Changes' }));
-    return { user, path: thread.path };
+    const reopenFile = async (tab: string) => {
+      await user.click(await screen.findByRole('tab', { name: tab }));
+      const target =
+        tab === 'Files'
+          ? await screen.findByRole('button', { name: /retry\.go/, current: true })
+          : await screen.findByRole('link', { name: thread.path });
+      await user.click(target);
+      return target;
+    };
+    return { user, reopenFile };
   };
 
-  it('restores the selected concern on Back when a phase link reopens the same file', async () => {
-    const { user, path } = await reviewWithPhaseLink();
-    await user.click(await screen.findByRole('tab', { name: /Your review/ }));
-    const concern = await screen.findByRole('button', { name: /retry\.go · line 20/ });
-    await user.click(concern);
-    expect(concern).toHaveAttribute('aria-current', 'true');
-    await user.click(screen.getByRole('tab', { name: /Phases/ }));
-    const link = await screen.findByRole('link', { name: path });
-    await user.click(link);
-    await waitFor(() => expect(concern).not.toHaveAttribute('aria-current', 'true'));
-    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
-    await waitFor(() => expect(link).toHaveFocus());
-    await user.click(screen.getByRole('tab', { name: /Your review/ }));
-    expect(concern).toHaveAttribute('aria-current', 'true');
-  });
+  it.each(['Phases', 'Files'])(
+    'restores the selected concern on Back after reopening the same file from %s',
+    async (tab) => {
+      const { user, reopenFile } = await reviewWithConcern();
+      await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+      const concern = await screen.findByRole('button', { name: /retry\.go · line 20/ });
+      await user.click(concern);
+      expect(concern).toHaveAttribute('aria-current', 'true');
+      const target = await reopenFile(tab);
+      await waitFor(() => expect(concern).not.toHaveAttribute('aria-current', 'true'));
+      press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+      await waitFor(() => expect(concern).toHaveAttribute('aria-current', 'true'));
+      await waitFor(() => expect(target).toHaveFocus());
+      await user.click(screen.getByRole('tab', { name: /Your review/ }));
+      expect(concern).toBeVisible();
+    },
+  );
 
-  it('skips the same file on Back when no concern was selected before the phase link', async () => {
-    const { user, path } = await reviewWithPhaseLink();
-    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
-    await user.click(await screen.findByRole('link', { name: path }));
-    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
-    expect(await screen.findByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
-  });
+  it.each(['Phases', 'Files'])(
+    'skips the same file on Back when reopening it from %s with no concern selected',
+    async (tab) => {
+      const { reopenFile } = await reviewWithConcern();
+      await reopenFile(tab);
+      press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+      expect(await screen.findByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+    },
+  );
 
   it('resumes Next to decide at the saved suggestion after Back from a phase link', async () => {
     stubScrollIntoView();

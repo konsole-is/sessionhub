@@ -724,7 +724,7 @@ export function ReviewView({
   );
 
   const selectFile = (next: string) => {
-    if (next !== path || testPath || showsOverall) remember?.();
+    remember?.();
     setSelected(next);
     setTestPath(null);
     setFocusedThread(null);
