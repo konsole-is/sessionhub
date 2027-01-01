@@ -17,6 +17,7 @@ export const FEATURES = [
   'autoreview',
   'clear-ended-reviews',
   'autoreview-own',
+  'mute-others',
 ] as const;
 
 export type Feature = (typeof FEATURES)[number];

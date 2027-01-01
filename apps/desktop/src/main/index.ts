@@ -54,6 +54,7 @@ import { readLatest } from './read-latest.ts';
 import { readSetting, readThemeSettings, readZoom, windowBackground } from './settings.ts';
 import { panelPosition, readPanelPosition, savePanelPosition } from './panel-position.ts';
 import { deleteModel, ensureModel, listModels } from './speech/download.ts';
+import { OtherAudio } from './speech/other-audio.ts';
 import { allowCheck, allowRequest } from './speech/permissions.ts';
 import { replacement, thisCopy } from './second-start.ts';
 import { SpeechService } from './speech/speech-service.ts';
@@ -372,7 +373,7 @@ function speechModel(model: unknown): SpeechModelId {
   return model as SpeechModelId;
 }
 
-function registerSpeech(speech: SpeechService): void {
+function registerSpeech(speech: SpeechService, otherAudio: OtherAudio | null): void {
   const userData = app.getPath('userData');
   handle(channels.speechStart, (event, model: unknown, request: number) =>
     messageReply(() => speech.start(event.sender, speechModel(model), request)),
@@ -387,6 +388,11 @@ function registerSpeech(speech: SpeechService): void {
   handle(channels.speechRequestMicrophone, () =>
     messageReply(() =>
       process.platform === 'darwin' ? systemPreferences.askForMediaAccess('microphone') : true,
+    ),
+  );
+  handle(channels.speechMuteOthers, (event, muted: unknown) =>
+    messageReply(() =>
+      muted === true ? otherAudio?.mute(event.sender.id) : otherAudio?.unmute(event.sender.id),
     ),
   );
 }
@@ -607,6 +613,15 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       return { worker: port1, page: port2 };
     },
   });
+  const otherAudio =
+    process.platform === 'linux'
+      ? new OtherAudio(join(app.getPath('userData'), 'muted-audio.json'))
+      : null;
+  app.on('will-quit', (event) => {
+    if (!otherAudio?.active) return;
+    event.preventDefault();
+    void otherAudio.dispose().finally(() => app.quit());
+  });
   app.on('second-instance', (_event, _args, _folder, started) => {
     const next = replacement(started, mainHidden());
     if (next) {
@@ -631,6 +646,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       inboxNavigation.reset(id);
       connection.forgetWindow(id);
       speech.forgetSender(id);
+      otherAudio?.unmute(id);
     });
     contents.on('will-attach-webview', (event) => event.preventDefault());
   });
@@ -653,7 +669,8 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       panelWindow?.webContents.send(channels.inbox, items);
     });
     registerIpc(connection, pathReady, inbox);
-    registerSpeech(speech);
+    registerSpeech(speech, otherAudio);
+    void otherAudio?.recover();
     const syncGit = () => {
       void inbox
         .syncGit((keys) => connection.request('git.waiting', { keys }, 0))
