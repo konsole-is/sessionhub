@@ -823,6 +823,7 @@ export class ReviewSessionService {
   promptStarted(sessionId: string, prompt: unknown): void {
     if (typeof prompt !== 'string') return;
     const review = this.store.review(sessionId);
+    if (review && !isFollowed(review)) this.notifier.changed('reviews', sessionId);
     if (review && asksForUpdate(prompt) && review.following.update?.state !== 'asked')
       this.openUpdate(review);
     if (!asksForProposals(prompt)) return;
@@ -834,6 +835,7 @@ export class ReviewSessionService {
   /** Closes each request of the owner when the turn of the agent ends, complete or `stopped`. */
   turnEnded(sessionId: string, stopped: boolean): void {
     const review = this.store.review(sessionId);
+    if (review && !isFollowed(review)) this.notifier.changed('reviews', sessionId);
     if (review?.following.update?.state === 'asked')
       this.storeUpdate(sessionId, unanswered(review.following.update));
     const suggestions = review?.suggestions;
@@ -909,8 +911,17 @@ export class ReviewSessionService {
     const drafts = this.store.reviewComments(sessionId).filter(({ state }) => state === 'draft');
     const overall = !!review.overall?.body && !review.overall.proposed;
     const editing = this.isWriting(sessionId);
+    const agentRuns = this.sessions.agentRunning(sessionId);
+    const session = !isFollowed(review) && this.store.getSession(sessionId);
+    let handoff: ReviewMoment['handoff'];
+    if (session && session.state !== 'starting') {
+      if (session.state === 'ended' || session.needsReopen) handoff = 'restart';
+      else if (session.state === 'idle' && this.store.getReport(sessionId))
+        handoff = agentRuns ? 'submit' : 'restart';
+    }
     return {
-      agentRuns: this.sessions.agentRunning(sessionId),
+      agentRuns,
+      ...(handoff && { handoff }),
       now: Date.now(),
       writing:
         review.pendingReview || editing || overall || drafts.some(({ outdated }) => !outdated),

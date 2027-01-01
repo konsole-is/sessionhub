@@ -14,17 +14,19 @@ const OUTSIDE = 'This session is not in a project, so sessionhub left out each s
 /**
  * Links the phases and items of a status report to the steps of the session's project. A
  * step of this session is kept. A free step, or one of an archived session, is taken with an
- * `assign` change. A link to any other step is refused: the returned phases lose that
- * `stepId`, and `refused` gets one plain line for it. Then each step of this session that a
- * phase links follows its linked phases in state and links. A step that no phase links any
- * more keeps its session and state.
+ * `assign` change. Each refused id leaves the report and gets one line in `refused`. The
+ * optional `build` callback can restore earlier links when it receives the corrected report.
+ * Linked steps follow their phases in state and links. A step that loses its last link
+ * keeps its session and state.
  */
 export function linkPhases(
   projects: ProjectService,
   store: Store,
   session: SessionRecord,
-  phases: Phase[],
+  reported: Phase[],
+  build?: (reported: Phase[]) => Phase[],
 ): { phases: Phase[]; refused: string[] } {
+  const phases = build ? build(reported) : reported;
   const ids = [...new Set(entriesOf(phases).flatMap((entry) => entry.stepId ?? []))];
   if (ids.length === 0) return { phases, refused: [] };
   const projectId = projects.projectOf(session.id);
@@ -38,6 +40,10 @@ export function linkPhases(
       refused.push(line);
       dropped.add(stepId);
     }
+  }
+  if (dropped.size > 0 && build) {
+    const restored = linkPhases(projects, store, session, build(withoutLinks(reported, dropped)));
+    return { phases: restored.phases, refused: [...refused, ...restored.refused] };
   }
   const linked = dropped.size > 0 ? withoutLinks(phases, dropped) : phases;
   const entries = entriesOf(linked);

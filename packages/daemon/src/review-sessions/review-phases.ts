@@ -1,4 +1,4 @@
-import type { ApprovalWait, Phase, ReviewTurn } from '@sessionhub/protocol';
+import type { Phase, ReviewTurn } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, type Moment } from './approval.ts';
 import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
@@ -14,11 +14,33 @@ import {
 } from './following.ts';
 import { reviewEvents } from './review-events.ts';
 
+function pendingSubmission(review: ReviewRecord) {
+  const { submitted, assessment } = review.following;
+  return submitted &&
+    submitted.id === review.coveredReview &&
+    review.reviewedHead === review.head &&
+    !review.hostData.sentReviews.some(({ id }) => id === submitted.id) &&
+    !assessment
+    ? submitted.event
+    : null;
+}
+
+function reviewDecision(review: ReviewRecord, moment: Moment) {
+  const pending = pendingSubmission(review);
+  const wait = approvalWait(review, moment);
+  if (
+    wait === 'approved' &&
+    (pending ? pending !== 'approve' : feedbackAfterApproval(review, moment))
+  )
+    return { pending, wait: 'author' as const };
+  return { pending, wait };
+}
+
 /** Whose turn it is in the sidebar and the review phases. */
 export function reviewTurn(
   review: ReviewRecord,
   moment: Moment,
-  wait: ApprovalWait | null = approvalWait(review, moment),
+  { wait, pending } = reviewDecision(review, moment),
 ): ReviewTurn | undefined {
   if (!isFollowed(review)) return undefined;
   // An open concern or an earlier approval can hide a change that the agent still has to check.
@@ -29,7 +51,9 @@ export function reviewTurn(
     reviewEvents(review.following.heard, review).length > 0
   )
     return moment.agentRuns ? 'agent' : 'stopped';
-  return wait === 'approved' ? 'approved' : 'author';
+  if (pending === 'approve') return undefined;
+  if (wait === 'approved') return approvalCounts(review) ? 'approved' : undefined;
+  return 'author';
 }
 
 const firstReview = 'Review the pull request';
@@ -48,7 +72,7 @@ const isEnd = (phase: Phase) =>
   phase.title === 'Pull request closed' || phase.title === 'Pull request merged';
 
 /** An active editor or a draft that could go out in the next review counts as writing. */
-export type ReviewMoment = Moment & { writing: boolean };
+export type ReviewMoment = Moment & { writing: boolean; handoff?: 'submit' | 'restart' };
 
 /** The sidebar and the phases use the same assessment and owner decisions. */
 export function reviewProgress(
@@ -57,8 +81,8 @@ export function reviewProgress(
   previous: Phase[],
   reported: Phase[] = [],
 ) {
-  const wait = approvalWait(review, moment);
-  const turn = reviewTurn(review, moment, wait);
+  const decision = reviewDecision(review, moment);
+  const turn = reviewTurn(review, moment, decision);
   const calls = attentionOf(review, moment);
   const steps = new Map<string, string>();
   const automatic = previous.filter((phase) => phase.reviewPhase === 'automatic');
@@ -72,7 +96,7 @@ export function reviewProgress(
       if (stepId) steps.set(title, stepId);
     }
   }
-  const phases = reviewPhases(review, moment, wait, turn, calls, steps, automatic);
+  const phases = reviewPhases(review, moment, decision, turn, calls, steps, automatic);
   const end = phases.find(isEnd);
   // A project must stop waiting on a skipped step and recover its link if the PR reopens.
   if (end) {
@@ -113,24 +137,37 @@ export function reviewProgress(
       !(old.note || old.items || old.stepId || old.links || old.pullRequest)
     )
       continue;
-    const saved: Phase = { ...old, state: 'done' };
+    const { reviewBeforeClose, ...rest } = old;
+    const before = reviewBeforeClose?.state ?? old.state;
+    const saved: Phase = { ...rest, state: 'done' };
+    if (
+      end &&
+      (before !== 'done' || reviewBeforeClose || old.items?.some((item) => item.state !== 'done'))
+    )
+      saved.reviewBeforeClose = reviewBeforeClose ?? {
+        state: before,
+        items: old.items?.map((item) => item.state) ?? [],
+      };
     if (isEnd(old) || skipped.has(old.title)) saved.title = `Earlier review (${old.title})`;
     const stepId = steps.get(saved.title);
     if (stepId) saved.stepId = stepId;
     const update = reported.find(({ title }) => title === saved.title);
-    if (old.state === 'waiting' && !old.reviewPhase) {
+    if (before === 'waiting' && !old.reviewPhase) {
       if (active && update?.state !== 'done') saved.state = 'waiting';
-    } else if (saved.stepId && (old.state !== 'done' || old.reviewPhase === 'linked')) {
+    } else if (saved.stepId && (before !== 'done' || old.reviewPhase === 'linked')) {
       saved.reviewPhase = 'linked';
       saved.state = active?.state ?? 'done';
     }
     if (old.items) {
-      saved.items = old.items.map((item) =>
-        !active ||
-        update?.items?.some(({ title, state }) => title === item.title && state === 'done')
-          ? { ...item, state: 'done' }
-          : item,
-      );
+      saved.items = old.items.map((item, index) => {
+        const change = update?.items?.find(({ title }) => title === item.title);
+        const state = reviewBeforeClose?.items[index] ?? item.state;
+        return {
+          ...item,
+          ...(change?.stepId && { stepId: change.stepId }),
+          state: !active || change?.state === 'done' ? 'done' : state,
+        };
+      });
       if (saved.items.some((item) => item.state === 'waiting')) saved.state = 'waiting';
       else if (saved.state === 'done') {
         if (saved.items.some((item) => item.state === 'doing')) saved.state = 'doing';
@@ -194,7 +231,7 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
 function reviewPhases(
   review: ReviewRecord,
   moment: ReviewMoment,
-  wait: ApprovalWait | null,
+  { wait, pending }: ReturnType<typeof reviewDecision>,
   turn: ReviewTurn | undefined,
   calls: Attention[],
   steps: Map<string, string>,
@@ -210,15 +247,6 @@ function reviewPhases(
   const author: Phase = { title: waitForAuthor, state: 'next' };
   const changes: Phase = { title: reviewChanges, state: 'next' };
   const approve: Phase = { title: approval, state: 'next' };
-  const { submitted } = following;
-  const pending =
-    submitted &&
-    submitted.id === review.coveredReview &&
-    review.reviewedHead === review.head &&
-    !hostData.sentReviews.some(({ id }) => id === submitted.id) &&
-    !following.assessment
-      ? submitted.event
-      : null;
   const feedback =
     pending === 'request_changes' ||
     pending === 'comment' ||
@@ -246,7 +274,7 @@ function reviewPhases(
       if (!review.isOwn) history.push({ ...author, state: 'done' });
       history.push({ ...changes, state: 'done' });
     }
-    if (!review.isOwn && (pending === 'approve' || (!pending && approvalCounts(review))))
+    if (!review.isOwn && !pending && approvalCounts(review))
       history.push({ ...approve, state: 'done' });
     return [...history, end];
   }
@@ -262,8 +290,7 @@ function reviewPhases(
   const needsOwner = actions.length > 0 || moment.unsent.suggestions > 0;
   const phases = [first, author, changes, approve];
   const { writing } = moment;
-  const openConcern = wait === 'approved' && feedbackAfterApproval(review, moment);
-  const ready = !needsOwner && !writing && !openConcern && (wait === 'approved' || wait === null);
+  const ready = !needsOwner && !writing && (wait === 'approved' || wait === null);
   const approving = pending
     ? pending === 'approve' && !writing && !needsOwner
     : ready || advice?.outcome === 'approve';
@@ -284,11 +311,13 @@ function reviewPhases(
     hostData.sentReviews.length === 0;
   const current = reviewed && !manual ? changes : first;
   if (current === changes) author.state = 'done';
-  if (needsOwner || turn === 'stopped' || (manual && !checking && !writing)) {
+  const handoff = !reviewed && !checking && !writing && moment.handoff;
+  if (needsOwner || turn === 'stopped' || handoff || (manual && !checking && !writing)) {
     current.state = 'waiting';
     if (advice) current.note = ADVICE_TEXT[advice.outcome];
     else if (turn === 'stopped') current.note = 'Restart the agent to check the changes.';
-    else if (manual) current.note = 'Submit your review first.';
+    else if (handoff === 'restart') current.note = 'Restart the agent to review the pull request.';
+    else if (manual || handoff === 'submit') current.note = 'Submit your review first.';
     else current.note = 'Your decision is needed.';
   } else if (checking || writing) {
     current.state = 'doing';

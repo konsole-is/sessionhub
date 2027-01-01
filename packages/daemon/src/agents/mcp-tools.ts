@@ -887,12 +887,18 @@ export class McpTools {
     }));
     const previous = this.store.getReport(session.id);
     const review = isReviewSession(this.store, session.id);
-    const history =
-      review && this.reviewPhases
-        ? { phases: this.reviewPhases(session.id, reported), kept: [] }
-        : keepPhaseHistory(previous?.phases ?? [], reported);
-    const kept = history.kept;
-    const { phases, refused } = linkPhases(this.projects, this.store, session, history.phases);
+    const reviewPhases = review && this.reviewPhases;
+    const history = reviewPhases
+      ? { phases: reported, kept: [] }
+      : keepPhaseHistory(previous?.phases ?? [], reported);
+    const { kept } = history;
+    const { phases, refused } = linkPhases(
+      this.projects,
+      this.store,
+      session,
+      history.phases,
+      reviewPhases ? (phases) => reviewPhases(session.id, phases) : undefined,
+    );
     const briefing = args.briefing && review ? toBriefing(args.briefing) : null;
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null, briefing);
     overviewChanged(this.notifier, this.store, session.id);

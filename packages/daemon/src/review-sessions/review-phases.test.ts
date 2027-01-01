@@ -21,14 +21,17 @@ function reports(world: ReturnType<typeof followedReview>) {
     return overview.status!;
   };
   const phases = async () => (await status()).phases.map(({ title, state }) => [title, state]);
+  const turn = async () =>
+    (await world.env.client.request('sessions.list', {})).find(({ id }) => id === world.session.id)!
+      .review!.turn;
   const read = async () => JSON.parse(await world.env.daemon.mcp.call(caller(), 'read_status', {}));
-  return { report, status, phases, read };
+  return { report, status, phases, turn, read };
 }
 
 describe('the phases of a review session', manyGitCommands, () => {
   const world = followedReview();
   const { asked, assess, comment, decide, poll, thread } = world;
-  const { report, status, phases, read } = reports(world);
+  const { report, status, phases, turn, read } = reports(world);
 
   it('updates the review before the agent writes its first report', async () => {
     const { client } = world.env;
@@ -119,6 +122,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(world.record().hostData.sentReviews.at(-1)?.id).toBe('R_1');
       const current = event === 'approve' ? 'Approve the pull request' : 'Wait for the author';
       expect(await phases()).toContainEqual([current, 'doing']);
+      if (event === 'request_changes') expect(await turn()).toBe('author');
       if (event === 'approve') {
         const writing = (writing: boolean) =>
           client.request('reviews.setWriting', {
@@ -458,8 +462,10 @@ describe('the phases of a review session', manyGitCommands, () => {
       });
     await decide(false);
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    expect(await turn()).toBe('author');
     await decide(true);
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+    expect(await turn()).toBe('approved');
   });
 
   it('shows new feedback sent after Sessionhub approved a review', async () => {
@@ -943,6 +949,138 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(shown.flat()).not.toContain('Approve the pull request');
     },
   );
+
+  it.each(['CLOSED', 'MERGED'])(
+    'does not confirm a missing approval just because the PR is %s',
+    async (state) => {
+      await report();
+      const { client, repo } = world.env;
+      const reviews = { nodes: world.ownReviews() };
+      await poll([], { reviews });
+      await client.request('reviews.submit', {
+        sessionId: world.session.id,
+        event: 'approve',
+        body: '',
+        head: repo.head,
+      });
+      expect(await phases()).toContainEqual(['Approve the pull request', 'doing']);
+      await poll([], { state, reviews, closedAt: new Date().toISOString() });
+      const shown = await phases();
+      expect(shown.at(-1)).toEqual([`Pull request ${state.toLowerCase()}`, 'done']);
+      expect(shown.flat()).not.toContain('Approve the pull request');
+    },
+  );
+
+  it('distinguishes a first briefing in progress, an idle handoff and a stopped agent', async () => {
+    const { daemon, client } = world.env;
+    const sessionId = world.session.id;
+    daemon.store.updateSession(sessionId, { state: 'working' });
+    await report();
+    expect((await phases())[0]).toEqual(['Review the pull request', 'doing']);
+    daemon.store.updateSession(sessionId, { state: 'idle' });
+    daemon.reviewSessions.turnEnded(sessionId, false);
+    expect((await status()).phases[0]).toMatchObject({
+      state: 'waiting',
+      note: 'Submit your review first.',
+    });
+    await client.request('sessions.stop', { sessionId });
+    expect((await status()).phases[0]).toMatchObject({
+      state: 'waiting',
+      note: 'Restart the agent to review the pull request.',
+    });
+  });
+
+  it('keeps the previous project link when a replacement is refused', async () => {
+    const { daemon, client } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: sessionId,
+    });
+    const step = () => daemon.projects.get(project.id).steps[0]!;
+    const result = await daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'report_status', {
+      summary: 'Export changes.',
+      phases: [{ title: 'Review the pull request', state: 'doing', step_id: 'missing' }],
+    });
+    expect(result).toContain('no step missing');
+    expect((await status()).phases[0]!.stepId).toBe(step().id);
+    await poll([]);
+    await status();
+    expect(step().state).toBe('done');
+  });
+
+  it('links an earlier item by title and keeps the link after another report', async () => {
+    const { daemon, client } = world.env;
+    const sessionId = world.session.id;
+    const projectId = (await client.request('projects.create', { name: 'Export' })).id;
+    await client.request('projects.addSession', { sessionId, projectId });
+    await client.request('projects.changePlan', {
+      projectId,
+      changes: [{ kind: 'add', title: 'Check changes', after: null, sessionId: null }],
+    });
+    const step = () => daemon.projects.get(projectId).steps[0]!;
+    const item = { title: 'Check retries', state: 'waiting' as const };
+    const phase = { title: 'Old review', state: 'doing' as const, items: [item] };
+    daemon.store.setStatus(sessionId, 'Export changes.', [phase], null);
+    await report();
+    const earlier = (await read()).phases.at(-1);
+    earlier.items[0].step_id = step().id;
+    await daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'report_status', {
+      summary: 'Export changes.',
+      phases: [earlier],
+    });
+    expect(step()).toMatchObject({ sessionId, state: 'waiting' });
+    earlier.items[0].step_id = 'missing';
+    const refused = await daemon.mcp.call(
+      { sessionEnv: sessionId, parentPid: 0 },
+      'report_status',
+      {
+        summary: 'Export changes.',
+        phases: [earlier],
+      },
+    );
+    expect(refused).toContain('no step missing');
+    await report();
+    expect((await status()).phases.at(-1)?.items).toEqual([{ ...item, stepId: step().id }]);
+  });
+
+  it('resumes only unfinished decisions and items after a pull request reopens', async () => {
+    const { daemon, client } = world.env;
+    const sessionId = world.session.id;
+    const previous = [
+      { title: 'Keep retries?', state: 'waiting' as const },
+      { title: 'Keep the fallback?', state: 'done' as const },
+      { title: 'Review notes', state: 'doing' as const },
+    ];
+    daemon.store.setStatus(sessionId, 'Export changes.', previous, null);
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: sessionId,
+    });
+    const steps = () => daemon.projects.get(project.id).steps;
+    const items = [
+      { title: 'Check timeout', state: 'doing' as const, stepId: steps()[2]!.id },
+      { title: 'Check recovery', state: 'done' as const },
+    ];
+    const [first, second] = (await status()).phases;
+    daemon.store.setStatus(
+      sessionId,
+      'Export changes.',
+      [first!, second!, { ...previous[2]!, items }],
+      null,
+    );
+    await report();
+    const reviews = { nodes: [] };
+    await poll([], { state: 'CLOSED', closedAt: new Date().toISOString(), reviews });
+    await report();
+    expect(steps().map(({ state }) => state)).toEqual(['done', 'done', 'done']);
+    world.answer([], { state: 'OPEN', closedAt: null, reviews });
+    await daemon.reviewPoller.read(sessionId);
+    await report();
+    expect(steps().map(({ state }) => state)).toEqual(['waiting', 'done', 'doing']);
+    expect((await status()).phases.at(-1)?.items).toEqual(items);
+  });
 });
 
 describe('the phases of autoreview', manyGitCommands, () => {
