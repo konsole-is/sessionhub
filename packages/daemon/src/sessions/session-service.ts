@@ -4605,28 +4605,32 @@ export class SessionService {
    * groups of their own.
    */
   async restartStatus(): Promise<RestartStatus> {
-    const records = this.store.listSessions().filter((session) => !session.outside);
-    const sessions = records.map(publicSession);
-    const live = sessions.filter(isLive);
+    const managedSessions = () => this.store.listSessions().filter((session) => !session.outside);
     // A session that waits on a question that it asked with end_turn ended its turn.
     const betweenTurns = (session: Session) =>
       session.state === 'idle' ||
       (session.state === 'needs_you' && session.attentionKind === 'question');
+    const idleClaudeShell = (session: Session) =>
+      betweenTurns(session) && this.isClaudeCode(session.agent)
+        ? this.agentShellPid(session.id)
+        : null;
+    let records = managedSessions();
+    let rows: ProcessRow[] = [];
+    if (records.some((session) => idleClaudeShell(session) !== null)) {
+      rows = await this.processes();
+      records = managedSessions();
+    }
+    const live = records.filter(isLive).map(publicSession);
     // A restart kills the watcher of a waiting session, so it counts as busy.
     const midTurn = live.filter(
       (session) =>
         (session.state !== 'starting' && !betweenTurns(session)) ||
         this.gemini.blocksRestart(session.id),
     );
-    const shells = live.flatMap((session) => {
-      if (!betweenTurns(session) || !this.isClaudeCode(session.agent)) return [];
-      const pid = this.agentShellPid(session.id);
-      return pid === null ? [] : [{ session, pid }];
+    const background = live.filter((session) => {
+      const pid = idleClaudeShell(session);
+      return pid !== null && runsBackgroundCommands(rows, pid);
     });
-    const rows = shells.length > 0 ? await this.processes() : [];
-    const background = shells
-      .filter(({ pid }) => runsBackgroundCommands(rows, pid))
-      .map(({ session }) => session);
     return {
       safe: midTurn.length === 0 && background.length === 0,
       midTurn,
