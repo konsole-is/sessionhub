@@ -367,6 +367,15 @@ export class ReviewPoller {
         const following = patch.following ?? this.followingOf(review.sessionId);
         patch.following = withFoundUpdates(following, patch.hostData);
       }
+      const { submitted } = current.following;
+      if (
+        readIsNewer &&
+        submitted &&
+        (covered !== submitted.id || read.viewerReviewIds.includes(submitted.id))
+      ) {
+        patch.following = { ...(patch.following ?? this.followingOf(review.sessionId)) };
+        delete patch.following.submitted;
+      }
       if (Object.keys(patch).length > 0) this.store.updateReview(review.sessionId, patch);
       this.reviews.closeRounds(review.sessionId);
       const tied = this.reviews.tieDiscussionsNow(review.sessionId);

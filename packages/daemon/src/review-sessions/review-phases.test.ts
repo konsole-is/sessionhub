@@ -124,6 +124,41 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it('does not wait again when the last inline comment on a confirmed review is deleted', async () => {
+    const { client, repo } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+    await poll([], { reviews: { nodes: [approval] } });
+    const request = asked();
+    await client.request('reviews.addDraft', {
+      sessionId,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      body: request.body,
+      origin: 'you',
+      head: repo.head,
+    });
+    const { reviewId } = await client.request('reviews.submit', {
+      sessionId,
+      event: 'comment',
+      body: '',
+      head: repo.head,
+    });
+    expect(reviewId).not.toBeNull();
+    const discussion = {
+      ...thread('T_2', [request]),
+      reviewOf: { nodes: [{ pullRequestReview: { id: reviewId! } }] },
+    };
+    const reviews = { nodes: [approval, ...world.ownReviews().slice(1)] };
+    await poll([discussion], { reviews });
+    expect(world.record().hostData.sentReviews.at(-1)?.id).toBe(reviewId);
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    await poll([], { reviews });
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+  });
+
   it('moves between the author and the reviewer without another status report', async () => {
     await report();
     const first = await status();
