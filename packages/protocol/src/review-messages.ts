@@ -16,6 +16,7 @@ export const REVIEW_RULE =
   'the bigger picture, its intent, how it works, its consequences and the open questions, ' +
   'in plain words without the names of files or functions. Send text null for a section that ' +
   'nothing states, and an empty list of points when there are none. The summary gives what the pull request does and what matters most. ' +
+  'Leave phases out of report_status because sessionhub updates the review phases. ' +
   'When new commits arrive, send the briefing again. ' +
   'Answer in chat about the pull request too, not about the steps that you took.';
 

@@ -5,6 +5,7 @@ import type {
   DiffFile,
   HostComment,
   ParamsOf,
+  Phase,
   ProposedReview,
   RepositoryRow,
   ResultOf,
@@ -112,7 +113,7 @@ import {
 } from './points.ts';
 import type { ProposalRow } from './proposals.ts';
 import { dueRound, roundWait, takesProposals, type UnsentRound } from './rounds.ts';
-import { reviewEvents } from './review-events.ts';
+import { reviewProgress, reviewTurn } from './review-phases.ts';
 import {
   diffLinesRefusal,
   fileAt,
@@ -829,13 +830,23 @@ export class ReviewSessionService {
     this.notifier.changed('reviews', sessionId);
   }
 
-  /** Tells the apps to read the state of the session again when `asShown` can give another one. */
+  /** The review can move on while the agent is idle, even when the sidebar stays the same. */
   reviewChanged(sessionId: string): void {
-    const waiting = JSON.stringify([this.waitingFor(sessionId), this.turnOf(sessionId)]);
+    const review = this.store.review(sessionId);
+    if (!review) return;
+    const moment = this.momentOf(sessionId);
+    const { turn, calls, phases } = reviewProgress(review, moment);
+    const waiting = JSON.stringify([this.waitingFor(review, moment, calls), turn, phases]);
     if (waiting === this.shownWaiting.get(sessionId)) return;
     this.shownWaiting.set(sessionId, waiting);
+    this.store.setStatusPhases(sessionId, phases);
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, sessionId);
+  }
+
+  /** The phases for a new report, including one from before the first review goes out. */
+  phasesOf(sessionId: string): Phase[] {
+    return reviewProgress(this.reviewOf(sessionId), this.momentOf(sessionId)).phases;
   }
 
   /** How many suggestions the owner must decide on. The next review of the agent has none. */
@@ -877,25 +888,16 @@ export class ReviewSessionService {
   private turnOf(sessionId: string): ReviewTurn | undefined {
     const review = this.store.review(sessionId);
     if (!review || !isFollowed(review)) return undefined;
-    const moment = this.momentOf(sessionId);
-    const wait = approvalWait(review, moment);
-    // An open concern and an earlier approval do not say if the agent has to look at a change.
-    const isDue =
-      wait === 'agent' ||
-      wait === 'stopped' ||
-      review.following.owedSince !== null ||
-      reviewEvents(review.following.heard, review).length > 0;
-    if (isDue) return moment.agentRuns ? 'agent' : 'stopped';
-    return wait === 'approved' ? 'approved' : 'author';
+    return reviewTurn(review, this.momentOf(sessionId));
   }
 
   /** What a review session waits for from the owner, in words, or null when nothing waits. */
-  private waitingFor(sessionId: string): string | null {
-    const review = this.store.review(sessionId);
-    if (!review) return null;
-    const at = this.momentOf(sessionId);
+  private waitingFor(
+    review: ReviewRecord,
+    at = this.momentOf(review.sessionId),
+    calls = attentionOf(review, at),
+  ): string | null {
     const comments = commentsForOwner(review, at).length;
-    const calls = attentionOf(review, at);
     const concerns = calls.filter(({ concern }) => concern).length;
     const advice = calls.find((call) => call.advice)?.advice;
     const isTold = review.endedAt !== null || advice?.outcome === 'finish_review';
@@ -975,7 +977,7 @@ export class ReviewSessionService {
           }
         : stored;
       if (session.state !== 'waiting' && session.state !== 'idle') return withTurn(session);
-      const attention = this.waitingFor(session.id);
+      const attention = this.waitingFor(this.reviewOf(session.id));
       if (attention === null) return withTurn(session);
       return {
         ...session,

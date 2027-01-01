@@ -8,6 +8,7 @@ import type {
   DoneReport,
   McpCaller,
   PendingPlanChange,
+  Phase,
   PhaseItem,
   PhaseState,
   ProposedReview,
@@ -100,6 +101,8 @@ export interface McpToolsOptions {
   writeUpdate?: (sessionId: string, entries: UpdateEntry[]) => Promise<string>;
   /** Runs `assess_review`, and answers the agent. */
   assessReview?: (sessionId: string, input: AssessmentInput) => Promise<string>;
+  /** The current phases of a review session, even when the agent reports an older round. */
+  reviewPhases?: (sessionId: string) => Phase[];
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
@@ -231,6 +234,7 @@ export class McpTools {
   private readonly updateDiscussed: McpToolsOptions['updateDiscussed'];
   private readonly writeUpdate: McpToolsOptions['writeUpdate'];
   private readonly assessReview: McpToolsOptions['assessReview'];
+  private readonly reviewPhases: McpToolsOptions['reviewPhases'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
   /** Null until the first question. If CI blocks Stop, the agent can repeat that question and its options. */
@@ -252,6 +256,7 @@ export class McpTools {
     this.updateDiscussed = options.updateDiscussed;
     this.writeUpdate = options.writeUpdate;
     this.assessReview = options.assessReview;
+    this.reviewPhases = options.reviewPhases;
   }
 
   private canReport(session: SessionRecord): boolean {
@@ -880,10 +885,13 @@ export class McpTools {
       ...(phase.items ? { items: phase.items.map((item) => modelStep(item, artifacts)) } : {}),
     }));
     const previous = this.store.getStatus(session.id);
-    const history = keepPhaseHistory(previous?.phases ?? [], reported);
+    const review = isReviewSession(this.store, session.id);
+    const history =
+      review && this.reviewPhases
+        ? { phases: this.reviewPhases(session.id), kept: [] }
+        : keepPhaseHistory(previous?.phases ?? [], reported);
     const kept = history.kept;
     const { phases, refused } = linkPhases(this.projects, this.store, session, history.phases);
-    const review = isReviewSession(this.store, session.id);
     const briefing = args.briefing && review ? toBriefing(args.briefing) : null;
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null, briefing);
     overviewChanged(this.notifier, this.store, session.id);

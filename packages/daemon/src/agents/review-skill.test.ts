@@ -76,6 +76,11 @@ describe('the review skill', () => {
     expect(summary).toContain('The second names the one consequence or open question');
   });
 
+  it('leaves the review phases to sessionhub with or without the skill', () => {
+    for (const instructions of [section('Phases'), REVIEW_RULE])
+      expect(instructions).toContain('sessionhub updates the review phases');
+  });
+
   it('asks for null instead of a guess when nothing states a section', () => {
     const briefing = section('The briefing');
     expect(briefing).toContain('Do not guess a section');

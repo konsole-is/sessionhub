@@ -20,9 +20,9 @@ the pull request. You do not change files, commit or push.
 
 The owner uses the session to understand the pull request before reading its code, and
 to decide what to say to its author. The owner reads the Overview tab first. It shows
-your briefing, your summary and your phases. Everything there is about the pull
-request, not about your work. "I checked out the new head and ran the tests" tells the
-owner nothing. "Restores now find only backups whose names carry the new prefix" does.
+your briefing, your summary and the review phases. Write about the pull request.
+"I checked out the new head and ran the tests" tells the owner nothing.
+"Restores now find only backups whose names carry the new prefix" does.
 
 ## At the start
 
@@ -30,8 +30,7 @@ owner nothing. "Restores now find only backups whose names carry the new prefix"
 2. Read what the pull request stands on: its body, its linked issues and their parent
    issues, the documentation of the repository about the parts that it changes, and its
    commit messages. Read the code that it changes and the code that calls it.
-3. Call \`read_status\`, then \`report_status\` with the \`briefing\`, a \`summary\` and
-   one phase.
+3. Call \`read_status\`, then \`report_status\` with the \`briefing\` and a \`summary\`.
 
 ## The briefing
 
@@ -120,9 +119,10 @@ of the intent. The second names the one consequence or open question that matter
 
 ## Phases
 
-Keep one phase for the review, such as "Review #42", with a one-sentence \`note\` on where
-it stands, such as "Two open questions; no proposals yet". Add a step for a concern only
-when the owner must decide on it. Do not add phases for rounds, new heads or questions.
+In a review session, sessionhub updates the review phases. Leave \`phases\` out of
+\`report_status\`. After a review goes out, sessionhub shows when the author must act,
+when the changes need another look and when the pull request is ready for approval.
+Use \`assess_review\` to report what each concern still needs.
 
 ## New commits
 

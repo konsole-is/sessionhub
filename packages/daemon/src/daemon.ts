@@ -400,6 +400,7 @@ export class Daemon {
         this.reviewSessions.updateDiscussed(sessionId, threadId, readId, body),
       writeUpdate: (sessionId, entries) => this.reviewSessions.writeUpdate(sessionId, entries),
       assessReview: (sessionId, input) => this.reviewFollower.assess(sessionId, input),
+      reviewPhases: (sessionId) => this.reviewSessions.phasesOf(sessionId),
       store: this.store,
       sessions: this.sessions,
       threads: this.threads,
@@ -583,6 +584,8 @@ export class Daemon {
     await this.drainSpool(true);
     const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
+      if (session.review && session.state !== 'archived')
+        this.reviewSessions.reviewChanged(session.id);
       if (!session.needsReopen) continue;
       if (this.sessions.isCodexSession(session))
         collectTranscriptReplies(this.store, session, null, 'codex');
