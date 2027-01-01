@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { keys } from '../../api/queries.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { changesView, fileContent } from '../../test/changes.ts';
 import { issueItem, prItem, waitingComment } from '../../test/git.ts';
@@ -50,6 +51,46 @@ describe('SessionView', () => {
     rerender(view('git'));
     expect(await screen.findByRole('tab', { name: 'Navigation', selected: true })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Minimize session panel' })).toBeVisible();
+  });
+
+  it('keeps older Activity pages while Navigation is open and pauses refreshes', async () => {
+    const { request } = installBridge({
+      'terminals.list': () => [],
+      'changes.get': () => changesView(),
+      'activity.list': ({ before }) => ({
+        entries: [
+          {
+            sessionId: 's1',
+            at: 1000,
+            id: before ? 1 : 2,
+            text: before ? 'Started the build' : 'Finished the build',
+            tone: 'info',
+          },
+        ],
+        hasOlder: !before,
+      }),
+      'overview.get': () => ({
+        session: session(),
+        status: null,
+        lastMessage: null,
+        children: [],
+        artifacts: [],
+        activity: [],
+        activitySummary: { attentionAt: null, latestOwnerMessageId: null },
+      }),
+    });
+    const user = userEvent.setup();
+    const { client } = renderWithQueries(view('changes'));
+    await user.click(await screen.findByRole('tab', { name: 'Activity' }));
+    await user.click(await screen.findByRole('button', { name: 'Show older' }));
+    expect(await screen.findByText('Started the build')).toBeVisible();
+
+    await user.click(screen.getByRole('tab', { name: 'Navigation' }));
+    request.mockClear();
+    await act(() => client.invalidateQueries({ queryKey: keys.overview('s1') }));
+    expect(request).not.toHaveBeenCalledWith('activity.list', expect.anything());
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    expect(screen.getByText('Started the build')).toBeVisible();
   });
 
   it('keeps a comment draft in the Changes tab across a switch to another tab', async () => {
@@ -225,6 +266,39 @@ describe('SessionView', () => {
         'reviews.get': () => reviewView(),
         'reviews.readFile': () => ({ content: fileContent }),
       });
+
+    it('keeps the Phases scroll position across switches to Files and Activity', async () => {
+      installBridge({
+        'terminals.list': () => [],
+        'reviews.get': () => reviewView(),
+        'reviews.readFile': () => ({ content: fileContent }),
+        'overview.get': () => ({
+          session: reviewSession,
+          status: {
+            summary: 'Working',
+            phases: [{ title: 'Build the column', state: 'doing' }],
+            diagram: null,
+            at: 1000,
+          },
+          lastMessage: null,
+          children: [],
+          artifacts: [],
+          activity: [],
+        }),
+      });
+      const user = userEvent.setup();
+      renderWithQueries(view('review', vi.fn(), reviewSession));
+      const scroller = () =>
+        within(screen.getByRole('region', { name: 'Phases' }))
+          .getByText('Build the column')
+          .closest('[data-list-scroller]')!;
+      await user.click(await screen.findByRole('tab', { name: 'Phases' }));
+      scroller().scrollTop = 137;
+      await user.click(screen.getByRole('tab', { name: 'Files' }));
+      await user.click(screen.getByRole('tab', { name: 'Activity' }));
+      await user.click(screen.getByRole('tab', { name: 'Phases' }));
+      expect(scroller().scrollTop).toBe(137);
+    });
 
     it('shows the Changes tab and no Git tab', () => {
       reviewBridge();

@@ -70,6 +70,9 @@ export function NavigationLayout({
   if (session?.phases) sides.push('phases');
   const chosen = session ? session.side : local;
   const side = chosen && sides.includes(chosen) ? chosen : first;
+  const [opened, setOpened] = useState({ activity: false, phases: false });
+  if ((side === 'activity' || side === 'phases') && !opened[side])
+    setOpened({ ...opened, [side]: true });
   const choose = session?.onSide ?? setLocal;
   const active = session && !minimized;
   useFocusZone(active ? { kind: 'sideTabs' } : null, bar);
@@ -137,12 +140,18 @@ export function NavigationLayout({
             {review}
           </div>
         )}
-        {(side === 'activity' || side === 'phases') && (
+        {opened.activity && session?.activity && (
+          <div className={terminal.sideBody} hidden={side !== 'activity'}>
+            {session.activity}
+          </div>
+        )}
+        {opened.phases && session?.phases && (
           <div
             className={terminal.sideBody}
+            hidden={side !== 'phases'}
             data-list-scroller={side === 'phases' ? true : undefined}
           >
-            {session?.[side]}
+            {session.phases}
           </div>
         )}
       </SidePanel>

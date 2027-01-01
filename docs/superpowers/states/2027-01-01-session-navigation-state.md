@@ -4,7 +4,8 @@ spec: docs/superpowers/specs/2027-01-01-session-navigation-design.md
 plan: docs/superpowers/plans/2027-01-01-session-navigation-plan.md
 tracking_issue: 720
 feature_branch: feat/session-navigation
-status: local-review
+status: review
+pr: 724
 ---
 
 # Session navigation
@@ -42,3 +43,11 @@ Round thirteen reviewed bff5541c. Back reveals a step link even if its phase fin
 Round fourteen reviewed d65f737d. Returning from the reader keeps the step link for a plain file. Back distinguishes the overall review comment from its underlying file. No findings were declined.
 
 Round fifteen reviewed 008802b2. Back restores the selected draft comment so Next to decide continues with the following suggestion. No findings were declined.
+
+Round sixteen found no issues on da2ade3c.
+
+## Copilot review
+
+Review base: da2ade3c3b9950f6914d02c1eea962b8611086cc
+
+Round one found that switching tabs discarded older Activity pages and reset the Phases scroll position. Both tabs now stay mounted after the first visit. Activity pauses refreshes while hidden.

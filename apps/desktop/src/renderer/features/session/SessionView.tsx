@@ -270,7 +270,7 @@ export function SessionView({
         sessionId={session.id}
         activity={overview?.activity ?? []}
         paged={!!overview?.activitySummary}
-        visible={visible && !collapsed}
+        visible={visible && !collapsed && navigation.side === 'activity'}
       />
     ),
     phases:
