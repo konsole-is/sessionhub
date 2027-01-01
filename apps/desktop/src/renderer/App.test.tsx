@@ -4813,44 +4813,57 @@ describe('App phase links', () => {
     await waitFor(() => expect(link).toHaveFocus());
   });
 
-  it('restores a file link in an expanded Git phase on Back from Changes', async () => {
-    setup([session()], {
-      'overview.get': () =>
-        overviewOf({
-          status: {
-            summary: 'Ready',
-            diagram: null,
-            at: 1,
-            phases: [
-              {
-                title: 'Build',
-                state: 'done',
-                items: [
-                  { title: 'Compile', state: 'done', links: [{ kind: 'file', path: 'retry.go' }] },
-                ],
-              },
-            ],
-          },
-        }),
-      'git.get': () => ({ items: [prItem(7)], hosts: [], threads: [] }),
-      'changes.get': () => changesView(),
-      'files.read': () => ({ content: fileContent }),
-    });
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('tab', { name: 'Git' }));
-    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
-    await user.click(await screen.findByRole('button', { name: /Build/ }));
-    const list = () =>
-      screen.getByRole('link', { name: 'retry.go' }).closest<HTMLElement>('[data-list-scroller]')!;
-    list().scrollTop = 320;
-    await user.click(await screen.findByRole('link', { name: 'retry.go' }));
-    await screen.findByRole('tab', { name: 'Changes', selected: true });
-    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
-    await screen.findByRole('tab', { name: 'Git', selected: true });
-    await screen.findByRole('tab', { name: /Phases/, selected: true });
-    await waitFor(() => expect(screen.getByRole('link', { name: 'retry.go' })).toHaveFocus());
-    expect(list().scrollTop).toBe(320);
-  });
+  it.each(['done', 'doing'] as const)(
+    'restores a file link in an expanded Git phase on Back from Changes (initially %s)',
+    async (initial) => {
+      let state: 'done' | 'doing' = initial;
+      const { client } = setup([session()], {
+        'overview.get': () =>
+          overviewOf({
+            status: {
+              summary: 'Ready',
+              diagram: null,
+              at: 1,
+              phases: [
+                {
+                  title: 'Build',
+                  state,
+                  items: [
+                    {
+                      title: 'Compile',
+                      state: 'done',
+                      links: [{ kind: 'file', path: 'retry.go' }],
+                    },
+                  ],
+                },
+              ],
+            },
+          }),
+        'git.get': () => ({ items: [prItem(7)], hosts: [], threads: [] }),
+        'changes.get': () => changesView(),
+        'files.read': () => ({ content: fileContent }),
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: 'Git' }));
+      await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+      if (initial === 'done')
+        await user.click(await screen.findByRole('button', { name: /Build/ }));
+      const list = () =>
+        screen
+          .getByRole('link', { name: 'retry.go' })
+          .closest<HTMLElement>('[data-list-scroller]')!;
+      list().scrollTop = 320;
+      await user.click(await screen.findByRole('link', { name: 'retry.go' }));
+      await screen.findByRole('tab', { name: 'Changes', selected: true });
+      state = 'done';
+      await act(() => client.invalidateQueries({ queryKey: ['overview'] }));
+      press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+      await screen.findByRole('tab', { name: 'Git', selected: true });
+      await screen.findByRole('tab', { name: /Phases/, selected: true });
+      await waitFor(() => expect(screen.getByRole('link', { name: 'retry.go' })).toHaveFocus());
+      expect(list().scrollTop).toBe(320);
+    },
+  );
 
   it('opens a tracked issue from Phases in the browser in a review session', async () => {
     const item = issueItem(8, { url: 'https://github.com/acme/api/issues/8' });
@@ -5494,6 +5507,8 @@ describe('App side column of the terminal', () => {
     await user.click(screen.getByRole('tab', { name: 'Navigation' }));
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(issues).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Navigation' })).toHaveFocus();
   });
 
   it('keeps the project plan in Git before the session reports any phases', async () => {

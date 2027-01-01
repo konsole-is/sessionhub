@@ -1346,6 +1346,20 @@ describe('ReviewView tests of a file', () => {
     });
   };
 
+  it('highlights a concern only while its code is visible', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    bridge({ ...filtered(false), ...concerns([hostThread(), 'needs_you']) });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+    const concern = screen.getByRole('button', { name: /retry.go · line 20/ });
+    await user.click(concern);
+    expect(concern).toHaveAttribute('aria-current', 'true');
+    await user.click(await screen.findByRole('button', { name: 'Open the test code' }));
+    await screen.findByText('retry_test.go', { selector: 'code' });
+    expect(concern).not.toHaveAttribute('aria-current', 'true');
+  });
+
   it('closes an open unchanged test when its code file leaves the view', async () => {
     bridge(filtered(false));
     show();

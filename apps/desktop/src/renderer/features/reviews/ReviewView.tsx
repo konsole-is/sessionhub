@@ -858,7 +858,7 @@ export function ReviewView({
           <div className={styles.concerns} data-list-scroller>
             <Advice view={view} onWrite={writeReview} />
             <OpenConcerns
-              path={path}
+              path={testLink?.testPath ?? path}
               onOpen={openHostThread}
               onOpenPoint={(id) => onOpenReviews?.({ kind: 'concerns', ids: [id] })}
             />

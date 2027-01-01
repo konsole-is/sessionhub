@@ -289,7 +289,7 @@ export function SidePanel<T extends Panel>({
       </header>
       {side !== 'shells' && (
         <section
-          data-part
+          data-part={side === 'navigation' ? undefined : true}
           key={keepMounted ? 'content' : side}
           ref={body}
           className={keepMounted ? styles.navigationBody : styles.sideBody}

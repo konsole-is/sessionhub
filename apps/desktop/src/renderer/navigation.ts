@@ -158,6 +158,7 @@ function capturePosition() {
   return {
     control,
     occurrence,
+    stepPhase: active?.closest<HTMLElement>('[data-phase-steps]')?.dataset.phaseSteps,
     listTop: listScroller()?.scrollTop,
     sideTop: sideScroller()?.scrollTop,
     top: panel?.scrollTop,
@@ -348,8 +349,13 @@ export function useNavigation(route: Route) {
       setPosition(null);
       const route = current.current;
       const selection = detail.current;
-      const side = panel.current;
       const position = reading?.origin ?? capturePosition();
+      const { stepPhase } = position;
+      const currentPanel = panel.current;
+      const side =
+        stepPhase && currentPanel?.side === 'phases'
+          ? { ...currentPanel, phases: new Map(currentPanel.phases).set(stepPhase, true) }
+          : currentPanel;
       return () => {
         if (route.view === 'session' && (!route.sessionId || route.sessionId === nextSessionId))
           return;
