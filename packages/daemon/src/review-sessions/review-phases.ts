@@ -158,6 +158,7 @@ export function reviewProgress(
     }
   }
   const skippedApproval = skipped.get(approval)!;
+  const movedApprovals: PhaseItem[] = [];
   let target =
     phases.find(({ title }) => title === approval) ??
     end?.items?.find(({ title }) => title === skippedApproval);
@@ -175,6 +176,7 @@ export function reviewProgress(
     if (!target) return false;
     target.stepId ??= entry.stepId;
     if (entry.stepId === target.stepId) {
+      movedApprovals.push(entry);
       delete entry.stepId;
       entry.state = 'done';
     } else entry.state = target.state;
@@ -258,6 +260,7 @@ export function reviewProgress(
           entry.stepId === stepId &&
           [approval, earlierApproval, skippedApproval].includes(entry.title),
       )
+      .concat(movedApprovals)
       .flatMap(phaseLinks);
     if (links.length) {
       target.links = [...new Map(links.map((link) => [JSON.stringify(link), link])).values()];

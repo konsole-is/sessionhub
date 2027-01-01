@@ -2867,6 +2867,57 @@ describe('the phases of a review session', manyGitCommands, () => {
       when === 'different tip' ? 'waiting' : 'done',
     );
   });
+
+  it.each(['phase', 'item'])(
+    'keeps the PR and file links when a report first links an earlier approval %s',
+    async (where) => {
+      const { daemon, client } = world.env;
+      const sessionId = world.session.id;
+      const projectId = (await client.request('projects.create', { name: 'Export' })).id;
+      await client.request('projects.addSession', { sessionId, projectId });
+      await client.request('projects.changePlan', {
+        projectId,
+        changes: [{ kind: 'add', title: 'Approve export', after: null, sessionId: null }],
+      });
+      const step = () => daemon.projects.get(projectId).steps[0]!;
+      const title = 'Approve the pull request';
+      const pullRequest = world.record().url;
+      const links = [
+        { kind: 'pr' as const, url: pullRequest, number: 1 },
+        { kind: 'file' as const, path: 'changed.txt' },
+      ];
+      const approval = { title, state: 'waiting' as const, links };
+      const notes = { title: 'Review notes', state: 'waiting' as const, items: [approval] };
+      daemon.store.setStatus(
+        sessionId,
+        'Export changes.',
+        [where === 'phase' ? approval : notes],
+        null,
+      );
+      await report();
+      const earlier = (await read()).phases.at(-1);
+      const entry = where === 'phase' ? earlier : earlier.items[0];
+      entry.step_id = step().id;
+      if (where === 'phase') delete entry.links;
+      await daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'report_status', {
+        summary: 'Export changes.',
+        phases: [earlier],
+      });
+      expect(step()).toMatchObject({ sessionId, links, state: 'next' });
+      expect((await status()).phases.find((phase) => phase.title === title)).toMatchObject({
+        stepId: step().id,
+        links,
+        pullRequest,
+      });
+      await poll([], { ...closePullRequest('CLOSED'), reviews: { nodes: [] } });
+      await report();
+      expect(step()).toMatchObject({ links, state: 'waiting' });
+      world.answer([], { state: 'OPEN', closedAt: null, reviews: { nodes: [] } });
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(step()).toMatchObject({ links, state: 'next' });
+    },
+  );
 });
 
 describe('the phases of autoreview', manyGitCommands, () => {
