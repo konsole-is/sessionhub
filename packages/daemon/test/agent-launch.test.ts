@@ -1430,20 +1430,35 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(cwd)).toBe(false);
       });
 
-      it('keeps a stopped Gemini session if work resumes while Clear waits for the terminal', async () => {
-        const { id, cwd, status } = await geminiWorktree();
-        await status(0);
-        await daemon.sessions.stop(id);
-        const wait = daemon.host.waitForExit.bind(daemon.host);
-        vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async (terminal, timeout) => {
-          await wait(terminal, timeout);
-          conversation({ task_count: 1 });
-          if (existsSync(join(home, 'conversation.command'))) sendConversationStatus();
-        });
-        await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
-        expect(daemon.sessions.get(id).state).toBe('ended');
-        expect(existsSync(join(cwd, '.git'))).toBe(true);
-      });
+      it.each(['terminal shutdown', 'the final identity check'])(
+        'keeps a stopped Gemini session if work resumes during %s',
+        async (when) => {
+          const { id, cwd, status } = await geminiWorktree();
+          await status(0);
+          await daemon.sessions.stop(id);
+          let reported = false;
+          const resume = () => {
+            conversation({ task_count: 1 });
+            reported = sendConversationStatus();
+          };
+          const wait = daemon.host.waitForExit.bind(daemon.host);
+          vi.spyOn(daemon.host, 'waitForExit').mockImplementationOnce(async (terminal, timeout) => {
+            await wait(terminal, timeout);
+            if (when === 'terminal shutdown') return resume();
+            const check = daemon.sessions.gemini.hasClaim.bind(daemon.sessions.gemini);
+            vi.spyOn(daemon.sessions.gemini, 'hasClaim').mockImplementationOnce(
+              (conversationId) => {
+                resume();
+                return check(conversationId);
+              },
+            );
+          });
+          await expect(daemon.sessions.archiveEnded([id])).rejects.toThrow(/Antigravity/);
+          expect(reported).toBe(true);
+          expect(daemon.sessions.get(id).state).toBe('ended');
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
 
       it('refuses to start the archive client in an untrusted review checkout', async () => {
         const { id, cwd, status } = await geminiWorktree();
@@ -1499,8 +1514,10 @@ describe('starting agents and typing to them', () => {
             vi.spyOn(daemon.sessions.gemini, 'hasClaim').mockReturnValueOnce(true);
             clear = daemon.sessions.archiveEnded([child.id]);
           }
+          const opening = daemon.sessions.openShell(child.id);
           const archive = daemon.sessions.archive(parent.id, 'keep');
           try {
+            await expect(opening).rejects.toThrow(/archived/);
             if (clear) await expect(clear).rejects.toThrow(/Antigravity/);
             await waitFor(() => existsSync(join(home, 'checking')));
             await expect(daemon.sessions.openShell(child.id)).rejects.toThrow(/archived/);

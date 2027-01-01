@@ -1913,8 +1913,8 @@ export class SessionService {
       inUse() {
         return (
           !before ||
-          (before.length > 0 && (!canStart() || !watch?.idle())) ||
-          !isDeepStrictEqual(before, claims())
+          !isDeepStrictEqual(before, claims()) ||
+          (before.length > 0 && (!canStart() || !watch?.idle()))
         );
       },
       async [Symbol.asyncDispose]() {
@@ -2345,7 +2345,6 @@ export class SessionService {
   private async waitToOpen(sessionId: string): Promise<void> {
     this.rejectArchived(sessionId);
     await this.waitForCleanup(this.get(sessionId).cwd);
-    this.rejectArchived(sessionId);
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
   }
 
@@ -3173,8 +3172,9 @@ export class SessionService {
     await spawnDetached(command, args, session.cwd, this.env);
   }
 
-  /** The session if its folder exists and no launch reserves it. */
+  /** Refuses sessions during or after archive and folders that are missing or reserved. */
   private folderSession(sessionId: string): SessionRecord {
+    this.rejectArchived(sessionId);
     const session = this.get(sessionId);
     if (!existsSync(session.cwd) || !statSync(session.cwd).isDirectory())
       throw new RpcError(`${session.cwd} is not a folder`, 'invalid');
