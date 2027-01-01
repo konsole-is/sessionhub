@@ -731,7 +731,7 @@ const allBefore = (comments: HostComment[], at: number) =>
   comments.every((each) => Math.max(shownAt(each), each.editedAt ?? 0) < at);
 
 /** `allBefore` for the comments and reviews `ids` on the whole pull request. */
-function allWideBefore(
+export function allWideBefore(
   ids: string[],
   { hostData: { comments, reviews, sentReviews } }: Pick<ReviewRecord, 'hostData'>,
   at: number,

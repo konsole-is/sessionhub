@@ -224,32 +224,42 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it('reopens the review when the author edits an answer after approval', async () => {
-    await report();
-    const q = asked();
-    const answer = comment('answer', world.author, 'No.');
-    const wide = (node: typeof answer) => ({ comments: { totalCount: 1, nodes: [node] } });
-    const handOver = () =>
-      assess({
-        concerns: [decide('T_1', { decision: 'ask_owner', answers: ['answer'] })],
-        outcome: 'ask_owner',
-      });
-    await poll([thread('T_1', [q])], wide(answer));
-    await handOver();
-    const after = (ms: number) => new Date(Date.parse(answer.createdAt) + ms).toISOString();
-    const reviews = {
-      nodes: [
-        ...world.ownReviews(),
-        world.ownReview('R_2', 'APPROVED', world.env.repo.head, after(500)),
-      ],
-    };
-    await poll([thread('T_1', [q])], { ...wide(answer), reviews });
-    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
-    const edited = { ...answer, body: 'Maybe.', lastEditedAt: after(900) };
-    await poll([thread('T_1', [q])], { ...wide(edited), reviews });
-    await handOver();
-    expect(await phases()).toContainEqual(['Review changes', 'waiting']);
-  });
+  it.each(['ask_owner', 'wait'] as const)(
+    'reopens the review when the author edits an answer after approval (%s)',
+    async (outcome) => {
+      await report();
+      const q = asked();
+      const answer = comment('answer', world.author, 'No.');
+      const wide = (node: typeof answer) => ({ comments: { totalCount: 1, nodes: [node] } });
+      const handOver = (answer: 'ask_owner' | 'wait') =>
+        assess({
+          concerns: [
+            decide('T_1', {
+              decision: answer === 'wait' ? 'waiting' : 'ask_owner',
+              answers: ['answer'],
+            }),
+          ],
+          outcome: answer,
+        });
+      await poll([thread('T_1', [q])], wide(answer));
+      await handOver('ask_owner');
+      const after = (ms: number) => new Date(Date.parse(answer.createdAt) + ms).toISOString();
+      const reviews = {
+        nodes: [
+          ...world.ownReviews(),
+          world.ownReview('R_2', 'APPROVED', world.env.repo.head, after(500)),
+        ],
+      };
+      await poll([thread('T_1', [q])], { ...wide(answer), reviews });
+      expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+      const edited = { ...answer, body: 'Maybe.', lastEditedAt: after(900) };
+      await poll([thread('T_1', [q])], { ...wide(edited), reviews });
+      await handOver(outcome);
+      expect(await phases()).toContainEqual(
+        outcome === 'wait' ? ['Wait for the author', 'doing'] : ['Review changes', 'waiting'],
+      );
+    },
+  );
 
   it('recognizes a running agent on the first refresh after startup', async () => {
     const { daemon } = world.env;
@@ -407,25 +417,35 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it('lets a review in an existing project link its phase to a free step', async () => {
-    const { daemon, client } = world.env;
-    const sessionId = world.session.id;
-    const projectId = (await client.request('projects.create', { name: 'Export' })).id;
-    await client.request('projects.addSession', { sessionId, projectId });
-    await client.request('projects.changePlan', {
-      projectId,
-      changes: [{ kind: 'add', title: 'Check changes', after: null, sessionId: null }],
-    });
-    const step = () => daemon.projects.get(projectId).steps[0]!;
-    await daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'report_status', {
-      summary: 'Export changes.',
-      phases: [{ title: 'Review the pull request', state: 'done', step_id: step().id }],
-    });
-    expect(step()).toMatchObject({ sessionId, state: 'doing' });
-    await poll([]);
-    expect((await status()).phases[0]).toMatchObject({ stepId: step().id, state: 'done' });
-    expect(step().state).toBe('done');
-  });
+  it.each(['Review the pull request', 'Check retry behavior'])(
+    'lets a review link "%s" to a free project step',
+    async (title) => {
+      const { daemon, client } = world.env;
+      const sessionId = world.session.id;
+      const projectId = (await client.request('projects.create', { name: 'Export' })).id;
+      await client.request('projects.addSession', { sessionId, projectId });
+      await client.request('projects.changePlan', {
+        projectId,
+        changes: [{ kind: 'add', title: 'Check changes', after: null, sessionId: null }],
+      });
+      const step = () => daemon.projects.get(projectId).steps[0]!;
+      const earlier = title === 'Check retry behavior';
+      if (earlier)
+        daemon.store.setStatus(sessionId, 'Export changes.', [{ title, state: 'done' }], null);
+      await report();
+      await daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'report_status', {
+        summary: 'Export changes.',
+        phases: [{ title, state: 'done', step_id: step().id }],
+      });
+      expect(step()).toMatchObject({ sessionId, state: earlier ? 'done' : 'doing' });
+      await poll([]);
+      expect((await status()).phases.find((phase) => phase.title === title)).toMatchObject({
+        stepId: step().id,
+        state: 'done',
+      });
+      expect(step().state).toBe('done');
+    },
+  );
 
   it('finishes linked steps at closure and reuses them when the pull request reopens', async () => {
     const { client, daemon } = world.env;
@@ -500,7 +520,11 @@ describe('the phases of autoreview', manyGitCommands, () => {
     pr.alter({ reviewDecision: 'APPROVED' });
     await pr.push('one\nTHREE\nthree\n');
     await pr.propose('This never ends.');
-    await pr.assess({ outcome: 'wait', reason: 'The author must fix the loop.' });
+    await pr.world.assess({ outcome: 'wait', reason: 'The author must fix the loop.' });
+    await pr.world.env.daemon.roundSender.run(pr.world.session.id);
+    expect(pr.submitted().at(-1)?.event).toBe('comment');
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    await pr.settle();
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
     expect((await pr.world.view()).approval?.waitsOn).toBe('approved');
   });

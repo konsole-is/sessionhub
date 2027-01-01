@@ -4,9 +4,11 @@ import { approvalWait, type Moment } from './approval.ts';
 import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
 import { concernsOf } from './concerns.ts';
 import {
+  allWideBefore,
   approvalCounts,
   isFollowed,
   lastRoundAt,
+  matchedAnswers,
   ownApproval,
   published,
   shownAt,
@@ -90,11 +92,13 @@ export function reviewProgress(
     )
       continue;
     const saved: Phase = { ...old, state: 'done' };
-    if (old.stepId && (old.state !== 'done' || old.reviewPhase === 'linked')) {
+    if (isEnd(old) || skipped.has(old.title)) saved.title = `Earlier review (${old.title})`;
+    const stepId = steps.get(saved.title);
+    if (stepId) saved.stepId = stepId;
+    if (saved.stepId && (old.state !== 'done' || old.reviewPhase === 'linked')) {
       saved.reviewPhase = 'linked';
       saved.state = active?.state ?? 'done';
     }
-    if (isEnd(old) || skipped.has(old.title)) saved.title = `Earlier review (${old.title})`;
     if (!active && old.items) saved.items = old.items.map((item) => ({ ...item, state: 'done' }));
     else if (old.items?.some((item) => item.state === 'waiting')) saved.state = 'waiting';
     phases.push(saved);
@@ -104,9 +108,21 @@ export function reviewProgress(
 
 /** Whether feedback still needs a response despite the approval on the host. */
 function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
+  const approval = ownApproval(review);
+  const round = review.following.rounds.at(-1);
+  // The host acknowledges the review before the next poll brings back its threads.
+  if (
+    approval &&
+    round?.problem &&
+    round.reviewId !== null &&
+    round.known.includes(approval.id) &&
+    round.assessedAt === review.following.assessment?.at &&
+    round.comments.length > 0 &&
+    !review.hostThreads.some((thread) => thread.reviewId === round.reviewId)
+  )
+    return true;
   const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
   if (open.length === 0) return false;
-  const approval = ownApproval(review);
   if (!approval || lastRoundAt(review) > approval.submittedAt) return true;
   const at = approval.submittedAt;
   // A suggestion in the approving review can stay open without holding up approval.
@@ -114,9 +130,15 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
     if ((review.concernMarks[id]?.at ?? 0) >= at) return true;
     if (kind === 'point') {
       const point = review.following.points.find((point) => point.id === id)!;
-      return point.commentId !== approval.id || (point.changedAt ?? 0) >= at;
+      const answers = point.since.flatMap((match) => (match.kind === 'comment' ? [match.id] : []));
+      return (
+        point.commentId !== approval.id ||
+        (point.changedAt ?? 0) >= at ||
+        !allWideBefore(answers, review, at)
+      );
     }
     const thread = review.hostThreads.find((thread) => thread.id === id)!;
+    if (!allWideBefore(matchedAnswers(review, thread), review, at)) return true;
     return published(thread).some(
       (comment) => Math.max(shownAt(comment), comment.editedAt ?? 0) > at,
     );
