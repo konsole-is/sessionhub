@@ -43,6 +43,7 @@ type ResetTurn = (id: string, startedAt: number | 'canceled') => void;
 
 type Prompt = { text: string; revision: number; at: number };
 type NonIdleStop = { at: number; canceledAt: number | undefined };
+type DeliveryAttempt = { id: string; at: number; revision: number; idleBeforeSend?: number };
 
 interface Launch {
   sessionId: string;
@@ -68,7 +69,7 @@ interface Launch {
   turnEndedAt?: number;
   activitySinceIdle?: boolean;
   pendingSubmissionAt?: number;
-  unconfirmedDelivery?: { id: string; at: number; revision: number };
+  unconfirmedDelivery?: DeliveryAttempt;
   nonIdleStop?: NonIdleStop;
   savedAttention?: Pick<
     SessionRecord,
@@ -109,10 +110,11 @@ function recordIdle(launch: Launch, at: number, revision: number) {
   launch.idleRevision = revision;
 }
 
-function isNewReceipt(launch: Launch, deliveryId: string, at: number, idleAt: number | undefined) {
+function isNewReceipt(launch: Launch, deliveryId: string, at: number, attempt?: DeliveryAttempt) {
   if (geminiDeliveryId(launch.turn?.prompt?.text) === deliveryId) return false;
+  if (attempt?.idleBeforeSend !== undefined && at < attempt.idleBeforeSend) return false;
   const cutoffs = [
-    idleAt,
+    attempt ? undefined : launch.idleAt,
     launch.turnEndedAt,
     launch.nonIdleStop?.canceledAt,
     launch.pendingSubmissionAt,
@@ -642,8 +644,10 @@ export class GeminiAdapter {
   recoveredSubmission(sessionId: string, deliveryId: string, at: number) {
     const launch = this.current(sessionId);
     if (!launch) return;
-    if (launch.unconfirmedDelivery?.id === deliveryId) delete launch.unconfirmedDelivery;
-    if (!isNewReceipt(launch, deliveryId, at, launch.idleAt)) return;
+    const attempt =
+      launch.unconfirmedDelivery?.id === deliveryId ? launch.unconfirmedDelivery : undefined;
+    if (attempt) delete launch.unconfirmedDelivery;
+    if (!isNewReceipt(launch, deliveryId, at, attempt)) return;
     if (
       launch.reconnect &&
       !launch.turn &&
@@ -671,12 +675,18 @@ export class GeminiAdapter {
   async deliver(delivery: GeminiDelivery) {
     const launch = this.find(delivery.conversationId);
     if (!launch || delivery.signal?.aborted) return false;
-    const { sessionId, idleAt: idleBeforeSend } = launch;
+    const { sessionId } = launch;
     this.sending.add(sessionId);
     try {
       invalidateStatus(launch);
-      let submittedAt = Date.now();
-      launch.unconfirmedDelivery = { id: delivery.id, at: submittedAt, revision: ++this.revision };
+      const attempt = {
+        id: delivery.id,
+        at: Date.now(),
+        revision: ++this.revision,
+        idleBeforeSend: launch.idleAt,
+      };
+      launch.unconfirmedDelivery = attempt;
+      let submittedAt = attempt.at;
       const accepted = await sendToGemini({
         ...delivery,
         onAccepted(at) {
@@ -685,10 +695,10 @@ export class GeminiAdapter {
         },
       });
       if (!accepted) return false;
-      if (launch.unconfirmedDelivery?.id === delivery.id) delete launch.unconfirmedDelivery;
-      if (isNewReceipt(launch, delivery.id, submittedAt, idleBeforeSend)) {
+      if (launch.unconfirmedDelivery === attempt) delete launch.unconfirmedDelivery;
+      if (isNewReceipt(launch, delivery.id, submittedAt, attempt)) {
         const current = this.running(sessionId) ?? launch;
-        if (current === launch || isNewReceipt(current, delivery.id, submittedAt, idleBeforeSend))
+        if (current === launch || isNewReceipt(current, delivery.id, submittedAt, attempt))
           this.submitted(current, submittedAt);
       }
       return true;

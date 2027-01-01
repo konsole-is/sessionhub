@@ -8964,3 +8964,75 @@ it.each(finalReports)(
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
+
+it.each([
+  'live',
+  'recovered',
+  'recovered with a later sender start',
+  'recovered after another idle report',
+  'canceled during shutdown',
+  'finished during shutdown',
+])('orders an undated Gemini receipt against idle in the same millisecond (%s)', async (timing) => {
+  const a = await start();
+  const { gemini, geminiMessages: queue } = daemon.sessions;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+  const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+  const recovered = timing.startsWith('recovered');
+  if (timing === 'recovered with a later sender start') {
+    const deliver = gemini.deliver.bind(gemini);
+    const delayed = vi.spyOn(gemini, 'deliver').mockImplementationOnce((input) => {
+      clock.mockReturnValue(Date.now() + 1);
+      return deliver(input);
+    });
+    onTestFinished(() => delayed.mockRestore());
+  }
+  const send = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async (input) => {
+    if (recovered) return false;
+    if (timing === 'canceled during shutdown')
+      await stop('a', { terminationReason: 'USER_CANCELED', fullyIdle: undefined });
+    if (timing === 'finished during shutdown') await stop('a');
+    input.onAccepted?.(Number.NaN);
+    return true;
+  });
+  onTestFinished(() => {
+    send.mockRestore();
+    support.mockRestore();
+    clock.mockRestore();
+  });
+  await a.status('a');
+  expect(
+    daemon.sessions.sendToAgent(a.id, 'Run the tests', {
+      label: { from: 'owner', purpose: 'comment' },
+    }),
+  ).toBe(true);
+  await queue.settle();
+  if (recovered) {
+    expect(queue.pending(a.id)?.state).toBe('uncertain');
+    if (timing === 'recovered after another idle report') await a.status('a');
+    const [{ text, transcriptPath }] = send.mock.calls[0]!;
+    writeFileSync(
+      transcriptPath,
+      JSON.stringify({
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>',
+      }) + '\n',
+    );
+    queue.wake(a.id);
+    await queue.settle();
+  }
+  expect(queue.pending(a.id)).toBeUndefined();
+  const pending =
+    timing === 'live' || (recovered && timing !== 'recovered after another idle report');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(!pending);
+  await a.status('a');
+  expect(gemini.stopCheck(a.id)()?.agentState).toBe(pending ? undefined : 'idle');
+  expect(gemini.idleForReplyRecovery(a.session())).toBe(!pending);
+  if (pending) {
+    await call('a', 'end_turn', completionReport);
+    await stop('a');
+    expect(a.session().done?.summary).toBe('Finished');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  }
+});
