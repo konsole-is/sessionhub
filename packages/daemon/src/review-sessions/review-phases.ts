@@ -219,7 +219,11 @@ function reviewPhases(
     else current.note = 'Your decision is needed.';
   } else if (checking || writing) {
     current.state = 'doing';
-  } else if (!sent && !(wait === 'draft' && following.assessment?.outcome === 'approve')) {
+  } else if (
+    !sent &&
+    following.assessment?.outcome !== 'wait' &&
+    !(wait === 'draft' && following.assessment?.outcome === 'approve')
+  ) {
     first.state = 'doing';
   } else if (review.isOwn) {
     changes.state = 'done';

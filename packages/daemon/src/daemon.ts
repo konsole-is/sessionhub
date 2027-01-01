@@ -723,7 +723,7 @@ export class Daemon {
     const session = this.sessions.get(sessionId);
     const children = this.store.childrenOf(sessionId);
     const below = this.store.descendantsOf(sessionId).map((child) => child.id);
-    const status = this.store.getStatus(sessionId);
+    const status = this.store.getReport(sessionId);
     const artifacts = this.store.artifactsOf([sessionId, ...below]);
     const artifactRequest = this.store.artifactRequest(sessionId);
     if (artifactRequest)

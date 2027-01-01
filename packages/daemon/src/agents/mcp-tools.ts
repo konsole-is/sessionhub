@@ -836,7 +836,7 @@ export class McpTools {
    * project session and the sessions that send_to_session reaches.
    */
   private readStatus(session: SessionRecord): string {
-    const status = this.store.getStatus(session.id);
+    const status = this.store.getReport(session.id);
     const pending = this.store
       .pendingQuestions(session.id)
       .map(({ key, ref, commentId, question, askedAt }) => ({
@@ -885,7 +885,7 @@ export class McpTools {
       ...modelStep(phase, artifacts),
       ...(phase.items ? { items: phase.items.map((item) => modelStep(item, artifacts)) } : {}),
     }));
-    const previous = this.store.getStatus(session.id);
+    const previous = this.store.getReport(session.id);
     const review = isReviewSession(this.store, session.id);
     const history =
       review && this.reviewPhases

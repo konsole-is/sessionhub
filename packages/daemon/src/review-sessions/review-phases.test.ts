@@ -54,6 +54,29 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await status()).phases).toContainEqual(waiting);
   });
 
+  it('creates linked project steps from the phases before the first briefing', async () => {
+    const { client, daemon } = world.env;
+    const sessionId = world.session.id;
+    const overview = await client.request('overview.get', { sessionId });
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: sessionId,
+    });
+    const steps = () => daemon.projects.get(project.id).steps;
+    expect(steps().map(({ title }) => title)).toEqual(
+      overview.reviewPhases!.map(({ title }) => title),
+    );
+    const before = await client.request('overview.get', { sessionId });
+    expect(before.status).toBeNull();
+    expect(before.reviewPhases?.map(({ stepId }) => stepId)).toEqual(steps().map(({ id }) => id));
+    await poll([]);
+    await report();
+    expect((await status()).phases.map(({ stepId }) => stepId)).toEqual(
+      steps().map(({ id }) => id),
+    );
+    expect(steps().map(({ state }) => state)).toEqual(['done', 'doing', 'next', 'next']);
+  });
+
   it('updates the overview when the owner submits feedback from the app', async () => {
     const { client } = world.env;
     const sessionId = world.session.id;
@@ -617,6 +640,13 @@ describe('the phases of autoreview', manyGitCommands, () => {
     } finally {
       running.mockRestore();
     }
+  });
+
+  it('waits for the author after a first assessment that sends no comments', async () => {
+    await report();
+    await pr.assess({ outcome: 'wait', reason: 'The author is preparing a fix.' });
+    expect(pr.submitted()).toEqual([]);
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
   });
 
   it('waits for the author to mark a clean draft ready', async () => {

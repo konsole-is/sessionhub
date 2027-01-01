@@ -879,11 +879,20 @@ export class Store {
       );
   }
 
-  /** Replaces the phases of the stored report and keeps its summary, diagram and time. */
+  /** Saves phases even before the first report, keeping any existing summary, diagram and time. */
   setStatusPhases(sessionId: string, phases: Phase[]): void {
     this.db
-      .prepare('UPDATE status_reports SET phases = ? WHERE session_id = ?')
-      .run(JSON.stringify(phases), sessionId);
+      .prepare(
+        `INSERT INTO status_reports (session_id, summary, phases, at) VALUES (?, '', ?, 0)
+         ON CONFLICT (session_id) DO UPDATE SET phases = excluded.phases`,
+      )
+      .run(sessionId, JSON.stringify(phases));
+  }
+
+  /** Only the agent's report. A review can already have phases before it has a summary. */
+  getReport(sessionId: string): StatusReport | null {
+    const status = this.getStatus(sessionId);
+    return status?.summary ? status : null;
   }
 
   getStatus(sessionId: string): StatusReport | null {
