@@ -313,7 +313,7 @@ describe('ReviewView files', () => {
       expect(within(region).queryByRole('textbox')).not.toBeInTheDocument();
       const review = screen.getByRole('tab', { name: 'Your review 1 concern needs you' });
       await user.click(review);
-      const list = within(screen.getByRole('navigation', { name: 'Open concerns' }));
+      const list = within(screen.getByRole('region', { name: 'Open concerns' }));
       expect(list.getAllByRole('button')).toHaveLength(2);
       expect(
         list.getByRole('button', { name: /Waiting for dana.*Name the constant/ }),

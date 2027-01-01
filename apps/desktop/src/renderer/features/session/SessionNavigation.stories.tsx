@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { useOverview, useSessions } from '../../api/queries.ts';
+import { useQueryClient } from '@tanstack/react-query';
+import type { FakeBridge } from '../../demo/fake-bridge.ts';
+import { connectQueries, useOverview, useSessions } from '../../api/queries.ts';
 import type { StoryHandlers } from '../../stories/storyBridge.ts';
 import { thread } from '../../test/changes.ts';
 import { issueDetail, issueItem, prItem, pullRequestDetail } from '../../test/git.ts';
@@ -19,8 +21,8 @@ import styles from './SessionNavigation.module.css';
 
 const now = Date.now();
 const shop = { repo: 'acme/storefront', ownerSessionId: CART, sessionIds: [CART] };
-function handlers(): StoryHandlers {
-  const demo = sessionsWorld(() => {});
+function handlers(emit: FakeBridge['emit']): StoryHandlers {
+  const demo = sessionsWorld(emit);
   return {
     ...demo,
     'changes.get': async (params) => {
@@ -83,8 +85,8 @@ function handlers(): StoryHandlers {
   };
 }
 
-function reviewHandlers(): StoryHandlers {
-  const reviews = reviewsWorld(() => {});
+function reviewHandlers(emit: FakeBridge['emit']): StoryHandlers {
+  const reviews = reviewsWorld(emit);
   return {
     ...reviews,
     'overview.get': async (params) => {
@@ -129,6 +131,8 @@ function SessionNavigation({
   sessionId?: string;
   reviewPanel?: 'review';
 }) {
+  const client = useQueryClient();
+  useEffect(() => connectQueries(client), [client]);
   const { data: sessions } = useSessions();
   const { data: overview } = useOverview(sessionId);
   const [tab, setTab] = useState<Tab>(start);

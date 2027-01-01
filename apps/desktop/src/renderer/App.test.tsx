@@ -5094,6 +5094,39 @@ describe('App phase links', () => {
     },
   );
 
+  it('marks a requested URL opened from Changes in the Artifacts panel', async () => {
+    const report: Artifact = {
+      ...pr,
+      kind: 'other',
+      title: 'Report',
+      pr: null,
+      url: 'https://example.org/report',
+    };
+    setup([session()], {
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'artifact', artifactId: report.id }]),
+        artifacts: [report],
+        artifactRequest: {
+          id: 110,
+          sessionId: 's1',
+          artifactIds: [report.id],
+          note: 'Read.',
+          at: 1,
+        },
+      }),
+      'changes.get': () => changesView({ workspaces: [] }),
+    });
+    const external = vi.spyOn(window.sessionhub!, 'openUrl');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('link', { name: 'Report' }));
+    expect(external).toHaveBeenCalledWith(report.url);
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+    expect(screen.getByText('Opened')).toBeVisible();
+  });
+
   it('keeps the Phases panel when a request arrives while reading', async () => {
     const file: Artifact = {
       ...pr,
@@ -6038,21 +6071,36 @@ describe('App: starting a session', () => {
     expect(others).toHaveFocus();
   });
 
-  it('returns to Your review after opening a whole PR concern in Reviews', async () => {
+  it('returns to Your review after opening a whole PR concern in Reviews', async ({
+    onTestFinished,
+  }) => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = original;
+    });
     const text = 'Move the retry to the queue.';
+    const thread = hostThread();
     setupReview(
       async () => reviewed,
       false,
       [reviewed],
       undefined,
       () => ({
-        concerns: [{ id: 'P1', kind: 'point', group: 'needs_you' }],
+        hostThreads: [thread],
+        concerns: [
+          { id: thread.id, kind: 'thread', group: 'needs_you' },
+          { id: 'P1', kind: 'point', group: 'needs_you' },
+        ],
         points: [{ id: 'P1', commentId: 'IC_1', text, quote: text, by: 'agent', since: [] }],
       }),
     );
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Changes' }));
     await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+    const file = screen.getByRole('button', { name: /retry.go · line 20/ });
+    await user.click(file);
+    expect(file).toHaveAttribute('aria-current', 'true');
     const concern = screen.getByRole('button', { name: /Whole pull request.*Move the retry/ });
     await user.click(concern);
     await screen.findByRole('tab', { name: /Reviews/, selected: true });

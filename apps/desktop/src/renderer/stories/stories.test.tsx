@@ -1,11 +1,10 @@
 import { composeStories, setProjectAnnotations } from '@storybook/react-vite';
-import { render, waitFor } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { ComponentType } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import preview from '../../../.storybook/preview.tsx';
-import { request } from '../api/bridge.ts';
 import * as sessionStories from '../features/session/SessionNavigation.stories.tsx';
-import { GIFT_REVIEW } from '../features/tour/demo/reviews-story.ts';
 
 setProjectAnnotations(preview);
 
@@ -45,18 +44,26 @@ describe('stories', () => {
   });
 
   it('starts each review story with a fresh draft after a discard', async () => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: false,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
     const { ReviewDraft, ReviewChanges } = composeStories(sessionStories);
     const first = render(<ReviewDraft />);
-    const params = { sessionId: GIFT_REVIEW };
-    const comments = async () => (await request('reviews.get', params)).comments.length;
-    const count = await comments();
-    expect(count).toBeGreaterThan(0);
-    await request('reviews.discard', params);
-    expect(await comments()).toBe(0);
+    const user = userEvent.setup();
+    const suggestion = () => screen.queryByRole('button', { name: /pay\.ts · line 6/ });
+    await user.click(await screen.findByRole('button', { name: 'Discard review' }));
+    expect(suggestion()).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(suggestion()).toBeNull());
     first.unmount();
     for (const Story of [ReviewChanges, ReviewDraft]) {
       const next = render(<Story />);
-      expect(await comments()).toBe(count);
+      await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+      await waitFor(() => expect(suggestion()).toBeVisible());
       next.unmount();
     }
   });

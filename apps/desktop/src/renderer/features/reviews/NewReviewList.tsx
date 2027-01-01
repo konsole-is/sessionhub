@@ -92,7 +92,7 @@ export function OpenConcerns({
   const open = concernItems(view).filter(({ concern }) => concern.group !== 'settled');
   if (open.length === 0) return <p className={styles.dim}>No open concerns.</p>;
   return (
-    <nav aria-label="Open concerns" data-part data-part-start>
+    <section aria-label="Open concerns" data-part data-part-start>
       <ul className={styles.entries}>
         {open.map(({ concern, thread, point }) => (
           <Item
@@ -114,7 +114,7 @@ export function OpenConcerns({
           />
         ))}
       </ul>
-    </nav>
+    </section>
   );
 }
 

@@ -616,12 +616,10 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       state = (artifact.url && context.states?.get(artifact.url)) || artifact.pr?.state;
       const onShow = context.onShowArtifact;
       inApp = onShow ? () => onShow(artifact.id) : undefined;
-      outside =
-        artifact.url || artifact.path ? () => openArtifact(artifact, context.sessionId) : undefined;
+      outside = artifact.url || artifact.path ? () => openShared(artifact, true) : undefined;
       title = artifact.path ?? artifact.title;
       if (reader && artifact.path && artifact.kind === 'file') {
         inApp = () => openShared(artifact);
-        outside = () => openShared(artifact, true);
         choose = chooseShared(artifact) ?? undefined;
       }
       break;

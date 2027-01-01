@@ -429,7 +429,7 @@ describe('the list of the new review', () => {
       user.click(await screen.findByRole('button', { name: 'Continue your review' }));
     await next();
     await user.click(await entry(/^Close$/));
-    expect(screen.getByRole('navigation', { name: 'Open concerns' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Open concerns' })).toBeVisible();
     await user.click(screen.getByRole('tab', { name: 'Files' }));
     await next();
     expect(screen.getByRole('button', { name: /retry.go.*line 5.*To decide/ })).toBeVisible();
