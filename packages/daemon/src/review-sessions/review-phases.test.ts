@@ -141,6 +141,39 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['approve', 'wait'] as const)(
+    'keeps a second approval pending unless a reassessment finds work (%s)',
+    async (outcome) => {
+      const { client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const earlier = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const reviews = { nodes: [earlier] };
+      await poll([], { reviews });
+      expect(await turn()).toBe('approved');
+      const { reviewId } = await client.request('reviews.submit', {
+        sessionId,
+        event: 'approve',
+        body: '',
+        head: repo.head,
+      });
+      const comments = { totalCount: 1, nodes: [comment('a', world.author, 'One more detail.')] };
+      await poll([], { comments, reviews });
+      await assess({ outcome, reason: outcome === 'approve' ? 'All clear.' : 'One fix remains.' });
+      if (outcome === 'wait') {
+        expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+        expect(await turn()).toBe('author');
+        return;
+      }
+      expect(await phases()).toContainEqual(['Approve the pull request', 'doing']);
+      expect(await turn()).toBeUndefined();
+      const confirmed = world.ownReview(reviewId!, 'APPROVED', repo.head, new Date().toISOString());
+      await poll([], { comments, reviews: { nodes: [earlier, confirmed] } });
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect(await turn()).toBe('approved');
+    },
+  );
+
   it('does not wait again when the last inline comment on a confirmed review is deleted', async () => {
     const { client, repo } = world.env;
     const sessionId = world.session.id;
@@ -589,12 +622,18 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it('recognizes a running agent on the first refresh after startup', async () => {
+  it('recognizes a running agent after startup and a restart between polls', async () => {
     const { daemon } = world.env;
     const running = vi.spyOn(daemon.sessions, 'agentRunning').mockReturnValue(false);
     try {
       world.setFollowing({ permission: 'autoreview', owedSince: Date.now() });
       await report();
+      expect(await phases()).toContainEqual(['Review the pull request', 'waiting']);
+      running.mockReturnValue(true);
+      daemon.reviewFollower.announce(world.session.id);
+      expect(await phases()).toContainEqual(['Review the pull request', 'doing']);
+      running.mockReturnValue(false);
+      daemon.notifier.changed('terminals', world.session.id);
       expect(await phases()).toContainEqual(['Review the pull request', 'waiting']);
       running.mockReturnValue(true);
       daemon.reviewFollower.announce(world.session.id);

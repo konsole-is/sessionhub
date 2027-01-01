@@ -20,7 +20,7 @@ function pendingSubmission(review: ReviewRecord) {
     submitted.id === review.coveredReview &&
     review.reviewedHead === review.head &&
     !review.hostData.sentReviews.some(({ id }) => id === submitted.id) &&
-    !assessment
+    (!assessment || (submitted.event === 'approve' && assessment.outcome === 'approve'))
     ? submitted.event
     : null;
 }

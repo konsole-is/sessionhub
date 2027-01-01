@@ -117,6 +117,10 @@ export class ReviewFollower {
 
   constructor(deps: ReviewFollowerDeps) {
     this.deps = deps;
+    deps.notifier.on('changed', ({ topic, sessionId }) => {
+      // The agent can stop and restart between two polls that both see it running.
+      if (topic === 'terminals' && sessionId) this.shown.delete(sessionId);
+    });
   }
 
   /**
