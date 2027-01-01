@@ -97,17 +97,13 @@ export function reviewProgress(
   const active = phases.find(({ state }) => state === 'doing' || state === 'waiting');
   const closure = steps.get('Pull request closed');
   if (closure) {
-    if (end) end.stepId ??= closure;
-    else {
+    const links = phases[0]!.links;
+    if (end) {
+      end.stepId ??= closure;
+      end.links = links;
+    } else {
       const current = active ?? phases.at(-1)!;
-      current.items = [
-        {
-          title: reopened,
-          state: current.state,
-          stepId: closure,
-          links: [{ kind: 'pr', url: review.url, number: review.number }],
-        },
-      ];
+      current.items = [{ title: reopened, state: current.state, stepId: closure, links }];
     }
   }
   for (const old of previous) {
