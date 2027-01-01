@@ -563,4 +563,36 @@ describe('autoreview on the owner’s own pull request', manyGitCommands, () => 
     expect(sends().at(-1)).toContain('Keep the fallback, just add a test for it.');
     expect((await pr.world.view()).unreadComments).toEqual([answer.id]);
   });
+
+  it('notifies Review finished again when a chat answer settles a reopened concern without another review', async () => {
+    await pr.propose('Check edge case.');
+    await pr.assess(wait);
+    await pr.say('T_1', 'owner', '[Claude]\n\nHandled it.');
+    await pr.assess({ ...finish, concerns: [decide('T_1', { decision: 'settled' })] });
+    expect(alerts()).toHaveLength(1);
+    expect(alerts()[0]).toMatchObject({ title: 'acme/widgets #1: Review finished' });
+
+    // An author follow-up reopens T_1 on the same head, and a chat answer settles it with no outgoing review.
+    await pr.say('T_1', 'owner', 'Should we also log a warning here?');
+    await pr.assess({
+      ...wait,
+      concerns: [decide('T_1', { decision: 'ask_owner', note: 'Owner preference on logging.' })],
+    });
+    expect(alerts()).toHaveLength(2);
+    await pr.assess({
+      outcome: 'approve',
+      reason: 'Owner confirmed no warning is needed.',
+      concerns: [decide('T_1', { decision: 'settled', note: 'No warning needed.' })],
+      owner_answered: ['T_1'],
+    });
+    expect(alerts()).toHaveLength(3);
+    expect(alerts()[2]).toMatchObject({
+      title: 'acme/widgets #1: Review finished',
+      body: 'Owner confirmed no warning is needed.',
+    });
+
+    // Repeated polls after the second finish stay idempotent.
+    await pr.read();
+    expect(alerts()).toHaveLength(3);
+  });
 });

@@ -215,6 +215,16 @@ function pointCallKey(point: Point, review: ReviewRecord): string {
   return JSON.stringify([point.id, asked, matches]);
 }
 
+/** Stable fingerprint of what an own autoreview assessed before finishing. */
+function ownFinishAbout(review: ReviewRecord) {
+  const { following } = review;
+  const lastRound =
+    following.rounds.findLast(({ reviewId }) => reviewId !== null)?.reviewId ?? null;
+  const chatAnswers = Object.entries(following.chatAnswers).sort(([a], [b]) => a.localeCompare(b));
+  const read = Object.entries(following.read).sort(([a], [b]) => a.localeCompare(b));
+  return [review.head, lastRound, [...following.handled].sort(), chatAnswers, read];
+}
+
 /** What the agent found that needs the owner now. */
 export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   if (!isFollowed(review)) return [];
@@ -240,13 +250,11 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   // The questions on the concerns say it already, but not a question outside them.
   if (outcome === 'ask_owner' && !moment.round && !assessment!.authorAsks && calls.length > 0)
     return calls;
-  const lastRound =
-    following.rounds.findLast(({ reviewId }) => reviewId !== null)?.reviewId ?? null;
   const about =
     outcome === 'ask_owner'
       ? assessment!.comments
       : outcome === 'approve' && review.isOwn
-        ? [review.head, lastRound]
+        ? ownFinishAbout(review)
         : review.head;
   const key = JSON.stringify([
     outcome,
