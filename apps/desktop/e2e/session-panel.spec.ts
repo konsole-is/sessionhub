@@ -28,6 +28,8 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
         'Retry interrupted jobs from the last checkpoint.',
       ].join('\n\n'),
     );
+    const recoveryPlan = 'export-recovery-plan.md';
+    writeFileSync(join(repo, recoveryPlan), '# Export recovery plan');
     const agent = await agentScript(daemon, session.id);
     try {
       await agent.call('add_artifact', { kind: 'file', title: 'Export design', path: 'design.md' });
@@ -49,7 +51,7 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
               'src/export.ts',
               'format.md',
               'checkpoints.md',
-              'export-recovery-plan.md',
+              recoveryPlan,
               'streaming.md',
               'https://github.com/acme/widgets/pull/42',
               'https://github.com/acme/catalog/pull/17',
@@ -148,14 +150,19 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       await expect(panel.getByRole('tab').first()).toHaveText('Navigation');
       await panel.getByRole('tab', { name: /Phases/ }).click();
       const gitFiles = page.getByRole('group', { name: 'Files' }).first();
-      const testFile = gitFiles.getByRole('link', { name: 'export-recovery.test.ts' });
-      await expect(testFile).toBeHidden();
+      const planLink = gitFiles.getByRole('link', { name: recoveryPlan, exact: true });
+      await expect(planLink).toBeHidden();
       await gitFiles.getByRole('button', { name: /Show more/ }).click();
-      await testFile.click();
+      await planLink.click();
       await expect(page.getByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
+      const changedFiles = page.getByRole('navigation', { name: 'Changed files' });
+      await expect(changedFiles.getByRole('button', { name: recoveryPlan })).toHaveAttribute(
+        'aria-current',
+        'true',
+      );
       await page.keyboard.press('Shift+Backspace');
       await expect(panel.getByRole('tab', { name: /Phases/, selected: true })).toBeVisible();
-      await expect(testFile).toBeFocused();
+      await expect(planLink).toBeFocused();
       const phases = page
         .getByRole('region', { name: 'Phases' })
         .locator('[data-list-scroller]:visible');
@@ -165,7 +172,7 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       await expect(phases).toHaveJSProperty('scrollTop', 96);
       await page.getByRole('tab', { name: 'Changes' }).click();
       await expect(navigation).toHaveAttribute('aria-selected', 'true');
-      await expect(page.getByRole('navigation', { name: 'Changed files' })).toBeVisible();
+      await expect(changedFiles).toBeVisible();
       expect((await navigation.boundingBox())!.x).toBe(position!.x);
       await panel.getByRole('tab', { name: 'Phases' }).click();
       await expect(phases).toHaveJSProperty('scrollTop', 96);
