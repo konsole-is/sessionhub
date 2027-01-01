@@ -477,12 +477,13 @@ describe('starting agents and typing to them', () => {
                 process.stdin.on("data", () => fs.writeFileSync(file + ".input", ""));
                 console.log("esc to cancel");
                 const { command } = JSON.parse(process.argv[1]).statusLine;
-                fs.writeFileSync(file + ".command", command);
                 const send = input => require("node:child_process").execSync(command, { input });
                 send(JSON.stringify({ conversation_id: "", session_id: "", agent_state: "authenticating" }));
                 send(JSON.stringify({ conversation_id: "", agent_state: "initializing" }));
-                send(input);
-                if (!fs.existsSync(file + ".once")) send(input);
+                const count = fs.existsSync(file + ".count") ? Number(fs.readFileSync(file + ".count")) : 2;
+                if (count > 0) send(input);
+                fs.writeFileSync(file + ".command", command);
+                if (count > 1) send(input);
               ' "$5" "$3" ;;
             *--server*)
               if test -f "$HOME/attach-fail"; then echo 'connection refused' >&2; exit 1; fi
@@ -629,7 +630,7 @@ describe('starting agents and typing to them', () => {
       it('keeps an archived Gemini worktree with only one idle report on reconnect', async () => {
         const { list } = await archivedWorktree();
         conversation({ subagents: [{ status: 'completed' }] });
-        writeFileSync(join(home, 'conversation.once'), '');
+        writeFileSync(join(home, 'conversation.count'), '1');
         expect(await list()).toMatchObject([{ state: 'in_use' }]);
       }, 15_000);
 
@@ -649,33 +650,72 @@ describe('starting agents and typing to them', () => {
         expect(existsSync(join(home, 'conversation.input'))).toBe(false);
       });
 
-      it('keeps an archived Gemini worktree while a new report is still being written', async () => {
-        const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
-        onTestFinished(() => {
-          scan.mockRestore();
-        });
-        const { path, remove } = await archivedWorktree();
-        conversation();
+      const pauseReport = async () => {
         const ready = join(home, 'reading');
         const preload = join(home, 'preload.cjs');
         writeFileSync(preload, `require('node:fs').writeFileSync(${JSON.stringify(ready)}, '')`);
-        scan.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
-          const command = readFileSync(join(home, 'conversation.command'), 'utf8');
-          const child = spawnProcess(command, {
-            shell: true,
-            env: { ...process.env, NODE_OPTIONS: '--require=' + JSON.stringify(preload) },
-          });
-          const closed = once(child, 'close');
-          onTestFinished(async () => {
-            child.stdin.end();
-            await closed;
-          });
-          await waitFor(() => existsSync(ready));
-          return [];
+        const command = readFileSync(join(home, 'conversation.command'), 'utf8');
+        const child = spawnProcess(command, {
+          shell: true,
+          env: { ...process.env, NODE_OPTIONS: '--require=' + JSON.stringify(preload) },
         });
-        await expect(remove()).rejects.toThrow(/Antigravity/);
-        expect(existsSync(path)).toBe(true);
-      });
+        const closed = once(child, 'close');
+        onTestFinished(async () => {
+          if (!child.stdin.writableEnded) child.stdin.end();
+          await closed;
+        });
+        await waitFor(() => existsSync(ready));
+        const sendIdle = () => {
+          const result = spawnSync(command, {
+            shell: true,
+            input: readFileSync(join(home, 'conversation')),
+          });
+          expect(result.status).toBe(0);
+        };
+        return { sendIdle, child, closed };
+      };
+
+      it.each([
+        ['after an earlier idle report', 1, {}, 'safe'],
+        ['without an earlier idle report', 0, {}, 'in_use'],
+        ['with a late approval', 1, { tool_confirmation_pending: true }, 'in_use'],
+        ['with a late subagent', 1, { subagents: [{ status: 'running' }] }, 'in_use'],
+      ] as const)(
+        'checks overlapping Gemini reports %s before releasing an archived worktree',
+        async (_, count, late, state) => {
+          const { list } = await archivedWorktree();
+          conversation();
+          writeFileSync(join(home, 'conversation.count'), String(count));
+          const listing = list();
+          await waitFor(() => existsSync(join(home, 'conversation.command')));
+          const { sendIdle, child, closed } = await pauseReport();
+          sendIdle();
+          conversation(late);
+          child.stdin.end(readFileSync(join(home, 'conversation')));
+          await closed;
+          expect(await listing).toMatchObject([{ state }]);
+        },
+        15_000,
+      );
+
+      it.each(['alone', 'overlapping another idle report'])(
+        'keeps an archived Gemini worktree while a new report is still being written (%s)',
+        async (mode) => {
+          const scan = vi.spyOn(folderUse, 'processFolders').mockResolvedValue([]);
+          onTestFinished(() => {
+            scan.mockRestore();
+          });
+          const { path, remove } = await archivedWorktree();
+          conversation();
+          scan.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
+            const { sendIdle } = await pauseReport();
+            if (mode === 'overlapping another idle report') sendIdle();
+            return [];
+          });
+          await expect(remove()).rejects.toThrow(/Antigravity/);
+          expect(existsSync(path)).toBe(true);
+        },
+      );
 
       it.each([
         ['manual', 'work resumes', { task_count: 1 }],

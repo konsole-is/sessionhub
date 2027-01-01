@@ -67,10 +67,19 @@ function idleReports(file: string, { conversationId, transcriptPath }: ArchivedC
   if (data.truncated) return false;
   if (!text.endsWith('\0')) return;
   let confirmations = 0;
-  for (const raw of text.slice(0, -1).split('\0')) {
-    if (!/^start\r?\n/.test(raw)) return false;
-    const report = JSON.parse(raw.slice(raw.indexOf('\n') + 1));
-    if (!confirmations && startupStatus.safeParse(report).success) continue;
+  let pending = 0;
+  let sawIdle = false;
+  for (let raw of text.slice(0, -1).split('\0')) {
+    // Antigravity can start several callbacks before any of them writes a report.
+    // Overlapping callbacks count as one observation once they all finish.
+    while (/^start\r?\n/.test(raw)) {
+      pending++;
+      raw = raw.slice(raw.indexOf('\n') + 1);
+    }
+    if (!pending) return false;
+    pending--;
+    const report = JSON.parse(raw);
+    if (!sawIdle && startupStatus.safeParse(report).success) continue;
     const status = idleStatus.parse(report);
     if (
       status.conversation_id !== conversationId ||
@@ -78,9 +87,10 @@ function idleReports(file: string, { conversationId, transcriptPath }: ArchivedC
       (transcriptPath && status.transcript_path !== transcriptPath)
     )
       return false;
-    confirmations++;
+    sawIdle = true;
+    if (!pending) confirmations++;
   }
-  return confirmations >= 2 || undefined;
+  return (!pending && confirmations >= 2) || undefined;
 }
 
 function statusSettings(file: string) {

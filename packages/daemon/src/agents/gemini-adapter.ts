@@ -318,11 +318,8 @@ export class GeminiAdapter {
       client.nonIdleStop !== undefined || client.backgroundAt !== undefined;
     const confirmsWork = (client: Launch) => listedWork || (parentActive && workInProgress(client));
     const reportedAt = Date.now();
-    const firstReconnectReport =
-      launch.reconnect === 'awaitingStatus' &&
-      (agentState === 'idle' || parentActive || listedWork) &&
-      this.store.getSession(id)?.agentSessionId === conversationId;
-    if (firstReconnectReport) launch.reconnect = 'confirmingIdle';
+    if (launch.reconnect === 'awaitingStatus' && (parentActive || listedWork) && owner?.id === id)
+      launch.reconnect = 'confirmingIdle';
     const claim = {
       conversationId,
       pending: true,
@@ -375,7 +372,7 @@ export class GeminiAdapter {
       patch.transcriptPath = transcriptPath;
     }
     const active = parentActive || background;
-    const idle = agentState === 'idle' && !active && !firstReconnectReport;
+    const idle = agentState === 'idle' && !active && launch.reconnect !== 'awaitingStatus';
     const savedReport = hasSavedReport(session);
     const submittedAt = launch.pendingSubmissionAt;
     const continuesAfterStop =
@@ -386,6 +383,7 @@ export class GeminiAdapter {
         ((savedReport || launch.savedAttention !== undefined) &&
           (launch.reconnect !== undefined || workInProgress(launch))));
     if (active || idle) delete launch.reconnect;
+    else if (agentState === 'idle') launch.reconnect = 'confirmingIdle';
     const backgroundInIdleSession = background && session.state === 'idle';
     const continuingBackground =
       savedReport && background && (agentState === 'idle' || toolConfirmationPending);

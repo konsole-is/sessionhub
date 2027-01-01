@@ -615,6 +615,25 @@ it.each(['approval', 'running subagent', 'idle'])(
   },
 );
 
+it('waits for a separate idle confirmation when the first two reconnect reports overlap', async () => {
+  const a = await start();
+  await a.status('a');
+  await detachGemini(a);
+  await daemon.sessions.reopen(a.id);
+  const resumed = await waitForLaunch(a.id);
+  await delayRefresh(
+    () => resumed.status('a'),
+    () => resumed.status('a'),
+  );
+  expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+  await expect(daemon.sessions.stop(a.id)).rejects.toThrow(/Antigravity/);
+  await resumed.status('a', { subagents: [{ status: 'running' }] });
+  expect(a.session().state).toBe('working');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+  await resumed.status('a');
+  expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+});
+
 it.each(['none', 'malformed', 'fork'])(
   'retains the first pending background claim on reconnect after an interruption (%s)',
   async (interruption) => {
@@ -2224,6 +2243,10 @@ it.skipIf(process.platform === 'win32').each(['received', 'pending'])(
     expect(daemon.host.isAlive(resumed.terminal.id)).toBe(true);
     expect(daemon.sessions.geminiMessages.pending(a.id)?.state).toBe('uncertain');
     await resumed.status('a');
+    if (report === 'pending') {
+      await expect(archive()).rejects.toThrow(/Antigravity/);
+      await resumed.status('a');
+    }
     await archive();
     expect(a.session().state).toBe('archived');
   },
