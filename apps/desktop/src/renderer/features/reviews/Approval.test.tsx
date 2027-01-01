@@ -315,6 +315,38 @@ describe('the advice', () => {
     },
   );
 
+  it.each([
+    ['head', { head: 'new-head' }],
+    ['merge base', { base: 'new-base' }],
+    ['target branch', { pullRequest: reviewPullRequest({ baseRefName: 'release' }) }],
+  ] as const)('requires fresh focus to approve after the %s changes', async (_, change) => {
+    const view = reviewView({ host, advice: advice('ask_owner') });
+    const { client, request, user } = show(view);
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    approve.focus();
+    expect(approve).toHaveFocus();
+
+    const next = { ...view, ...change };
+    act(() => {
+      client.setQueryData(keys.review(view.sessionId), next);
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).not.toHaveFocus());
+    await user.keyboard('{Enter}');
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+
+    screen.getByRole('button', { name: 'Approve' }).focus();
+    await user.keyboard('{Enter}');
+    expect(request).toHaveBeenCalledWith(
+      'reviews.submit',
+      expect.objectContaining({
+        event: 'approve',
+        head: next.head,
+        base: next.base,
+        baseRefName: next.pullRequest.baseRefName,
+      }),
+    );
+  });
+
   it('has no approval for the pull request of the owner, and says Review finished', async () => {
     const pullRequest = reviewPullRequest({ isOwn: true });
     show(reviewView({ host, pullRequest, advice: advice('ask_owner') }));

@@ -5,7 +5,7 @@ import { useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { adviceTitle, isUnsent, linesText } from './review.ts';
+import { adviceTitle, isUnsent, linesText, reviewTargetKey } from './review.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { StaleReview } from './StaleReview.tsx';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
@@ -111,7 +111,7 @@ export function Advice({
         canApprove && (
           <div className={styles.adviceActions}>
             <Button
-              key={pullRequest.baseRefName}
+              key={reviewTargetKey(view)}
               size="sm"
               variant="primary"
               aria-describedby={targetId}

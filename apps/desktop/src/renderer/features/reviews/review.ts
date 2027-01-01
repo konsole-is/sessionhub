@@ -74,6 +74,9 @@ export const isUnsent = (view: ReviewView) =>
   !!suggestedOverall(view) ||
   view.comments.some(({ state }) => state === 'draft' || state === 'proposed');
 
+export const reviewTargetKey = (view: ReviewView) =>
+  [view.head, view.base, view.pullRequest.baseRefName].join(':');
+
 /** True when `text` was written about the diff that `view` shows. */
 export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | 'base'>) =>
   text.head === view.head && text.base === view.base;

@@ -17,6 +17,7 @@ import {
   isCurrent,
   isUnsent,
   overallOf,
+  reviewTargetKey,
   sendable,
   suggestedOverall,
   undecided,
@@ -72,7 +73,7 @@ export function SubmitBar({
   const inTour = use(InTour);
   const submit = useAction();
   const pr = view.pullRequest;
-  const target = [view.head, view.base, pr.baseRefName].join(':');
+  const target = reviewTargetKey(view);
   const [menuTarget, setMenuTarget] = useState<string | null>(null);
   const open = menuTarget !== null;
   if (open && menuTarget !== target) setMenuTarget(null);
