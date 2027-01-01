@@ -80,9 +80,11 @@ function Item({
 }
 
 export function OpenConcerns({
+  path,
   onOpen,
   onOpenPoint,
 }: {
+  path: string | null;
   onOpen: (thread: HostReviewThread) => void;
   onOpenPoint: (id: string) => void;
 }) {
@@ -105,7 +107,9 @@ export function OpenConcerns({
               tone: concern.group === 'needs_you' ? 'attention' : undefined,
             }}
             text={thread ? (thread.comments[0]?.body ?? '') : point.text}
-            current={openThreads?.size === 1 && openThreads.has(concern.id)}
+            current={
+              thread?.path === path && openThreads?.size === 1 && openThreads.has(concern.id)
+            }
             onOpen={() => (thread ? onOpen(thread) : onOpenPoint(concern.id))}
           />
         ))}

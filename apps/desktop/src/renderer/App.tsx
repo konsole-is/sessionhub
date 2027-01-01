@@ -761,6 +761,7 @@ export function App({
         if (!target || target.closest('[role="menu"]')) return;
         if (!key) return;
         if ('move' in key) {
+          if (target.hasAttribute('data-pane-handle')) return;
           if (!key.plain && !input.inTerminal && selectionAt(target)) return;
           // From a terminal, a move never reaches the program, also when it goes nowhere.
           if (!moveFocus(target, key.move, key.plain) && !input.inTerminal) return;

@@ -637,6 +637,7 @@ export function ReviewView({
       setMode(saved.mode);
       setTestPath(saved.testPath);
       setFocusedThread(saved.thread);
+      setOpenThreads(undefined);
       setEntry(saved.overall ? 'overall' : null);
       setScrollTarget(null);
     },
@@ -863,6 +864,7 @@ export function ReviewView({
           <div className={styles.concerns} data-list-scroller>
             <Advice view={view} onWrite={writeReview} />
             <OpenConcerns
+              path={path}
               onOpen={openHostThread}
               onOpenPoint={(id) => onOpenReviews?.({ kind: 'concerns', ids: [id] })}
             />

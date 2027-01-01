@@ -5164,6 +5164,32 @@ describe('App side column of the terminal', () => {
 
   const preview = () => screen.getByRole('status', { name: 'Session panel' });
 
+  it('lets the divider use Shift and the arrows to resize Git in large steps', async () => {
+    withPhasesAndShell();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    const divider = screen.getByRole('separator', { name: 'Session panel width' });
+    Object.defineProperty(divider.parentElement!, 'clientWidth', { value: 1000 });
+    act(() => divider.focus());
+    const before = Number(divider.getAttribute('aria-valuenow'));
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(divider).toHaveFocus();
+    expect(divider).toHaveAttribute('aria-valuenow', String(before + 6));
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(divider).toHaveAttribute('aria-valuenow', String(before));
+  });
+
+  it('moves down from Navigation to the active Git filter', async () => {
+    withPhasesAndShell();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    const issues = screen.getByRole('radio', { name: 'Issues' });
+    await user.click(issues);
+    await user.click(screen.getByRole('tab', { name: 'Navigation' }));
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(issues).toHaveFocus();
+  });
+
   it('keeps the project plan in Git before the session reports any phases', async () => {
     const project = projectView({ sessionIds: ['s1'] });
     const current = session({ projectId: project.project.id });
@@ -5773,6 +5799,42 @@ describe('App: starting a session', () => {
 
   const pickReview = (...args: Parameters<typeof setupReview>) =>
     chooseReview(setupReview(...args));
+
+  it('returns from Navigation to the selected review page', async () => {
+    setupReview(async () => reviewed, false, [reviewed]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
+    const others = await screen.findByRole('tab', { name: 'Everyone else' });
+    await user.click(others);
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Navigation' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(others).toHaveFocus();
+  });
+
+  it('clears the current concern when Back restores another file', async () => {
+    const other = hostThread({ path: 'backoff.go', line: 5 });
+    setupReview(
+      async () => reviewed,
+      false,
+      [reviewed],
+      undefined,
+      () => ({
+        ...concerns([other, 'needs_you']),
+        workspace: workspace({
+          changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])],
+        }),
+      }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+    const concern = screen.getByRole('button', { name: /backoff.go · line 5/ });
+    await user.click(concern);
+    expect(concern).toHaveAttribute('aria-current', 'true');
+    press({ key: 'Backspace', code: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(concern).not.toHaveAttribute('aria-current', 'true'));
+  });
 
   it('leaves new comments unseen while the start of another review covers them', async () => {
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);

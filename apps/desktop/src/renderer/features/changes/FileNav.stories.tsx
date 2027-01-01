@@ -105,7 +105,15 @@ function List({ workspaces, width }: { workspaces: Workspace[]; width: number })
     path: 'packages/daemon/src/agents/agent-models.ts',
   });
   return (
-    <div style={{ display: 'grid', width, maxWidth: '100%', height: '100%' }}>
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: 'minmax(0, 1fr)',
+        width,
+        maxWidth: '100%',
+        height: '100%',
+      }}
+    >
       <FileNav
         byPullRequest
         workspaces={workspaces}
