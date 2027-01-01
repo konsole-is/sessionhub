@@ -190,6 +190,8 @@ export interface PhaseItem {
 export interface Phase {
   title: string;
   state: PhaseState;
+  /** Sessionhub updates this phase from the pull request. Older reports have no marker. */
+  fromReview?: true;
   note?: string | undefined;
   /** As in a step. */
   links?: PhaseLink[] | undefined;

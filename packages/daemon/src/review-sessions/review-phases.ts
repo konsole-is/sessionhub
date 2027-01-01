@@ -2,6 +2,7 @@ import type { ApprovalWait, Phase, ReviewTurn } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, type Moment } from './approval.ts';
 import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
+import { concernsOf } from './concerns.ts';
 import { approvalCounts, isFollowed } from './following.ts';
 import { reviewEvents } from './review-events.ts';
 
@@ -48,7 +49,7 @@ export function reviewProgress(
   const turn = reviewTurn(review, moment, wait);
   const calls = attentionOf(review, moment);
   const steps = new Map<string, string>();
-  for (const phase of [...previous, ...reported]) {
+  for (const phase of [...previous.filter((phase) => phase.fromReview), ...reported]) {
     if (phase.stepId) steps.set(phase.title, phase.stepId);
     if (!isEnd(phase)) continue;
     for (const [title, label] of skipped) {
@@ -67,15 +68,20 @@ export function reviewProgress(
       }
     }
   }
-  const active = phases.find(({ state }) => state === 'doing' || state === 'waiting');
-  for (const old of previous) {
-    if (isEnd(old) || skipped.has(old.title)) continue;
-    if (old.note || old.items || old.stepId || old.links || old.pullRequest)
-      phases.push({ ...old, state: old.stepId ? (active?.state ?? 'done') : 'done' });
-  }
   for (const phase of phases) {
+    phase.fromReview = true;
     const stepId = steps.get(phase.title);
     if (stepId) phase.stepId = stepId;
+  }
+  const active = phases.find(({ state }) => state === 'doing' || state === 'waiting');
+  for (const old of previous) {
+    if (old.fromReview || !(old.note || old.items || old.stepId || old.links || old.pullRequest))
+      continue;
+    const saved: Phase = { ...old, state: old.stepId ? (active?.state ?? 'done') : 'done' };
+    if (isEnd(old) || skipped.has(old.title)) saved.title = `Earlier review (${old.title})`;
+    if (!active && old.items) saved.items = old.items.map((item) => ({ ...item, state: 'done' }));
+    else if (old.items?.some((item) => item.state === 'waiting')) saved.state = 'waiting';
+    phases.push(saved);
   }
   return { turn, calls, phases };
 }
@@ -120,7 +126,10 @@ function reviewPhases(
   const needsOwner = calls.length > 0 || moment.unsent.suggestions > 0;
   const phases = [first, author, changes, approve];
   const writing = moment.unsent.comments > 0;
-  const ready = !needsOwner && !writing && (turn === 'approved' || wait === null);
+  // The host can keep the owner's approval even after a later review asks for a fix.
+  const openConcern =
+    turn === 'approved' && concernsOf(review, moment).some(({ group }) => group !== 'settled');
+  const ready = !needsOwner && !writing && !openConcern && (turn === 'approved' || wait === null);
   if (!review.isOwn && !checking && (ready || advice?.outcome === 'approve')) {
     if (turn === 'approved') approve.state = approvalCounts(review) ? 'done' : 'doing';
     else approve.state = wait === null ? 'doing' : 'waiting';

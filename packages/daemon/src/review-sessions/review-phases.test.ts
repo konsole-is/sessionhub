@@ -204,37 +204,48 @@ describe('the phases of a review session', manyGitCommands, () => {
     ]);
   });
 
-  it('keeps an older review note, links, decisions and project step on upgrade', async () => {
-    const { daemon, client } = world.env;
-    const id = world.session.id;
-    const old = {
-      title: 'Review #1',
-      state: 'doing' as const,
-      note: 'Check the old format.',
-      links: [{ kind: 'file' as const, path: 'changed.txt' }],
-      items: [{ title: 'Keep blank rows?', state: 'waiting' as const }],
-    };
-    daemon.store.setStatus(id, 'Export changes.', [old], null);
-    const project = await client.request('projects.create', { name: 'Export', fromSessionId: id });
-    const step = () => daemon.projects.get(project.id).steps[0]!;
-    daemon.reviewSessions.reviewChanged(id, daemon.projects);
-    await report();
-    expect((await status()).phases).toContainEqual(
-      expect.objectContaining({
-        note: old.note,
-        links: old.links,
-        items: old.items,
-        stepId: step().id,
-      }),
-    );
-    await poll([], {
-      reviews: {
-        nodes: [world.ownReview('R_1', 'APPROVED', world.env.repo.head, new Date().toISOString())],
-      },
-    });
-    await status();
-    expect(step().state).toBe('done');
-  });
+  it.each(['Review #1', 'Review the pull request', 'Review changes'])(
+    'keeps earlier notes, decisions and project links for "%s" on upgrade',
+    async (title) => {
+      const { daemon, client } = world.env;
+      const id = world.session.id;
+      const old = {
+        title,
+        state: 'doing' as const,
+        note: 'Check the old format.',
+        links: [{ kind: 'file' as const, path: 'changed.txt' }],
+        items: [{ title: 'Keep blank rows?', state: 'waiting' as const }],
+      };
+      daemon.store.setStatus(id, 'Export changes.', [old], null);
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: id,
+      });
+      const step = () => daemon.projects.get(project.id).steps[0]!;
+      daemon.reviewSessions.reviewChanged(id, daemon.projects);
+      await report();
+      expect((await status()).phases).toContainEqual(
+        expect.objectContaining({
+          note: old.note,
+          links: old.links,
+          items: old.items,
+          stepId: step().id,
+        }),
+      );
+      await poll([], {
+        reviews: {
+          nodes: [
+            world.ownReview('R_1', 'APPROVED', world.env.repo.head, new Date().toISOString()),
+          ],
+        },
+      });
+      expect((await status()).phases.flatMap((phase) => phase.items ?? [])).toContainEqual({
+        title: 'Keep blank rows?',
+        state: 'done',
+      });
+      expect(step().state).toBe('done');
+    },
+  );
 
   it('lets a review in an existing project link its phase to a free step', async () => {
     const { daemon, client } = world.env;
@@ -322,6 +333,17 @@ describe('the phases of a review session', manyGitCommands, () => {
 describe('the phases of autoreview', manyGitCommands, () => {
   const pr = autoreview();
   const { report, phases } = reports(pr.world);
+
+  it('keeps waiting for a fix if a new review finds a problem after the owner approved', async () => {
+    await report();
+    await pr.approveAsOwner();
+    pr.alter({ reviewDecision: 'APPROVED' });
+    await pr.push('one\nTHREE\nthree\n');
+    await pr.propose('This never ends.');
+    await pr.assess({ outcome: 'wait', reason: 'The author must fix the loop.' });
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    expect((await pr.world.view()).approval?.waitsOn).toBe('approved');
+  });
 
   it('updates the phase if the agent starts after the terminal opens', async () => {
     await report();
