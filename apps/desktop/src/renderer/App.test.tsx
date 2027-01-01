@@ -4648,6 +4648,53 @@ describe('App phase links', () => {
     expect(scroll).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])(
+    'opens and reveals a PR file on the first visit to Changes with the review pending: %s',
+    async (pending) => {
+      const current = session({
+        review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+      });
+      const view = reviewView({
+        sessionId: current.id,
+        workspace: workspace({
+          changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])],
+        }),
+      });
+      const result = Promise.withResolvers<typeof view>();
+      const height = vi
+        .spyOn(Element.prototype, 'scrollHeight', 'get')
+        .mockImplementation(function (this: Element) {
+          return this.hasAttribute('data-list-scroller') ? 1400 : 0;
+        });
+      onTestFinished(() => {
+        height.mockRestore();
+      });
+      setup([current], {
+        'overview.get': () => ({
+          ...withLinks([{ kind: 'file', path: 'backoff.go' }]),
+          session: current,
+        }),
+        'reviews.get': () => (pending ? result.promise : view),
+        'files.locate': () => [{ root: '/work/widgets-api', path: 'backoff.go' }],
+        'files.read': () => ({ content: 'working copy' }),
+      });
+      const scroll = vi.fn();
+      const before = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = scroll;
+      onTestFinished(() => {
+        Element.prototype.scrollIntoView = before;
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
+      await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+      await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
+      await act(async () => result.resolve(view));
+      const row = await screen.findByRole('button', { name: /backoff.go/, current: true });
+      await waitFor(() => expect(scroll.mock.contexts).toContain(row));
+      expect(screen.queryByRole('main', { name: 'File reader' })).not.toBeInTheDocument();
+    },
+  );
+
   it('reads a file outside the pull request from review Phases and keeps PR files in Changes', async () => {
     const current = session({
       review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },

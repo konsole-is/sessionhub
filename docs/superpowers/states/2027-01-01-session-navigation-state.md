@@ -24,3 +24,5 @@ Round four reviewed 0d050906. Back restores the scroll position in Phases. Files
 Round five reviewed 25bae457. Shift+Up from a navigation tab reaches the session tabs, and Shift+Down from Phases uses the same focus order as Terminal. The Git list waits until it is visible to show a linked item. No findings were declined.
 
 Round six reviewed bcaca139. A pending file selection waits until both Changes and the list are visible. A phase link to a file outside the review opens the file reader. Changed files and their tests open in the review. No findings were declined.
+
+Round seven reviewed 2fa141c3. Phase links wait for the review to load. The file list reveals a linked file on the first visit if the list overflows. Settings names the shortcut for cycling the session panel. No findings were declined.

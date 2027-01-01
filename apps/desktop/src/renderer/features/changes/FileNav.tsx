@@ -945,13 +945,17 @@ export function FileNav({
     focusRow.current = null;
   });
   const visible = useContext(NavigationVisible);
-  const revealed = useRef(reveal);
+  const revealed = useRef<number | null>(null);
   useEffect(() => {
     if (!visible || revealed.current === reveal) return;
+    const first = revealed.current === null;
     revealed.current = reveal;
-    nav.current
-      ?.querySelector('[data-file-key][aria-current="true"]')
-      ?.scrollIntoView({ block: 'nearest' });
+    if (!reveal) return;
+    const list = nav.current?.querySelector<HTMLElement>('[data-list-scroller]');
+    if (!list || (first && list.scrollHeight <= list.clientHeight)) return;
+    list
+      .querySelector('[data-file-key][aria-current="true"]')
+      ?.scrollIntoView?.({ block: 'nearest' });
   }, [reveal, visible]);
   // The folder whose next file opens when its files arrive, unless the owner goes elsewhere first.
   const openNext = useRef<{

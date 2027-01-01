@@ -1,5 +1,6 @@
 import { useCallback, useContext, useId, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@sessionhub/protocol';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
@@ -13,7 +14,7 @@ import type { NavigationSide } from '../terminal/SideColumn.tsx';
 import { NavigationContext } from './NavigationLayout.tsx';
 import { PanelWidths, usePanelWidths } from './panelWidth.ts';
 import { requestsFor } from '../overview/AgentRequest.tsx';
-import { useGit, useOverview, useReview, useSessions } from '../../api/queries.ts';
+import { keys, useGit, useOverview, useReview, useSessions } from '../../api/queries.ts';
 import { ChangesView } from '../changes/ChangesView.tsx';
 import { GitView } from '../git/GitView.tsx';
 import type { GitTarget, OpenGit } from '../git/target.ts';
@@ -190,7 +191,8 @@ export function SessionView({
   const items = useGit(session.id).data?.items ?? [];
   const { data: sessions = [] } = useSessions();
   const waiting = waitingCount(signalingItems(items, session.id, sessions));
-  const review = useReview(session.id, isReview).data;
+  const client = useQueryClient();
+  const { data: review, refetch: loadReview } = useReview(session.id, isReview);
   const inReviews = review ? waitingIn(review) : { count: 0, label: '' };
   const { data: overview, isPending: overviewPending } = useOverview(session.id);
   const hiddenRequest =
@@ -231,12 +233,14 @@ export function SessionView({
   });
 
   const reader = useContext(SharedFileContext);
-  const openPhaseFile = (path: string) => {
-    if (isReview && reader && (!review || !reviewFile(review, path))) {
-      reader.open({ path, line: null });
-      return;
-    }
-    onOpenFile?.(path);
+  const openReviewFile = async (path: string) => {
+    const source = document.activeElement;
+    const latest =
+      client.getQueryData<typeof review>(keys.review(session.id)) ??
+      (await loadReview({ cancelRefetch: false })).data;
+    if (!source?.isConnected || source !== document.activeElement) return;
+    if (latest && reviewFile(latest, path)) onOpenFile?.(path);
+    else reader?.open({ path, line: null });
   };
   const phases = overview?.status?.phases;
   const choices = useState<Map<string, boolean>>(new Map());
@@ -278,7 +282,7 @@ export function SessionView({
               sessionId: session.id,
               cwd: session.cwd,
               asked: overview?.artifactRequest,
-              onOpenFile: onOpenFile && openPhaseFile,
+              onOpenFile: isReview && reader ? (path) => void openReviewFile(path) : onOpenFile,
               onOpenGitItem: !isReview && onOpenGit ? (url) => onOpenGit({ url }) : undefined,
             })}
           />
