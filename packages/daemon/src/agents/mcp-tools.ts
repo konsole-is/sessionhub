@@ -32,6 +32,7 @@ import type { ThreadService } from '../sessions/thread-service.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { toBriefing, toBriefingArgs } from '../review-sessions/briefing.ts';
 import { isReviewSession } from '../review-sessions/is-review-session.ts';
+import type { ReviewService } from '../review/review-service.ts';
 import { hearsOfMerges } from '../review/takes-input.ts';
 import { proposeComments, type ProposalRow } from '../review-sessions/proposals.ts';
 import type { ProjectService } from '../projects/project-service.ts';
@@ -71,8 +72,8 @@ export interface McpToolsOptions {
   dropDone?: (sessionId: string) => void;
   /** Whether sessionhub reads pull requests, so that it can find a merge. */
   readsPullRequests?: () => boolean;
-  /** The open pull requests of the session whose news goes to another session, as labels. */
-  toldToOthers?: (sessionId: string) => string[];
+  /** The open pull requests of the session whose news goes to another session. */
+  toldToOthers?: ReviewService['toldToOthers'];
   /**
    * The states that the code hosts give now for the unmerged pull requests of the session, by URL.
    * The check of "done" uses the stored state of a pull request without an entry.
@@ -224,7 +225,7 @@ export class McpTools {
   private readonly themes: McpToolsOptions['themes'];
   private readonly dropDone: (sessionId: string) => void;
   private readonly readsPullRequests: () => boolean;
-  private readonly toldToOthers: (sessionId: string) => string[];
+  private readonly toldToOthers: ReviewService['toldToOthers'];
   private readonly pullRequestStates: NonNullable<McpToolsOptions['pullRequestStates']>;
   private readonly storeProposals: McpToolsOptions['storeProposals'];
   private readonly updateDiscussed: McpToolsOptions['updateDiscussed'];
@@ -360,8 +361,25 @@ export class McpTools {
     if (!this.readsPullRequests() || !hearsOfMerges(this.store, this.sessions, session))
       return ` sessionhub cannot tell this session when a pull request merges. If you wait for a merge ${askInstead}`;
     const others = this.toldToOthers(session.id);
-    if (others.length === 0) return '';
-    return ` Another session also has ${others.join(', ')}, and sessionhub tells only that session about a merge. If you wait for that merge ${askInstead}`;
+    // Only a direct child can send this session a message.
+    const reports = ({ sessionId: id, hears }: (typeof others)[number]) => {
+      const owner = this.store.getSession(id);
+      return (
+        hears && owner?.parentId === session.id && hearsOfMerges(this.store, this.sessions, owner)
+      );
+    };
+    const labels = (ofChild: boolean) =>
+      others
+        .filter((other) => reports(other) === ofChild)
+        .map(({ label }) => label)
+        .join(', ');
+    const [children, rest] = [labels(true), labels(false)];
+    return [
+      children &&
+        ` A child session works on ${children}, and sessionhub tells only that session about a merge. It sends you a message when its work is finished.`,
+      rest &&
+        ` Another session also has ${rest}, and sessionhub tells only that session about a merge. If you wait for that merge ${askInstead}`,
+    ].join('');
   }
 
   /**

@@ -8,6 +8,9 @@ export interface ChangeEvent {
   checks?: true;
 }
 
+/** The line that tells the owner of a review that asks for changes on the pull request `name`. */
+export const changesRequestedText = (name: string) => `${name}: a reviewer requested changes`;
+
 /**
  * What changed between two snapshots that the owner wants to hear about. Nothing for the
  * first snapshot (`before` is null).
@@ -35,7 +38,7 @@ export function describeChanges(
       events.push({ text: `${name} was approved`, tone: 'done', attention: false });
     if (after.reviewDecision === 'changes_requested') {
       events.push({
-        text: `${name}: a reviewer requested changes`,
+        text: changesRequestedText(name),
         tone: 'attention',
         attention: true,
       });

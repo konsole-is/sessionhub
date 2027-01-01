@@ -952,7 +952,7 @@ export class ReviewSessionService {
   }
 
   /** Whether what the agent of the review session waits for is over. */
-  private isOver({ id, state, attention, attentionKind, waitingSince }: Session): boolean {
+  isOver({ id, state, attention, attentionKind, waitingSince }: Session): boolean {
     const review = this.store.review(id);
     const end = review && endOf(review);
     if (state === 'waiting')

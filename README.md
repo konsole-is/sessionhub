@@ -28,7 +28,7 @@ To start a tour, open **Settings** > **General** > **Walkthrough**. If no sessio
 
 ## Projects
 
-A project groups the sessions that work toward one goal, also across repositories, and holds one plan of steps. To make one, click + next to Projects in the sidebar, or choose New project from this session in the More menu of a session. Each phase of that session becomes a step that it holds. To add a session, choose Add to project in its More menu.
+A project groups the sessions that work toward one goal, also across repositories, and holds one plan of steps. To make one, click + next to Projects in the sidebar, or choose New project from this session in the More menu of a session. Each phase of that session becomes a step that it holds. To add a session, choose Add to project in its More menu. To change the name of a project, right-click it in the sidebar and choose **Rename project**. The More menu of the project page has the same action.
 
 The agents of a project read the plan and link their phases to its steps, so each step shows who works on it and how far it is. An agent can propose a change to the plan. If the change touches a step that another session holds, it waits until you confirm it with a reason or drop it. Click a project in the sidebar to see its summary, plan, repositories and the changes that wait for you.
 
@@ -47,6 +47,22 @@ Choose **Accept** or **Reject** for the entire proposal, with an optional commen
 Sessionhub reminds an agent to record a change after you answer its question or it opens a pull request. Before a session with steps is done, its agent must also say for each linked requirement and decision whether the work changed it. The Done card shows these answers.
 
 To keep an original sketch for reference, open the project's **Artifacts** tab and choose **Share file**. Sessionhub saves a copy that survives edits to the original. Choose **Share new version** to add another copy while keeping earlier versions. Files you share only in a session stay in that session.
+
+### Start work automatically
+
+Autopilot starts independent steps in parallel as the plan changes. For example, to start a parser and a guide in separate sessions, leave them ungrouped and follow these steps.
+
+1. Open the project's **Overview**. Under **Plan**, open **Autopilot settings**. Leave **Active session limit** at two if both slots are free.
+2. Open **Dependencies** under each step. If each says **No prerequisites**, choose **Confirm dependencies** for each. If the project has several repositories, select a **Repository** for each step before you confirm. With one repository, Sessionhub uses it automatically.
+3. Choose **Start autopilot**. Each new session uses your default agent in a separate Git worktree. Steps grouped together can share a session in the same repository.
+
+If the guide needs the parser first, ask your agent to record that dependency. Check the list again after a change. Autopilot skips steps with unconfirmed dependencies and waits for every prerequisite to finish. A later phase can start before an earlier one finishes. Only the recorded dependencies make a step wait.
+
+An agent that discovers a missing prerequisite can update the plan and wait for it. Autopilot resumes that session when its prerequisites are done. A question for you stays open while other steps continue. Manual sessions at work count toward the limit, but you can still start work by hand. **Pause autopilot** prevents new automatic starts and resumes. Running sessions continue. Choose **Start autopilot** to turn it back on.
+
+Set **Default autopilot prompt** in **Settings** > **Agents** > **Instructions**. To replace it for one project, open **Autopilot settings**, clear **Use default** and edit **Project prompt**. Leave the field empty to give that project no extra instructions. Select **Use default** to follow the current default again. Choose **Save changes** while paused or **Save and retry failed starts** while autopilot is on. Prompt changes apply only to new automatic sessions.
+
+If a start fails, fix the problem shown in the plan and choose **Retry failed starts**. After a restart, **Needs you** can warn that an agent hasn't confirmed a turn. Sessionhub holds the slot to avoid sending the same task twice. Check the agent's terminal. Send a prompt yourself only if the agent is running, idle and has no queued work. If the agent has exited, check for unfinished jobs before choosing **Stop** in the session's **More** menu to release the slot.
 
 ## Zoom
 

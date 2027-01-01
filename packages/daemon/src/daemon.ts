@@ -289,6 +289,7 @@ export class Daemon {
       forgetFeedback: () => this.reviews.sessionArchived(),
       claimWorktrees: (session) => this.worktrees.claim(session),
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
+      isReviewWaitOver: (session) => this.reviewSessions.isOver(session),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
       shellStateDir: join(this.paths.runtimeDir, 'shells'),
       cliCommand: this.cliCommand,
@@ -1469,6 +1470,7 @@ export class Daemon {
       'projects.setAutopilot': (params) => this.projects.setAutopilot(params),
       'projects.waiting': ({ projectIds }) => this.projects.waiting(projectIds),
       'projects.create': (params) => this.projects.create(params),
+      'projects.rename': ({ projectId, name }) => (this.projects.rename(projectId, name), null),
       'projects.changePlan': (params) => this.projects.changePlan(params),
       'projects.confirmChange': ({ changeId, reason }) =>
         this.projects.confirmChange(changeId, reason),

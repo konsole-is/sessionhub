@@ -24,6 +24,7 @@ export type ProjectEventBody =
   | { kind: 'discussion.changed'; decisionId: string; comments: DecisionComment[] }
   | { kind: 'file.shared'; file: ProjectFile }
   | { kind: 'project.made'; name: string; ownerId: string }
+  | { kind: 'project.renamed'; name: string }
   | { kind: 'autopilot.changed'; settings: Omit<ProjectAutopilot, 'failures'> }
   | { kind: 'autopilot.failed'; failure: ProjectAutopilot['failures'][number] }
   | { kind: 'session.joined'; sessionId: string }
@@ -105,6 +106,8 @@ export function applyEvent(state: ProjectState | null, event: ProjectEvent): Pro
 /** The state after the body, or the same object when the body changes nothing it knows. */
 function applyBody(state: ProjectState, body: ProjectEventBody, by: string | null): ProjectState {
   switch (body.kind) {
+    case 'project.renamed':
+      return { ...state, project: { ...state.project, name: body.name } };
     case 'autopilot.changed':
       return {
         ...state,

@@ -18,7 +18,7 @@ import {
   useStarts,
   type StartRequest,
 } from './features/launcher/starts.ts';
-import { DeleteProjectDialog } from './features/projects/ProjectDialogs.tsx';
+import { DeleteProjectDialog, RenameProjectDialog } from './features/projects/ProjectDialogs.tsx';
 import { showsItem, type ProjectPlace, type ProjectTarget } from './features/projects/place.ts';
 import { ProjectView } from './features/projects/ProjectView.tsx';
 import { RestartDialog } from './features/restart/RestartDialog.tsx';
@@ -141,20 +141,17 @@ export function App({
     [starts.list, sessions],
   );
   const grouped = useMemo(() => {
-    const running = shownStarts.filter((start) => start.error === null);
+    const pending = shownStarts.filter((start) => start.error === null && start.review);
     // The daemon can list a session before it answers the request. Its start row stands for it, also
     // when the request failed and the list is from before that.
-    const groups = groupSessions(
-      sessions.filter(({ startId }) => !startId || !shownStarts.some(({ key }) => key === startId)),
+    return groupSessions(
+      sessions.filter(
+        ({ startId, review, repository }) =>
+          (!startId || !shownStarts.some(({ key }) => key === startId)) &&
+          !pending.some((start) => sameReview(start, review, repository?.path)),
+      ),
       projects,
     );
-    const pending = running.filter((start) => start.review);
-    if (!pending.length) return groups;
-    const reviews = groups.reviews.filter(
-      (session) =>
-        !pending.some((start) => sameReview(start, session.review, session.repository?.path)),
-    );
-    return { ...groups, reviews };
   }, [sessions, projects, shownStarts]);
   // A daemon without projects leaves projectId out of each session.
   const projectsSupported =
@@ -193,6 +190,7 @@ export function App({
   // The project that the project view shows.
   const [projectId, setProjectId] = useState<string | null>(null);
   const sessionActions = useRef<SessionActions>(null);
+  const [renaming, setRenaming] = useState<Project | null>(null);
   const [deleting, setDeleting] = useState<Project | null>(null);
   const [launcher, setLauncher] = useState<'session' | 'review' | null>(null);
   const [restartOpen, setRestartOpen] = useState(false);
@@ -1007,6 +1005,7 @@ export function App({
               onSelect={select}
               selectedProjectId={view === 'project' ? projectId : null}
               onOpenProject={openProject}
+              onRenameProject={setRenaming}
               onDeleteProject={setDeleting}
               projectsSupported={projectsSupported}
               onOpenNotice={(notice) => openNotice(notice.source, notice.id)}
@@ -1054,6 +1053,7 @@ export function App({
                 target={projectTarget}
                 onDropTarget={() => setProjectTarget(null)}
                 onShow={readShownNotices}
+                onRenameProject={setRenaming}
                 onDeleteProject={setDeleting}
                 onOpenGitItem={(sessionId, url) => {
                   select(sessionId);
@@ -1167,6 +1167,7 @@ export function App({
               onClose={closeFile}
             />
           )}
+          {renaming && <RenameProjectDialog project={renaming} onClose={() => setRenaming(null)} />}
           {deleting && (
             <DeleteProjectDialog
               project={deleting}

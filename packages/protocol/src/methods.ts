@@ -219,7 +219,8 @@ export interface Methods {
   'sessions.archiveEnded': { params: { sessionIds: string[] }; result: number };
   /**
    * Moves each done session from the Done group of the sidebar to the Ended group, and
-   * returns how many it moved. It stops a done session that is still open.
+   * returns how many it moved. It stops a done session that is still open. An open review whose
+   * pull request merged or closed is done too, and moves to the Stopped group of the reviews.
    */
   'sessions.clearDone': { params: { sessionIds: string[] }; result: number };
   'sessions.retryDelivery': { params: { sessionId: string; id: string }; result: null };
@@ -803,6 +804,8 @@ export interface Methods {
   };
   /** With `fromSessionId`, that session joins, and each of its phases becomes a step that it holds. */
   'projects.create': { params: { name: string; fromSessionId?: string }; result: Project };
+  /** Only the owner can rename a project. The name follows the rules of `projects.create`. */
+  'projects.rename': { params: { projectId: string; name: string }; result: null };
   /** `sessionId` is the asking session, absent for the app. */
   'projects.changePlan': {
     params: { projectId: string; changes: PlanChange[]; reason?: string; sessionId?: string };

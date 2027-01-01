@@ -97,7 +97,7 @@ describe('groupSessions', () => {
       active: [],
       done: [],
       ended: [],
-      reviews: [],
+      reviews: { active: [], done: [], stopped: [] },
     });
   });
 
@@ -205,34 +205,92 @@ describe('groupSessions', () => {
 describe('review sessions', () => {
   const review = { slug: 'o/r', number: 7, title: 'Fix the lease', author: 'sam' };
 
+  const report = { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null };
+  const reviewIds = (sessions: Session[]) => {
+    const { active, done, stopped } = groupSessions(sessions).reviews;
+    const ids = (group: Session[]) => group.map((item) => item.id);
+    return { active: ids(active), done: ids(done), stopped: ids(stopped) };
+  };
+
   it('lists a review session only under reviews, live or ended', () => {
     const grouped = groupSessions([
       session('plain'),
       session('live', { review, createdAt: 1 }),
-      session('done', { review, state: 'ended', endedAt: 2, createdAt: 2 }),
+      session('finished', { review, done: report, createdAt: 2 }),
+      session('ended', { review, state: 'ended', endedAt: 2, createdAt: 3 }),
     ]);
     expect(grouped.active.map((group) => group.session.id)).toEqual(['plain']);
+    expect(grouped.done).toEqual([]);
     expect(grouped.ended).toEqual([]);
-    expect(grouped.reviews.map((item) => item.id)).toEqual(['live', 'done']);
   });
 
-  it('keeps review sessions in the order they started, whatever their state', () => {
-    const grouped = groupSessions([
-      session('second', { review, createdAt: 2, state: 'needs_you' }),
-      session('first', { review, createdAt: 1, state: 'ended', endedAt: 5 }),
+  it('keeps active and done reviews in the order they started, whatever their state', () => {
+    expect(
+      reviewIds([
+        session('second', { review, createdAt: 2, state: 'needs_you' }),
+        session('first', { review, createdAt: 1 }),
+        session('done second', { review, createdAt: 4, done: { ...report, at: 1 } }),
+        session('done first', { review, createdAt: 3, done: { ...report, at: 9 } }),
+      ]),
+    ).toEqual({ active: ['first', 'second'], done: ['done first', 'done second'], stopped: [] });
+  });
+
+  it('lists stopped reviews with the latest ended first', () => {
+    expect(
+      reviewIds([
+        session('earlier', { review, state: 'ended', endedAt: 1 }),
+        session('later', { review, state: 'ended', endedAt: 2 }),
+      ]).stopped,
+    ).toEqual(['later', 'earlier']);
+  });
+
+  it('keeps a review that its agent reported done under done until the owner clears it', () => {
+    expect(
+      reviewIds([
+        session('open', { review, done: report }),
+        session('ended', { review, done: report, state: 'ended', createdAt: 1 }),
+        session('cleared', { review, done: { ...report, clearedAt: 2 }, state: 'ended' }),
+      ]),
+    ).toEqual({ active: [], done: ['open', 'ended'], stopped: ['cleared'] });
+  });
+
+  it.each(['merged', 'closed'] as const)(
+    'lists a review whose pull request is %s under done while it is open, then under stopped',
+    (ended) => {
+      const over = { ...review, ended };
+      expect(
+        reviewIds([
+          session('open', { review: over }),
+          session('stopped', { review: over, state: 'ended' }),
+          session('reopened', {
+            review: over,
+            done: { ...report, clearedAt: 2 },
+            createdAt: 1,
+          }),
+        ]),
+      ).toEqual({ active: [], done: ['open', 'reopened'], stopped: ['stopped'] });
+    },
+  );
+
+  it('keeps a review that works again under active after its pull request merged', () => {
+    const merged = { ...review, ended: 'merged' } as const;
+    expect(reviewIds([session('busy', { review: merged, state: 'working' })]).active).toEqual([
+      'busy',
     ]);
-    expect(grouped.reviews.map((item) => item.id)).toEqual(['first', 'second']);
   });
 
   it('leaves archived review sessions out', () => {
-    const grouped = groupSessions([session('gone', { review, state: 'archived' })]);
-    expect(grouped.reviews).toEqual([]);
+    expect(reviewIds([session('gone', { review, state: 'archived' })])).toEqual({
+      active: [],
+      done: [],
+      stopped: [],
+    });
   });
 
   it('treats a session without a review, also null, as a plain session', () => {
     const grouped = groupSessions([session('old'), session('new', { review: null, createdAt: 1 })]);
     expect(grouped.active.map((group) => group.session.id)).toEqual(['old', 'new']);
-    expect(grouped.reviews).toEqual([]);
+    expect(grouped.reviews).toEqual({ active: [], done: [], stopped: [] });
   });
 
   it('stands a session that a review session started alone among the active sessions', () => {
@@ -241,13 +299,14 @@ describe('review sessions', () => {
       session('child', { parentId: 'review', createdAt: 1 }),
     ]);
     expect(grouped.active.map((group) => group.session.id)).toEqual(['child']);
-    expect(grouped.reviews.map((item) => item.id)).toEqual(['review']);
+    expect(grouped.reviews.active.map((item) => item.id)).toEqual(['review']);
   });
 
-  it('visits the live review sessions after the active sessions', () => {
+  it('visits the active review sessions after the active sessions', () => {
     const grouped = groupSessions([
       session('review', { review }),
       session('ended review', { review, state: 'ended', createdAt: 1 }),
+      session('done review', { review: { ...review, ended: 'merged' }, createdAt: 2 }),
       session('plain', { createdAt: 2 }),
     ]);
     expect(navigationOrder(grouped)).toEqual(['plain', 'review']);
@@ -393,7 +452,7 @@ describe('projects', () => {
       ],
       [project('p1')],
     );
-    expect(grouped.reviews.map((s) => s.id)).toEqual(['r']);
+    expect(grouped.reviews.active.map((s) => s.id)).toEqual(['r']);
     expect(grouped.projects[0]!.active).toEqual([]);
   });
 
