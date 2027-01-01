@@ -37,6 +37,8 @@ export interface Moment {
   round?: 'failed' | 'pending' | null;
   /** Whether a review of an agent that runs the review goes out now, as `sendsRound` says. */
   sendsRound?: boolean;
+  /** Whether a review of an agent that runs the review waits to go out, as `owesRound` says. */
+  owesRound?: boolean;
 }
 
 export const permissionOf = ({ permission }: Following): ReviewPermission => permission ?? 'ask';

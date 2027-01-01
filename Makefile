@@ -40,6 +40,8 @@ lint: ## Run ESLint and check the formatting.
 	$(PNPM) exec prettier --check .
 
 .PHONY: lint-promises
+# Type-aware ESLint over the workspace passes Node's 2 GiB default heap limit on macOS.
+lint-promises: export NODE_OPTIONS := --max-old-space-size=4096 $(NODE_OPTIONS)
 lint-promises: ## Find promises that nothing awaits or catches (ESLint with type information).
 	$(PNPM) exec eslint --config eslint.promises.config.js .
 

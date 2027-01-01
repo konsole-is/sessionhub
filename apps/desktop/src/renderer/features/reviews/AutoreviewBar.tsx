@@ -12,9 +12,11 @@ export function AutoreviewBar() {
   const { view, agent } = useReviewState();
   const action = useAction();
   const canAutoreview = useFeature('autoreview') ?? false;
+  const canOwnAutoreview = useFeature('autoreview-own') ?? false;
   const { approval, pullRequest, sessionId } = view;
-  if (!canAutoreview || approval?.permission !== 'autoreview') return null;
-  if (pullRequest.isOwn || isEnded(view)) return null;
+  const canRun = pullRequest.isOwn ? canOwnAutoreview : canAutoreview;
+  if (!canRun || approval?.permission !== 'autoreview') return null;
+  if (isEnded(view)) return null;
   return (
     <div className={styles.autoreview} role="group" aria-label="Autoreview" data-part>
       <p>{agent} runs this review.</p>

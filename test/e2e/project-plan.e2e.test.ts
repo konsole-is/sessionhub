@@ -13,6 +13,7 @@ import {
   agentScript,
   gitRepo,
   saveLogOnFailure,
+  scriptAgentStatus,
   startScriptSession,
   startTestDaemon,
   waitFor,
@@ -274,12 +275,31 @@ it('starts independent steps and resumes only the session waiting for a prerequi
     const guide = steps.find((step) => step.title === 'Guide')!;
     const parserId = parser.sessionId!;
     const guideId = guide.sessionId!;
-    const workers = () => Promise.all([session(parserId), session(guideId)]);
+    let workers: Session[] = [];
+    const startup = async ({ id, state, hooksSeen }: Session) => {
+      const step = id === parserId ? parser : guide;
+      const prompt = existsSync(join(daemon.stateDir, id + '.prompts'));
+      const agent = await scriptAgentStatus(daemon, id, 'diagnose').catch(
+        () => 'terminal status unavailable',
+      );
+      return [
+        `${step.title} (${id}) state=${state}`,
+        `agent=${agent}`,
+        `promptReceived=${prompt}`,
+        `hooksSeen=${hooksSeen}`,
+      ].join(', ');
+    };
     await waitFor(
-      async () => (await workers()).every((s) => s.state === 'working'),
-      'steps did not start in parallel',
+      async () => {
+        workers = await Promise.all([session(parserId), session(guideId)]);
+        return workers.every((s) => s.state === 'working');
+      },
+      async () => {
+        const details = await Promise.all(workers.map(startup));
+        return ['steps did not start in parallel', ...details].join('\n');
+      },
     );
-    expect(new Set([cwd, ...(await workers()).map((s) => s.cwd)]).size).toBe(3);
+    expect(new Set([cwd, ...workers.map((s) => s.cwd)]).size).toBe(3);
     for (const id of [parserId, guideId])
       expect(prompts(id)).toEqual([expect.stringContaining(instructions)]);
 

@@ -3,7 +3,9 @@ import { NOT_FOLLOWED } from '../src/review-sessions/following.ts';
 import type { AssessmentInput } from '../src/review-sessions/review-follower.ts';
 import { followedReview } from './followed-review.ts';
 
-type Comment = ReturnType<ReturnType<typeof followedReview>['comment']>;
+type Comment = ReturnType<ReturnType<typeof followedReview>['comment']> & {
+  pullRequestReview?: { id: string } | null;
+};
 
 /** The label of the fake agent, before each text that it sends alone. */
 export const LABEL = '[Fake Autoreview]\n\n';
@@ -12,10 +14,10 @@ export const LABEL = '[Fake Autoreview]\n\n';
  * `followedReview` of a pull request that nobody reviewed yet and that the agent runs. The host
  * keeps the threads, the replies and the comments of the test between two reads.
  */
-export function autoreview() {
+export function autoreview({ isOwn = false }: { isOwn?: boolean } = {}) {
   const world = followedReview();
   const { comment, ownReviews, record, thread } = world;
-  let talks: Map<string, { nodes: Comment[]; resolvedBy: string | null }>;
+  let talks: Map<string, { nodes: Comment[]; resolvedBy: string | null; reviewId: string | null }>;
   let wide: Comment[];
   /** The answer of the host about each submitted review, by its place. */
   let reviews: ReturnType<typeof ownReviews>;
@@ -43,9 +45,10 @@ export function autoreview() {
       );
     world.answer(
       [
-        ...[...talks].map(([id, { nodes, resolvedBy }]) =>
-          thread(id, [...nodes, ...added(id)], resolvedBy),
-        ),
+        ...[...talks].map(([id, { nodes, resolvedBy, reviewId }]) => ({
+          ...thread(id, [...nodes, ...added(id)], resolvedBy),
+          reviewOf: { nodes: reviewId ? [{ pullRequestReview: { id: reviewId } }] : [] },
+        })),
         ...started.map(({ body }, index) => thread(`TP_${index}`, [pending(`CP_${index}`, body)])),
       ],
       {
@@ -82,11 +85,21 @@ export function autoreview() {
     writes = 0;
     sent = 0;
     world.env.daemon.store.updateReview(world.session.id, {
+      ...(isOwn ? { author: 'owner', isOwn: true } : {}),
       reviewedHead: null,
       reviewedBase: null,
       coveredReview: null,
       following: { ...NOT_FOLLOWED, permission: 'autoreview' },
     });
+    if (isOwn) {
+      const known = world.env.host.reviewable.get('acme/widgets#1')!;
+      world.env.host.reviewable.set('acme/widgets#1', {
+        ...known,
+        author: 'owner',
+        viewerIsAuthor: true,
+      });
+      patch = { author: { login: 'owner', __typename: 'User' } };
+    }
     await read();
   });
 
@@ -102,6 +115,7 @@ export function autoreview() {
     for (let index = sent; index < submitted.length; index += 1) {
       const { body, threads, replies } = submitted[index]!;
       patch = { ...patch, ownRequest: null };
+      const reviewId = made[index]!.id;
       reviews.push({
         ...made[index]!,
         body,
@@ -110,11 +124,20 @@ export function autoreview() {
       sent += 1;
       for (const each of threads)
         talks.set(`T_${talks.size + 1}`, {
-          nodes: [written(`C_${talks.size + 1}`, 'owner', each.body)],
+          nodes: [
+            {
+              ...written(`C_${talks.size + 1}`, 'owner', each.body),
+              pullRequestReview: { id: reviewId },
+            },
+          ],
           resolvedBy: null,
+          reviewId,
         });
       for (const [at, reply] of replies.entries())
-        talks.get(reply.threadId)!.nodes.push(written(`A_${index}_${at}`, 'owner', reply.body));
+        talks.get(reply.threadId)!.nodes.push({
+          ...written(`A_${index}_${at}`, 'owner', reply.body),
+          pullRequestReview: { id: reviewId },
+        });
     }
     for (const write of all.slice(writes)) {
       const [what, id] = write.split(' ') as [string, string];
@@ -223,6 +246,37 @@ export function autoreview() {
       world.setFollowing({ headAt: 0 });
       await read();
       return headRefOid;
+    },
+    /** Adds a GitHub review submitted by the owner outside sessionhub. */
+    addAuthorReview: async (id: string, body: string) => {
+      const at = new Date().toISOString();
+      reviews.push({
+        ...world.ownReview(id, 'COMMENTED', world.env.repo.head, at),
+        body,
+      } as (typeof reviews)[number]);
+      await read();
+    },
+    /** Records an already-posted PR comment from `reviews.reply` on the fake host. */
+    syncComment: async (id: string, body: string) => {
+      wide.push(written(id, 'owner', body));
+      await read();
+    },
+    /** Records an already-posted reply from `reviews.reply` on the fake host. */
+    syncReply: async (threadId: string, id: string, body: string) => {
+      talks.get(threadId)!.nodes.push(written(id, 'owner', body));
+      await read();
+    },
+    /** Edits a reply in `threadId` on the fake host. */
+    editReply: async (threadId: string, id: string, body: string) => {
+      const node = talks.get(threadId)!.nodes.find((each) => each.id === id)!;
+      node.body = body;
+      node.lastEditedAt = new Date().toISOString();
+      await read();
+    },
+    /** Adds an existing thread started by `login`, outside autoreview. */
+    addThread: async (id: string, login: string, body: string, reviewId: string | null = null) => {
+      talks.set(id, { nodes: [written(`${id}_0`, login, body)], resolvedBy: null, reviewId });
+      await read();
     },
     concern: async (id: string) =>
       (await world.view()).concerns!.find((concern) => concern.id === id)!,

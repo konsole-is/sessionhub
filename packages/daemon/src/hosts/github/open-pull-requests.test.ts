@@ -83,10 +83,13 @@ describe('GithubHost.openPullRequests', () => {
   it('gives the rows of a renamed repository its current name', async () => {
     const host = new GithubHost(async () => ({
       viewer: { login: 'owner' },
-      r0: repo('Acme/Widgets', [node(3)]),
+      r0: repo('Acme/Widgets', [node(3), node(4, { author: { login: 'Owner' } })]),
     }));
     const read = await host.openPullRequests(['acme/old-widgets']);
-    expect(read.get('acme/old-widgets')).toEqual({ slug: 'acme/widgets', pullRequests: [row(3)] });
+    expect(read.get('acme/old-widgets')).toEqual({
+      slug: 'acme/widgets',
+      pullRequests: [row(3), row(4, { author: 'Owner', isOwn: true })],
+    });
   });
 
   it('asks for at most 25 repositories per query', async () => {

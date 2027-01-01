@@ -67,7 +67,7 @@ export class RoundSender extends AutomaticReviewer {
       .filter(({ kind }) => kind === 'thread')
       .map(({ id, body }) => ({ threadId: id, body }));
     const problem = problemOf(review, due);
-    const isTakenBack = requestsChanges({ ...(problem ? { problem } : {}) });
+    const isTakenBack = !review.isOwn && requestsChanges({ ...(problem ? { problem } : {}) });
     return {
       event: isTakenBack ? 'request_changes' : 'comment',
       state: isTakenBack ? 'changes_requested' : 'commented',
