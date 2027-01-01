@@ -1,4 +1,4 @@
-import type { Phase, ReviewTurn } from '@sessionhub/protocol';
+import type { Phase, PhaseItem, ReviewTurn } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, type Moment } from './approval.ts';
 import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
@@ -19,12 +19,9 @@ function pendingSubmission(review: ReviewRecord) {
   const { submitted, assessment } = review.following;
   if (!submitted || review.hostData.sentReviews.some(({ id }) => id === submitted.id)) return null;
   if (submitted.event === 'request_changes') return submitted.event;
-  return (submitted.head ?? review.reviewedHead) === review.head &&
-    (review.isOwn ||
-      !assessment ||
-      (submitted.event === 'approve' && assessment.outcome === 'approve'))
-    ? submitted.event
-    : null;
+  if ((submitted.head ?? review.reviewedHead) !== review.head) return null;
+  if (submitted.event === 'approve' && assessment && assessment.outcome !== 'approve') return null;
+  return submitted.event;
 }
 
 function reviewDecision(review: ReviewRecord, moment: Moment) {
@@ -44,6 +41,9 @@ export function reviewTurn(
   moment: Moment,
   { wait, pending } = reviewDecision(review, moment),
 ): ReviewTurn | undefined {
+  const { headRefOid } = review.hostData;
+  if (review.endedAt === null && headRefOid && headRefOid !== review.head)
+    return moment.agentRuns ? 'agent' : 'stopped';
   if (!isFollowed(review)) return undefined;
   // An open concern or an earlier approval can hide a change that the agent still has to check.
   if (
@@ -90,15 +90,6 @@ export function reviewProgress(
   const calls = attentionOf(review, moment);
   const steps = new Map<string, string>();
   const automatic = previous.filter((phase) => phase.reviewPhase === 'automatic');
-  const priorApproval = previous.find(
-    (phase) =>
-      phase.reviewPhase !== 'automatic' &&
-      (phase.title === approval || phase.title === earlierApproval) &&
-      phase.stepId &&
-      (phase.reviewPhase === 'linked' ||
-        (phase.reviewBeforeClose?.state ?? phase.state) !== 'done'),
-  );
-  if (priorApproval?.stepId && !review.isOwn) steps.set(approval, priorApproval.stepId);
   for (const phase of [...automatic, ...reported]) {
     if (phase.stepId)
       steps.set(phase.title === waitForClosure ? 'Pull request closed' : phase.title, phase.stepId);
@@ -150,6 +141,29 @@ export function reviewProgress(
       });
     }
   }
+  const skippedApproval = skipped.get(approval)!;
+  let target =
+    phases.find(({ title }) => title === approval) ??
+    end?.items?.find(({ title }) => title === skippedApproval);
+  const moveApproval = (entry: PhaseItem) => {
+    if (
+      review.isOwn ||
+      !entry.stepId ||
+      (entry.title !== approval && entry.title !== earlierApproval)
+    )
+      return false;
+    if (!target && end) {
+      target = { title: skippedApproval, state: 'waiting' };
+      (end.items ??= []).push(target);
+    }
+    if (!target) return false;
+    target.stepId ??= entry.stepId;
+    if (entry.stepId === target.stepId) {
+      delete entry.stepId;
+      entry.state = 'done';
+    } else entry.state = target.state;
+    return true;
+  };
   for (const old of previous) {
     if (old.reviewPhase === 'automatic') continue;
     if (
@@ -173,10 +187,17 @@ export function reviewProgress(
     const stepId = steps.get(saved.title);
     if (stepId) saved.stepId = stepId;
     const update = reported.find(({ title }) => title === saved.title);
-    if (old === priorApproval && !review.isOwn) {
-      delete saved.stepId;
-      delete saved.reviewPhase;
-      if (!saved.note && !saved.items?.length && !saved.links && !saved.pullRequest) continue;
+    if ((before !== 'done' || old.reviewPhase === 'linked') && moveApproval(saved)) {
+      if (saved.stepId) saved.reviewPhase = 'linked';
+      else delete saved.reviewPhase;
+      if (
+        !saved.stepId &&
+        !saved.note &&
+        !saved.items?.length &&
+        !saved.links &&
+        !saved.pullRequest
+      )
+        continue;
     } else if (before === 'waiting' && !old.reviewPhase) {
       if (active && update?.state !== 'done') saved.state = 'waiting';
     } else if (saved.stepId && (before !== 'done' || old.reviewPhase === 'linked')) {
@@ -187,11 +208,13 @@ export function reviewProgress(
       saved.items = old.items.map((item, index) => {
         const change = update?.items?.find(({ title }) => title === item.title);
         const state = reviewBeforeClose?.items[index] ?? item.state;
-        return {
+        const kept: PhaseItem = {
           ...item,
           ...(change?.stepId && { stepId: change.stepId }),
           state: !active || change?.state === 'done' ? 'done' : state,
         };
+        if (state !== 'done') moveApproval(kept);
+        return kept;
       });
       if (saved.items.some((item) => item.state === 'waiting')) saved.state = 'waiting';
       else if (saved.state === 'done') {
@@ -266,14 +289,11 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
 
 function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
   const { hostData, following } = review;
-  const head = hostData.headRefOid ?? review.head;
+  const { headRefOid: head, baseAtClosure } = hostData;
+  if (!head || !baseAtClosure?.mergeBase) return false;
   if (review.isOwn || following.submitted || !approvalCounts({ head, hostData })) return false;
   const { assessment } = following;
-  const { mergeBase: base, name: branch } = hostData.baseAtClosure ?? {
-    mergeBase: review.base,
-    name: review.baseRefName,
-  };
-  if (!base) return false;
+  const { mergeBase: base, name: branch } = baseAtClosure;
   const approved = hostData.sentReviews.findLast(({ state }) => state === 'approved');
   const checked =
     (assessment?.head === head &&

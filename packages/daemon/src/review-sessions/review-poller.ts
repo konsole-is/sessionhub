@@ -272,20 +272,33 @@ export class ReviewPoller {
     const fetched = newReview && (await this.reviews.ensureCommit(review, reviewed));
     const head = commit(detail.headRefOid);
     const open = detail.state === 'open' || detail.state === 'draft';
-    const baseTip = commit(detail.baseRefOid);
+    const previous =
+      detail.state === 'closed' &&
+      review.state === 'closed' &&
+      (!detail.closedAt ||
+        !review.hostData.closedAt ||
+        review.hostData.closedAt === detail.closedAt)
+        ? review.hostData.baseAtClosure
+        : undefined;
+    const baseTip = commit(previous?.tip) ?? commit(detail.baseRefOid);
+    const baseRefName = previous?.name ?? detail.baseRefName;
     const merge = detail.state === 'merged' ? commit(read.status.mergeCommitOid) : null;
     const checkApproval =
       !open &&
       !review.isOwn &&
       [...listed, ...review.hostData.sentReviews].some(({ state }) => state === 'approved');
-    const closure = checkApproval
-      ? {
+    const verified = head && head === review.hostData.headRefOid ? previous?.mergeBase : null;
+    const closure = open
+      ? {}
+      : {
           baseAtClosure: {
-            name: detail.baseRefName,
-            mergeBase: await this.closingBase(review, head, baseTip, merge),
+            name: baseRefName,
+            tip: baseTip,
+            mergeBase:
+              verified ??
+              (checkApproval ? await this.closingBase(review, head, baseTip, merge) : null),
           },
-        }
-      : {};
+        };
     // After a merge, the base branch holds the pull request, so its tip gives no merge base.
     const reviewTip = newReview && detail.state !== 'merged' ? baseTip : null;
     // The next poll takes the review when this one cannot fetch its base.
@@ -296,7 +309,7 @@ export class ReviewPoller {
       const current = this.store.review(review.sessionId);
       if (!current || this.superseded(review.sessionId, start)) return;
       this.takenRead.set(review.sessionId, start.read);
-      const sameBranch = detail.baseRefName === current.baseRefName;
+      const sameBranch = baseRefName === current.baseRefName;
       const patch: Partial<ReviewRecord> = {};
       if (read.title !== current.title) patch.title = read.title;
       if (detail.state !== current.state) patch.state = detail.state;
@@ -323,10 +336,7 @@ export class ReviewPoller {
       };
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
-      else if (
-        !readIsNewer &&
-        (patch.state || head !== current.hostData.headRefOid || checkApproval)
-      ) {
+      else if (!readIsNewer && (patch.state || head !== current.hostData.headRefOid || !open)) {
         const { baseAtClosure: _old, ...stored } = current.hostData;
         patch.hostData = {
           ...stored,
