@@ -629,6 +629,7 @@ export function ReviewView({
           mode,
           testPath,
           thread: focusedThread,
+          openThreads,
           overall: showsOverall,
         }
       : null,
@@ -638,7 +639,7 @@ export function ReviewView({
       setMode(saved.mode);
       setTestPath(saved.testPath);
       setFocusedThread(saved.thread);
-      setOpenThreads(undefined);
+      setOpenThreads(saved.openThreads);
       setEntry(saved.overall ? 'overall' : null);
       setScrollTarget(null);
     },

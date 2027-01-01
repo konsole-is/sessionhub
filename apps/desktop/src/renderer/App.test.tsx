@@ -6060,6 +6060,7 @@ describe('App: starting a session', () => {
     chooseReview(setupReview(...args));
 
   it('returns from Navigation to the selected review page', async () => {
+    localStorage.setItem('sessionhub.lastSession', reviewed.id);
     setupReview(async () => reviewed, false, [reviewed]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
@@ -6074,6 +6075,7 @@ describe('App: starting a session', () => {
   it('returns to Your review after opening a whole PR concern in Reviews', async ({
     onTestFinished,
   }) => {
+    localStorage.setItem('sessionhub.lastSession', reviewed.id);
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = vi.fn();
     onTestFinished(() => {
@@ -6107,9 +6109,11 @@ describe('App: starting a session', () => {
     press({ key: 'Backspace', code: 'Backspace', shiftKey: true });
     await screen.findByRole('tab', { name: /Your review/, selected: true });
     await waitFor(() => expect(concern).toHaveFocus());
+    expect(file).toHaveAttribute('aria-current', 'true');
   });
 
   it('clears the current concern when Back restores another file', async () => {
+    localStorage.setItem('sessionhub.lastSession', reviewed.id);
     const other = hostThread({ path: 'backoff.go', line: 5 });
     setupReview(
       async () => reviewed,
@@ -6161,6 +6165,7 @@ describe('App: starting a session', () => {
   });
 
   it('reveals Your review from Reviews even after minimizing the panel', async () => {
+    localStorage.setItem('sessionhub.lastSession', reviewed.id);
     setupReview(async () => reviewed, false, [reviewed]);
     const user = userEvent.setup();
     await user.click(await screen.findByRole('tab', { name: 'Reviews' }));

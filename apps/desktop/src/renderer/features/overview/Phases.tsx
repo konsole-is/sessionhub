@@ -359,7 +359,7 @@ export function PhaseRow({
             )}
           </>
         )}
-        <LinkLabels step={phase} context={links} />
+        <LinkLabels step={phase} context={{ ...links, rowKey: phaseKey }} />
         {phase.note && <div className={styles.muted}>{phase.note}</div>}
         {items.length === 0 && children}
         {items.length > 0 && open && (
@@ -370,7 +370,7 @@ export function PhaseRow({
                   key={itemKeys[index]}
                   compact={compact}
                   item={item}
-                  links={links}
+                  links={{ ...links, rowKey: JSON.stringify([phaseKey, itemKeys[index]]) }}
                   label={item.stepId === phase.stepId ? null : tagOf(item.stepId)}
                   dimmed={!phaseDimmed && dimmed(item.stepId ?? phase.stepId)}
                 />
@@ -430,6 +430,7 @@ export function itemCount(items: PhaseItem[]): string {
 
 /** What the labels of the links need from the session: states, artifacts and where to open them. */
 export interface PhaseLinkContext {
+  rowKey?: string;
   renderLinks?: (links: PhaseLink[], context: PhaseLinkContext) => ReactNode;
   gitRepositories?: ReadonlyMap<string, string>;
   preservePhaseExpansion?: () => void;
@@ -528,6 +529,7 @@ export function PhaseLinkRows({
   links: PhaseLink[];
   context: PhaseLinkContext;
 }) {
+  const choices = useContext(PhaseChoices);
   const rows = new Map<string, PhaseLink[]>();
   for (const link of links) {
     const kind =
@@ -548,8 +550,16 @@ export function PhaseLinkRows({
         return link.kind + ':' + target;
       }),
     );
+    const key = JSON.stringify(['links', context.rowKey, label]);
     return (
-      <StepLinkRow label={label} key={label}>
+      <StepLinkRow
+        label={label}
+        key={label}
+        defaultExpanded={choices?.[0].get(key) ?? false}
+        onExpand={(expanded) => {
+          if (choices) choices[1](new Map(choices[0]).set(key, expanded));
+        }}
+      >
         {links.map((link, index) => (
           <LinkLabel key={keys[index]} link={link} context={context} />
         ))}

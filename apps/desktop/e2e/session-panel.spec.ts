@@ -140,6 +140,16 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       await panel.getByRole('tab', { name: 'Activity' }).click();
       await expect(filters.first()).toBeHidden();
       await expect(panel.getByRole('tab').first()).toHaveText('Navigation');
+      await panel.getByRole('tab', { name: /Phases/ }).click();
+      const gitFiles = page.getByRole('group', { name: 'Files' }).first();
+      const testFile = gitFiles.getByRole('link', { name: 'export-recovery.test.ts' });
+      await expect(testFile).toBeHidden();
+      await gitFiles.getByRole('button', { name: /Show more/ }).click();
+      await testFile.click();
+      await expect(page.getByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
+      await page.keyboard.press('Shift+Backspace');
+      await expect(panel.getByRole('tab', { name: /Phases/, selected: true })).toBeVisible();
+      await expect(testFile).toBeFocused();
       await page.getByRole('tab', { name: 'Changes' }).click();
       await expect(navigation).toHaveAttribute('aria-selected', 'true');
       await expect(page.getByRole('navigation', { name: 'Changed files' })).toBeVisible();

@@ -2,13 +2,23 @@ import { SharedFileContext } from './FilePage.tsx';
 import { useContext, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import styles from './Overview.module.css';
 
-export function StepLinkRow({ label, children }: { label: string; children: ReactElement[] }) {
+export function StepLinkRow({
+  label,
+  children,
+  defaultExpanded = false,
+  onExpand,
+}: {
+  label: string;
+  children: ReactElement[];
+  defaultExpanded?: boolean;
+  onExpand?: (expanded: boolean) => void;
+}) {
   const source = useContext(SharedFileContext)?.source;
   const returning = useRef<Element | null>(null);
   const order = JSON.stringify(children.map((child) => child.key));
   const row = useRef<HTMLSpanElement>(null);
   const [limit, setLimit] = useState<number>();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   useLayoutEffect(() => {
     const element = row.current;
     if (!element) return;
@@ -65,7 +75,10 @@ export function StepLinkRow({ label, children }: { label: string; children: Reac
         className={styles.more}
         data-phase-control
         aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
+        onClick={() => {
+          setExpanded(!expanded);
+          onExpand?.(!expanded);
+        }}
       >
         {expanded ? 'Show less' : 'Show more (' + hidden + ')'}
       </button>

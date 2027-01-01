@@ -32,3 +32,5 @@ Round eight reviewed 1970fb13. File links wait during a review refresh. The Acti
 Round nine reviewed 93e138aa. Opening a requested URL from Phases marks it as opened. Back returns focus to the whole PR concern even when a line concern was active. Discarding a draft updates the story immediately and revisiting it restores the example. No findings were declined.
 
 Round ten reviewed 000fcd22. Opening a comment or concern reveals its file when Files is visible again. Resolving a question in Changes or a concern in a sent review updates the demo list. No findings were declined.
+
+Round eleven reviewed 8e22ea9d. Back restores the expanded row of links in Phases and the selected line concern. The review tests now set their own initial session. No findings were declined.
