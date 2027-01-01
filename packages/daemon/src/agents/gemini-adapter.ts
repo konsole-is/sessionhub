@@ -508,12 +508,20 @@ export class GeminiAdapter {
     return this.sending.has(launch.sessionId) || launch.pendingSubmissionAt !== undefined;
   }
 
+  private attached(sessionId: string) {
+    const terminal = this.sessions.agentTerminal(sessionId);
+    if (!terminal) return;
+    const launch = this.launches.get(terminal.id);
+    if (launch?.sessionId === sessionId && launch.matches) return launch;
+  }
+
   blocksRestart(sessionId: string) {
-    const launch = this.running(sessionId);
+    const launch = this.attached(sessionId);
     return (
       !!launch &&
       (launch.reconnect !== undefined ||
         this.inputPending(launch) ||
+        this.pendingClaim(launch)?.toolConfirmationPending === true ||
         this.latestBackgroundAt(launch) !== undefined)
     );
   }
@@ -580,8 +588,16 @@ export class GeminiAdapter {
     invalidateStatus(launch);
     const { sessionId } = launch;
     const session = this.store.getSession(sessionId);
+    if (!session?.agentSessionId) {
+      if (
+        session?.state === 'starting' &&
+        questionId === undefined &&
+        this.attached(sessionId) === launch
+      )
+        this.submitted(launch, Date.now());
+      return;
+    }
     if (
-      !session?.agentSessionId ||
       this.soleClaim(session.agentSessionId) !== launch ||
       (questionId !== undefined &&
         this.sessions.geminiMessages.questionId(sessionId) !== questionId)

@@ -539,6 +539,32 @@ it.each([
   },
 );
 
+it.each(['starting', 'idle', 'fork'])(
+  'checks the matching approval during Gemini status refresh (%s)',
+  async (state) => {
+    const a = await start();
+    if (state !== 'starting') await a.status('a');
+    await daemon.host.refreshForeground();
+    const fork = state === 'fork';
+    await delayRefresh(
+      () => a.status(fork ? 'fork' : 'a', { tool_confirmation_pending: true }),
+      async () => {
+        expect(a.session().state).toBe(fork ? 'idle' : state);
+        const { safe, midTurn } = await daemon.sessions.restartStatus();
+        expect(safe).toBe(fork);
+        expect(midTurn.map((session) => session.id)).toEqual(fork ? [] : [a.id]);
+        const job = vi.spyOn(daemon.host, 'runsJob').mockReturnValue(null);
+        expect((await daemon.sessions.restartStatus()).safe).toBe(fork);
+        job.mockRestore();
+      },
+    );
+    expect(a.session().attentionKind).toBe(fork ? null : 'permission');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(fork);
+    await a.status('a');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
 it('keeps startup work through a malformed report until Gemini confirms idle', async () => {
   const a = await start();
   await delayRefresh(
@@ -553,6 +579,45 @@ it('keeps startup work through a malformed report until Gemini confirms idle', a
   await a.status('a');
   expect((await daemon.sessions.restartStatus()).safe).toBe(true);
 });
+
+it.each(['before the first status', 'during the first refresh'])(
+  'protects Gemini input submitted %s until the request finishes',
+  async (when) => {
+    const a = await start();
+    const duringRefresh = when === 'during the first refresh';
+    const safe = async () => (await daemon.sessions.restartStatus()).safe;
+    daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests');
+    expect(await safe()).toBe(true);
+    const before = Date.now() - 1;
+    const submit = async () => {
+      expect(a.session()).toMatchObject({ state: 'starting', agentSessionId: null });
+      const job = duringRefresh
+        ? vi.spyOn(daemon.host, 'runsJob').mockReturnValue(null)
+        : undefined;
+      daemon.sessions.ownerTypes(a.terminal.id, '\r');
+      expect(await safe()).toBe(false);
+      job?.mockRestore();
+    };
+    if (duringRefresh) await delayRefresh(() => a.status('a'), submit);
+    else await submit();
+    await a.status('a');
+    expect(a.session().agentSessionId).toBe('a');
+    expect(await safe()).toBe(false);
+    await hook('a', 'Stop', { fullyIdle: true }, before);
+    expect(await safe()).toBe(false);
+    await expect(daemon.sessions.stop(a.id)).rejects.toThrow(/Antigravity/);
+    await expect(daemon.sessions.archive(a.id, 'archive')).rejects.toThrow(/Antigravity/);
+    expect(daemon.host.isAlive(a.terminal.id)).toBe(true);
+    if (duringRefresh) {
+      await a.status('a', { subagents: [{ status: 'running' }] });
+      await call('a', 'end_turn', completionReport);
+      expect(await safe()).toBe(false);
+    }
+    await stop('a');
+    expect(await safe()).toBe(true);
+    if (duringRefresh) expect(a.session().done?.summary).toBe('Finished');
+  },
+);
 
 it.each(['Stop', 'invocation', 'working status'])(
   'blocks Stop and restart after Enter in an idle session until Gemini handles the request (%s)',
