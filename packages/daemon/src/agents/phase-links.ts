@@ -14,7 +14,9 @@ const sourceExtensions = new Set(
   `ts tsx mts cts js jsx mjs cjs vue svelte astro css scss sass less
    py pyi pyw rb php pl lua r jl java kt kts scala groovy clj cljs dart swift
    go rs c h cc cpp cxx hpp hh hxx m mm cs fs fsx vb zig asm s hs ex exs erl
-   sh bash zsh fish ps1 bat cmd vim sql sol tf gradle cmake`.split(/\s+/),
+   sh bash bats zsh fish ps1 psm1 bat cmd nsh nsi vim sql sol tf gradle cmake
+   coffee vbs awk tcl pm raku cljc elm ml mli lisp scm cu cuh vhd vhdl sv svh
+   f90 f95 pas d nim cr hrl razor cshtml`.split(/\s+/),
 );
 const buildFiles = new Set(['makefile', 'dockerfile', 'gemfile', 'rakefile', 'justfile']);
 
@@ -32,7 +34,7 @@ function isSourceFile(path: string): boolean {
  */
 export function omitSourceLinks(
   phases: Phase[],
-  artifacts: Pick<Artifact, 'id' | 'path' | 'url' | 'kind'>[],
+  artifacts: Pick<Artifact, 'id' | 'path' | 'url'>[],
 ): boolean {
   let omitted = false;
   const byId = new Map(artifacts.map((a) => [a.id, a]));
@@ -44,7 +46,7 @@ export function omitSourceLinks(
         const path = link.kind === 'file' ? link.path : artifact?.path;
         if (!path || !isSourceFile(path)) return link;
         if (artifact?.url && /^https?:\/\//i.test(artifact.url))
-          return artifact.kind === 'file' ? { kind: 'web', url: artifact.url } : link;
+          return { kind: 'web', url: artifact.url };
         omitted = true;
         return [];
       });
