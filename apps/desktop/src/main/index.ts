@@ -613,8 +613,15 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
       return { worker: port1, page: port2 };
     },
   });
-  const otherAudio = process.platform === 'linux' ? new OtherAudio() : null;
-  app.on('will-quit', () => otherAudio?.dispose());
+  const otherAudio =
+    process.platform === 'linux'
+      ? new OtherAudio(join(app.getPath('userData'), 'muted-audio.json'))
+      : null;
+  app.on('will-quit', (event) => {
+    if (!otherAudio?.active) return;
+    event.preventDefault();
+    void otherAudio.dispose().finally(() => app.quit());
+  });
   app.on('second-instance', (_event, _args, _folder, started) => {
     const next = replacement(started, mainHidden());
     if (next) {
@@ -663,7 +670,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
     });
     registerIpc(connection, pathReady, inbox);
     registerSpeech(speech, otherAudio);
-    otherAudio?.recover();
+    void otherAudio?.recover();
     const syncGit = () => {
       void inbox
         .syncGit((keys) => connection.request('git.waiting', { keys }, 0))
