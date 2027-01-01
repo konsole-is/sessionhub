@@ -76,7 +76,7 @@ export const reviewsTour = (defaultAgent: string): Tour => ({
       id: 'changes',
       place: inReview('review'),
       target: 'review-changes',
-      corner: 'left',
+      corner: 'right',
       live: 'review-file',
       title: 'Ask about the code',
       text: 'Click a line to ask the agent a question, or to write a comment for your review. The color beside a line shows what is there.',

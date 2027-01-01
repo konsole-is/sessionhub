@@ -13,4 +13,4 @@ Single PR from the Session Hub worktree. The owner approved the Storybook design
 
 ## Local review
 
-The app and stories share the new layout. The first review will cover all session views and their keyboard paths. The project Git view keeps its existing list.
+Round one reviewed 44dad099 against dfd2cf56. The fixes keep keyboard focus in the correct column, include project steps and requested file tracking in Phases, and keep the code gutter clear during tours. No findings were declined. The project Git view keeps its existing list.

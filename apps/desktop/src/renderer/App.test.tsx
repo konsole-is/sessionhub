@@ -2633,7 +2633,7 @@ describe('App thread focus', () => {
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(screen.getByRole('button', { name: 'Backoff' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
-    expect(screen.getByRole('tab', { name: /Changes/ })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Navigation' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     const totals = within(screen.getByRole('group', { name: 'Total changes' })).getByRole('button');
     expect(totals).toHaveFocus();
@@ -4844,32 +4844,44 @@ describe('App phase links', () => {
     expect(external.mock.calls).toEqual([['s1', file.path]]);
   });
 
-  it('marks a requested file opened from a phase with Shift-click', async () => {
-    const file: Artifact = {
-      ...pr,
-      kind: 'file',
-      path: '/work/widgets-api/design.md',
-      title: 'Design',
-      pr: null,
-      url: null,
-    };
-    setup([session()], {
-      'overview.get': () => ({
-        ...withLinks([{ kind: 'artifact', artifactId: file.id }]),
-        artifacts: [file],
-        artifactRequest: { id: 99, sessionId: 's1', artifactIds: [file.id], note: 'Read.', at: 1 },
-      }),
-    });
-    const external = vi.spyOn(window.sessionhub!, 'openPath');
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
-    await user.keyboard('{Shift>}');
-    await user.click(await screen.findByRole('link', { name: 'Design' }));
-    await user.keyboard('{/Shift}');
-    expect(external).toHaveBeenCalledWith('s1', file.path);
-    await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
-    expect(screen.getByText('Opened')).toBeVisible();
-  });
+  it.each(['Terminal', 'Changes'])(
+    'marks a requested file opened from a phase with Shift-click in %s',
+    async (tab) => {
+      const file: Artifact = {
+        ...pr,
+        kind: 'file',
+        path: '/work/widgets-api/design.md',
+        title: 'Design',
+        pr: null,
+        url: null,
+      };
+      setup([session()], {
+        'overview.get': () => ({
+          ...withLinks([{ kind: 'artifact', artifactId: file.id }]),
+          artifacts: [file],
+          artifactRequest: {
+            id: tab === 'Terminal' ? 99 : 100,
+            sessionId: 's1',
+            artifactIds: [file.id],
+            note: 'Read.',
+            at: 1,
+          },
+        }),
+        'changes.get': () => changesView({ workspaces: [] }),
+      });
+      const external = vi.spyOn(window.sessionhub!, 'openPath');
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: tab }));
+      await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+      await user.keyboard('{Shift>}');
+      await user.click(await screen.findByRole('link', { name: 'Design' }));
+      await user.keyboard('{/Shift}');
+      expect(external).toHaveBeenCalledWith('s1', file.path);
+      await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+      await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+      expect(screen.getByText('Opened')).toBeVisible();
+    },
+  );
 
   it('keeps the Phases panel when a request arrives while reading', async () => {
     const file: Artifact = {
@@ -5151,6 +5163,22 @@ describe('App side column of the terminal', () => {
     });
 
   const preview = () => screen.getByRole('status', { name: 'Session panel' });
+
+  it('keeps the project plan in Git before the session reports any phases', async () => {
+    const project = projectView({ sessionIds: ['s1'] });
+    const current = session({ projectId: project.project.id });
+    setup([current], {
+      'projects.list': () => [project.project],
+      'projects.get': () => project,
+      'overview.get': () => overviewOf({ session: current, status: null }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Phases' }));
+    const panel = within(screen.getByRole('region', { name: 'Phases' }));
+    expect(await panel.findByText('This session reported no phases yet.')).toBeVisible();
+  });
 
   it('moves across the session and panel tabs without leaving Git', async () => {
     withPhasesAndShell();

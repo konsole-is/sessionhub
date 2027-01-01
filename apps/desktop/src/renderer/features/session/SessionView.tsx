@@ -5,7 +5,8 @@ import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { AskedDot } from '../../components/AskedDot.tsx';
 import { Activity } from '../overview/Activity.tsx';
-import { Phases, phaseLinkContext } from '../overview/Phases.tsx';
+import { phaseLinkContext } from '../overview/Phases.tsx';
+import { SessionPhases } from '../projects/SessionPhases.tsx';
 import type { NavigationSide } from '../terminal/SideColumn.tsx';
 import { NavigationContext } from './NavigationLayout.tsx';
 import { PanelWidths, usePanelWidths } from './panelWidth.ts';
@@ -189,7 +190,7 @@ export function SessionView({
   const waiting = waitingCount(signalingItems(items, session.id, sessions));
   const review = useReview(session.id, isReview).data;
   const inReviews = review ? waitingIn(review) : { count: 0, label: '' };
-  const overview = useOverview(session.id).data;
+  const { data: overview, isPending: overviewPending } = useOverview(session.id);
   const hiddenRequest =
     minimized &&
     tab === 'terminal' &&
@@ -220,15 +221,12 @@ export function SessionView({
   );
   const openPanel = useRef<HTMLDivElement>(null);
   useFocusZone({ kind: 'tabs' }, tabRow);
-  useFocusZone(
-    { kind: 'panel' },
-    openPanel,
-    () =>
-      focusHeader(openPanel.current) ||
-      // The tab row stands inside the panel of the workspace and is a zone of its own.
-      focusFirstInOrder(openPanel.current, barHost) ||
-      focusMainScroller(openPanel.current),
-  );
+  useFocusZone({ kind: 'panel' }, openPanel, () => {
+    const main = workspace
+      ? openPanel.current
+      : (openPanel.current?.querySelector<HTMLElement>('[data-session-main]') ?? null);
+    return focusHeader(main) || focusFirstInOrder(main, barHost) || focusMainScroller(main);
+  });
 
   const phases = overview?.status?.phases;
   const controls = {
@@ -248,18 +246,21 @@ export function SessionView({
         visible={visible && !collapsed}
       />
     ),
-    phases: phases?.length ? (
-      <Phases
-        compact
-        phases={phases}
-        links={phaseLinkContext(overview?.artifacts ?? [], items, {
-          sessionId: session.id,
-          cwd: session.cwd,
-          onOpenFile,
-          onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
-        })}
-      />
-    ) : null,
+    phases:
+      phases?.length || (session.projectId && !overviewPending) ? (
+        <SessionPhases
+          session={session}
+          onOpenProject={onOpenProject}
+          phases={phases ?? []}
+          links={phaseLinkContext(overview?.artifacts ?? [], items, {
+            sessionId: session.id,
+            cwd: session.cwd,
+            asked: overview?.artifactRequest,
+            onOpenFile,
+            onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
+          })}
+        />
+      ) : null,
   };
   const panel = (id: Tab) => ({
     id: panelId(id),

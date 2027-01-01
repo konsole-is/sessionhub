@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type Ref,
 } from 'react';
-import { useFocusZone } from '../../keys/FocusZones.tsx';
+import { focusFirstInOrder, useFocusZone, useOwnMoves } from '../../keys/FocusZones.tsx';
 import { nextSide } from '../terminal/side.ts';
 import { PaneResizer } from '../terminal/PaneResizer.tsx';
 import {
@@ -71,6 +71,7 @@ export function NavigationLayout({
   const active = session && !minimized;
   useFocusZone(active ? { kind: 'sideTabs' } : null, bar);
   useFocusZone(active ? { kind: 'sideBody' } : null, body, () => focusContents(body.current));
+  useOwnMoves(bar, (move) => move === 'down' && side === first && focusFirstInOrder(body.current));
   useImperativeHandle(ref, () => ({ showReview: () => choose('review') }));
   if (marked && (!session || !sides.includes(marked))) setMarked(null);
   useImperativeHandle(session?.actions, () => ({
@@ -94,7 +95,9 @@ export function NavigationLayout({
     <div ref={layout} className={terminal.layout}>
       <div className={terminal.main} style={{ flexGrow: minimized ? 1 : widths[0] }}>
         <div ref={session?.tabBarSlot} />
-        <div className={styles.navigationMain}>{children}</div>
+        <div data-session-main className={styles.navigationMain}>
+          {children}
+        </div>
       </div>
       {!minimized && (
         <PaneResizer

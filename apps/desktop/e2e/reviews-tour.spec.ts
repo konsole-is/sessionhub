@@ -35,6 +35,9 @@ test('the empty Reviews section offers its tour once, and the tour knows the def
       await page.getByRole('button', { name: 'Next', exact: true }).click();
       await expect(page.getByRole('dialog', { name: title })).toBeVisible();
       if (title === 'Ask about the code') {
+        await page
+          .getByRole('button', { name: 'Select line 10', exact: true })
+          .click({ trial: true });
         await expect(page.getByRole('tab', { name: 'Files', selected: true })).toBeVisible();
         await expect(page.getByRole('region', { name: 'Your new review' })).toBeHidden();
       }

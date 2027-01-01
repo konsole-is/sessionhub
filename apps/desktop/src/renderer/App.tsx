@@ -87,9 +87,6 @@ function selectionAt(target: Element): boolean {
   return target === document.body || target.contains(selection.anchorNode);
 }
 
-/**
- * Resizes the active session panel, or the row above a shell below the first row.
- */
 function focusPaneHandle(zone: Zone | null) {
   const panes: Zone['kind'][] = [
     'panel',
