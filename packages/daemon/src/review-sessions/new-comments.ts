@@ -1,12 +1,13 @@
 import type {
   HostComment,
+  HostReview,
   HostReviewThread,
   ReviewEntry,
   SessionAlert,
 } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvedAt, shownAt, writtenByOwner } from './following.ts';
+import { approvedAt, commentKey, shownAt, writtenByOwner } from './following.ts';
 
 /** A comment of someone else on the pull request that the owner did not see yet. */
 export interface NewComment {
@@ -14,7 +15,7 @@ export interface NewComment {
   author: string;
   body: string;
   at: number;
-  editedAt?: number | null;
+  key: string;
   /** The entry of the Reviews tab that shows it. */
   entry: ReviewEntry;
   /** What its author did, such as "commented". */
@@ -60,21 +61,20 @@ export function newComments(review: ReviewRecord): NewComment[] {
   );
   const found: NewComment[] = [];
   const add = (
-    comment: Pick<HostComment, 'id' | 'author' | 'body' | 'createdAt' | 'publishedAt'> &
-      Partial<Pick<HostComment, 'editedAt'>>,
+    comment: HostComment | HostReview,
     place: Pick<NewComment, 'entry' | 'did'>,
     toOwner = false,
   ) => {
     const { login, bot } = comment.author;
     if (login === viewer || bot || seen.has(comment.id)) return;
-    const at = shownAt(comment);
+    const at = 'submittedAt' in comment ? comment.submittedAt : shownAt(comment);
     if (at < review.newSince || Math.max(at, comment.editedAt ?? 0) <= over) return;
     found.push({
       id: comment.id,
       author: login,
       body: comment.body,
       at,
-      ...(comment.editedAt === undefined ? {} : { editedAt: comment.editedAt }),
+      key: commentKey(comment),
       ...place,
       notifies: toOwner || login === review.author,
     });
@@ -82,8 +82,7 @@ export function newComments(review: ReviewRecord): NewComment[] {
   for (const comment of comments)
     if (shownAt(comment) > ownAt) add(comment, { entry: { kind: 'others' }, did: 'commented' });
   for (const sent of reviews)
-    if (sent.submittedAt > ownAt)
-      add({ ...sent, createdAt: sent.submittedAt }, { entry: { kind: 'others' }, did: 'reviewed' });
+    if (sent.submittedAt > ownAt) add(sent, { entry: { kind: 'others' }, did: 'reviewed' });
   for (const thread of review.hostThreads) {
     const entry = entryOfThread(thread, review);
     const owners = thread.comments[0]?.author.login === viewer;

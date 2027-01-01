@@ -361,15 +361,11 @@ export function commentsForOwner(
 ): NewComment[] {
   const { notifiedComments, following } = review;
   const { handled, held } = following;
-  return newComments(review).filter(
-    (comment) =>
-      comment.notifies &&
-      !handled.includes(commentKey(comment)) &&
-      !(
-        agentRuns &&
-        !notifiedComments.includes(comment.id) &&
-        awaitsAssessment(comment, review) &&
-        now - (held[commentKey(comment)] ?? now) < ASSESS_MS
-      ),
-  );
+  return newComments(review).filter((comment) => {
+    const { id, key, notifies } = comment;
+    if (!notifies || handled.includes(key)) return false;
+    if (!agentRuns || notifiedComments.includes(id) || !awaitsAssessment(comment, review))
+      return true;
+    return now - (held[key] ?? now) >= ASSESS_MS;
+  });
 }

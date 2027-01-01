@@ -1,6 +1,7 @@
 import {
   firstPullRequest,
   phaseLinks,
+  type HostComment,
   type Phase,
   type PhaseItem,
   type ReviewTurn,
@@ -8,7 +9,7 @@ import {
 import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, type Moment } from './approval.ts';
 import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
-import { concernsOf } from './concerns.ts';
+import { concernsOf, concernThreads } from './concerns.ts';
 import {
   allWideBefore,
   approvalCounts,
@@ -362,6 +363,19 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
   const { headRefOid: head, baseAtClosure } = hostData;
   if (!head || !baseAtClosure?.mergeBase) return false;
   if (review.isOwn || following.submitted || !confirmedApproval(review, head)) return false;
+  const closedAt = hostData.closedAt ?? review.endedAt;
+  if (closedAt === null) return false;
+  const missingOriginal = (comment: HostComment) =>
+    !comment.author.bot && !comment.pending && (comment.editedAt ?? 0) > closedAt;
+  if (
+    hostData.comments.some(
+      (comment) =>
+        (comment.author.login === review.author || comment.author.login === hostData.viewer) &&
+        missingOriginal(comment),
+    ) ||
+    concernThreads(review).some((thread) => thread.comments.some(missingOriginal))
+  )
+    return false;
   const { assessment, approvedDiff } = following;
   const { mergeBase: base, name: branch } = baseAtClosure;
   const approved = hostData.sentReviews.findLast(({ state }) => state === 'approved');
@@ -473,6 +487,9 @@ function reviewPhases(
   } else if (turn === 'verifying') {
     current.state = 'doing';
     current.note = 'Waiting to verify the pull request target.';
+  } else if (review.pendingReview && !reviewed && !isFollowed(review)) {
+    current.state = 'waiting';
+    current.note = 'Submit or discard your pending review on GitHub.';
   } else if (needsOwner || turn === 'stopped' || handoff || (manual && !checking && !writing)) {
     current.state = 'waiting';
     if (advice) current.note = ADVICE_TEXT[advice.outcome];

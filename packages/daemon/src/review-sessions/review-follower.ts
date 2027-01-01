@@ -602,8 +602,7 @@ export class ReviewFollower {
     const held: Record<string, number> = {};
     const due = [];
     for (const comment of newComments(review)) {
-      const { id, notifies } = comment;
-      const key = commentKey(comment);
+      const { id, key, notifies } = comment;
       if (!notifies || covered.has(id)) continue;
       if (forOwner.has(id)) due.push(comment);
       else if (!following.handled.includes(key)) held[key] = following.held[key] ?? now;

@@ -7,6 +7,7 @@ import { sessionRecord } from '../../test/helpers.ts';
 import { waitFor } from '../../test/review-daemon.ts';
 import { fetchCommits } from '../git/git.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
+import { commentsForOwner } from './attention.ts';
 
 vi.mock(import('../git/git.ts'), async (importOriginal) => {
   const git = await importOriginal();
@@ -751,6 +752,25 @@ describe('the phases of a review session', manyGitCommands, () => {
     });
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
   });
+
+  it.each([null, 'ask', 'after_review'] as const)(
+    'explains a pending GitHub review before the first manual submission (%s)',
+    async (permission) => {
+      world.setFollowing({ permission });
+      await report();
+      const reviews = { nodes: [] };
+      await poll([], { reviews, ownPending: { totalCount: 1 } });
+      expect((await status()).phases[0]).toMatchObject({
+        title: 'Review the pull request',
+        state: 'waiting',
+        note: 'Submit or discard your pending review on GitHub.',
+      });
+      await poll([], { reviews, ownPending: { totalCount: 0 } });
+      expect((await status()).phases[0]?.note).not.toBe(
+        'Submit or discard your pending review on GitHub.',
+      );
+    },
+  );
 
   it('shows a pending review on the host until the owner discards it', async () => {
     await report();
@@ -1950,6 +1970,48 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
   });
 
+  it.each(['owner', 'author', 'inline'])(
+    'keeps approval unverified when a comment first appears after a post-closure edit (%s)',
+    async (by) => {
+      const { client, daemon, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const at = Date.now();
+      const time = (ms: number) => new Date(at + ms).toISOString();
+      const approved = world.ownReview('R_1', 'APPROVED', repo.head, time(-1000));
+      const reviews = { nodes: [approved] };
+      await poll([], { reviews });
+      await status();
+      expect(step().state).toBe('done');
+      const edited = {
+        ...comment('edited', by === 'owner' ? 'owner' : world.author, 'All good now.'),
+        createdAt: time(-2000),
+        lastEditedAt: time(1000),
+      };
+      const threads =
+        by === 'inline' ? [thread('T_1', [{ ...asked(), createdAt: time(-3000) }, edited])] : [];
+      const closed = {
+        state: 'CLOSED',
+        closedAt: time(0),
+        reviews,
+        ...(by !== 'inline' && { comments: { totalCount: 1, nodes: [edited] } }),
+      };
+      const view = await poll(threads, closed);
+      expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('waiting');
+      const visible = by === 'inline' ? view.hostThreads[0]!.comments : view.host!.comments;
+      expect(visible.at(-1)?.body).toBe(edited.body);
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(step().state).toBe('waiting');
+    },
+  );
+
   it('keeps an unread pre-closure edit pending across later edits', async () => {
     const { daemon, repo } = world.env;
     await report();
@@ -2841,6 +2903,36 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(steps().at(-1)!.state).toBe('next');
     expect(steps()[0]!.state).toBe('next');
     expect(notes?.items?.map(({ state }) => state)).toEqual(['next', 'done']);
+  });
+
+  it('keeps a handled review body settled when an upgrade adds the edit time', async () => {
+    const { repo } = world.env;
+    await report();
+    const approved = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+    const at = comment('a', world.author).createdAt;
+    const answer = {
+      ...world.ownReview('answer', 'COMMENTED', repo.head, at),
+      author: { login: world.author, __typename: 'User' },
+      viewerDidAuthor: false,
+      body: 'Does this handle empty rows?',
+    };
+    const readAnswer = (body: string, lastEditedAt?: string) =>
+      poll([], { reviews: { nodes: [approved, { ...answer, body, lastEditedAt }] } });
+    await readAnswer(answer.body);
+    await assess({ outcome: 'approve', reason: 'Empty rows work.' });
+    expect(await turn()).toBe('approved');
+    const messages = world.sends().length;
+    const after = (ms: number) => new Date(Date.parse(at) + ms).toISOString();
+    await readAnswer(answer.body, after(100));
+    expect(world.sends()).toHaveLength(messages);
+    const forOwner = () => commentsForOwner(world.record(), { agentRuns: false, now: Date.now() });
+    expect(forOwner()).toEqual([]);
+    expect(await turn()).toBe('approved');
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+    await readAnswer('What about empty files?', after(200));
+    expect(world.sends()).toHaveLength(messages + 1);
+    expect(forOwner()).toMatchObject([{ body: 'What about empty files?' }]);
+    expect(await turn()).toBe('agent');
   });
 
   it('assesses an author review edited after approval before the first poll', async () => {

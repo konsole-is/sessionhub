@@ -459,9 +459,9 @@ export function discussionAtClosure(review: ReviewRecord): ReviewRecord {
       }
       if ((entry.editedAt ?? 0) <= at) return [entry];
       const original = originals?.[entry.id];
-      if (original) return [{ ...entry, ...original }];
+      if (original) return [{ ...entry, body: original.body, editedAt: original.editedAt }];
       if ('submittedAt' in entry) return [{ ...entry, body: '', editedAt: undefined }];
-      return [{ ...entry, editedAt: null }];
+      return [{ ...entry, body: '' }];
     });
   };
   return {
@@ -584,16 +584,14 @@ export const newAnswers = (thread: HostReviewThread, review: ReviewIdentity) =>
 export const isAnswered = (thread: HostReviewThread, review: ReviewIdentity) =>
   newAnswers(thread, review).length > 0;
 
-/** The id with its last edit, or a hash of the text when the host omits the edit time. */
-export const commentKey = ({
-  id,
-  body,
-  editedAt,
-}: {
-  id: string;
-  body: string;
-  editedAt?: number | null;
-}) => `${id}@${editedAt === undefined ? textId(body) : (editedAt ?? '')}`;
+/** The id with the edit time, or a text hash for reviews and comments without an edit field. */
+export function commentKey(entry: HostComment | HostReview): string {
+  const version =
+    'submittedAt' in entry || entry.editedAt === undefined
+      ? textId(entry.body)
+      : (entry.editedAt ?? '');
+  return `${entry.id}@${version}`;
+}
 
 /** The id of the comment that `commentKey` made `key` from. */
 export const keyedComment = (key: string) => key.slice(0, key.lastIndexOf('@'));
