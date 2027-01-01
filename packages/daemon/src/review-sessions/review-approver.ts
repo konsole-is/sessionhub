@@ -26,6 +26,7 @@ export class ReviewApprover extends AutomaticReviewer {
     if (approvalWait(review, reviews.momentOf(review.sessionId)) !== null) return null;
     if (reviews.owesRound(review)) return null;
     const { reason, at: assessedAt } = review.following.assessment!;
+    const { base, baseRefName } = review;
     const body = this.textFor(review);
     return {
       event: 'approve',
@@ -34,17 +35,20 @@ export class ReviewApprover extends AutomaticReviewer {
       start: ({ approvals, submitted }, kept) => ({
         approvals: [
           ...approvals,
-          { ...kept, reason, assessedAt, body, ...(submitted && { supersedes: submitted.id }) },
+          {
+            ...kept,
+            base,
+            baseRefName,
+            reason,
+            assessedAt,
+            body,
+            ...(submitted && { supersedes: submitted.id }),
+          },
         ],
       }),
       sent: ({ approvals }, reviewId) => ({
         approvals: answered(approvals, reviewId),
-        approvedDiff: {
-          reviewId,
-          head: review.head,
-          base: review.base,
-          baseRefName: review.baseRefName,
-        },
+        approvedDiff: { reviewId, head: review.head, base, baseRefName },
         refused: null,
       }),
       refused: ({ approvals, refused }, error) => ({

@@ -536,12 +536,12 @@ export class ReviewPoller {
       // covers no file, so each file of the pull request counts as changed.
       if (isNew && baseMoved) reviewedBase = reviewed;
       if (reviewedBase !== current.reviewedBase) patch.reviewedBase = reviewedBase;
+      const approved = listed.findLast(({ state }) => state === 'approved');
       if (isNew) {
         const following = patch.following ?? this.followingOf(sessionId);
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
         const reviewedBaseRef = sameBranch ? current.baseRefName : null;
         patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
-        const approved = listed.findLast(({ state }) => state === 'approved');
         if (
           approved &&
           approved.commitOid === reviewed &&
@@ -562,10 +562,19 @@ export class ReviewPoller {
       const automatic = [...approvals, ...reminders, ...rounds];
       if (readIsNewer && automatic.some(({ reviewId }) => reviewId === null)) {
         const following = patch.following ?? this.followingOf(sessionId);
-        patch.following = withRoundPoints({
-          ...following,
-          ...automaticReviews(current, listed),
-        });
+        const confirmed = automaticReviews(current, listed);
+        patch.following = withRoundPoints({ ...following, ...confirmed });
+        const recovered =
+          approved && confirmed.approvals.find(({ reviewId }) => reviewId === approved.id);
+        if (
+          recovered?.reviewId &&
+          recovered.base &&
+          recovered.baseRefName &&
+          !approvals.some(({ reviewId }) => reviewId === recovered.reviewId)
+        ) {
+          const { reviewId, head, base, baseRefName } = recovered;
+          patch.following.approvedDiff = { reviewId, head, base, baseRefName };
+        }
       }
       if (patch.hostData && current.following.sentUpdates.length > 0) {
         const following = patch.following ?? this.followingOf(sessionId);
@@ -707,7 +716,10 @@ export class ReviewPoller {
       this.store.updateReview(sessionId, {
         head,
         base,
-        hostData: { ...current.hostData, openTarget: { name: baseRefName, mergeBase: base } },
+        hostData: {
+          ...current.hostData,
+          openTarget: { name: baseRefName, mergeBase: baseTip ? base : null },
+        },
         following: {
           ...following,
           concerns,

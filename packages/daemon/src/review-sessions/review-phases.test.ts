@@ -2438,6 +2438,92 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(move).toHaveBeenCalledWith(first.sessionId);
     expect(announce).toHaveBeenCalledWith(first.sessionId);
   });
+
+  it.each(['same', 'moved'])(
+    'keeps the fallback diff unverified until the host supplies the %s base',
+    async (target) => {
+      const { daemon, client, repo } = world.env;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: world.session.id,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const reviews = {
+        nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())],
+      };
+      await poll([], { reviews });
+      const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
+      const missing = { reviews, headRefOid, reviewDecision: 'APPROVED', baseRefOid: null };
+      await poll([], missing);
+      world.setFollowing({ headAt: 0 });
+      await poll([], missing);
+      expect(world.record()).toMatchObject({ head: headRefOid, base: repo.mergeBase });
+      await assess({ outcome: 'approve', reason: 'The visible changes look good.' });
+      await status();
+      expect(step().state).toBe('next');
+      expect(await turn()).toBe('agent');
+      expect(world.record().hostData.openTarget?.mergeBase).toBeNull();
+      await poll([], { ...missing, baseRefOid: target === 'same' ? repo.baseTip : repo.head });
+      if (target === 'moved') {
+        expect(await phases()).toContainEqual(['Review changes', 'doing']);
+        expect(step().state).toBe('next');
+        await assess({ outcome: 'approve', reason: 'The revised diff also looks good.' });
+      }
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('done');
+    },
+  );
+
+  it.each(['main', 'develop'])(
+    'recovers the approved diff after a lost response and later feedback on %s',
+    async (baseRefName) => {
+      const { daemon, client, host, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      await poll([]);
+      await client.request('reviews.setPermission', { sessionId, permission: 'after_review' });
+      const send = host.submitReview.bind(host);
+      vi.spyOn(host, 'submitReview').mockImplementationOnce(async (input) => {
+        await send(input);
+        throw new Error(MAY_HAVE_PUBLISHED_TEXT);
+      });
+      await assess({ outcome: 'approve', reason: 'Everything is settled.' });
+      await daemon.reviewApprover.run(sessionId);
+      expect(world.record().following.approvals.at(-1)?.reviewId).toBeNull();
+      const approval = world.ownReviews().at(-1)!;
+      await poll([], { baseRefName });
+      expect(world.record().following.approvals.at(-1)?.reviewId).toBe(approval.id);
+      const request = asked();
+      const feedback = world.ownReview('R_3', 'COMMENTED', repo.head, request.createdAt);
+      const reviews = { nodes: [...world.ownReviews(), feedback] };
+      const discussion = {
+        ...thread('T_3', [request]),
+        reviewOf: { nodes: [{ pullRequestReview: { id: feedback.id } }] },
+      };
+      await poll([discussion], { reviews, baseRefName });
+      expect(world.record().following.assessment).toBeNull();
+      await poll([{ ...discussion, isResolved: true, resolvedBy: { login: 'owner' } }], {
+        reviews,
+        baseRefName,
+        state: 'CLOSED',
+        closedAt: new Date().toISOString(),
+      });
+      await status();
+      expect(step().state).toBe(baseRefName === 'main' ? 'done' : 'waiting');
+      expect(world.record().following.approvedDiff).toEqual({
+        reviewId: approval.id,
+        head: repo.head,
+        base: repo.mergeBase,
+        baseRefName: 'main',
+      });
+    },
+  );
 });
 
 describe('the phases of autoreview', manyGitCommands, () => {
