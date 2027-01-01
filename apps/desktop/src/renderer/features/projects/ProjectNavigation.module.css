@@ -1,3 +1,31 @@
+.guided {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+}
+.guide {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: var(--space-3) var(--space-6);
+  margin: 0;
+  padding: var(--space-3) var(--space-5);
+  background: var(--accent-tint);
+  border-bottom: 1px solid var(--accent-line);
+  color: var(--text-soft);
+  font-size: var(--text-md);
+  line-height: 1.5;
+}
+.guide li {
+  margin-left: var(--space-4);
+}
+.guide li::marker,
+.guide strong {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.guide strong {
+  display: block;
+}
 .workspace {
   display: flex;
   height: 100%;

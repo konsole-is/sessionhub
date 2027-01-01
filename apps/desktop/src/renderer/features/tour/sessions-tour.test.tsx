@@ -89,9 +89,10 @@ describe('the sessions tour', () => {
     const user = userEvent.setup();
     show(at('overview'));
     await found();
+    expect(await screen.findByRole('tab', { name: 'Phases', selected: true })).toBeVisible();
     const overview = () => within(part('session-overview'));
     const steps = (name: string) => within(overview().getByRole('list', { name }));
-    const waiting = steps('Keep the cart of a guest');
+    const waiting = await waitFor(() => steps('Keep the cart of a guest'));
     for (const name of ['acme/storefront#214', 'Preview: the merged cart', 'guest-cart.ts'])
       expect(waiting.getByRole('link', { name })).toBeInTheDocument();
     await user.click(overview().getByRole('button', { name: '30 days' }));

@@ -15,7 +15,7 @@ const inReview = (
   kind: 'session',
   sessionId,
   tab,
-  side: 'activity',
+  side: 'phases',
   ...(review && { review }),
 });
 
@@ -51,10 +51,10 @@ export const reviewsTour = (defaultAgent: string): Tour => ({
   stops: [
     {
       id: 'sidebar',
-      place: inReview('overview'),
+      place: inReview('terminal', undefined, DELIVERY_REVIEW),
       target: 'sidebar-reviews',
       title: 'Review pull requests of others',
-      text: 'A review is a session for one pull request. Your agent reads it in a copy of its own, so your work stays as it is.',
+      text: 'Each review has its own session and working copy. Open Phases beside the terminal to see whose turn it is.',
     },
     {
       id: 'pick',
@@ -66,9 +66,10 @@ export const reviewsTour = (defaultAgent: string): Tour => ({
     {
       id: 'briefing',
       place: inReview('overview'),
-      target: 'session-overview',
+      target: 'session-terminal',
+      corner: 'left',
       title: 'Know the change before the code',
-      text: 'The agent reads the pull request, its issues and the code, and writes a briefing. It ends with the consequences and the open questions, which lead to the lines.',
+      text: 'Overview shows the review phases even before the briefing is ready. In the briefing, follow a risk or an open question to the code.',
     },
     {
       id: 'changes',
@@ -103,17 +104,17 @@ export const reviewsTour = (defaultAgent: string): Tour => ({
       corner: 'left',
       live: 'review-submit',
       title: 'Send your review',
-      text: 'Submit sends the overall comment and the comments in your review to GitHub together, with your verdict. After that, they are your concerns, and Reviews shows whose turn each one is.',
+      text: 'When you submit feedback to GitHub, look for “Wait for the author”. Each new reply or push can reopen “Review changes”.',
       tryIt: 'Try it: submit this review. The demo sends nothing.',
     },
     defaultAgent === 'claude'
       ? {
           ...concerns,
-          text: 'The agent checks your concerns after each change. When all are settled, sessionhub can approve for you.',
+          text: 'With your permission, the agent can approve once your concerns are settled. “Approve the pull request” shows Done when GitHub confirms it.',
         }
       : {
           ...concerns,
-          text: 'The agent checks your concerns after each change. To start a review of your own, first make Claude Code the default agent.',
+          text: 'Approval shows as done once GitHub confirms it. To start a review of your own, first make Claude Code the default agent.',
           action: { label: 'Open this setting', settings: 'agents' },
         },
   ],

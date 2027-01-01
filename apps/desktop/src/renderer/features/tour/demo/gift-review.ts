@@ -1,6 +1,7 @@
 import type {
   Activity,
   Briefing,
+  Phase,
   ReviewComment,
   ReviewView,
   StatusReport,
@@ -75,15 +76,36 @@ const briefing: Briefing = {
   },
 };
 
-export const giftStatus = (now: number): StatusReport => ({
+export const giftStatus = (now: number, review: ReviewView): StatusReport => ({
   summary:
     'Maya adds gift cards to the checkout. A shopper types a code, and the balance of the card comes off the total. ' +
     'Look at the order of the two payments first, because a failed payment can empty the gift card.',
-  phases: [],
+  phases: giftPhases(review),
   diagram: null,
   briefing,
   at: now - 18 * minute,
 });
+
+function giftPhases(review: ReviewView): Phase[] {
+  const sent = review.host?.sentReviews.at(-1);
+  const phases: Phase[] = [
+    {
+      title: 'Review the pull request',
+      state: sent ? 'done' : 'waiting',
+      pullRequest: GIFT_CARDS.url,
+    },
+  ];
+  if (sent && sent.state !== 'approved')
+    phases.push(
+      { title: 'Wait for the author', state: 'doing' },
+      { title: 'Review changes', state: 'next' },
+    );
+  phases.push({
+    title: 'Approve the pull request',
+    state: sent?.state === 'approved' ? 'done' : 'next',
+  });
+  return phases;
+}
 
 /** The review before the user decides anything: three suggestions, a comment of the user, and a thread of another reviewer. */
 export function giftView(now: number): ReviewView {

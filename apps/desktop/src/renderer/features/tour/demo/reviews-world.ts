@@ -80,6 +80,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
     );
     emit('changed', { topic: 'sessions', sessionId: GIFT_REVIEW });
     emit('changed', { topic: 'changes', sessionId: GIFT_REVIEW });
+    if (patch.host) emit('changed', { topic: 'overview', sessionId: GIFT_REVIEW });
   };
   const concernsWith = (id: string, group: ConcernGroup) =>
     gift.concerns!.map((concern) => (concern.id === id ? { ...concern, group } : concern));
@@ -101,7 +102,7 @@ export function reviewsWorld(emit: FakeBridge['emit']): FakeHandlers {
     'worktrees.list': () => [],
     'overview.get': ({ sessionId }): Overview => ({
       session: sessions.find(({ id }) => id === sessionId)!,
-      status: sessionId === DELIVERY_REVIEW ? deliveryStatus(now) : giftStatus(now),
+      status: sessionId === DELIVERY_REVIEW ? deliveryStatus(now) : giftStatus(now, gift),
       lastMessage: null,
       children: [],
       artifacts: [],

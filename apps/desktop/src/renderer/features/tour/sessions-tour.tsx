@@ -5,7 +5,12 @@ import { sessionsWorld } from './demo/sessions-world.ts';
 import type { Tour, TourPlace } from './tour.ts';
 
 const inCart = (tab: Extract<TourPlace, { kind: 'session' }>['tab']) =>
-  ({ kind: 'session', sessionId: CART, tab, side: 'activity' }) as const;
+  ({
+    kind: 'session',
+    sessionId: CART,
+    tab,
+    side: tab === 'overview' ? 'phases' : 'activity',
+  }) as const;
 
 export const sessionsTour: Tour = {
   world: sessionsWorld,
@@ -51,10 +56,11 @@ export const sessionsTour: Tour = {
     {
       id: 'overview',
       place: inCart('overview'),
-      target: 'session-overview',
+      target: 'session-terminal',
+      corner: 'left',
       live: 'session-question',
       title: 'See where the work stands',
-      text: 'The agent keeps a summary and its phases up to date, so you can come back days later. Each step links to its pull request, files and results.',
+      text: 'Overview shows the summary, phases and links to the work. Open Phases beside the terminal to follow the same steps as they change.',
     },
     {
       id: 'changes',

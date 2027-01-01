@@ -53,6 +53,48 @@ beforeEach(() => {
 });
 
 describe('the reviews tour', () => {
+  it('shows the reply that needs a decision in Phases beside the terminal', async () => {
+    show('sidebar');
+    await screen.findByRole('tab', { name: 'Phases', selected: true });
+    const terminal = within(part('session-terminal'));
+    expect(terminal.getByText('Review changes')).toHaveTextContent('Waits for you');
+    expect(terminal.getByText('Approve the pull request').closest('li')).toHaveAttribute(
+      'data-state',
+      'next',
+    );
+  });
+
+  it.each([
+    [/Request changes/, 'Wait for the author', 'doing'],
+    [/^Comment/, 'Wait for the author', 'doing'],
+    [/^Approve/, 'Approve the pull request', 'done'],
+  ] as const)('updates Overview after choosing %s in the demo', async (name, title, state) => {
+    const user = userEvent.setup();
+    const { refused } = show('briefing');
+    const phases = () =>
+      waitFor(() => within(part('session-overview')).getByRole('region', { name: 'Phases' }));
+    await found();
+    expect(await phases()).toHaveTextContent('Review the pull request · Waits for you');
+    const distance =
+      stops.findIndex(({ id }) => id === 'submit') - stops.findIndex(({ id }) => id === 'briefing');
+    const move = async (direction: 'Next' | 'Back') => {
+      for (let i = 0; i < distance; i++)
+        await user.click(within(layer()).getByRole('button', { name: direction }));
+    };
+    await move('Next');
+    await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+    await user.click(await screen.findByRole('menuitem', { name }));
+    await waitFor(() =>
+      expect(part('review-submit')).toHaveTextContent(/^Your review is on GitHub/),
+    );
+    await move('Back');
+    const list = within(await phases());
+    expect(list.getByText(title).closest('li')).toHaveAttribute('data-state', state);
+    if (state === 'doing')
+      expect(list.getByText('Review changes').closest('li')).toHaveAttribute('data-state', 'next');
+    expect(refused).toEqual([]);
+  });
+
   it('leaves the card in reach of a screen reader while the review launcher is open', async () => {
     show('pick');
     await waitFor(() => expect(part('review-launcher')).toBeDefined());
