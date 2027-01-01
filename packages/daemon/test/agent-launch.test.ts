@@ -1481,6 +1481,28 @@ describe('starting agents and typing to them', () => {
         expect(daemon.host.isAlive(shell.id)).toBe(true);
       });
 
+      it.each(['Clear', 'Archive'])(
+        'keeps the shell open if Antigravity disconnects between idle reports during %s',
+        async (action) => {
+          const { id, cwd, status } = await geminiWorktree();
+          await status(0);
+          await daemon.sessions.stop(id);
+          const shell = await daemon.sessions.openShell(id);
+          writeFileSync(join(home, 'conversation.count'), '1');
+          const archive =
+            action === 'Clear'
+              ? daemon.sessions.archiveEnded([id])
+              : daemon.sessions.archive(id, 'archive');
+          await waitFor(() => existsSync(join(home, 'conversation.command')));
+          rmSync(join(home, 'status'));
+          expect(sendConversationStatus()).toBe(true);
+          await expect(archive).rejects.toThrow(/Antigravity/);
+          expect(daemon.sessions.get(id).state).toBe('ended');
+          expect(daemon.host.isAlive(shell.id)).toBe(true);
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
+
       it('keeps the worktree without starting cleanup in an untrusted main checkout', async () => {
         const { id, cwd, status } = await geminiWorktree();
         await status(0);

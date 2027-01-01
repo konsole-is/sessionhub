@@ -741,6 +741,7 @@ interface Continuation {
 type StopScan = 'closing' | 'skipped' | 'failed';
 
 interface GeminiWatch {
+  connected: (() => Promise<boolean>) | undefined;
   inUse(): boolean;
 }
 
@@ -1854,8 +1855,8 @@ export class SessionService {
     return this.watchGeminiUse({ state: 'ended', id: session.id }, session.cwd);
   }
 
-  private requireGeminiIdle(watch: GeminiWatch | undefined) {
-    if (watch?.inUse())
+  private requireGeminiIdle(watch: GeminiWatch | undefined, connected = true) {
+    if (!connected || watch?.inUse())
       throw new RpcError(
         'Could not confirm that Antigravity is idle. Reopen the session and check its tasks. The worktree is safe.',
         'unavailable',
@@ -2013,6 +2014,7 @@ export class SessionService {
         this.shellIdentities(terminals),
         programs,
       );
+      const connected = !watch?.connected || (await watch.connected());
       session = this.get(sessionId);
       if (eligible && !eligible(session)) {
         scanned.resolve('skipped');
@@ -2036,7 +2038,7 @@ export class SessionService {
         scanned.resolve('skipped');
         return false;
       }
-      this.requireGeminiIdle(watch);
+      this.requireGeminiIdle(watch, connected);
       this.closing.set(sessionId, reason);
       scanned.resolve('closing');
       for (const terminal of terminals) this.host.kill(terminal.id);
