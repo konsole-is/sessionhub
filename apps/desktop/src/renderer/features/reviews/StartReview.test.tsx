@@ -165,6 +165,49 @@ describe('StartReview', () => {
     ).toBeChecked();
   });
 
+  it('uses non-approval wording and hides the approval option for an own pull request', async () => {
+    const own = candidate({ number: 21, title: 'My change', author: 'owner', isOwn: true });
+    const config = defaultConfig();
+    config.reviews.follow.approveWithoutReview = true;
+    const { user, onStart } = show({
+      'config.get': () => config,
+      'reviews.openPullRequests': () => [own, lease],
+    });
+    await screen.findByRole('option', { name: /^api/ });
+    await user.keyboard('api{Enter}');
+    await screen.findByRole('option', { name: /#21/ });
+    expect(screen.queryByRole('checkbox', { name: /^Let Claude approve/ })).not.toBeInTheDocument();
+    const whole = await screen.findByRole('checkbox', { name: /^Let Claude run the whole review/ });
+    expect(whole).toHaveAccessibleName(
+      /Claude comments, follows the fixes and notifies you when nothing is left\. Each comment is marked \[Claude Autoreview\]\./,
+    );
+    expect(whole).not.toHaveAccessibleName(/approves/);
+    await user.click(whole);
+    await user.keyboard('{Enter}');
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ review: { slug: 'acme/api', number: 21, autoreview: true } }),
+    );
+  });
+
+  it('hides autoreview for an own pull request when the daemon lacks autoreview-own', async () => {
+    const own = candidate({ number: 21, title: 'My change', author: 'owner', isOwn: true });
+    const config = defaultConfig();
+    config.reviews.follow.autoreview = true;
+    config.reviews.follow.approveWithoutReview = true;
+    const { user, onStart } = show(
+      { 'config.get': () => config, 'reviews.openPullRequests': () => [own] },
+      ['review-approval', 'autoreview'],
+    );
+    await screen.findByRole('option', { name: /^api/ });
+    await user.keyboard('api{Enter}');
+    await screen.findByRole('option', { name: /#21/ });
+    await waitFor(() => expect(screen.queryByRole('checkbox')).not.toBeInTheDocument());
+    await user.keyboard('{Enter}');
+    expect(onStart).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ review: { slug: 'acme/api', number: 21 } }),
+    );
+  });
+
   it('offers only the approval when the daemon cannot run a review', async () => {
     const config = defaultConfig();
     config.reviews.follow.autoreview = true;

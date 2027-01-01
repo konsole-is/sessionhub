@@ -257,7 +257,8 @@ export class ReviewSessionService {
     if (!found) return null;
     // The host gives the current name of the repository, which a link can have from before a rename.
     const current = host.parseUrl(found.url) ?? ref;
-    const { title, author, headRefName, baseRefName, state, reviewRequested } = found;
+    const { title, author, headRefName, baseRefName, state, reviewRequested, viewerIsAuthor } =
+      found;
     const row = {
       slug: slugOf(current),
       number: ref.number,
@@ -268,6 +269,7 @@ export class ReviewSessionService {
       baseRefName,
       state,
       reviewRequested,
+      ...(viewerIsAuthor ? { isOwn: true } : {}),
     };
     const [candidate] = await reading(host, withClones(host, [row], await this.clones()));
     return candidate!;

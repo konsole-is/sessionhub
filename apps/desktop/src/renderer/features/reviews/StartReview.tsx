@@ -39,6 +39,7 @@ type Choice = ReviewRepository | 'requested';
 interface Row {
   key: string;
   content: ReactNode;
+  isOwn?: boolean;
   pick?: () => void;
 }
 
@@ -94,7 +95,9 @@ export function StartReview({
   const approveWithoutReview =
     canApprove && (approves ?? config?.reviews.follow.approveWithoutReview ?? false);
   const canAutoreview = useFeature('autoreview') ?? false;
-  const autoreview = canAutoreview && (runs ?? config?.reviews.follow.autoreview ?? false);
+  const canOwnAutoreview = useFeature('autoreview-own') ?? false;
+  const wantsAutoreview = runs ?? config?.reviews.follow.autoreview ?? false;
+  const autoreview = canAutoreview && wantsAutoreview;
   const source = sourceOf(choice, query);
   const repositories = useReviewRepositories();
   const settled = useSettled(query, LINK_SETTLE_MS);
@@ -113,17 +116,22 @@ export function StartReview({
     search('');
     field.current?.focus();
   };
-  const begin = ({ slug, number, title }: ReviewCandidate, cwd: string) => {
+  const begin = ({ slug, number, title, isOwn }: ReviewCandidate, cwd: string) => {
     if (started.current) return;
     started.current = true;
+    const runsReview = (isOwn ? canOwnAutoreview : canAutoreview) && wantsAutoreview;
+    const approvesReview = !isOwn && approveWithoutReview;
     onStart({
       cwd,
       name: `#${number} ${title}`,
       review: {
         slug,
         number,
-        // A review that the agent runs includes the approval.
-        ...(autoreview ? { autoreview } : approveWithoutReview ? { approveWithoutReview } : {}),
+        ...(runsReview
+          ? { autoreview: true }
+          : approvesReview
+            ? { approveWithoutReview: true }
+            : {}),
       },
     });
   };
@@ -154,6 +162,7 @@ export function StartReview({
       return {
         key: `${slug}#${number}`,
         content: <PullRequestRow pullRequest={pullRequest} showSlug={kind !== 'repository'} />,
+        ...(pullRequest.isOwn ? { isOwn: true } : {}),
         ...(repoPath !== null && { pick: () => begin(pullRequest, repoPath) }),
       };
     });
@@ -163,6 +172,8 @@ export function StartReview({
     rows.findIndex((row) => row.key === activeKey),
     0,
   );
+  const activeIsOwn = Boolean(rows[active]?.isOwn);
+  const showAutoreview = activeIsOwn ? canOwnAutoreview : canAutoreview;
   // A list that shows or scrolls under a pointer that rests sends mouse events too. They must not
   // move the mark, because Enter starts the marked review.
   const pointer = useRef<string | null>(null);
@@ -270,7 +281,7 @@ export function StartReview({
           <ErrorText error={incomplete ? `Some pull requests are missing. ${incomplete}` : null} />
         </div>
       )}
-      {source && config && canApprove && (
+      {source && config && canApprove && !activeIsOwn && (
         // The field keeps the focus, so that Enter still starts the review.
         <label className={styles.approves} onMouseDown={(event) => event.preventDefault()}>
           <input
@@ -286,17 +297,17 @@ export function StartReview({
           </span>
         </label>
       )}
-      {source && config && canAutoreview && (
+      {source && config && showAutoreview && (
         <label className={styles.approves} onMouseDown={(event) => event.preventDefault()}>
           <input
             type="checkbox"
             className={changes.checkbox}
-            checked={autoreview}
+            checked={wantsAutoreview}
             onChange={(event) => setRuns(event.target.checked)}
           />
           <span>
             Let {agentLabel(config.defaultAgent)} run the whole review
-            <small>{autoreviewHint(agentLabel(config.defaultAgent))}</small>
+            <small>{autoreviewHint(agentLabel(config.defaultAgent), activeIsOwn)}</small>
           </span>
         </label>
       )}

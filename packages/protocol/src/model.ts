@@ -1674,6 +1674,8 @@ export interface ReviewCandidate {
   state: PullRequestStatus['state'];
   /** True when someone asked the owner to review it. */
   reviewRequested: boolean;
+  /** True when the owner wrote the pull request. Missing in older daemons. */
+  isOwn?: boolean;
   /** The real path of the main checkout of its repository, or null when it is not on this machine. */
   repoPath: string | null;
 }
