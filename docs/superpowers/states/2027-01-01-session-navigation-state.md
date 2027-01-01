@@ -40,3 +40,5 @@ Round twelve reviewed 2902d316. Back restores a row even if it stayed mounted. O
 Round thirteen reviewed bff5541c. Back reveals a step link even if its phase finished. Shift+Up from a filter reaches Navigation. A linked test no longer shows a highlight on a concern in the code file. No findings were declined.
 
 Round fourteen reviewed d65f737d. Returning from the reader keeps the step link for a plain file. Back distinguishes the overall review comment from its underlying file. No findings were declined.
+
+Round fifteen reviewed 008802b2. Back restores the selected draft comment so Next to decide continues with the following suggestion. No findings were declined.

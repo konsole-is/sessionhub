@@ -16,7 +16,14 @@ import {
 } from './test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail, waitingComment } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
-import { concerns, hostComment, hostThread, reviewView, sentReview } from './test/reviews.ts';
+import {
+  concerns,
+  hostComment,
+  hostThread,
+  reviewComment,
+  reviewView,
+  sentReview,
+} from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
@@ -4727,6 +4734,50 @@ describe('App phase links', () => {
     press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
     await waitFor(() => expect(overall).toBeVisible());
     expect(await screen.findByRole('link', { name: 'retry.go' })).toHaveFocus();
+  });
+
+  it('resumes Next to decide at the saved suggestion after Back from a phase link', async () => {
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = vi.fn();
+    onTestFinished(() => {
+      Element.prototype.scrollIntoView = original;
+    });
+    const current = session({
+      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+    });
+    setup([current], {
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'file', path: 'backoff.go' }]),
+        session: current,
+      }),
+      'reviews.get': () =>
+        reviewView({
+          sessionId: current.id,
+          workspace: workspace({
+            changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])],
+          }),
+          comments: [4, 5, 20].map((toLine) =>
+            reviewComment({ id: toLine, toLine, state: 'proposed', origin: 'agent' }),
+          ),
+        }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'backoff.go' }],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const row = await screen.findByRole('button', { name: /backoff.go/ });
+    await user.click(screen.getByRole('tab', { name: /Your review/ }));
+    await user.click(screen.getByRole('button', { name: /retry\.go · line 5/ }));
+    await user.click(screen.getByRole('tab', { name: /Phases/ }));
+    const link = await screen.findByRole('link', { name: 'backoff.go' });
+    await user.click(link);
+    await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'));
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(row).not.toHaveAttribute('aria-current', 'true'));
+    await user.click(screen.getByRole('button', { name: 'Next to decide' }));
+    expect(screen.getByRole('button', { name: /retry\.go · line 20/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
   });
 
   it('reads a file outside the pull request from review Phases and keeps PR files in Changes', async () => {

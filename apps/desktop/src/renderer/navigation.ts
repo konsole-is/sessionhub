@@ -16,6 +16,7 @@ import type { Side } from './features/terminal/side.ts';
 import type { Tab } from './features/session/SessionView.tsx';
 import type { SectionId } from './features/settings/SettingsView.tsx';
 import type { ConversationFilter } from './features/git/conversation.ts';
+import type { DraftEntry } from './features/reviews/review.ts';
 import type { GitFilter, ItemTab } from './features/git/git.ts';
 import type { FileRef } from './features/changes/FileNav.tsx';
 import type { ThreadFocus } from './features/changes/focus.ts';
@@ -73,8 +74,7 @@ type Detail =
       testPath: string | null;
       thread: number | null;
       openThreads: ReadonlySet<string> | undefined;
-      /** True while the page of the overall comment shows in place of the file. */
-      overall: boolean;
+      draftEntry: DraftEntry | null;
     }
   | { kind: 'settings'; section: SectionId; query: string }
   | {
@@ -229,7 +229,13 @@ function destination(detail: Detail | null) {
     ]);
   }
   if (detail?.kind === 'review')
-    return JSON.stringify(['review', detail.path, detail.testPath, detail.thread, detail.overall]);
+    return JSON.stringify([
+      'review',
+      detail.path,
+      detail.testPath,
+      detail.thread,
+      detail.draftEntry,
+    ]);
   return JSON.stringify(detail);
 }
 

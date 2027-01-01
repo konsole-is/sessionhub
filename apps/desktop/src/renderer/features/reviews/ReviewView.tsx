@@ -630,7 +630,7 @@ export function ReviewView({
           testPath,
           thread: focusedThread,
           openThreads,
-          overall: showsOverall,
+          draftEntry: writing ? entry : null,
         }
       : null,
     (saved) => {
@@ -640,7 +640,7 @@ export function ReviewView({
       setTestPath(saved.testPath);
       setFocusedThread(saved.thread);
       setOpenThreads(saved.openThreads);
-      setEntry(saved.overall ? 'overall' : null);
+      setEntry(saved.draftEntry);
       setScrollTarget(null);
     },
   );
