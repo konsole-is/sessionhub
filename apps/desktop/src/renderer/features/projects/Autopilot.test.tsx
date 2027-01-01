@@ -279,6 +279,26 @@ describe('Step dependencies', () => {
     });
   });
 
+  it('keeps focus on Confirm during a save and ignores a second press', async () => {
+    const save = Promise.withResolvers<{ applied: true; skipped: [] }>();
+    const change = vi.fn(() => save.promise);
+    const { user } = show(
+      { autopilot: { ...settings, enabled: true } },
+      { 'projects.changePlan': change },
+    );
+    const toggle = await dependencies();
+    await user.click(toggle);
+    const confirm = button('Confirm dependencies');
+    await user.click(confirm);
+    await new Promise(requestAnimationFrame);
+    expect(confirm).toHaveFocus();
+    expect(confirm).toHaveAttribute('aria-disabled', 'true');
+    await user.keyboard('{Enter}');
+    expect(change).toHaveBeenCalledTimes(1);
+    save.resolve({ applied: true, skipped: [] });
+    await waitFor(() => expect(toggle).toHaveFocus());
+  });
+
   it('returns focus to the same toggle when the plan saves the first repository', async () => {
     let updated = false;
     const { user } = show(
