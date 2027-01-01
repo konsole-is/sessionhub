@@ -3912,18 +3912,21 @@ it.skipIf(process.platform === 'win32')(
 );
 
 it.each([
-  { terminationReason: 'USER_CANCELED', offset: -1 },
-  { terminationReason: 'ERROR', offset: -1 },
-  { terminationReason: 'USER_CANCELED', offset: 0 },
-  { terminationReason: 'ERROR', offset: 1 },
-  { terminationReason: 'NO_TOOL_CALL', offset: -1 },
+  { terminationReason: 'USER_CANCELED', fullyIdle: false, offset: -1 },
+  { terminationReason: 'ERROR', fullyIdle: false, offset: -1 },
+  { terminationReason: 'USER_CANCELED', fullyIdle: false, offset: 0 },
+  { terminationReason: 'ERROR', fullyIdle: false, offset: 1 },
+  { terminationReason: 'NO_TOOL_CALL', fullyIdle: true, offset: -1 },
+  { terminationReason: 'USER_CANCELED', fullyIdle: undefined, offset: -1 },
+  { terminationReason: 'ERROR', fullyIdle: undefined, offset: -1 },
+  { terminationReason: 'ERROR', fullyIdle: undefined, offset: 0 },
+  { terminationReason: 'USER_CANCELED', fullyIdle: undefined, offset: 1 },
 ])(
-  'orders a Gemini receipt against $terminationReason during sender shutdown (offset $offset)',
-  async ({ terminationReason, offset }) => {
+  'orders a Gemini receipt against $terminationReason during sender shutdown (fullyIdle $fullyIdle, offset $offset)',
+  async ({ terminationReason, fullyIdle, offset }) => {
     const a = await start();
     await a.status('a');
     await invoke('a');
-    const fullyIdle = terminationReason === 'NO_TOOL_CALL';
     const stopAt = Date.now() + 1;
     const acceptedAt = stopAt + offset;
     const send = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async (delivery) => {
@@ -3936,12 +3939,17 @@ it.each([
     const delivery = followUpDelivery();
     expect(await daemon.sessions.gemini.deliver(delivery)).toBe(true);
     expect(delivery.onAccepted).toHaveBeenCalledWith(acceptedAt);
+    if (fullyIdle === undefined && offset <= 0)
+      await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({
+        code: 'invalid',
+      });
     await a.status(
       'a',
-      fullyIdle ? { agent_state: 'working' } : { subagents: [{ status: 'running' }] },
+      fullyIdle === false ? { subagents: [{ status: 'running' }] } : { agent_state: 'working' },
     );
-    expect(a.session().state).toBe(fullyIdle ? 'idle' : 'working');
-    expect((await daemon.sessions.restartStatus()).safe).toBe(fullyIdle);
+    const working = fullyIdle === false || offset > 0;
+    expect(a.session().state).toBe(working ? 'working' : 'idle');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(!working);
     const report = call('a', 'end_turn', completionReport);
     if (offset > 0) await report;
     else await expect(report).rejects.toMatchObject({ code: 'invalid' });

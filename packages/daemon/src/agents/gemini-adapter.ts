@@ -94,6 +94,7 @@ function predatesSubmission(launch: Launch, at: number) {
 function isNewReceipt(launch: Launch, at: number) {
   const cutoffs = [
     launch.idleAt,
+    launch.turnEndedAt,
     launch.nonIdleStop?.canceledAt,
     launch.pendingSubmissionAt,
     launch.turn?.startedAt,
