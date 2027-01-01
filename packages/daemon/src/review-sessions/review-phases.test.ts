@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { autoreview } from '../../test/autoreview.ts';
 import { followedReview } from '../../test/followed-review.ts';
+import { waitFor } from '../../test/review-daemon.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
 
 function reports(world: ReturnType<typeof followedReview>) {
@@ -12,6 +13,8 @@ function reports(world: ReturnType<typeof followedReview>) {
       phases: [{ title: 'Review #1', state: 'doing' }],
     });
   const status = async () => {
+    // The daemon updates the phases when it delivers the queued review notification.
+    await new Promise((resolve) => setImmediate(resolve));
     const overview = await world.env.client.request('overview.get', {
       sessionId: world.session.id,
     });
@@ -35,6 +38,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       tool: 'report_status',
       args: { summary: 'The export skips empty rows.' },
     });
+    expect(await phases()).toContainEqual(['Review the pull request', 'doing']);
     const changed: string[] = [];
     client.on('changed', (event) => {
       if (event.sessionId === sessionId) changed.push(event.topic);
@@ -45,8 +49,8 @@ describe('the phases of a review session', manyGitCommands, () => {
       body: 'Keep empty rows.',
       head: world.env.repo.head,
     });
+    await waitFor(() => changed.includes('overview'));
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
-    expect(changed).toContain('overview');
   });
 
   it('moves between the author and the reviewer without another status report', async () => {
@@ -110,10 +114,94 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await phases())[2]).toEqual(['Review changes', 'waiting']);
   });
 
+  it('reopens the review when the author edits an answer after approval', async () => {
+    await report();
+    const q = asked();
+    const answer = comment('answer', world.author, 'No.');
+    const wide = (node: typeof answer) => ({ comments: { totalCount: 1, nodes: [node] } });
+    const handOver = () =>
+      assess({
+        concerns: [decide('T_1', { decision: 'ask_owner', answers: ['answer'] })],
+        outcome: 'ask_owner',
+      });
+    await poll([thread('T_1', [q])], wide(answer));
+    await handOver();
+    const after = (ms: number) => new Date(Date.parse(answer.createdAt) + ms).toISOString();
+    const reviews = {
+      nodes: [
+        ...world.ownReviews(),
+        world.ownReview('R_2', 'APPROVED', world.env.repo.head, after(500)),
+      ],
+    };
+    await poll([thread('T_1', [q])], { ...wide(answer), reviews });
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+    const edited = { ...answer, body: 'Maybe.', lastEditedAt: after(900) };
+    await poll([thread('T_1', [q])], { ...wide(edited), reviews });
+    await handOver();
+    expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+  });
+
+  it('updates the phase when the agent stops and restarts with an unanswered reply', async () => {
+    const { client, daemon } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const q = asked();
+    await poll([thread('T_1', [q])]);
+    await poll([thread('T_1', [q, comment('a', world.author)])]);
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    await client.request('sessions.stop', { sessionId });
+    expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+    await client.request('sessions.reopen', { sessionId });
+    await waitFor(() => daemon.sessions.agentRunning(sessionId));
+    await daemon.reviewPoller.poll();
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
+  });
+
+  it('keeps project steps in sync across a new report and an approval', async () => {
+    await report();
+    const { client } = world.env;
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: world.session.id,
+    });
+    const before = (await status()).phases.map(({ stepId }) => stepId);
+    expect(before.every(Boolean)).toBe(true);
+    await report();
+    expect((await status()).phases.map(({ stepId }) => stepId)).toEqual(before);
+    await poll([]);
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    const steps = async () =>
+      (await client.request('projects.get', { projectId: project.id })).steps;
+    expect((await steps()).map(({ state }) => state)).toEqual(['done', 'doing', 'next', 'next']);
+    const reviews = {
+      nodes: [
+        ...world.ownReviews(),
+        world.ownReview('R_2', 'APPROVED', world.env.repo.head, new Date().toISOString()),
+      ],
+    };
+    await poll([], { reviews });
+    expect((await status()).phases.map(({ stepId }) => stepId)).toEqual(before);
+    expect((await steps()).every(({ state }) => state === 'done')).toBe(true);
+    await poll([], { reviews, state: 'MERGED', closedAt: new Date().toISOString() });
+    expect((await status()).phases.flatMap(({ stepId }) => stepId ?? [])).toEqual(before);
+  });
+
   it('does not ask the owner to approve their own pull request', async () => {
     world.env.daemon.store.updateReview(world.session.id, { isOwn: true });
     await report();
     expect(await phases()).toEqual([['Review the pull request', 'doing']]);
+    await world.env.client.request('reviews.submit', {
+      sessionId: world.session.id,
+      event: 'comment',
+      body: 'Keep empty rows.',
+      head: world.env.repo.head,
+    });
+    const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
+    await poll([], { headRefOid, reviews: { nodes: world.ownReviews().slice(1) } });
+    expect(await phases()).toEqual([
+      ['Review the pull request', 'done'],
+      ['Review changes', 'doing'],
+    ]);
   });
 
   it('keeps approval open when the host never confirmed it', async () => {
@@ -145,6 +233,28 @@ describe('the phases of a review session', manyGitCommands, () => {
 describe('the phases of autoreview', manyGitCommands, () => {
   const pr = autoreview();
   const { report, phases } = reports(pr.world);
+
+  it('updates the phase if the agent starts after the terminal opens', async () => {
+    await report();
+    const running = vi.spyOn(pr.world.env.daemon.sessions, 'agentRunning').mockReturnValue(false);
+    try {
+      await pr.push('one\nTHREE\nthree\n');
+      expect(await phases()).toContainEqual(['Review the pull request', 'waiting']);
+      running.mockReturnValue(true);
+      await pr.read();
+      expect(await phases()).toContainEqual(['Review the pull request', 'doing']);
+    } finally {
+      running.mockRestore();
+    }
+  });
+
+  it('waits for the author to mark a clean draft ready', async () => {
+    await pr.change({ isDraft: true });
+    await report();
+    await pr.assess({ outcome: 'approve', reason: 'Everything is settled.' });
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    expect(pr.submitted()).toEqual([]);
+  });
 
   it('skips the wait for a clean approval and checks again after a push', async () => {
     await report();

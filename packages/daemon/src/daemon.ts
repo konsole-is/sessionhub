@@ -554,8 +554,9 @@ export class Daemon {
         this.sessions.gemini.ownsSession(event.sessionId)
       )
         this.sessions.geminiMessages.wake(event.sessionId);
+      if ((event.topic === 'reviews' || event.topic === 'terminals') && event.sessionId)
+        this.reviewSessions.reviewChanged(event.sessionId, this.projects);
       if (event.topic === 'reviews' && event.sessionId) {
-        this.reviewSessions.reviewChanged(event.sessionId);
         void this.roundSender.run(event.sessionId);
         void this.reviewApprover.run(event.sessionId);
         void this.reviewReminder.run(event.sessionId);
@@ -585,7 +586,7 @@ export class Daemon {
     const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
       if (session.review && session.state !== 'archived')
-        this.reviewSessions.reviewChanged(session.id);
+        this.reviewSessions.reviewChanged(session.id, this.projects);
       if (!session.needsReopen) continue;
       if (this.sessions.isCodexSession(session))
         collectTranscriptReplies(this.store, session, null, 'codex');

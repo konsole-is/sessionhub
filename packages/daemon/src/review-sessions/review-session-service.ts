@@ -56,6 +56,8 @@ import {
 } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
+import type { ProjectService } from '../projects/project-service.ts';
+import { linkPhases } from '../projects/step-links.ts';
 import { quoteStart } from '../review/review-service.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
 import { textId } from '../sessions/text-id.ts';
@@ -831,14 +833,16 @@ export class ReviewSessionService {
   }
 
   /** The review can move on while the agent is idle, even when the sidebar stays the same. */
-  reviewChanged(sessionId: string): void {
+  reviewChanged(sessionId: string, projects: ProjectService): void {
     const review = this.store.review(sessionId);
     if (!review) return;
     const moment = this.momentOf(sessionId);
-    const { turn, calls, phases } = reviewProgress(review, moment);
+    const { turn, calls, phases } = reviewProgress(review, moment, this.reviewSteps(sessionId));
     const waiting = JSON.stringify([this.waitingFor(review, moment, calls), turn, phases]);
     if (waiting === this.shownWaiting.get(sessionId)) return;
     this.shownWaiting.set(sessionId, waiting);
+    if (phases.some((phase) => phase.stepId))
+      linkPhases(projects, this.store, this.store.getSession(sessionId)!, phases);
     this.store.setStatusPhases(sessionId, phases);
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, sessionId);
@@ -846,7 +850,22 @@ export class ReviewSessionService {
 
   /** The phases for a new report, including one from before the first review goes out. */
   phasesOf(sessionId: string): Phase[] {
-    return reviewProgress(this.reviewOf(sessionId), this.momentOf(sessionId)).phases;
+    return reviewProgress(
+      this.reviewOf(sessionId),
+      this.momentOf(sessionId),
+      this.reviewSteps(sessionId),
+    ).phases;
+  }
+
+  private reviewSteps(sessionId: string): Map<string, string> {
+    const steps = new Map<string, string>();
+    const projectId = this.store.projectOfSession(sessionId);
+    if (!projectId) return steps;
+    const held = this.store.projectSteps(projectId).filter((step) => step.sessionId === sessionId);
+    for (const { title, stepId } of this.store.getStatus(sessionId)?.phases ?? []) {
+      if (stepId && held.some((step) => step.id === stepId)) steps.set(title, stepId);
+    }
+    return steps;
   }
 
   /** How many suggestions the owner must decide on. The next review of the agent has none. */

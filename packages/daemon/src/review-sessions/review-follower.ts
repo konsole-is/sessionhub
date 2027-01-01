@@ -634,9 +634,10 @@ export class ReviewFollower {
     this.showTime(review, moment);
   }
 
-  /** Tells the apps when only the time changed what they show, such as the end of a wait. */
+  /** Tells the apps when a wait ends or the agent starts or stops between reads. */
   private showTime(review: ReviewRecord, moment: Moment): void {
     const shows = JSON.stringify([
+      moment.agentRuns,
       concernsOf(review, moment).map(({ id, group, checking }) => [id, group, checking]),
       adviceOf(review, moment)?.at,
     ]);
