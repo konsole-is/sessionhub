@@ -257,12 +257,12 @@ function reviewPhases(
   const needsOwner = calls.length > 0 || moment.unsent.suggestions > 0;
   const phases = [first, author, changes, approve];
   const { writing } = moment;
-  const openConcern = turn === 'approved' && feedbackAfterApproval(review, moment);
-  const ready = !needsOwner && !writing && !openConcern && (turn === 'approved' || wait === null);
+  const openConcern = wait === 'approved' && feedbackAfterApproval(review, moment);
+  const ready = !needsOwner && !writing && !openConcern && (wait === 'approved' || wait === null);
   const approving = pending ? pending === 'approve' : ready || advice?.outcome === 'approve';
   if (!review.isOwn && !checking && approving) {
     if (pending === 'approve') approve.state = 'doing';
-    else if (turn === 'approved') approve.state = approvalCounts(review) ? 'done' : 'doing';
+    else if (wait === 'approved') approve.state = approvalCounts(review) ? 'done' : 'doing';
     else approve.state = wait === null ? 'doing' : 'waiting';
     if (wait === 'failed') approve.note = 'Approval failed.';
     if (!showFollowUp) return [first, approve];
@@ -270,12 +270,18 @@ function reviewPhases(
     changes.state = 'done';
     return phases;
   }
-  const current = reviewed ? changes : first;
-  if (reviewed) author.state = 'done';
-  if (needsOwner || turn === 'stopped') {
+  const manual =
+    wait === 'review' &&
+    following.permission === 'after_review' &&
+    !review.reviewedHead &&
+    hostData.sentReviews.length === 0;
+  const current = reviewed && !manual ? changes : first;
+  if (current === changes) author.state = 'done';
+  if (needsOwner || turn === 'stopped' || (manual && !checking && !writing)) {
     current.state = 'waiting';
     if (advice) current.note = ADVICE_TEXT[advice.outcome];
     else if (turn === 'stopped') current.note = 'Restart the agent to check the changes.';
+    else if (manual) current.note = 'Submit your review first.';
     else current.note = 'Your decision is needed.';
   } else if (checking || writing) {
     current.state = 'doing';

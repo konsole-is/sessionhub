@@ -235,6 +235,23 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
   });
 
+  it('shows a confirmed approval when the host omits the review commit', async () => {
+    await report();
+    const approval = world.ownReview(
+      'R_1',
+      'APPROVED',
+      world.env.repo.head,
+      new Date().toISOString(),
+    );
+    await poll([], {
+      reviews: { nodes: [{ ...approval, commit: null }] },
+      reviewDecision: 'APPROVED',
+    });
+    expect(world.record().reviewedHead).toBeNull();
+    expect((await world.view()).approval?.waitsOn).toBe('approved');
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+  });
+
   it('shows approval even if the approving review includes an open suggestion', async () => {
     await report();
     const nit = comment('nit', 'owner', 'Consider renaming this later.');
@@ -884,6 +901,19 @@ describe('the phases of autoreview', manyGitCommands, () => {
     expect(pr.submitted()).toEqual([]);
     await pr.push('one\nTHREE\nthree\n');
     expect(await phases()).toContainEqual(['Review changes', 'doing']);
+  });
+
+  it('waits for the first manual review when the owner takes back a clean draft', async () => {
+    await pr.change({ isDraft: true });
+    await report();
+    await pr.assess({ outcome: 'approve', reason: 'Everything is settled.' });
+    await pr.world.env.client.request('reviews.setPermission', {
+      sessionId: pr.world.session.id,
+      permission: 'after_review',
+    });
+    await pr.change({ isDraft: false });
+    expect((await pr.world.view()).approval?.waitsOn).toBe('review');
+    expect(await phases()).toContainEqual(['Review the pull request', 'waiting']);
   });
 
   it('skips the wait for a clean approval and checks again after a push', async () => {
