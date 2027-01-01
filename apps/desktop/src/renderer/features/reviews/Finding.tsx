@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { Message, ReviewConcern, ReviewReplyTarget, ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useReview } from '../../api/queries.ts';
@@ -85,15 +86,16 @@ export function Advice({
   onWrite: () => void;
 }) {
   const action = useAction();
+  const targetId = useId();
   const unsaved = useHasUnsaved(view.sessionId);
   const held = useSubmitHeld(view.sessionId);
   // After a failed read, the view can show a review that changed.
   const stale = useReview(view.sessionId, false).isError;
   if (!view.advice) return null;
   const { outcome, reason } = view.advice;
-  const { sessionId, head, base } = view;
-  const canApprove = (outcome === 'approve' || outcome === 'ask_owner') && !view.pullRequest.isOwn;
-  const title = adviceTitle(outcome, view.pullRequest.isOwn);
+  const { sessionId, head, base, pullRequest } = view;
+  const canApprove = (outcome === 'approve' || outcome === 'ask_owner') && !pullRequest.isOwn;
+  const title = adviceTitle(outcome, pullRequest.isOwn);
   const blocked = action.busy || held || stale;
   return (
     <section className={styles.advice} aria-label={title} data-part>
@@ -109,8 +111,10 @@ export function Advice({
         canApprove && (
           <div className={styles.adviceActions}>
             <Button
+              key={pullRequest.baseRefName}
               size="sm"
               variant="primary"
+              aria-describedby={targetId}
               aria-disabled={blocked}
               onClick={() => {
                 if (blocked) return;
@@ -121,6 +125,7 @@ export function Advice({
                     body: '',
                     head,
                     base,
+                    baseRefName: pullRequest.baseRefName,
                     overall: null,
                     proposal: null,
                     comments: [],
@@ -130,6 +135,9 @@ export function Advice({
             >
               Approve
             </Button>
+            <span id={targetId} className={`${styles.dim} ${styles.wrap}`}>
+              Target branch <code>{pullRequest.baseRefName}</code>
+            </span>
           </div>
         )
       )}

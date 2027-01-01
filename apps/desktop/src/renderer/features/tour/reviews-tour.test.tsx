@@ -67,7 +67,7 @@ describe('the reviews tour', () => {
   it.each([
     [/Request changes/, 'Wait for the author', 'doing'],
     [/^Comment/, 'Wait for the author', 'doing'],
-    [/^Approve/, 'Approve the pull request', 'done'],
+    [/^Approve.*main/, 'Approve the pull request', 'done'],
   ] as const)('updates Overview after choosing %s in the demo', async (name, title, state) => {
     const user = userEvent.setup();
     const { refused } = show('briefing');

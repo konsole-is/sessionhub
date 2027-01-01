@@ -105,7 +105,7 @@ export const reviewsTour = (defaultAgent: string): Tour => ({
       live: 'review-submit',
       title: 'Send your review',
       text: 'When you submit feedback to GitHub, look for “Wait for the author”. Each new reply or push can reopen “Review changes”.',
-      tryIt: 'Try it: submit this review. The demo sends nothing.',
+      tryIt: 'Check the target branch under Approve, then submit. The demo sends nothing.',
     },
     defaultAgent === 'claude'
       ? {

@@ -72,7 +72,8 @@ describe('SubmitBar', () => {
 
   it('shows the overall comment before the choice, then sends it with the verdict', async () => {
     const draft = reviewComment({ id: 4, body: 'Rename it.' });
-    const { request, user } = show(reviewView({ overall, comments: [draft] }));
+    const pullRequest = reviewPullRequest({ baseRefName: 'release' });
+    const { request, user } = show(reviewView({ overall, comments: [draft], pullRequest }));
     const menu = await openMenu(user);
     expect(screen.getByRole('region', { name: 'Overall comment to send' })).toHaveTextContent(
       'Two concerns.',
@@ -87,12 +88,27 @@ describe('SubmitBar', () => {
       body: 'Two concerns.',
       head: '0123456789abcdef',
       base: 'fedcba9876543210',
+      baseRefName: 'release',
       overall: 'Two concerns.',
       proposal: null,
       comments: [{ id: 4, body: 'Rename it.' }],
       undecided: [],
     });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('closes the verdict menu when only the target branch changes', async () => {
+    const { request, user, read } = show(reviewView());
+    await openMenu(user);
+    read(reviewView({ pullRequest: reviewPullRequest({ baseRefName: 'release' }) }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    await user.click(
+      within(await openMenu(user)).getByRole('menuitem', { name: /Approve.*release/ }),
+    );
+    expect(request).toHaveBeenCalledWith(
+      'reviews.submit',
+      expect.objectContaining({ event: 'approve', baseRefName: 'release' }),
+    );
   });
 
   describe('the choice to approve later', () => {
@@ -359,7 +375,7 @@ describe('SubmitBar', () => {
   it.each([
     [
       new RpcError('The head moved.', 'outdated'),
-      'The review changed: new commits or a new text arrived. Look at it, then submit again.',
+      'The review changed. Check the target branch, commits and comments before submitting again.',
     ],
     [new RpcError('GitHub is down.', 'unavailable'), 'GitHub is down.'],
   ])('shows why a Submit failed: %s', async (failure, message) => {

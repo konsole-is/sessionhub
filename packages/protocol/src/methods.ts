@@ -741,10 +741,10 @@ export interface Methods {
    */
   'reviews.submit': {
     /**
-     * `head` and `base` are the pins of the diff that the owner reviewed. `overall` and `proposal`
-     * are the texts of the overall comment and of the proposed one that the owner saw, or null for
-     * none. `comments` are the comments that the owner saw as ready to send. When the review has
-     * others now, or another text, the daemon sends nothing and fails with the code `outdated`.
+     * Send the head, merge base and target branch the owner saw. After a retarget, approvals
+     * and new inline comments require a matching `baseRefName` or fail with `outdated`. `overall`
+     * and `proposal` hold the overall comment and proposed text the owner saw, or null. `comments`
+     * lists the drafts ready to send. A text or draft change also stops submission with `outdated`.
      * `undecided` are the ids of the suggestions that the owner saw and did not decide on. They
      * leave the review with the Submit. Each other suggestion stays. `approveWhenSettled` lets
      * sessionhub approve later, or forbids it, and `remindEarly` does the same for a reminder of
@@ -756,6 +756,7 @@ export interface Methods {
       body: string;
       head: string;
       base?: string;
+      baseRefName?: string;
       overall?: string | null;
       proposal?: string | null;
       comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;

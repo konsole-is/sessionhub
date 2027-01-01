@@ -2127,11 +2127,12 @@ describe('the phases of a review session', manyGitCommands, () => {
         nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())],
       };
       const retarget = change === 'retarget' || change === 'restore target';
-      const approve = () =>
+      const approve = (baseRefName: string) =>
         client.request('reviews.submit', {
           sessionId,
           head: repo.head,
           base: repo.mergeBase,
+          baseRefName,
           event: 'approve',
           body: '',
         });
@@ -2160,7 +2161,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         await edit;
         if (retarget) expect(step().state).toBe('next');
         if (change === 'retarget') {
-          await expect(approve()).rejects.toMatchObject({ code: 'outdated' });
+          await expect(approve('main')).rejects.toMatchObject({ code: 'outdated' });
           expect(world.env.host.submitted).toEqual([]);
         }
         if (change === 'reopen') {
@@ -2185,7 +2186,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         change === 'closure' || change === 'restore target' ? 'done' : 'next',
       );
       if (change === 'retarget') {
-        const { reviewId } = await approve();
+        const { reviewId } = await approve('develop');
         expect(world.record().following.approvedDiff).toEqual({
           reviewId,
           head: repo.head,
@@ -2249,6 +2250,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       event: 'comment',
       body: '',
       head: repo.head,
+      baseRefName,
     });
     const resolved = {
       ...thread('T_1', [request], 'owner'),

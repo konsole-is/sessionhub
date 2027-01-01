@@ -26,9 +26,9 @@ import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import changes from '../changes/Changes.module.css';
 import styles from './SubmitBar.module.css';
 
-const verdicts: Array<{ event: ReviewEvent; label: string; hint: string }> = [
+const verdicts = (target: string): Array<{ event: ReviewEvent; label: string; hint: string }> => [
   { event: 'comment', label: 'Comment', hint: 'Feedback without a decision.' },
-  { event: 'approve', label: 'Approve', hint: 'The pull request can merge.' },
+  { event: 'approve', label: 'Approve', hint: `Ready to merge into ${target}.` },
   {
     event: 'request_changes',
     label: 'Request changes',
@@ -37,7 +37,7 @@ const verdicts: Array<{ event: ReviewEvent; label: string; hint: string }> = [
 ];
 
 const outdatedMessage =
-  'The review changed: new commits or a new text arrived. Look at it, then submit again.';
+  'The review changed. Check the target branch, commits and comments before submitting again.';
 const pendingMessage =
   'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
 const idle = 'You have no review in progress.';
@@ -71,7 +71,10 @@ export function SubmitBar({
   // A stop of the tour shows one tab.
   const inTour = use(InTour);
   const submit = useAction();
-  const [open, setOpen] = useState(false);
+  const pr = view.pullRequest;
+  const [menuTarget, setMenuTarget] = useState<string | null>(null);
+  const open = menuTarget !== null;
+  if (open && menuTarget !== pr.baseRefName) setMenuTarget(null);
   const [sent, setSent] = useState<'nothing' | 'replies' | 'comments'>('nothing');
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
@@ -86,13 +89,12 @@ export function SubmitBar({
     if (!open) return;
     entries()[0]?.focus();
     const onPointerDown = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      if (!root.current?.contains(event.target as Node)) setMenuTarget(null);
     };
     document.addEventListener('pointerdown', onPointerDown);
     return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [open]);
 
-  const pr = view.pullRequest;
   // On their own pull request the owner cannot approve, and an older daemon sends no approval.
   const canApprove = !!view.approval && !pr.isOwn;
   const approves = useChoice(view.approval?.onSubmit, view.approval?.permission);
@@ -121,7 +123,7 @@ export function SubmitBar({
   ];
 
   const close = () => {
-    setOpen(false);
+    setMenuTarget(null);
     button.current?.focus();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -149,6 +151,7 @@ export function SubmitBar({
             body: overall?.body ?? '',
             head: view.head,
             base: view.base,
+            baseRefName: pr.baseRefName,
             overall: view.overall?.body ?? null,
             proposal: view.proposedReview?.body ?? null,
             comments: comments.map(({ id, body }) => ({ id, body })),
@@ -245,7 +248,8 @@ export function SubmitBar({
         className={styles.submit}
         onBlur={(event) => {
           // Without a target, the focus went to no other control, as after a click on the text.
-          if (event.relatedTarget && !root.current?.contains(event.relatedTarget)) setOpen(false);
+          if (event.relatedTarget && !root.current?.contains(event.relatedTarget))
+            setMenuTarget(null);
         }}
       >
         <Button
@@ -256,7 +260,7 @@ export function SubmitBar({
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
-          onClick={() => !blocked && setOpen(!open)}
+          onClick={() => !blocked && setMenuTarget(open ? null : pr.baseRefName)}
         >
           Submit review…
         </Button>
@@ -328,7 +332,7 @@ export function SubmitBar({
               aria-label="Submit as"
               className={styles.verdicts}
             >
-              {verdicts
+              {verdicts(pr.baseRefName)
                 .filter(({ event }) => event === 'comment' || !pr.isOwn)
                 .map(({ event, label, hint }) => {
                   // GitHub takes an approval without text, but no other empty review.

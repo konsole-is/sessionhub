@@ -288,6 +288,52 @@ describe('the review poller', manyGitCommands, () => {
       expect([...view.changedSinceReview!].sort()).toEqual(['fresh.txt', 'more.txt']);
     });
 
+    it('rejects approval of the previous target even when both commits stay the same', async () => {
+      const { head, base, pullRequest } = await get();
+      const approve = (baseRefName?: string) =>
+        env.client.request('reviews.submit', {
+          sessionId: session.id,
+          event: 'approve',
+          body: '',
+          head,
+          base,
+          baseRefName,
+        });
+      answer(head, { baseRefName: 'develop', ...ownReviews() });
+      await env.daemon.reviewPoller.poll();
+      const current = await get();
+      expect(current).toMatchObject({ head, base, pullRequest: { baseRefName: 'develop' } });
+      await expect(approve(pullRequest.baseRefName)).rejects.toMatchObject({ code: 'outdated' });
+      await expect(approve()).rejects.toMatchObject({ code: 'outdated' });
+      expect(env.host.submitted).toEqual([]);
+      const record = () => env.daemon.store.review(session.id)!.following.approvedDiff;
+      expect(record()).toBeUndefined();
+      const { reviewId } = await approve(current.pullRequest.baseRefName);
+      expect(env.host.submitted).toHaveLength(1);
+      expect(record()).toEqual({ reviewId, head, base, baseRefName: 'develop' });
+    });
+
+    it('checks the target branch for new inline drafts but lets replies through', async () => {
+      const { head, base, pullRequest } = await get();
+      const send = () =>
+        env.client.request('reviews.submit', {
+          sessionId: session.id,
+          event: 'comment',
+          body: '',
+          head,
+          base,
+          baseRefName: pullRequest.baseRefName,
+        });
+      answer(head, { baseRefName: 'develop', ...ownReviews() });
+      await env.daemon.reviewPoller.poll();
+      draft({ replyTo: 'PRRT_1', toLine: null });
+      await expect(send()).resolves.toMatchObject({ submitted: 1 });
+      draft();
+      await expect(send()).rejects.toMatchObject({ code: 'outdated' });
+      expect(env.host.submitted).toHaveLength(1);
+      expect(comments().filter((comment) => comment.state === 'draft')).toHaveLength(1);
+    });
+
     it('keeps the base of a review that sessionhub sent when the base changes before the next read', async () => {
       const { first, head } = await twoCommits();
       const develop = { baseRefName: 'develop', baseRefOid: first };
@@ -300,6 +346,7 @@ describe('the review poller', manyGitCommands, () => {
         body: '',
         head,
         base,
+        baseRefName: 'develop',
         overall: null,
         proposal: null,
         comments: [],
@@ -346,6 +393,7 @@ describe('the review poller', manyGitCommands, () => {
           event: 'comment',
           body: '',
           head,
+          baseRefName: 'main',
         }),
       ).toMatchObject({ submitted: 1 });
       expect(env.host.submitted[0]!.threads).toEqual([

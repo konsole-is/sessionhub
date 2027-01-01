@@ -296,14 +296,18 @@ describe('the advice', () => {
   it.each(['approve', 'ask_owner'] as const)(
     'with the outcome %s lets the owner approve, with nothing else in the review',
     async (outcome) => {
-      const { request, user } = show(reviewView({ host, advice: advice(outcome) }));
-      await user.click(await screen.findByRole('button', { name: 'Approve' }));
+      const pullRequest = reviewPullRequest({ baseRefName: 'release' });
+      const { request, user } = show(reviewView({ host, advice: advice(outcome), pullRequest }));
+      const approve = await screen.findByRole('button', { name: 'Approve' });
+      expect(approve).toHaveAccessibleDescription('Target branch release');
+      await user.click(approve);
       expect(request).toHaveBeenCalledWith('reviews.submit', {
         sessionId: 's1',
         event: 'approve',
         body: '',
         head: '0123456789abcdef',
         base: 'fedcba9876543210',
+        baseRefName: 'release',
         overall: null,
         proposal: null,
         comments: [],
