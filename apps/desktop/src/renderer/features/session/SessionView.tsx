@@ -235,9 +235,11 @@ export function SessionView({
   const reader = useContext(SharedFileContext);
   const openReviewFile = async (path: string) => {
     const source = document.activeElement;
+    const cached = client.getQueryState<typeof review>(keys.review(session.id));
     const latest =
-      client.getQueryData<typeof review>(keys.review(session.id)) ??
-      (await loadReview({ cancelRefetch: false })).data;
+      cached?.fetchStatus === 'idle' && cached.data
+        ? cached.data
+        : (await loadReview({ cancelRefetch: false })).data;
     if (!source?.isConnected || source !== document.activeElement) return;
     if (latest && reviewFile(latest, path)) onOpenFile?.(path);
     else reader?.open({ path, line: null });

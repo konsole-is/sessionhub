@@ -3,6 +3,9 @@ import { render, waitFor } from '@testing-library/react';
 import type { ComponentType } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import preview from '../../../.storybook/preview.tsx';
+import { request } from '../api/bridge.ts';
+import * as sessionStories from '../features/session/SessionNavigation.stories.tsx';
+import { GIFT_REVIEW } from '../features/tour/demo/reviews-story.ts';
 
 setProjectAnnotations(preview);
 
@@ -39,6 +42,23 @@ describe('stories', () => {
 
   it('finds the story files', () => {
     expect(Object.keys(files).length).toBeGreaterThan(0);
+  });
+
+  it('starts each review story with a fresh draft after a discard', async () => {
+    const { ReviewDraft, ReviewChanges } = composeStories(sessionStories);
+    const first = render(<ReviewDraft />);
+    const params = { sessionId: GIFT_REVIEW };
+    const comments = async () => (await request('reviews.get', params)).comments.length;
+    const count = await comments();
+    expect(count).toBeGreaterThan(0);
+    await request('reviews.discard', params);
+    expect(await comments()).toBe(0);
+    first.unmount();
+    for (const Story of [ReviewChanges, ReviewDraft]) {
+      const next = render(<Story />);
+      expect(await comments()).toBe(count);
+      next.unmount();
+    }
   });
 
   describe.each(Object.entries(files))('%s', (_path, module) => {

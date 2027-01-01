@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useOverview, useSessions } from '../../api/queries.ts';
 import type { StoryHandlers } from '../../stories/storyBridge.ts';
@@ -6,6 +6,7 @@ import { thread } from '../../test/changes.ts';
 import { issueDetail, issueItem, prItem, pullRequestDetail } from '../../test/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
 import type { GitTarget } from '../git/target.ts';
+import { setWriting } from '../reviews/writing.ts';
 import { groupSessions } from '../sidebar/grouping.ts';
 import { Sidebar } from '../sidebar/Sidebar.tsx';
 import type { SideChoice } from '../terminal/side.ts';
@@ -16,104 +17,108 @@ import { CART, minute, STOREFRONT } from '../tour/demo/story.ts';
 import { SessionView, shownTabOf, type Tab } from './SessionView.tsx';
 import styles from './SessionNavigation.module.css';
 
-const demo = sessionsWorld(() => {});
 const now = Date.now();
 const shop = { repo: 'acme/storefront', ownerSessionId: CART, sessionIds: [CART] };
-const handlers: StoryHandlers = {
-  ...demo,
-  'changes.get': async (params) => {
-    const data = await demo['changes.get']!(params);
-    const question = thread({
-      sessionId: CART,
-      root: STOREFRONT,
-      path: 'src/cart/guest-cart.ts',
-      fromLine: 8,
-      toLine: 8,
-      messages: [
-        {
-          id: 1,
-          threadId: 1,
-          author: 'you',
-          authorName: 'You',
-          body: 'When does the saved cart expire?',
-          at: now,
-          postedToHost: false,
-          fromTranscript: false,
-        },
-      ],
-    });
-    return { ...data, threads: [question, ...data.threads] };
-  },
-  'git.get': async (params) => {
-    const data = await demo['git.get']!(params);
-    const title = 'Expire saved carts after 30 days';
-    const body = 'Remove the saved cart when the shopper returns after 30 days.';
-    const pr = prItem(216, {
-      ...shop,
-      key: 'github:acme/storefront#216',
-      url: 'https://github.com/acme/storefront/pull/216',
-      title,
-      mergeStatus: null,
-      fetchedAt: now,
-      pullRequest: pullRequestDetail({
-        state: 'draft',
-        body,
-        headRefName: 'feat/cart-expiry',
-        updatedAt: now,
-        reviewDecision: null,
-        approvals: 0,
-        commits: [{ oid: '12cb7d3', message: title, author: 'alice', committedAt: now }],
-      }),
-    });
-    const issue = issueItem(198, {
-      ...shop,
-      key: 'github:acme/storefront#198',
-      url: 'https://github.com/acme/storefront/issues/198',
-      title: 'Cart disappears at sign-in',
-      fetchedAt: now,
-      issue: issueDetail({
-        body: 'I added a mug as a guest. After sign-in my cart was empty.',
-        updatedAt: now,
-      }),
-    });
-    return { ...data, items: [...data.items, pr, issue] };
-  },
-};
-
-const reviews = reviewsWorld(() => {});
-const reviewHandlers: StoryHandlers = {
-  ...reviews,
-  'overview.get': async (params) => {
-    const data = await reviews['overview.get']!(params);
-    if (params.sessionId !== DELIVERY_REVIEW) return data;
-    return {
-      ...data,
-      activity: [
-        { id: 2, at: now - 32 * minute, text: 'Sam replied to two of your comments on #209.' },
-        { id: 1, at: now - 1440 * minute, text: 'You requested changes on #209.' },
-      ].map((event) => ({ ...event, sessionId: DELIVERY_REVIEW, kind: 'event', tone: 'info' })),
-    };
-  },
-  'reviews.get': async (params) => {
-    const view = await reviews['reviews.get']!(params);
-    if (params.sessionId !== DELIVERY_REVIEW || !view.host) return view;
-    return {
-      ...view,
-      host: {
-        ...view.host,
-        comments: [
+function handlers(): StoryHandlers {
+  const demo = sessionsWorld(() => {});
+  return {
+    ...demo,
+    'changes.get': async (params) => {
+      const data = await demo['changes.get']!(params);
+      const question = thread({
+        sessionId: CART,
+        root: STOREFRONT,
+        path: 'src/cart/guest-cart.ts',
+        fromLine: 8,
+        toLine: 8,
+        messages: [
           {
-            id: 'delivery-mobile',
-            author: { login: 'maya', bot: false },
-            body: 'I tried the new date format on a phone. The full date fits on one line.',
-            createdAt: now - 15 * minute,
-            editedAt: null,
+            id: 1,
+            threadId: 1,
+            author: 'you',
+            authorName: 'You',
+            body: 'When does the saved cart expire?',
+            at: now,
+            postedToHost: false,
+            fromTranscript: false,
           },
         ],
-      },
-    };
-  },
-};
+      });
+      return { ...data, threads: [question, ...data.threads] };
+    },
+    'git.get': async (params) => {
+      const data = await demo['git.get']!(params);
+      const title = 'Expire saved carts after 30 days';
+      const body = 'Remove the saved cart when the shopper returns after 30 days.';
+      const pr = prItem(216, {
+        ...shop,
+        key: 'github:acme/storefront#216',
+        url: 'https://github.com/acme/storefront/pull/216',
+        title,
+        mergeStatus: null,
+        fetchedAt: now,
+        pullRequest: pullRequestDetail({
+          state: 'draft',
+          body,
+          headRefName: 'feat/cart-expiry',
+          updatedAt: now,
+          reviewDecision: null,
+          approvals: 0,
+          commits: [{ oid: '12cb7d3', message: title, author: 'alice', committedAt: now }],
+        }),
+      });
+      const issue = issueItem(198, {
+        ...shop,
+        key: 'github:acme/storefront#198',
+        url: 'https://github.com/acme/storefront/issues/198',
+        title: 'Cart disappears at sign-in',
+        fetchedAt: now,
+        issue: issueDetail({
+          body: 'I added a mug as a guest. After sign-in my cart was empty.',
+          updatedAt: now,
+        }),
+      });
+      return { ...data, items: [...data.items, pr, issue] };
+    },
+  };
+}
+
+function reviewHandlers(): StoryHandlers {
+  const reviews = reviewsWorld(() => {});
+  return {
+    ...reviews,
+    'overview.get': async (params) => {
+      const data = await reviews['overview.get']!(params);
+      if (params.sessionId !== DELIVERY_REVIEW) return data;
+      return {
+        ...data,
+        activity: [
+          { id: 2, at: now - 32 * minute, text: 'Sam replied to two of your comments on #209.' },
+          { id: 1, at: now - 1440 * minute, text: 'You requested changes on #209.' },
+        ].map((event) => ({ ...event, sessionId: DELIVERY_REVIEW, kind: 'event', tone: 'info' })),
+      };
+    },
+    'reviews.get': async (params) => {
+      const view = await reviews['reviews.get']!(params);
+      if (params.sessionId !== DELIVERY_REVIEW || !view.host) return view;
+      return {
+        ...view,
+        host: {
+          ...view.host,
+          comments: [
+            {
+              id: 'delivery-mobile',
+              author: { login: 'maya', bot: false },
+              body: 'I tried the new date format on a phone. The full date fits on one line.',
+              createdAt: now - 15 * minute,
+              editedAt: null,
+            },
+          ],
+        },
+      };
+    },
+  };
+}
 
 function SessionNavigation({
   start,
@@ -132,6 +137,7 @@ function SessionNavigation({
   const [target, setTarget] = useState<GitTarget | null>(null);
   const [focus, setFocus] = useState<ThreadFocus | null>(null);
   const nonce = useRef(0);
+  useEffect(() => () => setWriting(sessionId, null), [sessionId]);
   if (!sessions || !overview) return null;
   const open = (next: Tab) => setTab(shownTabOf(next, !!overview.session.review));
   return (

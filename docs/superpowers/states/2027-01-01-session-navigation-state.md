@@ -26,3 +26,5 @@ Round five reviewed 25bae457. Shift+Up from a navigation tab reaches the session
 Round six reviewed bcaca139. A pending file selection waits until both Changes and the list are visible. A phase link to a file outside the review opens the file reader. Changed files and their tests open in the review. No findings were declined.
 
 Round seven reviewed 2fa141c3. Phase links wait for the review to load. The file list reveals a linked file on the first visit if the list overflows. Settings names the shortcut for cycling the session panel. No findings were declined.
+
+Round eight reviewed 1970fb13. File links wait during a review refresh. The Activity filter stays in sync across panels. Every visit to a session story starts with fresh demo data. No findings were declined.

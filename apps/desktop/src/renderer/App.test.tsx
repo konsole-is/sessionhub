@@ -4648,9 +4648,9 @@ describe('App phase links', () => {
     expect(scroll).toHaveBeenCalledTimes(1);
   });
 
-  it.each([true, false])(
-    'opens and reveals a PR file on the first visit to Changes with the review pending: %s',
-    async (pending) => {
+  it.each(['loading', 'ready', 'refreshing'])(
+    'reveals the linked file on the first visit to Changes when the review is %s',
+    async (state) => {
       const current = session({
         review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
       });
@@ -4669,12 +4669,16 @@ describe('App phase links', () => {
       onTestFinished(() => {
         height.mockRestore();
       });
-      setup([current], {
+      let loading = state === 'loading';
+      const { client } = setup([current], {
         'overview.get': () => ({
           ...withLinks([{ kind: 'file', path: 'backoff.go' }]),
           session: current,
         }),
-        'reviews.get': () => (pending ? result.promise : view),
+        'reviews.get': () => {
+          if (loading) return result.promise;
+          return state === 'refreshing' ? reviewView({ sessionId: current.id }) : view;
+        },
         'files.locate': () => [{ root: '/work/widgets-api', path: 'backoff.go' }],
         'files.read': () => ({ content: 'working copy' }),
       });
@@ -4687,6 +4691,10 @@ describe('App phase links', () => {
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
       await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+      if (state === 'refreshing') {
+        loading = true;
+        void client.invalidateQueries({ queryKey: keys.review(current.id) });
+      }
       await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
       await act(async () => result.resolve(view));
       const row = await screen.findByRole('button', { name: /backoff.go/, current: true });
@@ -5366,6 +5374,21 @@ describe('App side column of the terminal', () => {
     });
 
   const preview = () => screen.getByRole('status', { name: 'Session panel' });
+
+  it('keeps the Activity filter in sync between Git and Terminal', async () => {
+    withPhasesAndShell();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Activity' }));
+    await user.click(await screen.findByRole('button', { name: 'All' }));
+    await user.click(screen.getByRole('tab', { name: 'Git' }));
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    await user.click(screen.getByRole('button', { name: 'My messages' }));
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    expect(screen.getByRole('button', { name: 'My messages' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
 
   it('lets the divider use Shift and the arrows to resize Git in large steps', async () => {
     withPhasesAndShell();
