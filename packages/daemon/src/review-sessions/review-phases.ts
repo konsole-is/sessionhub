@@ -292,7 +292,11 @@ function reviewPhases(
   } else if (!reviewed && !(wait === 'draft' && following.assessment?.outcome === 'approve')) {
     first.state = 'doing';
   } else if (review.isOwn) {
-    changes.state = 'done';
+    const { assessment } = following;
+    if (assessment && assessment.outcome !== 'approve') {
+      changes.state = 'waiting';
+      changes.note = assessment.reason;
+    } else changes.state = 'done';
   } else {
     author.state = 'doing';
     if (wait === 'draft') author.note = 'The pull request is still a draft.';

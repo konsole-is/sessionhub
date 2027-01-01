@@ -654,6 +654,14 @@ describe('the phases of a review session', manyGitCommands, () => {
     const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
     await poll([], { headRefOid, reviews });
     expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    world.setFollowing({ headAt: 0 });
+    await poll([], { headRefOid, reviews });
+    await assess({ outcome: 'wait', reason: 'The retry needs a fix.' });
+    expect((await status()).phases.at(-1)).toMatchObject({
+      title: 'Review changes',
+      state: 'waiting',
+      note: 'The retry needs a fix.',
+    });
   });
 
   it('does not ask the owner to approve their own pull request', async () => {
