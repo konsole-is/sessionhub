@@ -1078,7 +1078,7 @@ describe('McpTools read_status', () => {
         {
           title: 'Parser',
           state: 'doing',
-          links: ['/repo/parser.py', 'src/parse.rs:21', 'Makefile'],
+          links: ['/repo/parser.py', 'src/parse.rs:21', 'Makefile', 'test/Vault.t.sol'],
           items: [{ title: 'Tests', state: 'done', links: ['C:\\repo\\parse.test.TSX'] }],
         },
       ],
@@ -3461,6 +3461,41 @@ describe('project tools', () => {
       { kind: 'file', path: 'preview.html' },
       { kind: 'file', path: 'export.png' },
     ]);
+  });
+
+  it('keeps the URL of a preview registered with its source path', async () => {
+    const { tools, stepId } = projectSetup();
+    const url = 'https://example.com/preview';
+    await tools.call(as('b'), 'add_artifact', {
+      kind: 'other',
+      title: 'Preview',
+      path: 'Export.stories.tsx',
+      url,
+    });
+    await tools.call(as('b'), 'report_status', {
+      summary: 'Preview ready.',
+      phases: [{ title: 'Preview', state: 'done', step_id: stepId, links: [url] }],
+    });
+    const status = JSON.parse(await tools.call(as('b'), 'read_status', {}));
+    const project = JSON.parse(await tools.call(as('b'), 'read_project', {}));
+    expect(status.phases[0].links).toEqual([url]);
+    expect(project.steps[0].links).toEqual([url]);
+  });
+
+  it('links directly to a preview when the file reader would open the source', async () => {
+    const { tools, store } = projectSetup();
+    const url = 'https://example.com/preview';
+    await tools.call(as('b'), 'add_artifact', {
+      kind: 'file',
+      title: 'Preview',
+      path: 'Export.stories.tsx',
+      url,
+    });
+    await tools.call(as('b'), 'report_status', {
+      summary: 'Preview ready.',
+      phases: [{ title: 'Preview', state: 'done', links: [url] }],
+    });
+    expect(store.getStatus('b')!.phases[0]!.links).toEqual([{ kind: 'web', url }]);
   });
 
   it('hides source paths from older reports and the project plan they populated', async () => {

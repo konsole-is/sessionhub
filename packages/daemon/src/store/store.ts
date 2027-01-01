@@ -1051,13 +1051,13 @@ export class Store {
     return { id: (existing?.id as number) ?? 0, created: false };
   }
 
-  fileArtifactPaths(ids: number[]): Pick<Artifact, 'id' | 'path'>[] {
+  fileArtifactPaths(ids: number[]): Pick<Artifact, 'id' | 'path' | 'url' | 'kind'>[] {
     if (ids.length === 0) return [];
     return this.db
       .prepare(
-        'SELECT id, path FROM artifacts WHERE path IS NOT NULL AND id IN (SELECT value FROM json_each(?))',
+        'SELECT id, path, url, kind FROM artifacts WHERE path IS NOT NULL AND id IN (SELECT value FROM json_each(?))',
       )
-      .all(JSON.stringify(ids)) as Pick<Artifact, 'id' | 'path'>[];
+      .all(JSON.stringify(ids)) as Pick<Artifact, 'id' | 'path' | 'url' | 'kind'>[];
   }
 
   artifactsOf(sessionIds: string[]): Artifact[] {

@@ -42,9 +42,7 @@ const links = z
   )
   .max(20)
   .optional()
-  .describe(
-    `${PHASE_LINK_RULE} Give a URL or a document path relative to the repository root.`,
-  );
+  .describe(`${PHASE_LINK_RULE} Give a URL or a document path relative to the repository root.`);
 
 /** The id of a project step, as read_project gives it. */
 const stepId = z
