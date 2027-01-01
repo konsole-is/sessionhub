@@ -41,6 +41,25 @@ describe('the phases of a review session', manyGitCommands, () => {
   const { asked, assess, comment, decide, poll, thread } = world;
   const { report, status, phases, turn, read } = reports(world);
 
+  function closePullRequest(state: string, head = world.env.repo.head) {
+    const closed = { state, closedAt: new Date().toISOString() };
+    if (state !== 'MERGED') return closed;
+    const { git, origin, baseTip } = world.env.repo;
+    const oid = git(
+      origin,
+      'commit-tree',
+      `${head}^{tree}`,
+      '-p',
+      baseTip,
+      '-p',
+      head,
+      '-m',
+      'Merge',
+    );
+    git(origin, 'update-ref', 'refs/heads/main', oid);
+    return { ...closed, baseRefOid: oid, mergeCommit: { oid } };
+  }
+
   it('updates the review before the agent writes its first report', async () => {
     const { client } = world.env;
     const sessionId = world.session.id;
@@ -783,7 +802,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     await poll([], { reviews });
     expect((await status()).phases.map(({ stepId }) => stepId)).toEqual(before);
     expect((await steps()).every(({ state }) => state === 'done')).toBe(true);
-    await poll([], { reviews, state: 'MERGED', closedAt: new Date().toISOString() });
+    await poll([], { reviews, ...closePullRequest('MERGED') });
     expect((await status()).phases.flatMap(({ stepId }) => stepId ?? [])).toEqual(before);
   });
 
@@ -1189,7 +1208,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         links,
       });
       expect(closure()).toMatchObject({ id, state: 'doing', links });
-      await poll([], { ...confirmed, state: 'MERGED', closedAt: new Date().toISOString() });
+      await poll([], { ...confirmed, ...closePullRequest('MERGED') });
       expect((await status()).phases.at(-1)).toMatchObject({
         title: 'Pull request merged',
         stepId: id,
@@ -1276,7 +1295,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         outcome,
         reason: outcome === 'wait' ? 'One fix remains.' : 'Everything is settled.',
       });
-      const closed = { state, comments, closedAt: new Date().toISOString() };
+      const closed = { ...closePullRequest(state), comments };
       await poll([], { ...closed, reviews });
       await report();
       expect(ready()).toBe(false);
@@ -1325,7 +1344,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       );
       const comments = { totalCount: 1, nodes: [request] };
       if (state === 'CLOSED') await poll([], { reviews, comments });
-      const closed = { state, reviews, closedAt: new Date().toISOString() };
+      const closed = { ...closePullRequest(state), reviews };
       await poll([], { ...closed, comments });
       expect((await phases()).flat()).not.toContain('Approve the pull request');
       expect(step().state).toBe('waiting');
@@ -1357,7 +1376,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       };
       await poll([discussion], { reviews });
       expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
-      const closed = { state, reviews, closedAt: new Date().toISOString() };
+      const closed = { ...closePullRequest(state), reviews };
       await poll([discussion], closed);
       expect((await phases()).flat()).not.toContain('Approve the pull request');
       expect(approval().state).toBe('waiting');
@@ -1398,7 +1417,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       const snapshot = { headRefOid, reviews: { nodes: [...reviews.nodes, automatic] } };
       await poll([], snapshot);
       expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
-      await poll([], { ...snapshot, state, closedAt: new Date().toISOString() });
+      await poll([], { ...snapshot, ...closePullRequest(state, headRefOid) });
       expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
       expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe('done');
     },
@@ -1499,8 +1518,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       };
       await poll([], {
         reviews: { nodes: [edit, approved] },
-        state: 'MERGED',
-        closedAt: new Date().toISOString(),
+        ...closePullRequest('MERGED'),
       });
       expect((await phases()).flat().includes('Approve the pull request')).toBe(when === 'before');
     },
@@ -1636,7 +1654,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         await poll([], snapshot);
         expect(await phases()).toContainEqual(['Review changes', 'doing']);
       }
-      const closed = { ...snapshot, state, closedAt: new Date().toISOString() };
+      const closed = { ...snapshot, ...closePullRequest(state, headRefOid) };
       await poll([], closed);
       await report();
       expect(approval().state).toBe('waiting');
@@ -1679,7 +1697,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       await assess({ outcome: 'approve', reason: 'The new commit looks good.' });
       const moved = change === 'branch' ? { baseRefName: 'develop' } : { baseRefOid: repo.head };
       if (seenEarlier) await poll([], { ...snapshot, ...moved });
-      await poll([], { ...snapshot, ...moved, state, closedAt: new Date().toISOString() });
+      await poll([], { ...snapshot, ...moved, ...closePullRequest(state, headRefOid) });
       expect((await phases()).flat()).not.toContain('Approve the pull request');
       expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe('waiting');
     },
@@ -1720,16 +1738,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     world.setFollowing({ headAt: 0 });
     await poll([], snapshot);
     await assess({ outcome: 'approve', reason: 'The new commit looks good.' });
-    const { dir, git, baseTip } = world.env.repo;
-    const tree = git(dir, 'rev-parse', `${headRefOid}^{tree}`);
-    const oid = git(dir, 'commit-tree', tree, '-p', baseTip, '-p', headRefOid, '-m', 'Merge');
-    await poll([], {
-      ...snapshot,
-      state: 'MERGED',
-      closedAt: new Date().toISOString(),
-      baseRefOid: oid,
-      mergeCommit: { oid },
-    });
+    await poll([], { ...snapshot, ...closePullRequest('MERGED', headRefOid) });
     expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
   });
 
@@ -1790,7 +1799,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         head: repo.head,
       });
       expect(await phases()).toContainEqual(['Approve the pull request', 'doing']);
-      await poll([], { state, reviews, closedAt: new Date().toISOString() });
+      await poll([], { ...closePullRequest(state), reviews });
       const shown = await phases();
       expect(shown.at(-1)).toEqual([`Pull request ${state.toLowerCase()}`, 'done']);
       expect(shown.flat()).not.toContain('Approve the pull request');
@@ -2104,6 +2113,14 @@ describe('the phases of a review session', manyGitCommands, () => {
         nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())],
       };
       const retarget = change === 'retarget' || change === 'restore target';
+      const approve = () =>
+        client.request('reviews.submit', {
+          sessionId,
+          head: repo.head,
+          base: repo.mergeBase,
+          event: 'approve',
+          body: '',
+        });
       await poll([], { reviews: retarget ? reviews : { nodes: [] } });
       await status();
       if (retarget) expect(step().state).toBe('done');
@@ -2128,6 +2145,10 @@ describe('the phases of a review session', manyGitCommands, () => {
         expect(ran).toBe(true);
         await edit;
         if (retarget) expect(step().state).toBe('next');
+        if (change === 'retarget') {
+          await expect(approve()).rejects.toMatchObject({ code: 'outdated' });
+          expect(world.env.host.submitted).toEqual([]);
+        }
         if (change === 'reopen') {
           world.answer([], { reviews: { nodes: [] } });
           await daemon.reviewPoller.read(sessionId);
@@ -2149,6 +2170,15 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(step().state).toBe(
         change === 'closure' || change === 'restore target' ? 'done' : 'next',
       );
+      if (change === 'retarget') {
+        const { reviewId } = await approve();
+        expect(world.record().following.approvedDiff).toEqual({
+          reviewId,
+          head: repo.head,
+          base: repo.mergeBase,
+          baseRefName: 'develop',
+        });
+      }
     },
   );
 
@@ -2344,8 +2374,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       });
       const feedback = comment('C_1', world.author, 'Can you check this change?');
       await poll([], {
-        state,
-        closedAt: new Date().toISOString(),
+        ...closePullRequest(state),
         reviews: {
           nodes: [change === 'dismissal' ? { ...approval, state: 'DISMISSED' } : approval],
         },
@@ -2694,9 +2723,13 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each(['CLOSED', 'MERGED'])(
-    'does not use a later branch tip when the first %s snapshot lacked one',
-    async (state) => {
+  it.each([
+    ['CLOSED', 'missing'],
+    ['MERGED', 'missing'],
+    ['MERGED', 'force-pushed'],
+  ] as const)(
+    'keeps approval open for a %s PR with a %s target tip until the diff can be verified',
+    async (state, target) => {
       const { daemon, repo, client } = world.env;
       const sessionId = world.session.id;
       await report();
@@ -2711,7 +2744,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       };
       await poll([], { reviews });
       const closed = { state, reviews, closedAt: new Date().toISOString(), mergeCommit: null };
-      await poll([], { ...closed, baseRefOid: null });
+      await poll([], { ...closed, baseRefOid: target === 'missing' ? null : baseTip });
       await status();
       expect(step().state).toBe('waiting');
       world.answer([], { ...closed, baseRefOid: baseTip });

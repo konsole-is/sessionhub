@@ -397,11 +397,8 @@ export class ReviewPoller {
       !snapshot.isOwn &&
       head &&
       [...listed, ...snapshot.hostData.sentReviews].some(({ state }) => state === 'approved');
-    const wanted = checkApproval
-      ? (merge ?? tip)
-      : open && head === snapshot.head
-        ? tip
-        : reviewTip;
+    const closingTarget = detail.state === 'merged' ? merge : tip;
+    const wanted = checkApproval ? closingTarget : open && head === snapshot.head ? tip : reviewTip;
     const commits = wanted ? [wanted] : [];
     if (checkApproval && head && wanted && head !== wanted) commits.push(head);
     const waits =
@@ -416,12 +413,10 @@ export class ReviewPoller {
       !waits &&
       (commits.includes(reviewed) || (await this.reviews.ensureCommit(snapshot, reviewed)));
     // The first parent is the target just before the pull request landed.
-    const candidate =
+    const closingBase =
       !waits && head && wanted && checkApproval
         ? await mergeBase(snapshot.mainCheckout, head, merge ? `${merge}^1` : wanted)
         : null;
-    const closingBase =
-      detail.state === 'merged' && !merge && candidate === head ? null : candidate;
     const nextBase = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
       if (!current || this.superseded(sessionId, start)) return;

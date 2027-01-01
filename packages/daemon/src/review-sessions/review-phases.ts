@@ -43,19 +43,22 @@ function reviewDecision(review: ReviewRecord, moment: Moment) {
   return { pending, wait };
 }
 
+export function needsTargetCheck(review: ReviewRecord): boolean {
+  const { headRefOid, openTarget } = review.hostData;
+  return (
+    (headRefOid !== undefined && headRefOid !== review.head) ||
+    (openTarget !== undefined &&
+      (openTarget.name !== review.baseRefName || openTarget.mergeBase !== review.base))
+  );
+}
+
 /** Whose turn it is in the sidebar and the review phases. */
 export function reviewTurn(
   review: ReviewRecord,
   moment: Moment,
   { wait, pending } = reviewDecision(review, moment),
 ): ReviewTurn | undefined {
-  const { headRefOid, openTarget } = review.hostData;
-  if (
-    review.endedAt === null &&
-    ((headRefOid && headRefOid !== review.head) ||
-      (openTarget &&
-        (openTarget.name !== review.baseRefName || openTarget.mergeBase !== review.base)))
-  )
+  if (review.endedAt === null && needsTargetCheck(review))
     return moment.agentRuns ? 'agent' : 'stopped';
   if (!isFollowed(review)) return undefined;
   // An open concern or an earlier approval can hide a change that the agent still has to check.

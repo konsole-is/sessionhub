@@ -199,6 +199,32 @@ describe('reviews.submit', manyGitCommands, () => {
     expect(states()).toEqual(['submitted']);
   });
 
+  it.each(['unverified base', 'different base', 'different branch', 'new head'])(
+    'keeps drafts local until the host target matches the pins (%s)',
+    async (change) => {
+      comment();
+      const { store } = env.daemon;
+      const { hostData, base, baseRefName, head } = store.review(session.id)!;
+      const name = change === 'different branch' ? 'develop' : baseRefName;
+      const mergeBase = change === 'different base' ? env.repo.baseTip : base;
+      const openTarget = { name, mergeBase: change === 'unverified base' ? null : mergeBase };
+      const headRefOid = change === 'new head' ? env.repo.baseTip : head;
+      store.updateReview(session.id, { hostData: { ...hostData, headRefOid, openTarget } });
+      await expect(submit({ base })).rejects.toMatchObject({ code: 'outdated' });
+      expect(env.host.submitted).toEqual([]);
+      expect(states()).toEqual(['draft']);
+      store.updateReview(session.id, {
+        hostData: {
+          ...hostData,
+          headRefOid: head,
+          openTarget: { name: baseRefName, mergeBase: base },
+        },
+      });
+      await submit({ base });
+      expect(states()).toEqual(['submitted']);
+    },
+  );
+
   it('takes only a Comment review on the own pull request of the owner', async () => {
     env.daemon.store.updateReview(session.id, { isOwn: true });
     for (const event of ['approve', 'request_changes'] as const)

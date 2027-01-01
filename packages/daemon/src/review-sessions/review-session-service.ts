@@ -117,7 +117,12 @@ import {
 } from './points.ts';
 import type { ProposalRow } from './proposals.ts';
 import { dueRound, roundWait, takesProposals, type UnsentRound } from './rounds.ts';
-import { reviewProgress, reviewTurn, type ReviewMoment } from './review-phases.ts';
+import {
+  needsTargetCheck,
+  reviewProgress,
+  reviewTurn,
+  type ReviewMoment,
+} from './review-phases.ts';
 import {
   diffLinesRefusal,
   fileAt,
@@ -2048,10 +2053,10 @@ export class ReviewSessionService {
 
   /**
    * Sends one review of the pull request with every draft that is not outdated, and marks
-   * those drafts as submitted. Refuses before any call to the host: with `outdated` a `head`
-   * that is not the pinned head or a `base` that is not the pinned base, and with `invalid` an `approve` or `request_changes` on the
-   * owner's own pull request, a merged or closed pull request, and a Submit while another
-   * Submit of the review runs. Rejects with `pending_review` while the owner has a pending
+   * those drafts as submitted. Before calling the host, rejects with `outdated` if the head or
+   * base differs from the pins or an approval needs a target check. Rejects with `invalid` for
+   * approval or change requests on the owner's own PR, any review of a merged or closed PR,
+   * or a second Submit while one runs. Rejects with `pending_review` while the owner has a pending
    * review on the host. A failure changes no comment and no field of the review. A draft or a
    * comment action of the review waits until the Submit ends. The proposals `undecided` count as
    * rejected after it.
@@ -2062,13 +2067,7 @@ export class ReviewSessionService {
       throw new RpcError('a Submit of this review runs now', 'invalid');
     this.submitting.add(params.sessionId);
     try {
-      return await this.inOwnerTurn(params.sessionId, async () => {
-        try {
-          return await this.submitNow(params);
-        } finally {
-          this.countWrite(params.sessionId);
-        }
-      });
+      return await this.inOwnerTurn(params.sessionId, () => this.submitNow(params));
     } finally {
       this.submitting.delete(params.sessionId);
     }
@@ -2149,6 +2148,8 @@ export class ReviewSessionService {
       throw new RpcError('on your own pull request, GitHub takes only a Comment review', 'invalid');
     if (review.state === 'merged' || review.state === 'closed')
       throw new RpcError(`pull request #${review.number} is ${review.state}`, 'invalid');
+    if (event === 'approve' && needsTargetCheck(review))
+      throw new RpcError('the pull request target needs verification before approval', 'outdated');
     const host = this.hostOf(review);
     // A new base can take the lines of a draft out of the diff before the poller sees it.
     if (await this.outdateOutsideDiffNow(sessionId)) this.notifier.changed('reviews', sessionId);
@@ -2161,7 +2162,7 @@ export class ReviewSessionService {
       (seen.size !== drafts.length || !drafts.every((draft) => seen.get(draft.id) === draft.body))
     )
       throw new RpcError('the comments to send changed since the owner read them', 'outdated');
-    const reviewId = await host.submitReview({
+    const submission = host.submitReview({
       slug: review.slug,
       number: review.number,
       commit: review.head,
@@ -2183,6 +2184,7 @@ export class ReviewSessionService {
         draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
       ),
     });
+    const reviewId = await submission.finally(() => this.countWrite(sessionId));
     // The turn kept every comment as it was read, so these are the bodies that went out.
     for (const draft of drafts)
       this.store.updateReviewComment(draft.id, { state: 'submitted', hostReviewId: reviewId });
