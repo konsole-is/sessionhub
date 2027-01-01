@@ -322,6 +322,100 @@ describe('the phases of a review session', manyGitCommands, () => {
     await check();
   });
 
+  function recordLegacyReply(id: string) {
+    const { sessionId, head, base, baseRefName, following } = world.record();
+    world.env.daemon.store.updateReview(sessionId, {
+      reviewedHead: head,
+      reviewedBase: base,
+      coveredReview: id,
+      following: { ...following, reviewedCode: following.code, reviewedBaseRef: baseRefName },
+    });
+  }
+
+  it.each([null, 'after_review'] as const)(
+    'restores the first manual review after a legacy reply with permission %s',
+    async (permission) => {
+      const threads = [thread('T_1', [comment('c', 'lee')])];
+      await poll(threads, { reviews: { nodes: [] } });
+      world.setFollowing({ permission });
+      const reply = await sendReply();
+      recordLegacyReply(reply.id);
+      await report();
+      expect((await phases())[0]![1]).toBe('done');
+      const view = await poll(threads, { reviews: { nodes: [reply] } });
+      expect(view).toMatchObject({ reviewedHead: null, approval: { waitsOn: 'review' } });
+      expect(world.record()).toMatchObject({
+        coveredReview: null,
+        reviewedBase: null,
+        following: { reviewedBaseRef: null, ownReviews: [reply.id] },
+      });
+      expect((await phases())[0]![1]).not.toBe('done');
+    },
+  );
+
+  it.each(['CLOSED', 'MERGED', 'retarget', 'unknown commit'])(
+    'checks the approval before a legacy reply against the closing diff (%s)',
+    async (change) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const threads = [thread('T_1', [comment('c', 'lee')], 'owner')];
+      await poll(threads, { reviews: { nodes: [] } });
+      const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const reply = await sendReply();
+      recordLegacyReply(reply.id);
+      await poll(threads, {
+        ...closePullRequest(change === 'MERGED' ? 'MERGED' : 'CLOSED'),
+        ...(change === 'retarget' && { baseRefName: 'develop' }),
+        reviews: {
+          nodes: [change === 'unknown commit' ? { ...approval, commit: null } : approval, reply],
+        },
+      });
+      await status();
+      const verified = change === 'CLOSED' || change === 'MERGED';
+      expect(world.record().coveredReview).toBe(change === 'unknown commit' ? null : approval.id);
+      expect(world.record().following.approvedDiff?.reviewId).toBe(
+        verified ? approval.id : undefined,
+      );
+      expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe(
+        verified ? 'done' : 'waiting',
+      );
+    },
+  );
+
+  it.each(['app', 'browser'])(
+    'keeps a known %s review when its last comment disappears from GitHub',
+    async (source) => {
+      const { client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      await poll([], { reviews: { nodes: [] } });
+      const body = 'Keep empty rows.';
+      const id =
+        source === 'app'
+          ? (
+              await client.request('reviews.submit', {
+                sessionId,
+                head: repo.head,
+                event: 'comment',
+                body,
+              })
+            ).reviewId!
+          : 'R_1';
+      const review = world.ownReview(id, 'COMMENTED', repo.head, new Date().toISOString());
+      if (source === 'browser') await poll([], { reviews: { nodes: [{ ...review, body }] } });
+      const empty = { reviews: { nodes: [review] } };
+      await poll([], empty);
+      await poll([], empty);
+      expect(world.record()).toMatchObject({ coveredReview: id, reviewedHead: repo.head });
+      expect((await phases())[0]![1]).toBe('done');
+    },
+  );
+
   it('counts an approval on GitHub first seen at closure after a reply from the app', async () => {
     const { daemon, client, repo } = world.env;
     await report();

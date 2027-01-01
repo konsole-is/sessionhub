@@ -241,6 +241,41 @@ describe('reviews.submit', manyGitCommands, () => {
     },
   );
 
+  it.each(['comment', 'request_changes'] as const)(
+    'checks the live target for an overall-only %s before recording a review',
+    async (event) => {
+      const { daemon, host } = env;
+      const pr = host.reviewable.get('acme/widgets#1')!;
+      pr.baseRefName = 'develop';
+      await expect(
+        submit({ event, base: pinnedBase(), baseRefName: 'main' }),
+      ).rejects.toMatchObject({
+        code: 'outdated',
+      });
+      expect(host.submitted).toEqual([]);
+      expect(daemon.store.review(session.id)!.reviewedHead).toBeNull();
+    },
+  );
+
+  it.each(['comment', 'request_changes'] as const)(
+    'requires the displayed target after a retarget for an overall-only %s',
+    async (event) => {
+      const { daemon, host } = env;
+      const { following, base } = daemon.store.review(session.id)!;
+      host.reviewable.get('acme/widgets#1')!.baseRefName = 'develop';
+      daemon.store.updateReview(session.id, {
+        baseRefName: 'develop',
+        following: { ...following, retargetedAt: Date.now() },
+      });
+      for (const seen of [{ base, baseRefName: 'main' }, { base }, { baseRefName: 'develop' }])
+        await expect(submit({ event, ...seen })).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      expect(daemon.store.review(session.id)!.reviewedHead).toBeNull();
+      const sent = await submit({ event, base, baseRefName: 'develop' });
+      expect(daemon.store.review(session.id)!.coveredReview).toBe(sent.reviewId);
+    },
+  );
+
   it('accepts a new target tip when the live diff still matches the pins', async () => {
     env.host.reviewable.get('acme/widgets#1')!.baseRefOid = pinnedBase();
     await submit();
@@ -280,12 +315,15 @@ describe('reviews.submit', manyGitCommands, () => {
     ['approve', 'merge base'],
     ['comment', 'head'],
     ['comment', 'missing target'],
+    ['comment', 'branch'],
+    ['request_changes', 'branch'],
   ] as const)(
     'rechecks the diff in the final pending review read (%s, %s)',
     async (event, change) => {
       const { host, repo } = env;
       comment({ replyTo: 'PRRT_1', toLine: null });
-      if (event === 'comment') comment();
+      const inline = event === 'comment' && change !== 'branch';
+      if (inline) comment();
       const send = host.submitReview.bind(host);
       vi.spyOn(host, 'submitReview').mockImplementationOnce((input) =>
         send({
@@ -304,7 +342,7 @@ describe('reviews.submit', manyGitCommands, () => {
       expect(host.submitted).toEqual([]);
       expect(host.unpublished).toBeNull();
       expect(env.daemon.store.review(session.id)!.following.approvedDiff).toBeUndefined();
-      expect(states()).toEqual(event === 'approve' ? ['draft'] : ['draft', 'draft']);
+      expect(states()).toEqual(inline ? ['draft', 'draft'] : ['draft']);
     },
   );
 

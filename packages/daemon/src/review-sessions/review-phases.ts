@@ -399,7 +399,8 @@ function reviewPhases(
         (title === waitForAuthor || title === reviewChanges) && state !== 'next',
     );
   const reviewed =
-    previous.some(({ title, state }) => title === firstReview && state === 'done') ||
+    ((following.permission === 'autoreview' || following.permission === 'without_review') &&
+      previous.some(({ title, state }) => title === firstReview && state === 'done')) ||
     (review.isOwn && following.assessment?.outcome === 'approve') ||
     (following.assessment?.outcome === 'wait' && !moment.sendsRound && !moment.round) ||
     review.reviewedHead !== null ||

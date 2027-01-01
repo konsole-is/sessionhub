@@ -594,6 +594,26 @@ export class ReviewPoller {
             base: verifiedBase,
             baseRefName,
           };
+      } else if (readIsNewer && coversOnlyReply(current, read)) {
+        patch.coveredReview = null;
+        patch.reviewedHead = null;
+        patch.reviewedBase = null;
+        patch.following = {
+          ...(patch.following ?? this.followingOf(sessionId)),
+          reviewedBaseRef: null,
+          reviewedCode: '',
+        };
+      } else if (
+        readIsNewer &&
+        covered &&
+        current.following.emptyReviewId !== covered &&
+        knownDiffReview(current) &&
+        !listed.some(({ id }) => id === covered)
+      ) {
+        patch.following = {
+          ...(patch.following ?? this.followingOf(sessionId)),
+          emptyReviewId: covered,
+        };
       }
       const { approvals, reminders, rounds } = current.following;
       const automatic = [...approvals, ...reminders, ...rounds];
@@ -887,6 +907,27 @@ function coveredBy({ coveredReview, hostData }: ReviewRecord, viewer: string | n
   return before !== null && viewer !== null && before !== viewer ? null : coveredReview;
 }
 
+function knownDiffReview({ coveredReview, following, hostData }: ReviewRecord): boolean {
+  return (
+    following.submitted?.id === coveredReview ||
+    following.emptyReviewId === coveredReview ||
+    hostData.sentReviews.some(({ id }) => id === coveredReview)
+  );
+}
+
+/** Older sessions counted replies. An ID missing from both lists may still be pending. */
+function coversOnlyReply(review: ReviewRecord, read: PullRequestSnapshot): boolean {
+  const { coveredReview } = review;
+  const { viewerReviews } = read.detail;
+  return (
+    coveredReview !== null &&
+    viewerReviews !== undefined &&
+    read.viewerReviewIds.includes(coveredReview) &&
+    !viewerReviews.some(({ id }) => id === coveredReview) &&
+    !knownDiffReview(review)
+  );
+}
+
 /** What sessionhub sent for the owner in `review`, after the host listed the reviews `listed`. */
 const automaticReviews = ({ following }: ReviewRecord, listed: HostReview[]) => ({
   approvals: approvalsAfter(following.approvals, listed),
@@ -921,7 +962,7 @@ function hasNewReview(
   const newest = newestReview(review, read);
   if (!newest) return false;
   const covered = coveredBy(review, viewer);
-  if (covered === null) return true;
+  if (covered === null || coversOnlyReply(review, read)) return true;
   const order = read.viewerReviewIds;
   const previous = order.indexOf(covered);
   const latest = order.indexOf(newest.id);

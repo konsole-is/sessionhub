@@ -2249,17 +2249,19 @@ export class ReviewSessionService {
           ]
         : [],
     );
-    const checkDiff = event === 'approve' || threads.length > 0;
+    const text = typeof body === 'string' && body.trim() !== '';
+    const repliesOnly =
+      event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
     const missingTarget =
       review.following.retargetedAt !== undefined &&
       (base === undefined || baseRefName === undefined);
     const changedBranch = baseRefName !== undefined && baseRefName !== review.baseRefName;
-    if (checkDiff && (missingTarget || changedBranch))
+    if (!repliesOnly && (missingTarget || changedBranch))
       throw new RpcError(
         'Check the current diff and target branch before submitting your review.',
         'outdated',
       );
-    if (checkDiff && needsTargetCheck(review))
+    if (!repliesOnly && needsTargetCheck(review))
       throw new RpcError(
         'the pull request target needs verification before submission',
         'outdated',
@@ -2272,11 +2274,11 @@ export class ReviewSessionService {
       event,
       body: typeof body === 'string' ? body : '',
       threads,
-      beforeWrite: checkDiff
-        ? async () =>
-            verify(await reading(host, host.pullRequestForReview(review.slug, review.number)))
-        : undefined,
-      checkPendingTarget: checkDiff ? verify : undefined,
+      beforeWrite: repliesOnly
+        ? undefined
+        : async () =>
+            verify(await reading(host, host.pullRequestForReview(review.slug, review.number))),
+      checkPendingTarget: repliesOnly ? undefined : verify,
       replies: drafts.flatMap((draft) =>
         draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
       ),
@@ -2289,13 +2291,10 @@ export class ReviewSessionService {
       if (comment.state === 'proposed' && undecided.includes(comment.id))
         this.store.updateReviewComment(comment.id, { state: 'rejected', rejectedFrom: null });
     this.closeRejections(sessionId);
-    const text = typeof body === 'string' && body.trim() !== '';
     const discussion = this.store.discussionAbout(sessionId, { kind: 'overall' });
     // Without a text on the host, no page would show the discussion of it.
     if (discussion && text)
       this.store.updateThread(discussion.id, { about: { kind: 'hostReview', id: reviewId } });
-    const repliesOnly =
-      event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
     // A turn of the agent can open or close the request while the host takes the review.
     const { suggestions, following } = this.reviewOf(sessionId);
     const ownReviews = [...new Set([...(following.ownReviews ?? []), reviewId])];

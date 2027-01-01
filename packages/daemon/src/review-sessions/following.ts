@@ -332,6 +332,8 @@ export interface Following {
   sentReplies?: string[];
   /** The ids of the reviews that the owner submitted from sessionhub. */
   ownReviews?: string[];
+  /** A review of the diff whose text and threads the host no longer lists. */
+  emptyReviewId?: string;
   /** The ids of the threads that the owner resolved from sessionhub. */
   resolvedThreads?: string[];
   /** The `commentKey` of each comment that an assessment covers. */
