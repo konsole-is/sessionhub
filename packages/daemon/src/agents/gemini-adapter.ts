@@ -58,7 +58,7 @@ interface Launch {
   backgroundAt?: number;
   idleAt?: number;
   activitySinceIdle?: boolean;
-  submittedBetweenTurns?: boolean;
+  pendingSubmissionAt?: number;
   nonIdleStop?: NonIdleStop;
   savedAttention?: Pick<
     SessionRecord,
@@ -72,7 +72,8 @@ interface Launch {
     statusStartRevision?: number;
     prompt?: Prompt;
     recordedInput?: Prompt;
-    afterIdle?: 'awaitingStop' | 'submitted';
+    afterIdle?: boolean;
+    submittedAt?: number;
     done?: DoneReport;
   };
 }
@@ -351,32 +352,35 @@ export class GeminiAdapter {
     const active = parentActive || background;
     const idle = agentState === 'idle' && !active;
     const savedReport = hasSavedReport(session);
+    const submittedAt = launch.pendingSubmissionAt;
     const continuesAfterStop =
       !launch.turn &&
-      !launch.submittedBetweenTurns &&
-      ((launch.nonIdleStop?.canceledAt !== undefined && background) ||
-        (active && workInProgress(launch) && (launch.savedAttention !== undefined || savedReport)));
+      submittedAt === undefined &&
+      active &&
+      workInProgress(launch) &&
+      (launch.nonIdleStop?.canceledAt !== undefined ||
+        launch.savedAttention !== undefined ||
+        savedReport);
     const backgroundInIdleSession = background && session.state === 'idle';
     const continuingBackground =
       savedReport && background && (agentState === 'idle' || toolConfirmationPending);
     const firstStatus = launch.activitySinceIdle === undefined;
-    const newWork = launch.turn
-      ? (launch.turn.afterIdle === 'submitted' && active) ||
-        (launch.turn.afterIdle === 'awaitingStop' && parentActive && !confirmsWork(launch))
-      : active &&
-        !continuesAfterStop &&
-        (launch.submittedBetweenTurns ||
-          backgroundInIdleSession ||
-          (!launch.activitySinceIdle && !continuingBackground));
+    const newWork =
+      active &&
+      !continuesAfterStop &&
+      (submittedAt !== undefined ||
+        (launch.turn
+          ? launch.turn.afterIdle && parentActive && !confirmsWork(launch)
+          : backgroundInIdleSession || (!launch.activitySinceIdle && !continuingBackground)));
     if (active) {
       if (confirmsWork(launch)) launch.backgroundAt = reportedAt;
       launch.activitySinceIdle = !continuesAfterStop;
-      delete launch.submittedBetweenTurns;
+      delete launch.pendingSubmissionAt;
     } else if (idle) {
       delete launch.backgroundAt;
       delete launch.nonIdleStop;
       launch.idleAt = reportedAt;
-      if (launch.turn) launch.turn.afterIdle ??= 'awaitingStop';
+      if (launch.turn) launch.turn.afterIdle = true;
       else launch.activitySinceIdle = false;
     }
     if (active && launch.turn?.reminder === 'pending') {
@@ -390,6 +394,10 @@ export class GeminiAdapter {
           this.store.recoveredGeminiReplies(id).map((reply) => reply.promptAt),
         ),
       };
+      if (submittedAt !== undefined) {
+        launch.turn.submittedAt = submittedAt;
+        delete launch.nonIdleStop;
+      }
       if (!firstStatus) launch.turn.statusStartRevision = ++this.revision;
       resetTurn(id, Date.now());
       patch.done = null;
@@ -478,6 +486,7 @@ export class GeminiAdapter {
   resumeReminder(launch: Launch) {
     if (launch.turn?.reminder !== 'pending') return;
     launch.turn.reminder = 'continued';
+    delete launch.pendingSubmissionAt;
     delete launch.turn.afterIdle;
     invalidateStatus(launch);
   }
@@ -488,14 +497,12 @@ export class GeminiAdapter {
       delete launch.nonIdleStop;
     }
     if (launch.backgroundAt !== undefined && at > launch.backgroundAt) launch.backgroundAt = at;
-    if (!launch.turn) {
-      launch.submittedBetweenTurns = true;
-      return;
-    }
     const parentIdle =
       this.pendingClaim(launch)?.parentIdle ??
       (launch.backgroundAt !== undefined && launch.status?.agentState === 'idle');
-    if (launch.turn.afterIdle || parentIdle) launch.turn.afterIdle = 'submitted';
+    if (launch.turn && !launch.turn.afterIdle && !parentIdle) return;
+    if (launch.turn) launch.turn.afterIdle = true;
+    launch.pendingSubmissionAt = Math.max(launch.pendingSubmissionAt ?? at, at);
   }
 
   /** For a saved prompt, pass the question ID from before the first wait. */
@@ -678,8 +685,10 @@ export class GeminiAdapter {
       at: Math.max(previous?.at ?? at, at),
       canceledAt: canceled ? Math.max(previous?.canceledAt ?? at, at) : previous?.canceledAt,
     };
+    if (canceled && launch.pendingSubmissionAt !== undefined && at >= launch.pendingSubmissionAt)
+      delete launch.pendingSubmissionAt;
     if (!launch.turn) launch.activitySinceIdle = false;
-    else if (launch.turn.afterIdle === 'awaitingStop') delete launch.turn.afterIdle;
+    else if (launch.pendingSubmissionAt === undefined) delete launch.turn.afterIdle;
     if (launch.status) launch.staleStatus = launch.status;
     patch.done = null;
     const session = this.store.getSession(launch.sessionId)!;
@@ -703,7 +712,7 @@ export class GeminiAdapter {
       launch.status = { ...launch.status, toolConfirmationPending: false };
     this.advanceTurn(launch);
     launch.idleAt = at;
-    delete launch.submittedBetweenTurns;
+    delete launch.pendingSubmissionAt;
     delete launch.turn;
   }
 
@@ -804,13 +813,13 @@ export class GeminiAdapter {
         if (!launch.turn || newPrompt) {
           if (!launch.turn && event.event === 'PostToolUse') return;
           this.advanceTurn(launch, this.latestBackgroundAt(launch));
-          delete launch.submittedBetweenTurns;
           launch.activitySinceIdle = true;
           launch.turn = { hooksSeen: true };
           resetTurn(id, at);
           patch.done = null;
         } else launch.turn.hooksSeen = true;
         if (launch.turn.afterIdle) invalidateStatus(launch);
+        delete launch.pendingSubmissionAt;
         delete launch.turn.afterIdle;
         if (launch.turn.reminder === 'pending' && (!initial || !invocation))
           launch.turn.reminder = 'continued';
@@ -833,9 +842,11 @@ export class GeminiAdapter {
       case 'Stop': {
         const partial = payload.fullyIdle === false;
         if (partial) {
-          if (stale) return;
+          const submittedAt = launch.turn?.submittedAt;
+          if (stale || (submittedAt !== undefined && at < submittedAt)) return;
           const newerIdle = launch.idleAt !== undefined && at < launch.idleAt;
-          if (newerIdle && (!canceled || launch.turn?.afterIdle !== 'awaitingStop')) return;
+          const awaitingStop = launch.turn?.afterIdle && launch.pendingSubmissionAt === undefined;
+          if (newerIdle && (!canceled || !awaitingStop)) return;
           if (!newerIdle) {
             const claim = visible?.claim ?? this.pendingClaim(launch);
             this.recordNonIdleStop(

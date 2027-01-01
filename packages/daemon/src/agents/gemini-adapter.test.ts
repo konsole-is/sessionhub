@@ -6948,9 +6948,55 @@ it.each(['USER_CANCELED', 'ERROR'])(
     await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({
       code: 'invalid',
     });
+    await a.status('a', { agent_state: 'working' });
+    expect(a.session().state).toBe('working');
+    await expect(
+      call('a', 'end_turn', { waiting_for: 'answer', question: 'Continue?' }),
+    ).rejects.toMatchObject({ code: 'invalid' });
     expect((await daemon.sessions.restartStatus()).safe).toBe(false);
     await stop('a');
-    expect(a.session()).toMatchObject({ state: 'idle', done: null });
+    expect(a.session()).toMatchObject({ state: 'idle', done: null, attention: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(
+  ['USER_CANCELED', 'ERROR'].flatMap((terminationReason) =>
+    ['older', 'older after status', 'newer'].map((timing) => ({ terminationReason, timing })),
+  ),
+)(
+  'keeps only input newer than a partial $terminationReason Stop after a missed Stop ($timing)',
+  async ({ terminationReason, timing }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'answer', question: 'Old question?' });
+    const running = () => a.status('a', { subagents: [{ status: 'running' }] });
+    await running();
+    const earlier = Date.now();
+    await waitFor(() => Date.now() > earlier);
+    daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    const canceled = timing === 'newer';
+    if (timing === 'older after status') await running();
+    await hook(
+      'a',
+      'Stop',
+      { fullyIdle: false, terminationReason },
+      canceled ? Date.now() : earlier,
+    );
+    await running();
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    const report = call('a', 'end_turn', completionReport);
+    if (canceled) await expect(report).rejects.toMatchObject({ code: 'invalid' });
+    else await report;
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'idle',
+      attention: null,
+      done: canceled ? null : { summary: 'Finished' },
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
 
