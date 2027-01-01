@@ -4304,7 +4304,8 @@ describe('shared session panel', () => {
     expect(screen.getByRole('button', { name: 'Show session panel' })).toBe(toggle);
     for (const name of ['Changes', 'Git']) {
       await user.click(screen.getByRole('tab', { name }));
-      expect(screen.queryByRole('button', { name: /session panel/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Minimize session panel' })).toBeVisible();
+      expect(await screen.findByRole('tab', { name: 'Navigation', selected: true })).toBeVisible();
     }
     await user.click(screen.getByRole('tab', { name: 'Overview' }));
     expect(screen.queryByRole('tab', { name: /Activity/ })).toBeNull();
@@ -5151,6 +5152,30 @@ describe('App side column of the terminal', () => {
 
   const preview = () => screen.getByRole('status', { name: 'Session panel' });
 
+  it('moves across the session and panel tabs without leaving Git', async () => {
+    withPhasesAndShell();
+    const user = userEvent.setup();
+    const git = await screen.findByRole('tab', { name: 'Git' });
+    await user.click(git);
+    const navigation = screen.getByRole('tab', { name: 'Navigation' });
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(navigation).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(git).toHaveFocus();
+    await user.keyboard('{Control>}pp');
+    expect(preview()).toHaveTextContent('Activity');
+    await user.keyboard('{/Control}');
+    expect(screen.getByRole('region', { name: 'Activity' })).toHaveFocus();
+    expect(git).toHaveAttribute('aria-selected', 'true');
+    expect(
+      within(screen.getByRole('tablist', { name: 'Side column' })).getAllByRole('tab'),
+    ).toEqual([
+      navigation,
+      screen.getByRole('tab', { name: 'Activity' }),
+      screen.getByRole('tab', { name: 'Phases' }),
+    ]);
+  });
+
   it('keeps the original question order across a rename and a switch to Overview', async () => {
     const { client } = withPhasesAndShell();
     await screen.findByRole('region', { name: 'Shell' });
@@ -5748,6 +5773,17 @@ describe('App: starting a session', () => {
     expect(callsOf(bridge.request, 'reviews.markSeen')).toEqual([]);
   });
 
+  it('reveals Your review from Reviews even after minimizing the panel', async () => {
+    setupReview(async () => reviewed, false, [reviewed]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
+    await user.click(await screen.findByRole('button', { name: 'Minimize session panel' }));
+    await user.click(await screen.findByRole('button', { name: 'Write a review' }));
+    expect(await screen.findByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
+    expect(await screen.findByRole('tab', { name: 'Your review', selected: true })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Overall comment/ })).toBeVisible();
+  });
+
   it.each(['reopening the same PR', 'a failed start'])(
     'preserves unsent review text after %s',
     async (outcome) => {
@@ -5759,6 +5795,7 @@ describe('App: starting a session', () => {
       const bridge = setupReview(() => pending.promise, true, [current]);
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+      await user.click(await screen.findByRole('tab', { name: 'Your review' }));
       await user.click(await screen.findByRole('button', { name: /^Overall comment/ }));
       await user.type(screen.getByRole('textbox', { name: 'Overall comment' }), 'My draft');
       expect(screen.getByRole('textbox', { name: 'Overall comment' })).toHaveValue('My draft');

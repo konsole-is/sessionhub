@@ -16,7 +16,6 @@ import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
-import { useStoredWidth, WidthResizer, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { Composer } from '../../components/chat/Composer.tsx';
 import { ReplySides, type ReplySide } from '../../components/chat/ReplySides.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
@@ -50,22 +49,22 @@ import { ReviewContext, useReviewState, type ReviewState } from './reviewState.t
 import { ReviewHeader } from './ReviewHeader.tsx';
 import { HostThreadBlock, hostThreadElementId } from './HostThread.tsx';
 import { editName, useKeptTexts } from './keptTexts.ts';
-import { NewReviewList } from './NewReviewList.tsx';
+import { NavigationLayout, type NavigationActions } from '../session/NavigationLayout.tsx';
+import { NewReviewList, OpenConcerns } from './NewReviewList.tsx';
 import { OverallPage } from './OverallPage.tsx';
 import {
   codeThreads,
-  concernItems,
   concernThreads,
   countOf,
-  linesOfThread,
   nextToDecide,
+  waitingInConcerns,
+  waitingSuggestions,
   type DraftEntry,
 } from './review.ts';
 import { SubmitBar } from './SubmitBar.tsx';
 import { useUnsavedField } from './unsaved.ts';
 import { canFollow, setWriting, useWriting } from './writing.ts';
 import { Advice } from './Finding.tsx';
-import concernStyles from './Concerns.module.css';
 import styles from './ReviewView.module.css';
 
 const lineKey = (path: string, line: number) => `${path}:${line}`;
@@ -91,65 +90,10 @@ function inOneHunk(view: View, path: string, range: LineRange): boolean {
   );
 }
 
-const FILE_LIST_WIDTH: WidthBounds = { min: 200, max: 640, default: 300 };
-const FILE_LIST_WIDTH_KEY = 'sessionhub.reviewFileListWidth';
-
 const conversations = {
   tone: 'private' as const,
   title: (count: number) => `${plural(count, 'open conversation')} with the agent`,
 };
-
-/** Lists the concerns that need the owner above the files. It starts folded. */
-function NeedsYou({
-  view,
-  onOpen,
-  onOpenPoint,
-}: {
-  view: View;
-  onOpen: (thread: HostReviewThread) => void;
-  /** Opens the concern `id`, which is not on a line. */
-  onOpenPoint: (id: string) => void;
-}) {
-  const [listed, setListed] = useState(false);
-  const waiting = concernItems(view).filter(({ concern }) => concern.group === 'needs_you');
-  if (waiting.length === 0) return null;
-  return (
-    <div className={changesStyles.openComments} data-part>
-      <button
-        type="button"
-        className={changesStyles.navFile}
-        aria-expanded={listed}
-        onClick={() => setListed(!listed)}
-      >
-        <Icon name="comment" size={14} />
-        {countOf({ concerns: waiting.length }).label}
-        <Icon name={listed ? 'up' : 'down'} size={12} />
-      </button>
-      {listed && (
-        <ul className={concernStyles.needsYou}>
-          {waiting.map(({ concern: { id }, thread, point }) => (
-            <li key={id}>
-              <button
-                type="button"
-                className={changesStyles.commentLink}
-                onClick={() => (thread ? onOpen(thread) : onOpenPoint(id))}
-              >
-                <span className={concernStyles.preview}>
-                  {thread ? thread.comments[0]?.body : point.text}
-                </span>
-                <span className={changesStyles.navCount}>
-                  {thread
-                    ? [basename(thread.path), linesOfThread(thread)].filter(Boolean).join(' · ')
-                    : 'Whole pull request'}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
 
 /**
  * The review with only the comments that Changes shows: the ones of the new review while the
@@ -437,7 +381,7 @@ export function ReviewView({
 }) {
   const { data: view, error, isStale, isFetching } = useReview(sessionId, visible);
   const queryClient = useQueryClient();
-  const [fileListWidth, setFileListWidth] = useStoredWidth(FILE_LIST_WIDTH_KEY, FILE_LIST_WIDTH);
+  const panel = useRef<NavigationActions>(null);
   const [selected, setSelected] = useState<string | null>(null);
   // A linked test that the pull request does not change, open in full over its code file.
   const [testPath, setTestPath] = useState<string | null>(null);
@@ -698,8 +642,36 @@ export function ReviewView({
     },
   );
 
+  const render = (layout: ReactNode) => (
+    <ReviewContext value={state}>
+      <ViewerContext value={sessionId}>
+        <ThreadLookContext value={look}>
+          <FileSourceContext value={fileSource}>
+            <CreateThreadContext value={createThread}>
+              <SetReviewedContext value={setReviewed}>
+                <div
+                  ref={page}
+                  className={styles.view}
+                  data-tour={view ? 'review-changes' : undefined}
+                >
+                  {layout}
+                </div>
+              </SetReviewedContext>
+            </CreateThreadContext>
+          </FileSourceContext>
+        </ThreadLookContext>
+      </ViewerContext>
+    </ReviewContext>
+  );
+
   if (!view || !part || !state || !shown)
-    return error ? <p className={changesStyles.empty}>{error.message}</p> : null;
+    return render(
+      <NavigationLayout navigation={null} review={null}>
+        <p className={changesStyles.empty} role="status">
+          {error?.message ?? 'Loading review…'}
+        </p>
+      </NavigationLayout>,
+    );
 
   // Data from while the view was hidden can lack the file or the thread, so the request waits
   // for its refetch to settle. A failed refetch uses up the request.
@@ -730,7 +702,7 @@ export function ReviewView({
     const here = view.hostThreads.filter(
       ({ path, line }) => path === target && line !== null && line === focus.line,
     );
-    if (here.length > 0) setOpenThreads(new Set(here.map(({ id }) => id)));
+    setOpenThreads(new Set(here.map(({ id }) => id)));
     setScrollTarget(
       thread ? { threadId: thread.id } : focus.line !== undefined ? { line: focus.line } : null,
     );
@@ -763,6 +735,7 @@ export function ReviewView({
     setSelected(next);
     setTestPath(null);
     setFocusedThread(null);
+    setOpenThreads(undefined);
     setEntry(null);
   };
   const openFileOf = ({ path: target }: { path: string }) => {
@@ -823,264 +796,254 @@ export function ReviewView({
     );
   };
 
-  return (
-    <ReviewContext value={state}>
-      <ViewerContext value={sessionId}>
-        <ThreadLookContext value={look}>
-          <FileSourceContext value={fileSource}>
-            <CreateThreadContext value={createThread}>
-              <SetReviewedContext value={setReviewed}>
-                <div ref={page} className={styles.review} data-tour="review-changes">
-                  <div>
-                    <ReviewHeader view={view} />
-                    <ChangeTotals workspace={view.workspace} place="page" onOpen={openNext} />
-                  </div>
+  const writeReview = () => {
+    setWriting(sessionId, true);
+    panel.current?.showReview();
+  };
+  const pending = countOf(
+    writing
+      ? { suggestions: waitingSuggestions(view) }
+      : { concerns: waitingInConcerns(view).concerns },
+  );
+
+  return render(
+    <NavigationLayout
+      ref={panel}
+      navigation={
+        <>
+          {changed !== null && (
+            <Button
+              className={styles.changed}
+              size="sm"
+              variant="ghost"
+              data-part
+              aria-pressed={changedOnly}
+              onClick={() => setChangedOnly(!changedOnly)}
+            >
+              Changed since your review ({new Set(pathsOf(changed)).size})
+            </Button>
+          )}
+          {changed === null && view.reviewedHead !== null && (
+            <p className={styles.missingHead}>
+              The commit of your last review is gone from GitHub, so every file shows as not
+              reviewed.
+            </p>
+          )}
+          <FileNav
+            workspaces={[shown]}
+            reveal={reveal}
+            threads={fileThreads}
+            selected={path && !showsOverall ? { root: shown.root, path } : null}
+            onSelect={(file: FileRef) => selectFile(file.path)}
+            fileBadge={(file) => {
+              const count = counts.get(file.path);
+              return count ? <FileCounts {...count} /> : null;
+            }}
+            threadBadge={conversations}
+          />
+        </>
+      }
+      review={
+        writing ? (
+          <NewReviewList
+            current={entry}
+            reveal={entryReveal}
+            onOpen={openEntry}
+            onClose={canFollow(view) ? () => setWriting(sessionId, false) : undefined}
+            onDiscarded={() => {
+              setWriting(sessionId, null);
+              setEntry(null);
+              setOverallUsed(false);
+              closeLineForm.current?.();
+            }}
+            showEarlier={showEarlier}
+            onShowEarlier={setShowEarlier}
+          />
+        ) : (
+          <div className={styles.concerns} data-list-scroller>
+            <Advice view={view} onWrite={writeReview} />
+            <OpenConcerns
+              onOpen={openHostThread}
+              onOpenPoint={(id) => onOpenReviews?.({ kind: 'concerns', ids: [id] })}
+            />
+          </div>
+        )
+      }
+      reviewCount={pending}
+    >
+      <div className={styles.review}>
+        <div>
+          <ReviewHeader view={view} />
+          <ChangeTotals workspace={view.workspace} place="page" onOpen={openNext} />
+        </div>
+        <div className={styles.body} data-tour="review-body">
+          <div
+            ref={mainScroller}
+            className={changesStyles.main}
+            hidden={showsOverall}
+            data-tour="review-file"
+            tabIndex={-1}
+            data-main-scroller={showsOverall ? undefined : true}
+            data-part-column
+            data-part
+            data-part-self
+          >
+            {located && (
+              <div className={styles.described} hidden={testLink !== null}>
+                <FileDescription
+                  key={`${located.file.path}@${view.head}`}
+                  workspace={view.workspace}
+                  change={located.change}
+                  file={located.file}
+                />
+                {lineless.length > 0 && (
                   <div
-                    className={styles.body}
-                    data-tour="review-body"
-                    style={{ gridTemplateColumns: `${fileListWidth}px auto minmax(0, 1fr)` }}
+                    className={styles.lineless}
+                    hidden={!lineless.some(({ id }) => partIds.has(id))}
                   >
-                    <div className={styles.side} data-part-column>
-                      {writing ? (
-                        <NewReviewList
-                          current={entry}
-                          reveal={entryReveal}
-                          onOpen={openEntry}
-                          onClose={canFollow(view) ? () => setWriting(sessionId, false) : undefined}
-                          onDiscarded={() => {
-                            setWriting(sessionId, null);
-                            setEntry(null);
-                            setOverallUsed(false);
-                            closeLineForm.current?.();
-                          }}
-                          showEarlier={showEarlier}
-                          onShowEarlier={setShowEarlier}
-                        />
-                      ) : (
-                        <>
-                          <Advice view={view} onWrite={() => setWriting(sessionId, true)} />
-                          <NeedsYou
-                            view={view}
-                            onOpen={openHostThread}
-                            onOpenPoint={(id) => onOpenReviews?.({ kind: 'concerns', ids: [id] })}
-                          />
-                        </>
-                      )}
-                      {changed !== null && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          data-part
-                          aria-pressed={changedOnly}
-                          onClick={() => setChangedOnly(!changedOnly)}
-                        >
-                          Changed since your review ({new Set(pathsOf(changed)).size})
-                        </Button>
-                      )}
-                      {changed === null && view.reviewedHead !== null && (
-                        <p className={changesStyles.muted}>
-                          The commit of your last review is gone from GitHub, so every file shows as
-                          not reviewed.
-                        </p>
-                      )}
-                      <FileNav
-                        workspaces={[shown]}
-                        reveal={reveal}
-                        threads={fileThreads}
-                        selected={path && !showsOverall ? { root: shown.root, path } : null}
-                        onSelect={(file: FileRef) => selectFile(file.path)}
-                        fileBadge={(file) => {
-                          const count = counts.get(file.path);
-                          return count ? <FileCounts {...count} /> : null;
-                        }}
-                        threadBadge={conversations}
-                      />
-                    </div>
-                    <WidthResizer
-                      label="File list width"
-                      width={fileListWidth}
-                      bounds={FILE_LIST_WIDTH}
-                      onWidth={setFileListWidth}
-                    />
-                    <div
-                      ref={mainScroller}
-                      className={changesStyles.main}
-                      hidden={showsOverall}
-                      data-tour="review-file"
-                      tabIndex={-1}
-                      data-main-scroller={showsOverall ? undefined : true}
-                      data-part-column
-                      data-part
-                      data-part-self
-                    >
-                      {located && (
-                        <div className={styles.described} hidden={testLink !== null}>
-                          <FileDescription
-                            key={`${located.file.path}@${view.head}`}
-                            workspace={view.workspace}
-                            change={located.change}
-                            file={located.file}
-                          />
-                          {lineless.length > 0 && (
-                            <div
-                              className={styles.lineless}
-                              hidden={!lineless.some(({ id }) => partIds.has(id))}
-                            >
-                              <p className={changesStyles.muted}>
-                                Threads on GitHub without a line in this version of the file.
-                              </p>
-                              {lineless.map((thread) => (
-                                <div key={thread.id} hidden={!partIds.has(thread.id)}>
-                                  <HostThreadBlock thread={thread} />
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                      {located && testLink ? (
-                        <TestFileView
-                          key={`${testLink.testPath}@${view.head}`}
-                          workspace={view.workspace}
-                          testPath={testLink.testPath}
-                          notes={testLink.notes}
-                          threads={threadsOf(testLink.testPath)}
-                          backLabel={basename(located.file.path)}
-                          onBack={() => setTestPath(null)}
-                          focusedThread={focusedThread}
-                          visible={showsFile}
-                          targetLine={
-                            scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined
-                          }
-                          {...(testMarks ? { lineMarks: testMarks } : {})}
-                        />
-                      ) : located ? (
-                        <FileView
-                          // Lines picked at an older head name other code at the new one.
-                          key={`${located.file.path}@${view.head}`}
-                          workspace={view.workspace}
-                          change={located.change}
-                          file={located.file}
-                          threads={threadsOf(located.file.path)}
-                          mode={mode}
-                          onModeChange={setMode}
-                          focusedThread={focusedThread}
-                          onOpenTest={(path) => {
-                            remember?.();
-                            if (!allFiles.some((entry) => entry.file.path === path))
-                              setTestPath(path);
-                            else {
-                              setSelected(path);
-                              if (!shownPaths.includes(path)) setChangedOnly(false);
-                            }
-                          }}
-                          visible={showsFile}
-                          targetLine={
-                            scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined
-                          }
-                          withoutDescription
-                          renderLineExtras={renderLineExtras}
-                          {...(marks ? { lineMarks: marks } : {})}
-                          renderLineForm={(filePath, range, close) => (
-                            <LineForm
-                              view={view}
-                              path={filePath}
-                              range={range}
-                              writing={writing}
-                              close={close}
-                              onPublic={holdLineForm}
-                            />
-                          )}
-                        />
-                      ) : (
-                        <p className={changesStyles.empty}>
-                          The pull request has no changes to show.
-                        </p>
-                      )}
-                      <ChangedCodeComments
-                        openPath={located?.file.path ?? null}
-                        part={part}
-                        visible={showsFile}
-                      />
-                      {(firstPath !== null || aboutAll.length > 0) && (
-                        <section
-                          className={styles.aboutAll}
-                          aria-label="Questions about the pull request"
-                        >
-                          {aboutAll.map((thread) => (
-                            <div key={thread.id}>
-                              {!isQuestion(thread) && !openable.has(thread.path) && (
-                                <p className={changesStyles.muted}>
-                                  <code>{thread.path}</code>,{' '}
-                                  {binary.has(thread.path)
-                                    ? 'now a binary file'
-                                    : 'no longer in the pull request'}
-                                </p>
-                              )}
-                              <ThreadBlock thread={thread} focused={thread.id === focusedThread} />
-                            </div>
-                          ))}
-                          {firstPath !== null && (
-                            // A part of its own, so Shift and an arrow pass it without entering
-                            // its text box.
-                            <div
-                              data-part
-                              data-part-self
-                              tabIndex={-1}
-                              role="group"
-                              aria-label="Ask about the whole pull request"
-                            >
-                              <Composer
-                                placeholder="Ask the review session about the whole pull request"
-                                onSend={(body) =>
-                                  request('threads.create', {
-                                    sessionId,
-                                    root: view.workspace.root,
-                                    path: firstPath,
-                                    fromLine: null,
-                                    toLine: null,
-                                    body,
-                                  })
-                                }
-                              />
-                            </div>
-                          )}
-                        </section>
-                      )}
-                    </div>
-                    {overallUsed && (
-                      <div
-                        className={changesStyles.main}
-                        hidden={!showsOverall}
-                        tabIndex={-1}
-                        data-main-scroller={showsOverall ? true : undefined}
-                        data-part-column
-                        data-part
-                        data-part-self
-                      >
-                        <OverallPage />
+                    <p className={changesStyles.muted}>
+                      Threads on GitHub without a line in this version of the file.
+                    </p>
+                    {lineless.map((thread) => (
+                      <div key={thread.id} hidden={!partIds.has(thread.id)}>
+                        <HostThreadBlock thread={thread} />
                       </div>
-                    )}
+                    ))}
                   </div>
-                  <SubmitBar
+                )}
+              </div>
+            )}
+            {located && testLink ? (
+              <TestFileView
+                key={`${testLink.testPath}@${view.head}`}
+                workspace={view.workspace}
+                testPath={testLink.testPath}
+                notes={testLink.notes}
+                threads={threadsOf(testLink.testPath)}
+                backLabel={basename(located.file.path)}
+                onBack={() => setTestPath(null)}
+                focusedThread={focusedThread}
+                visible={showsFile}
+                targetLine={scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined}
+                {...(testMarks ? { lineMarks: testMarks } : {})}
+              />
+            ) : located ? (
+              <FileView
+                // Lines picked at an older head name other code at the new one.
+                key={`${located.file.path}@${view.head}`}
+                workspace={view.workspace}
+                change={located.change}
+                file={located.file}
+                threads={threadsOf(located.file.path)}
+                mode={mode}
+                onModeChange={setMode}
+                focusedThread={focusedThread}
+                onOpenTest={(path) => {
+                  remember?.();
+                  if (!allFiles.some((entry) => entry.file.path === path)) setTestPath(path);
+                  else {
+                    setSelected(path);
+                    if (!shownPaths.includes(path)) setChangedOnly(false);
+                  }
+                }}
+                visible={showsFile}
+                targetLine={scrollTarget && 'line' in scrollTarget ? scrollTarget.line : undefined}
+                withoutDescription
+                renderLineExtras={renderLineExtras}
+                {...(marks ? { lineMarks: marks } : {})}
+                renderLineForm={(filePath, range, close) => (
+                  <LineForm
                     view={view}
-                    agent={agent}
+                    path={filePath}
+                    range={range}
                     writing={writing}
-                    onWrite={() => setWriting(sessionId, true)}
-                    onNext={() => openEntry(nextToDecide(view, entry))}
-                    onSent={() => {
-                      // The review that went out gives Changes something to follow.
-                      setWriting(sessionId, null);
-                      setEntry(null);
-                    }}
-                    onOpenConcerns={() => onOpenReviews?.({ kind: 'concerns' })}
+                    close={close}
+                    onPublic={holdLineForm}
                   />
-                </div>
-              </SetReviewedContext>
-            </CreateThreadContext>
-          </FileSourceContext>
-        </ThreadLookContext>
-      </ViewerContext>
-    </ReviewContext>
+                )}
+              />
+            ) : (
+              <p className={changesStyles.empty}>The pull request has no changes to show.</p>
+            )}
+            <ChangedCodeComments
+              openPath={located?.file.path ?? null}
+              part={part}
+              visible={showsFile}
+            />
+            {(firstPath !== null || aboutAll.length > 0) && (
+              <section className={styles.aboutAll} aria-label="Questions about the pull request">
+                {aboutAll.map((thread) => (
+                  <div key={thread.id}>
+                    {!isQuestion(thread) && !openable.has(thread.path) && (
+                      <p className={changesStyles.muted}>
+                        <code>{thread.path}</code>,{' '}
+                        {binary.has(thread.path)
+                          ? 'now a binary file'
+                          : 'no longer in the pull request'}
+                      </p>
+                    )}
+                    <ThreadBlock thread={thread} focused={thread.id === focusedThread} />
+                  </div>
+                ))}
+                {firstPath !== null && (
+                  // A part of its own, so Shift and an arrow pass it without entering
+                  // its text box.
+                  <div
+                    data-part
+                    data-part-self
+                    tabIndex={-1}
+                    role="group"
+                    aria-label="Ask about the whole pull request"
+                  >
+                    <Composer
+                      placeholder="Ask the review session about the whole pull request"
+                      onSend={(body) =>
+                        request('threads.create', {
+                          sessionId,
+                          root: view.workspace.root,
+                          path: firstPath,
+                          fromLine: null,
+                          toLine: null,
+                          body,
+                        })
+                      }
+                    />
+                  </div>
+                )}
+              </section>
+            )}
+          </div>
+          {overallUsed && (
+            <div
+              className={changesStyles.main}
+              hidden={!showsOverall}
+              tabIndex={-1}
+              data-main-scroller={showsOverall ? true : undefined}
+              data-part-column
+              data-part
+              data-part-self
+            >
+              <OverallPage />
+            </div>
+          )}
+        </div>
+        <SubmitBar
+          view={view}
+          agent={agent}
+          writing={writing}
+          onWrite={writeReview}
+          onNext={() => {
+            panel.current?.showReview();
+            openEntry(nextToDecide(view, entry));
+          }}
+          onSent={() => {
+            // The review that went out gives Changes something to follow.
+            setWriting(sessionId, null);
+            setEntry(null);
+          }}
+          onOpenConcerns={() => onOpenReviews?.({ kind: 'concerns' })}
+        />
+      </div>
+    </NavigationLayout>,
   );
 }

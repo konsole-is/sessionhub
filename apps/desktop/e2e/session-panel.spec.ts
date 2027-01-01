@@ -124,6 +124,26 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       await git.focus();
       await page.keyboard.press('Enter');
       await expect(page.getByRole('tab', { name: /^Git/, selected: true })).toBeFocused();
+      const panel = page.getByRole('tablist', { name: 'Side column' });
+      const navigation = panel.getByRole('tab', { name: 'Navigation' });
+      await expect(navigation).toHaveAttribute('aria-selected', 'true');
+      const filters = page
+        .getByRole('navigation', { name: 'Pull requests and issues' })
+        .getByRole('radio');
+      await expect(filters).toHaveCount(5);
+      const rows = await filters.evaluateAll((items) =>
+        items.map((item) => item.getBoundingClientRect().top),
+      );
+      expect(new Set(rows).size).toBe(1);
+      const position = await navigation.boundingBox();
+      expect(position!.x).toBeGreaterThan((await git.boundingBox())!.x);
+      await panel.getByRole('tab', { name: 'Activity' }).click();
+      await expect(filters.first()).toBeHidden();
+      await expect(panel.getByRole('tab').first()).toHaveText('Navigation');
+      await page.getByRole('tab', { name: 'Changes' }).click();
+      await expect(navigation).toHaveAttribute('aria-selected', 'true');
+      await expect(page.getByRole('navigation', { name: 'Changed files' })).toBeVisible();
+      expect((await navigation.boundingBox())!.x).toBe(position!.x);
       const overview = page.getByRole('tab', { name: 'Overview' });
       await overview.focus();
       await page.keyboard.press('Enter');

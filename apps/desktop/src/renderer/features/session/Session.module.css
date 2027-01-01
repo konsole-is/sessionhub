@@ -191,6 +191,24 @@
   color: var(--text);
 }
 
+.navigationMain,
+.navigationList {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.navigationList[hidden] {
+  display: none;
+}
+
+.navigationList > nav {
+  flex: 1;
+  border-right: 0;
+}
+
 .content {
   position: relative;
   flex: 1;

@@ -1,5 +1,5 @@
 import { useNavigationDetail } from '../../navigation.ts';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
   Change,
@@ -12,9 +12,9 @@ import type {
 import { keys, useChanges, useFile } from '../../api/queries.ts';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { SkeletonRows } from '../../components/Skeleton.tsx';
-import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
 import { basename } from '../../components/format.ts';
 import { useParts } from '../../keys/useParts.ts';
+import { NavigationLayout } from '../session/NavigationLayout.tsx';
 import { FileNav, type FileRef } from './FileNav.tsx';
 import { FileFallback, FileView, TestFileView, type ViewMode } from './FileView.tsx';
 import { findFocusedThread, type ThreadFocus } from './focus.ts';
@@ -148,11 +148,6 @@ function testOwner(
   return null;
 }
 
-const FILE_LIST_WIDTH: WidthBounds = { min: 200, max: 640, default: 300 };
-
-/** Remembers the width of the file list for the next time the view opens. */
-const FILE_LIST_WIDTH_KEY = 'sessionhub.changesFileListWidth';
-
 function PreviewText({ text, line }: { text: string; line: number | undefined }) {
   if (!line || line < 1) return text;
   let start = 0;
@@ -241,7 +236,6 @@ export function ChangesView({
     underClosedHeadings,
   );
   const queryClient = useQueryClient();
-  const [fileListWidth, setFileListWidth] = useStoredWidth(FILE_LIST_WIDTH_KEY, FILE_LIST_WIDTH);
   const [mode, setMode] = useState<ViewMode>('diff');
   const [testPath, setTestPath] = useState<string | null>(null);
   const [focusedThread, setFocusedThread] = useState<number | null>(null);
@@ -401,22 +395,37 @@ export function ChangesView({
       setScrollTarget(null);
     },
   );
-  if (!view)
-    return error ? (
-      <p className={styles.empty}>{error.message}</p>
-    ) : (
-      <div className={styles.view}>
-        <div
-          className={styles.layout}
-          style={{ gridTemplateColumns: `${fileListWidth}px minmax(0, 1fr)` }}
-        >
-          <div className={styles.nav}>
-            <SkeletonRows label="Loading the changes" widths={FILE_ROWS} />
+  const renderView = (navigation: ReactNode, main: ReactNode) => (
+    <ViewerContext value={sessionId}>
+      <div ref={layout} className={styles.view} data-tour="session-changes">
+        <NavigationLayout navigation={navigation}>
+          {/* A click in the file view focuses it, so the keys that scroll start there. */}
+          <div
+            ref={mainScroller}
+            className={styles.main}
+            data-tour="changes-file"
+            tabIndex={-1}
+            data-main-scroller
+            data-part-column
+            data-part
+            data-part-self
+          >
+            <ErrorText error={error?.message ?? null} />
+            <ReplyDrafts key={sessionId}>{main}</ReplyDrafts>
           </div>
-          <FileSkeleton />
-        </div>
+        </NavigationLayout>
       </div>
+    </ViewerContext>
+  );
+  if (!view) {
+    if (error) return renderView(null, null);
+    return renderView(
+      <div className={styles.navFiles}>
+        <SkeletonRows label="Loading the changes" widths={FILE_ROWS} />
+      </div>,
+      <FileSkeleton />,
     );
+  }
 
   const ref = currentFile;
   const located = locate(view, ref);
@@ -521,65 +530,27 @@ export function ChangesView({
     main = <p className={styles.empty}>The session has no changes to show right now.</p>;
   }
 
-  // An empty file list has nothing to make room for, and its handle would take the focus
-  // that the keys give the empty view.
-  const resizable = view.workspaces.length > 0;
-  return (
-    <ViewerContext value={sessionId}>
-      <div ref={layout} className={styles.view} data-tour="session-changes">
-        <div
-          className={styles.layout}
-          style={{
-            gridTemplateColumns: resizable
-              ? `${fileListWidth}px auto minmax(0, 1fr)`
-              : `${fileListWidth}px minmax(0, 1fr)`,
-          }}
-        >
-          <FileNav
-            workspaces={view.workspaces}
-            threads={view.threads}
-            selected={located ? { root: located.workspace.root, path: located.file.path } : null}
-            onSelect={select}
-            onOpenThread={(thread) => {
-              remember?.();
-              want([thread.root]);
-              dropWaiting();
-              setThreadToOpen(thread);
-            }}
-            byPullRequest
-            totals
-            column
-            reveal={reveal}
-            folderError={folderError}
-            expected={selected?.root ?? first?.waitsFor}
-            onShow={want}
-            onOpenFolder={dropWaiting}
-            opensOther={!!newFocus || !!threadToOpen}
-          />
-          {resizable && (
-            <WidthResizer
-              label="File list width"
-              width={fileListWidth}
-              bounds={FILE_LIST_WIDTH}
-              onWidth={setFileListWidth}
-            />
-          )}
-          {/* A click in the file view focuses it, so the keys that scroll start there. */}
-          <div
-            ref={mainScroller}
-            className={styles.main}
-            data-tour="changes-file"
-            tabIndex={-1}
-            data-main-scroller
-            data-part-column
-            data-part
-            data-part-self
-          >
-            <ErrorText error={error?.message ?? null} />
-            <ReplyDrafts key={sessionId}>{main}</ReplyDrafts>
-          </div>
-        </div>
-      </div>
-    </ViewerContext>
+  return renderView(
+    <FileNav
+      workspaces={view.workspaces}
+      threads={view.threads}
+      selected={located ? { root: located.workspace.root, path: located.file.path } : null}
+      onSelect={select}
+      onOpenThread={(thread) => {
+        remember?.();
+        want([thread.root]);
+        dropWaiting();
+        setThreadToOpen(thread);
+      }}
+      byPullRequest
+      totals
+      reveal={reveal}
+      folderError={folderError}
+      expected={selected?.root ?? first?.waitsFor}
+      onShow={want}
+      onOpenFolder={dropWaiting}
+      opensOther={!!newFocus || !!threadToOpen}
+    />,
+    main,
   );
 }

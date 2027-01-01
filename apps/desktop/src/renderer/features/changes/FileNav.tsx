@@ -58,8 +58,6 @@ interface FileNavProps {
   byPullRequest?: boolean;
   /** Shows the lines that each folder adds and deletes above its groups. */
   totals?: boolean;
-  /** True when the list is a column of its own among the parts of the view. */
-  column?: boolean;
   /** A new number opens the groups that hold the selected file and scrolls to its row. */
   reveal?: number;
   /** Why the files of the folder at `root` did not load. */
@@ -889,7 +887,6 @@ export function FileNav({
   fileBadge,
   byPullRequest = false,
   totals = false,
-  column = false,
   reveal = 0,
   folderError = () => null,
   expected,
@@ -1078,7 +1075,6 @@ export function FileNav({
       onKeyDown={onKeyDown}
       data-part
       data-part-start
-      data-part-column={column || undefined}
     >
       {onOpenThread && open.length > 0 && (
         <OpenComments threads={open} showRoot={showName} onOpen={onOpenThread} />

@@ -6,6 +6,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { FilterMenu, type FilterOption } from '../../components/FilterMenu.tsx';
 import { WidthResizer, useStoredWidth, type WidthBounds } from '../../components/WidthResizer.tsx';
+import { NavigationLayout } from '../session/NavigationLayout.tsx';
 import { GitItem } from './GitItem.tsx';
 import type { ConversationFilter } from './conversation.ts';
 import { conversationEntryId, type GitTarget } from './target.ts';
@@ -31,9 +32,21 @@ import { repositoryId, repositoryNames } from './repositories.ts';
 import styles from './Git.module.css';
 
 const LIST_WIDTH: WidthBounds = { min: 260, max: 560, default: 320 };
-
-/** Remembers the width of the item list for the next time the view opens. */
 const LIST_WIDTH_KEY = 'sessionhub.gitListWidth';
+
+function ProjectLayout({ navigation, children }: { navigation: ReactNode; children: ReactNode }) {
+  const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
+  return (
+    <div
+      className={styles.layout}
+      style={{ gridTemplateColumns: `${width}px auto minmax(0, 1fr)` }}
+    >
+      {navigation}
+      <WidthResizer label="Item list width" width={width} bounds={LIST_WIDTH} onWidth={setWidth} />
+      {children}
+    </div>
+  );
+}
 
 interface GitViewProps {
   sessionId: string;
@@ -61,9 +74,8 @@ export function GitView(props: GitViewProps) {
 }
 
 /**
- * A list of pull requests and issues with filters on the left and the selected item on the
- * right. Grouping changes the order of the rows without changing the open item. With
- * `phases`, the items are those of a project, and no session is "This session".
+ * Grouping changes the order of the rows without changing the open item. For a project,
+ * pass an empty session ID even if the project has no phases. Its list stays on the left.
  */
 export function GitBrowser({
   sessionId,
@@ -135,7 +147,6 @@ export function GitBrowser({
       });
     else if (target.summary) setItemView(null);
   }
-  const [width, setWidth] = useStoredWidth(LIST_WIDTH_KEY, LIST_WIDTH);
   const rows = useRef<HTMLDivElement>(null);
   const filterRow = useRef<HTMLDivElement>(null);
   // Shift and an arrow follow the controls down the list and across to the open item.
@@ -346,211 +357,219 @@ export function GitBrowser({
     setSelectedKey(key);
   };
 
+  const project = phases !== undefined || !sessionId;
+  const navigation = (
+    <nav
+      className={styles.list}
+      aria-label="Pull requests and issues"
+      data-part-column={project || undefined}
+    >
+      <div
+        ref={filterRow}
+        className={styles.filters}
+        role="radiogroup"
+        aria-label="Show"
+        data-part
+        data-part-start={shown.length === 0 || undefined}
+      >
+        {gitFilters.map((item, index) => (
+          <button
+            key={item}
+            type="button"
+            role="radio"
+            aria-checked={filter === item}
+            tabIndex={filter === item ? 0 : -1}
+            onClick={() => chooseFilter(item)}
+            onKeyDown={(event) => onFilterKey(event, index)}
+          >
+            {filterLabels[item]}
+          </button>
+        ))}
+      </div>
+      {(phases?.length ? showRepos || showSessions : showRepos && showSessions) && (
+        <div role="group" data-part aria-label="Group by" className={styles.grouping}>
+          Group by
+          {!!phases?.length && (
+            <button aria-pressed={byPhase} onClick={() => setPhaseFirst(true)}>
+              Phase
+            </button>
+          )}
+          {showSessions && (
+            <button
+              aria-pressed={!byPhase && !repoFirst}
+              onClick={() => {
+                setPhaseFirst(false);
+                setRepoFirst(false);
+              }}
+            >
+              Session
+            </button>
+          )}
+          {showRepos && (
+            <button
+              aria-pressed={!byPhase && repoFirst}
+              onClick={() => {
+                setPhaseFirst(false);
+                setRepoFirst(true);
+              }}
+            >
+              Repository
+            </button>
+          )}
+        </div>
+      )}
+      <div role="group" aria-label="Filter by" className={styles.menus}>
+        {(multipleRepos || multipleSessions) && <span>Filter by</span>}
+        {multipleRepos && (
+          <FilterMenu
+            label="Repository"
+            title="Filter by repository"
+            options={repoOptions}
+            value={repo}
+            onChange={(id) => chooseFilters(filter, id, chosenSession)}
+          />
+        )}
+        {multipleSessions && (
+          <FilterMenu
+            label="Session"
+            title="Filter by session"
+            options={sessionOptions}
+            value={chosenSession}
+            onChange={(id) => chooseFilters(filter, repo, id)}
+          />
+        )}
+      </div>
+      {(multipleRepos || multipleSessions || filter !== 'all') && (
+        <div className={styles.total}>
+          {shown.length} {shown.length === 1 ? 'item' : 'items'}
+          {(filter !== 'all' || repo || chosenSession) && (
+            <button
+              onClick={() => {
+                setFilter('all');
+                setRepoFilter(null);
+                setSessionFilter(null);
+                filterRow.current?.querySelector('button')?.focus();
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      )}
+      {problem && <p className={styles.problem}>{problem}</p>}
+      <ErrorText error={error} />
+      {shown.length === 0 ? (
+        <p className={styles.empty}>
+          {items.length === 0
+            ? project
+              ? 'The pull requests and issues of the project sessions appear here.'
+              : 'The pull requests and issues of the session appear here.'
+            : 'Nothing here for this filter.'}
+        </p>
+      ) : (
+        <div ref={rows} data-list-scroller className={styles.groups} data-part data-part-start>
+          {groups.map((group) => (
+            <section key={group.id} aria-label={showOuter ? group.title : undefined}>
+              {showOuter && heading(group, !byPhase && !repoFirst, false)}
+              {group.sections.map((section) => (
+                <section key={section.id} aria-label={showInner ? section.title : undefined}>
+                  {showInner && heading(section, !section.step && sessionsInside, showOuter)}
+                  <ul className={styles.rows}>
+                    {section.items.map((item) => {
+                      const index = indexOf.get(item.key)!;
+                      return (
+                        <li key={item.key}>
+                          <ItemRow
+                            item={item}
+                            repository={
+                              byPhase && multipleRepos ? names.get(repositoryId(item)) : undefined
+                            }
+                            current={item.key === selected?.key}
+                            focusable={index === focusIndex}
+                            onSelect={() => {
+                              if (item.key !== selected?.key) remember?.();
+                              setSelectedKey(item.key);
+                            }}
+                            onKeyDown={(event) => onRowKey(event, index)}
+                          />
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              ))}
+            </section>
+          ))}
+        </div>
+      )}
+    </nav>
+  );
+  const main = (
+    <div
+      className={styles.main}
+      onChangeCapture={() => {
+        if (selected && !selectedKey) setSelectedKey(selected.key);
+      }}
+      tabIndex={-1}
+      data-main-scroller
+      data-part-column
+      data-part
+      data-part-self
+    >
+      {activeTarget?.entry && selectedKey === null ? (
+        <p role="status" className={styles.empty}>
+          This pull request or issue is unavailable.
+        </p>
+      ) : selected ? (
+        <GitItem
+          key={selected.key}
+          item={selected}
+          items={items}
+          agent={
+            selected.sessionIds.length === 1
+              ? sessions.find((session) => session.id === selected.sessionIds[0])?.agent
+              : undefined
+          }
+          sessionId={sessionId || sourceSession(selected, sessionId)}
+          source={sourceOf(selected)}
+          {...(stateDetails ? { stateDetails: stateDetails(selected) } : {})}
+          {...(onShowSession && titles.has(sourceSession(selected, sessionId))
+            ? { onShowSession }
+            : {})}
+          threads={view?.threads ?? []}
+          onOpenItem={openItem}
+          initialEntryId={itemView?.entryId ?? null}
+          chosen={tab}
+          conversationFilter={conversationFilter}
+          onTab={(next, filter = conversationFilter) => {
+            if (next !== visibleTab) remember?.();
+            setItemView({ key: selected.key, tab: next, conversationFilter: filter });
+          }}
+          onFilter={(filter) => setItemView({ key: selected.key, tab, conversationFilter: filter })}
+          target={
+            activeTarget &&
+            targetKey === selected.key &&
+            (!activeTarget.entry || (!isFetching && !error))
+              ? activeTarget
+              : null
+          }
+          {...(onOpenInChanges ? { onOpenInChanges } : {})}
+        />
+      ) : (
+        <p className={styles.empty}>Select a pull request or an issue.</p>
+      )}
+    </div>
+  );
+  const Layout = project ? ProjectLayout : NavigationLayout;
   return (
     <div
       ref={layout}
       onClickCapture={cancelPendingTarget}
       onKeyDownCapture={cancelPendingTarget}
-      className={styles.layout}
+      className={styles.view}
       data-tour="session-git"
-      style={{ gridTemplateColumns: `${width}px auto minmax(0, 1fr)` }}
     >
-      <nav className={styles.list} aria-label="Pull requests and issues" data-part-column>
-        <div
-          ref={filterRow}
-          className={styles.filters}
-          role="radiogroup"
-          aria-label="Show"
-          data-part
-        >
-          {gitFilters.map((item, index) => (
-            <button
-              key={item}
-              type="button"
-              role="radio"
-              aria-checked={filter === item}
-              tabIndex={filter === item ? 0 : -1}
-              onClick={() => chooseFilter(item)}
-              onKeyDown={(event) => onFilterKey(event, index)}
-            >
-              {filterLabels[item]}
-            </button>
-          ))}
-        </div>
-        {(phases?.length ? showRepos || showSessions : showRepos && showSessions) && (
-          <div role="group" data-part aria-label="Group by" className={styles.grouping}>
-            Group by
-            {!!phases?.length && (
-              <button aria-pressed={byPhase} onClick={() => setPhaseFirst(true)}>
-                Phase
-              </button>
-            )}
-            {showSessions && (
-              <button
-                aria-pressed={!byPhase && !repoFirst}
-                onClick={() => {
-                  setPhaseFirst(false);
-                  setRepoFirst(false);
-                }}
-              >
-                Session
-              </button>
-            )}
-            {showRepos && (
-              <button
-                aria-pressed={!byPhase && repoFirst}
-                onClick={() => {
-                  setPhaseFirst(false);
-                  setRepoFirst(true);
-                }}
-              >
-                Repository
-              </button>
-            )}
-          </div>
-        )}
-        <div role="group" aria-label="Filter by" className={styles.menus}>
-          {(multipleRepos || multipleSessions) && <span>Filter by</span>}
-          {multipleRepos && (
-            <FilterMenu
-              label="Repository"
-              title="Filter by repository"
-              options={repoOptions}
-              value={repo}
-              onChange={(id) => chooseFilters(filter, id, chosenSession)}
-            />
-          )}
-          {multipleSessions && (
-            <FilterMenu
-              label="Session"
-              title="Filter by session"
-              options={sessionOptions}
-              value={chosenSession}
-              onChange={(id) => chooseFilters(filter, repo, id)}
-            />
-          )}
-        </div>
-        {(multipleRepos || multipleSessions || filter !== 'all') && (
-          <div className={styles.total}>
-            {shown.length} {shown.length === 1 ? 'item' : 'items'}
-            {(filter !== 'all' || repo || chosenSession) && (
-              <button
-                onClick={() => {
-                  setFilter('all');
-                  setRepoFilter(null);
-                  setSessionFilter(null);
-                  filterRow.current?.querySelector('button')?.focus();
-                }}
-              >
-                Clear filters
-              </button>
-            )}
-          </div>
-        )}
-        {problem && <p className={styles.problem}>{problem}</p>}
-        <ErrorText error={error} />
-        {shown.length === 0 ? (
-          <p className={styles.empty}>
-            {items.length === 0
-              ? phases
-                ? 'The pull requests and issues of the project sessions appear here.'
-                : 'The pull requests and issues of the session appear here.'
-              : 'Nothing here for this filter.'}
-          </p>
-        ) : (
-          <div ref={rows} data-list-scroller className={styles.groups} data-part data-part-start>
-            {groups.map((group) => (
-              <section key={group.id} aria-label={showOuter ? group.title : undefined}>
-                {showOuter && heading(group, !byPhase && !repoFirst, false)}
-                {group.sections.map((section) => (
-                  <section key={section.id} aria-label={showInner ? section.title : undefined}>
-                    {showInner && heading(section, !section.step && sessionsInside, showOuter)}
-                    <ul className={styles.rows}>
-                      {section.items.map((item) => {
-                        const index = indexOf.get(item.key)!;
-                        return (
-                          <li key={item.key}>
-                            <ItemRow
-                              item={item}
-                              repository={
-                                byPhase && multipleRepos ? names.get(repositoryId(item)) : undefined
-                              }
-                              current={item.key === selected?.key}
-                              focusable={index === focusIndex}
-                              onSelect={() => {
-                                if (item.key !== selected?.key) remember?.();
-                                setSelectedKey(item.key);
-                              }}
-                              onKeyDown={(event) => onRowKey(event, index)}
-                            />
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </section>
-                ))}
-              </section>
-            ))}
-          </div>
-        )}
-      </nav>
-      <WidthResizer label="Item list width" width={width} bounds={LIST_WIDTH} onWidth={setWidth} />
-      <div
-        className={styles.main}
-        onChangeCapture={() => {
-          if (selected && !selectedKey) setSelectedKey(selected.key);
-        }}
-        tabIndex={-1}
-        data-main-scroller
-        data-part-column
-        data-part
-        data-part-self
-      >
-        {activeTarget?.entry && selectedKey === null ? (
-          <p role="status" className={styles.empty}>
-            This pull request or issue is unavailable.
-          </p>
-        ) : selected ? (
-          <GitItem
-            key={selected.key}
-            item={selected}
-            items={items}
-            agent={
-              selected.sessionIds.length === 1
-                ? sessions.find((session) => session.id === selected.sessionIds[0])?.agent
-                : undefined
-            }
-            sessionId={sessionId || sourceSession(selected, sessionId)}
-            source={sourceOf(selected)}
-            {...(stateDetails ? { stateDetails: stateDetails(selected) } : {})}
-            {...(onShowSession && titles.has(sourceSession(selected, sessionId))
-              ? { onShowSession }
-              : {})}
-            threads={view?.threads ?? []}
-            onOpenItem={openItem}
-            initialEntryId={itemView?.entryId ?? null}
-            chosen={tab}
-            conversationFilter={conversationFilter}
-            onTab={(next, filter = conversationFilter) => {
-              if (next !== visibleTab) remember?.();
-              setItemView({ key: selected.key, tab: next, conversationFilter: filter });
-            }}
-            onFilter={(filter) =>
-              setItemView({ key: selected.key, tab, conversationFilter: filter })
-            }
-            target={
-              activeTarget &&
-              targetKey === selected.key &&
-              (!activeTarget.entry || (!isFetching && !error))
-                ? activeTarget
-                : null
-            }
-            {...(onOpenInChanges ? { onOpenInChanges } : {})}
-          />
-        ) : (
-          <p className={styles.empty}>Select a pull request or an issue.</p>
-        )}
-      </div>
+      <Layout navigation={navigation}>{main}</Layout>
     </div>
   );
 }

@@ -38,6 +38,20 @@ const bridge = () =>
   });
 
 describe('SessionView', () => {
+  it('keeps navigation first when Activity opens, and restores it when changing views', async () => {
+    bridge();
+    const user = userEvent.setup();
+    const { rerender } = renderWithQueries(view('changes'));
+    const tabs = () => within(screen.getByRole('tablist', { name: 'Side column' }));
+    await screen.findByRole('tab', { name: 'Navigation', selected: true });
+    await user.click(tabs().getByRole('tab', { name: 'Activity' }));
+    expect(tabs().getAllByRole('tab')[0]).toHaveTextContent('Navigation');
+    expect(screen.queryByRole('navigation', { name: 'Changed files' })).toBeNull();
+    rerender(view('git'));
+    expect(await screen.findByRole('tab', { name: 'Navigation', selected: true })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Minimize session panel' })).toBeVisible();
+  });
+
   it('keeps a comment draft in the Changes tab across a switch to another tab', async () => {
     bridge();
     const { rerender } = renderWithQueries(view('changes'));
@@ -117,7 +131,7 @@ describe('SessionView', () => {
     expect(main).not.toContainElement(screen.getByRole('tablist', { name: 'Side column' }));
   });
 
-  it('gives the tab row the whole width on a tab without a side panel, and keeps the focus', () => {
+  it('keeps focus on the session tab when the panel changes', () => {
     bridge();
     const { rerender } = renderWithQueries(view('terminal'));
     const tabs = screen.getByRole('tablist', { name: 'Session views' });
@@ -129,6 +143,10 @@ describe('SessionView', () => {
       screen.getByRole('region', { name: 'Agent terminal', hidden: true }).parentElement,
     ).not.toContainElement(tabs);
     expect(git).toHaveFocus();
+    const changes = screen.getByRole('tab', { name: 'Changes' });
+    act(() => changes.focus());
+    rerender(view('changes'));
+    expect(changes).toHaveFocus();
   });
 
   it('names the panel of each tab, and opens a tab on a click', async () => {
@@ -226,8 +244,13 @@ describe('SessionView', () => {
       expect(onTab).toHaveBeenLastCalledWith('review');
       rerender(view('review', onTab, reviewSession));
       expect(await screen.findByRole('region', { name: 'Review' })).toBeInTheDocument();
-      expect(screen.queryByRole('tablist', { name: 'Side column' })).toBeNull();
-      expect(screen.queryByRole('button', { name: /session panel/ })).toBeNull();
+      const side = within(screen.getByRole('tablist', { name: 'Side column' }));
+      expect(side.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+        'Files',
+        'Your review',
+        'Activity',
+      ]);
+      expect(screen.getByRole('button', { name: 'Minimize session panel' })).toBeVisible();
     });
 
     it('passes a file link on to the review view', async () => {
