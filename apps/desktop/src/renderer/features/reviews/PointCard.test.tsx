@@ -328,6 +328,23 @@ describe('the comments of everyone', () => {
     expect(within(article).queryByRole('button', { name: 'Mark as a concern' })).toBeNull();
   });
 
+  it('lets the owner undo a removed point on a sent review of their own pull request', async () => {
+    const pullRequest = reviewPullRequest({ author: 'owner', isOwn: true });
+    const removed = point({ id: 'P1', commentId: 'PRR_1', removed: true });
+    const { request, user } = show(viewOf({ pullRequest, concerns: [], points: [removed] }), {
+      kind: 'sent',
+      id: 'PRR_1',
+    });
+    const article = await screen.findByRole('article', { name: /^Changes requested/ });
+    expect(within(article).queryByRole('button', { name: 'Mark as a concern' })).toBeNull();
+    await press(user, article, 'Undo');
+    expect(request).toHaveBeenCalledWith('reviews.editPoint', {
+      sessionId: 's1',
+      id: 'P1',
+      action: 'restore',
+    });
+  });
+
   it('offer to mark a comment of the owner', async () => {
     const { request, user } = show(viewOf(), { kind: 'others' });
     const article = await screen.findByRole('article', { name: 'Comment by owner' });

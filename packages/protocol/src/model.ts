@@ -609,6 +609,8 @@ export interface HostComment {
   editedAt: number | null;
   /** The owner wrote it in a review that is not submitted, so only the owner sees it there. */
   pending?: boolean;
+  /** The review that this thread comment belongs to, when the host reports it. */
+  reviewId?: string;
 }
 
 /** A review of a pull request. `body` can be empty only in the reviews of the owner. */
@@ -1672,6 +1674,8 @@ export interface ReviewCandidate {
   state: PullRequestStatus['state'];
   /** True when someone asked the owner to review it. */
   reviewRequested: boolean;
+  /** True when the owner wrote the pull request. Missing in older daemons. */
+  isOwn?: boolean;
   /** The real path of the main checkout of its repository, or null when it is not on this machine. */
   repoPath: string | null;
 }

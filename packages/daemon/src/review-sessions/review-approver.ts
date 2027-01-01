@@ -3,7 +3,7 @@ import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, MAX_TRIES, permissionWait } from './approval.ts';
 import { answered, AutomaticReviewer, withoutOpen, type Outgoing } from './automatic-review.ts';
 import { concernsOf } from './concerns.ts';
-import { isAbout, isAutoreview, isReplySent } from './following.ts';
+import { isAbout, isAutoreview, isReplySent, resolvedByReviewer } from './following.ts';
 
 /**
  * Approves a pull request for the owner when nothing holds the approval back, resolves the threads
@@ -74,7 +74,7 @@ export class ReviewApprover extends AutomaticReviewer {
   private resolveSettled(sessionId: string, byOwner = false): Promise<void> {
     const { reviews } = this.deps;
     return this.changeThreads(sessionId, true, (review) => {
-      if (review.isOwn) return [];
+      if (review.isOwn && !byOwner && !isAutoreview(review.following)) return [];
       if (!byOwner && permissionWait(review) !== null) return [];
       const { code, concerns } = review.following;
       const settled = new Set(
@@ -95,13 +95,13 @@ export class ReviewApprover extends AutomaticReviewer {
   /** Reopens each thread that someone resolved and in which the agent replied what is missing. */
   private reopenUnsettled(sessionId: string): Promise<void> {
     return this.changeThreads(sessionId, false, (review) => {
-      const { following, hostThreads, hostData } = review;
+      const { following, hostThreads } = review;
       if (!isAutoreview(following)) return [];
       return hostThreads.filter((thread) => {
         const found = following.concerns[thread.id];
         return (
           thread.resolved &&
-          (thread.resolvedBy !== hostData.viewer || found?.closed) &&
+          (!resolvedByReviewer(thread, review) || found?.closed) &&
           found?.decision === 'waiting' &&
           isReplySent(following, thread.id, found.at) &&
           isAbout(found, thread, review)

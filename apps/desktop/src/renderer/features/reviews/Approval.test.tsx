@@ -95,13 +95,56 @@ describe('the approval of a review', () => {
   });
 
   it.each([
-    ['the owner wrote', { pullRequest: reviewPullRequest({ isOwn: true }), approval: approval() }],
     ['merged', { pullRequest: reviewPullRequest({ state: 'merged' }), approval: approval() }],
     ['an older daemon reads', {}],
   ] as const)('is not there for a pull request that %s', async (_, patch) => {
     show(reviewView({ host, ...patch }));
     await screen.findByText('You raised no concern on this pull request.');
     expect(screen.queryByRole('list', { name: 'The approval' })).not.toBeInTheDocument();
+  });
+
+  it('shows When settled without approval options on a pull request that the owner wrote', async () => {
+    const { request, user } = show(
+      reviewView({
+        host,
+        pullRequest: reviewPullRequest({ isOwn: true }),
+        approval: approval({ permission: 'ask', waitsOn: 'own' }),
+        reminder: reminder(),
+      }),
+    );
+    const list = await screen.findByRole('list', { name: 'The review' });
+    expect(within(list).queryByRole('button', { name: /^Approval/ })).not.toBeInTheDocument();
+    expect(within(list).queryByRole('button', { name: /^Early request/ })).not.toBeInTheDocument();
+    const row = within(list).getByRole('button', { name: /^When settled/ });
+    expect(row).toHaveTextContent('You review it yourself');
+    await user.click(row);
+    const radios = screen.getAllByRole('radio');
+    expect(radios).toHaveLength(2);
+    expect(screen.getByRole('radio', { name: /^I review it myself/ })).toBeChecked();
+    const runOption = screen.getByRole('radio', {
+      name: /^Run the whole review.*notifies you when nothing is left.*\[Claude Autoreview\]/,
+    });
+    expect(runOption.closest('label')).not.toHaveTextContent(/approv/i);
+    await user.click(runOption);
+    expect(request).toHaveBeenCalledWith('reviews.setPermission', {
+      sessionId: 's1',
+      permission: 'autoreview',
+    });
+  });
+
+  it('hides the choice on an own pull request when the daemon lacks autoreview-own', async () => {
+    show(
+      reviewView({
+        host,
+        pullRequest: reviewPullRequest({ isOwn: true }),
+        approval: approval({ permission: 'ask', waitsOn: 'own' }),
+      }),
+      {},
+      ['review-approval', 'autoreview'],
+    );
+    await screen.findByText('You raised no concern on this pull request.');
+    await waitFor(() => expect(asksFeatures).toHaveBeenCalled());
+    expect(screen.queryByRole('list', { name: 'The review' })).not.toBeInTheDocument();
   });
 
   it('has three levels, which the owner can change', async () => {
@@ -117,8 +160,11 @@ describe('the approval of a review', () => {
     });
   });
 
-  it('has a fourth level, which hands the whole review to the agent', async () => {
-    const { request, user } = show(reviewView({ host, approval: approval() }));
+  it('has a fourth level on someone else’s pull request with autoreview alone', async () => {
+    const { request, user } = show(reviewView({ host, approval: approval() }), {}, [
+      'review-approval',
+      'autoreview',
+    ]);
     await user.click(await rowOf('When settled'));
     await user.click(
       await screen.findByRole('radio', {
@@ -265,11 +311,16 @@ describe('the advice', () => {
     },
   );
 
-  it('has no approval for the pull request of the owner', async () => {
+  it('has no approval for the pull request of the owner, and says Review finished', async () => {
     const pullRequest = reviewPullRequest({ isOwn: true });
     show(reviewView({ host, pullRequest, advice: advice('ask_owner') }));
     const region = within(await screen.findByRole('region', { name: 'Your decision' }));
     expect(region.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    cleanup();
+    show(reviewView({ host, pullRequest, advice: advice('approve') }));
+    const finished = within(await screen.findByRole('region', { name: 'Review finished' }));
+    expect(finished.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+    expect(finished.getByText('All is settled.')).toBeVisible();
   });
 
   it('leads to the review that is not sent, and does not approve around it', async () => {

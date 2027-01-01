@@ -16,6 +16,7 @@ export const FEATURES = [
   'parakeet-ultra',
   'autoreview',
   'clear-ended-reviews',
+  'autoreview-own',
   'mute-others',
 ] as const;
 

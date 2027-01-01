@@ -5,8 +5,10 @@ import {
   asksForUpdate,
   autoreviewLabel,
   DEFAULT_AUTOREVIEW_INSTRUCTIONS,
+  DEFAULT_OWN_AUTOREVIEW_INSTRUCTIONS,
   DEFAULT_REMINDER,
   FOLLOW_INSTRUCTIONS_LIMIT,
+  isAutoreviewText,
   REVIEW_RULE,
   REVIEW_SKILL_NAME,
   reminderText,
@@ -312,6 +314,15 @@ describe('withAutoreviewLabel', () => {
     expect(withAutoreviewLabel('claude', text)).toBe(text);
     expect(withAutoreviewLabel('claude', '[Claude Autoreview] Why?')).toBe(text);
   });
+
+  it('recognizes autoreview labels and ignores auto-fix labels', () => {
+    expect(isAutoreviewText(withAutoreviewLabel('claude', 'Why?'))).toBe(true);
+    expect(isAutoreviewText('  [Gemini Autoreview]\r\n\r\nCheck this.')).toBe(true);
+    expect(isAutoreviewText('[Codex Autoreview]')).toBe(true);
+    expect(isAutoreviewText('[Claude]\n\nFixed in commit abc123.')).toBe(false);
+    expect(isAutoreviewText('[Claude Autoreview] inline text')).toBe(false);
+    expect(isAutoreviewText('Quoted:\n[Claude Autoreview]\n\nWhy?')).toBe(false);
+  });
 });
 
 describe('reviewFollowMessage with autoreview', () => {
@@ -362,6 +373,17 @@ describe('reviewFollowMessage with autoreview', () => {
     expect(long.length).toBeLessThanOrEqual(8000);
     expect(long).toMatch(/and \d+ more comments/);
     expect(long.endsWith('Be strict.')).toBe(true);
+  });
+
+  it('explains that GitHub accepts no approval on an own pull request', () => {
+    const text = reviewFollowMessage(
+      { ...follow(), pullRequest: { ...pr, isOwn: true } },
+      DEFAULT_OWN_AUTOREVIEW_INSTRUCTIONS,
+    );
+    expect(text).toContain('The owner wrote this pull request, so GitHub accepts no approval.');
+    expect(text).toContain('sessionhub sends no approval and notifies the owner');
+    expect(text).toContain('Finish the review when every concern is settled');
+    expect(text).not.toContain('Approve when every concern is settled');
   });
 
   it('fits with the longest instructions', () => {

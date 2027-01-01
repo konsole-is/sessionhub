@@ -1,5 +1,7 @@
 import {
   autoreviewLabel,
+  DEFAULT_AUTOREVIEW_INSTRUCTIONS,
+  DEFAULT_OWN_AUTOREVIEW_INSTRUCTIONS,
   reviewFollowMessage,
   reviewNewHeadMessage,
   RpcError,
@@ -44,6 +46,7 @@ import {
   NO_ROUND,
   openRequest,
   progressAtOf,
+  resolvedByReviewer,
   sameState,
   saysReady,
   WIDE,
@@ -277,7 +280,11 @@ export class ReviewFollower {
             }
           : {}),
       },
-      runs ? follow.autoreviewInstructions : follow.instructions,
+      runs
+        ? review.isOwn && follow.autoreviewInstructions === DEFAULT_AUTOREVIEW_INSTRUCTIONS
+          ? DEFAULT_OWN_AUTOREVIEW_INSTRUCTIONS
+          : follow.autoreviewInstructions
+        : follow.instructions,
     );
   }
 
@@ -386,7 +393,7 @@ export class ReviewFollower {
       const unsettled = decided.filter(({ id }) => decisions.get(id)!.decision !== 'settled');
       const closed = unsettled.filter(({ id, thread }) => {
         const { decision, suggested_reply } = decisions.get(id)!;
-        const byOther = thread?.resolved && thread.resolvedBy !== review.hostData.viewer;
+        const byOther = thread?.resolved && !resolvedByReviewer(thread, review);
         return byOther && decision === 'waiting' && !suggested_reply;
       });
       if (runs && closed.length > 0)
@@ -797,11 +804,13 @@ function toRead({ id, kind, body }: OwnerComment, review: ReviewRecord): Comment
 
 /** One line about `event` for the agent. */
 function eventLine(event: FollowEvent, review: ReviewRecord): string {
-  const { hostThreads, hostData, author, reviewedHead } = review;
+  const { hostThreads, author, reviewedHead } = review;
   switch (event.kind) {
     case 'first':
       if (isAutoreview(review.following))
-        return 'The owner gives this review to you: comment, follow the fixes and approve.';
+        return review.isOwn
+          ? 'The owner gives this review to you: comment, follow the fixes and finish when nothing is left.'
+          : 'The owner gives this review to you: comment, follow the fixes and approve.';
       if (reviewedHead === null) return 'The owner lets you approve it when you find nothing.';
       return `This is the first message about it. The owner reviewed the commit ${reviewedHead}.`;
     case 'review':
@@ -841,7 +850,7 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
       return `${event.by ?? 'Someone'} asked the owner for a review.`;
     default: {
       const thread = hostThreads.find(({ id }) => id === event.threadId)!;
-      const last = byOthers(thread, hostData.viewer!).at(-1);
+      const last = byOthers(thread, review).at(-1);
       const who =
         event.kind === 'resolved'
           ? thread.resolvedBy

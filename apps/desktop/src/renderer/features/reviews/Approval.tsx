@@ -74,8 +74,13 @@ const levels = (agent: string): Array<[ReviewPermission, label: string, hint: st
   ['autoreview', 'Run the whole review', autoreviewHint(agent)],
 ];
 
-const settledText = (agent: string): Record<ReviewPermission, string> => ({
-  ask: 'You get a notification',
+const ownLevels = (agent: string): Array<[ReviewPermission, label: string, hint: string]> => [
+  ['ask', 'I review it myself', 'You write the comments and decide when it is ready.'],
+  ['autoreview', 'Run the whole review', autoreviewHint(agent, true)],
+];
+
+const settledText = (agent: string, isOwn = false): Record<ReviewPermission, string> => ({
+  ask: isOwn ? 'You review it yourself' : 'You get a notification',
   after_review: `${agent} approves for you`,
   without_review: `${agent} approves for you, also without your review`,
   autoreview: `${agent} runs the review`,
@@ -157,33 +162,49 @@ export function ApprovalRows() {
   const { view, agent } = useReviewState();
   const action = useAction();
   const canAutoreview = useFeature('autoreview') ?? false;
+  const canOwnAutoreview = useFeature('autoreview-own') ?? false;
   const { approval, reminder, pullRequest, sessionId } = view;
   const isEnded = pullRequest.state === 'merged' || pullRequest.state === 'closed';
-  if (!approval || pullRequest.isOwn || isEnded) return null;
+  if (!approval || isEnded || (pullRequest.isOwn && !canOwnAutoreview)) return null;
   const { waitsOn, permission } = approval;
-  const choices = levels(agent).filter(([level]) => level !== 'autoreview' || canAutoreview);
+  const choices = pullRequest.isOwn
+    ? ownLevels(agent)
+    : levels(agent).filter(([level]) => level !== 'autoreview' || canAutoreview);
+  const current: ReviewPermission =
+    pullRequest.isOwn && permission !== 'autoreview' ? 'ask' : permission;
   const tone = needsOwner.has(waitsOn)
     ? 'waiting'
     : waitsOn === null || waitsOn === 'approved' || waitsOn === 'permission'
       ? 'good'
       : undefined;
   return (
-    <ul className={`${git.actions} ${styles.approval}`} aria-label="The approval" data-part>
-      <li>
-        <button type="button" className={git.action} data-tone={tone} disabled>
-          <span className={git.actionLabel}>Approval</span>
-          <span className={git.actionValue}>{waitText(view, agent, waitsOn)}</span>
-        </button>
-      </li>
-      <ChoiceRow label="When settled" value={settledText(agent)[permission]}>
+    <ul
+      className={`${git.actions} ${styles.approval}`}
+      aria-label={pullRequest.isOwn ? 'The review' : 'The approval'}
+      data-part
+    >
+      {!pullRequest.isOwn && (
+        <li>
+          <button type="button" className={git.action} data-tone={tone} disabled>
+            <span className={git.actionLabel}>Approval</span>
+            <span className={git.actionValue}>{waitText(view, agent, waitsOn)}</span>
+          </button>
+        </li>
+      )}
+      <ChoiceRow label="When settled" value={settledText(agent, pullRequest.isOwn)[current]}>
         {(id) => (
-          <div id={id} role="radiogroup" aria-label="Who approves" className={styles.levels}>
+          <div
+            id={id}
+            role="radiogroup"
+            aria-label={pullRequest.isOwn ? 'Who runs this review' : 'Who approves'}
+            className={styles.levels}
+          >
             {choices.map(([level, label, hint]) => (
               <label key={level}>
                 <input
                   type="radio"
                   name={id}
-                  checked={permission === level}
+                  checked={current === level}
                   onChange={() => {
                     if (!action.busy)
                       void action.run(() =>
@@ -201,7 +222,7 @@ export function ApprovalRows() {
           </div>
         )}
       </ChoiceRow>
-      {reminder && <ReminderRow view={view} reminder={reminder} />}
+      {!pullRequest.isOwn && reminder && <ReminderRow view={view} reminder={reminder} />}
     </ul>
   );
 }
