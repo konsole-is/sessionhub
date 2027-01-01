@@ -23,12 +23,56 @@ export function reviewTurn(
   return wait === 'approved' ? 'approved' : 'author';
 }
 
+const firstReview = 'Review the pull request';
+const waitForAuthor = 'Wait for the author';
+const reviewChanges = 'Review changes';
+const approval = 'Approve the pull request';
+const skipped = new Map([
+  [firstReview, 'Review skipped'],
+  [waitForAuthor, 'Author wait skipped'],
+  [reviewChanges, 'Follow-up review skipped'],
+  [approval, 'Approval skipped'],
+]);
+
+const isEnd = (phase: Phase) =>
+  phase.title === 'Pull request closed' || phase.title === 'Pull request merged';
+
 /** The sidebar and the phases use the same assessment and owner decisions. */
-export function reviewProgress(review: ReviewRecord, moment: Moment, steps: Map<string, string>) {
+export function reviewProgress(
+  review: ReviewRecord,
+  moment: Moment,
+  previous: Phase[],
+  reported: Phase[] = [],
+) {
   const wait = approvalWait(review, moment);
   const turn = reviewTurn(review, moment, wait);
   const calls = attentionOf(review, moment);
+  const steps = new Map<string, string>();
+  for (const phase of [...previous, ...reported]) {
+    if (phase.stepId) steps.set(phase.title, phase.stepId);
+    if (!isEnd(phase)) continue;
+    for (const [title, label] of skipped) {
+      const stepId = phase.items?.find((item) => item.title === label)?.stepId;
+      if (stepId) steps.set(title, stepId);
+    }
+  }
   const phases = reviewPhases(review, moment, wait, turn, calls, steps);
+  const end = phases.find(isEnd);
+  // A project must stop waiting on a skipped step and recover its link if the PR reopens.
+  if (end) {
+    for (const [title, label] of skipped) {
+      const stepId = steps.get(title);
+      if (stepId && !phases.some((phase) => phase.title === title)) {
+        (end.items ??= []).push({ title: label, stepId, state: 'done' });
+      }
+    }
+  }
+  const active = phases.find(({ state }) => state === 'doing' || state === 'waiting');
+  for (const old of previous) {
+    if (isEnd(old) || skipped.has(old.title)) continue;
+    if (old.note || old.items || old.stepId || old.links || old.pullRequest)
+      phases.push({ ...old, state: old.stepId ? (active?.state ?? 'done') : 'done' });
+  }
   for (const phase of phases) {
     const stepId = steps.get(phase.title);
     if (stepId) phase.stepId = stepId;
@@ -47,14 +91,14 @@ function reviewPhases(
 ): Phase[] {
   const { url, number, following, hostData, state } = review;
   const first: Phase = {
-    title: 'Review the pull request',
+    title: firstReview,
     state: 'done',
     links: [{ kind: 'pr', url, number }],
     pullRequest: url,
   };
-  const author: Phase = { title: 'Wait for the author', state: 'next' };
-  const changes: Phase = { title: 'Review changes', state: 'next' };
-  const approve: Phase = { title: 'Approve the pull request', state: 'next' };
+  const author: Phase = { title: waitForAuthor, state: 'next' };
+  const changes: Phase = { title: reviewChanges, state: 'next' };
+  const approve: Phase = { title: approval, state: 'next' };
   const feedback = hostData.sentReviews.some((sent) => sent.state !== 'approved');
   const showFollowUp = feedback || steps.has(author.title) || steps.has(changes.title);
   const sent =

@@ -81,9 +81,9 @@ To show the owner that you wait for them, also call end_turn (see below).
 - Update states (\`next\`, \`doing\`, \`waiting\` or \`done\`) as work changes.
   Use \`waiting\` only when the owner must act. Keep the parent open while
   any step is open.
-- In a review session, leave \`phases\` out of \`report_status\`. sessionhub updates them
-  from the review. In other sessions, reuse the same review phase for a pull request,
-  even if it was \`done\`.
+- In a review session, sessionhub updates the phases. Send them only to add a project
+  \`step_id\` to an existing phase. In other sessions, reuse the same review phase for
+  a pull request, even if it was \`done\`.
   Sessionhub matches by title. Give each new phase a distinct, stable title
   such as “Review inbox alerts”. Replace its \`note\` with one short sentence.
   Never add entries per turn, comment, review round, test run, retry or push.

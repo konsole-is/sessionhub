@@ -715,8 +715,12 @@ export class ReviewSessionService {
   }
 
   private isWriting(sessionId: string): boolean {
-    const editors = this.writingUntil.get(sessionId)?.values() ?? [];
-    return [...editors].some((until) => until > Date.now());
+    const editors = this.writingUntil.get(sessionId);
+    if (!editors) return false;
+    if ([...editors.values()].some((until) => until > Date.now())) return true;
+    this.writingUntil.delete(sessionId);
+    if (editors.size > 0) this.notifier.changed('reviews', sessionId);
+    return false;
   }
 
   /** The proposed overall comment, unless it reviewed another diff than the pinned one. */
@@ -837,11 +841,11 @@ export class ReviewSessionService {
     const review = this.store.review(sessionId);
     if (!review) return;
     const moment = this.momentOf(sessionId);
-    const { turn, calls, phases } = reviewProgress(review, moment, this.reviewSteps(sessionId));
+    const { turn, calls, phases } = reviewProgress(review, moment, this.reviewHistory(sessionId));
     const waiting = JSON.stringify([this.waitingFor(review, moment, calls), turn, phases]);
     if (waiting === this.shownWaiting.get(sessionId)) return;
     this.shownWaiting.set(sessionId, waiting);
-    if (phases.some((phase) => phase.stepId))
+    if (phases.some((phase) => phase.stepId || phase.items?.some((item) => item.stepId)))
       linkPhases(projects, this.store, this.store.getSession(sessionId)!, phases);
     this.store.setStatusPhases(sessionId, phases);
     this.notifier.changed('sessions');
@@ -849,23 +853,26 @@ export class ReviewSessionService {
   }
 
   /** The phases for a new report, including one from before the first review goes out. */
-  phasesOf(sessionId: string): Phase[] {
+  phasesOf(sessionId: string, reported: Phase[]): Phase[] {
     return reviewProgress(
       this.reviewOf(sessionId),
       this.momentOf(sessionId),
-      this.reviewSteps(sessionId),
+      this.reviewHistory(sessionId),
+      reported,
     ).phases;
   }
 
-  private reviewSteps(sessionId: string): Map<string, string> {
-    const steps = new Map<string, string>();
+  private reviewHistory(sessionId: string): Phase[] {
+    const phases = this.store.getStatus(sessionId)?.phases ?? [];
+    const entries = phases.flatMap((phase) => [phase, ...(phase.items ?? [])]);
+    if (!entries.some((entry) => entry.stepId)) return phases;
     const projectId = this.store.projectOfSession(sessionId);
-    if (!projectId) return steps;
-    const held = this.store.projectSteps(projectId).filter((step) => step.sessionId === sessionId);
-    for (const { title, stepId } of this.store.getStatus(sessionId)?.phases ?? []) {
-      if (stepId && held.some((step) => step.id === stepId)) steps.set(title, stepId);
-    }
-    return steps;
+    const held = projectId
+      ? this.store.projectSteps(projectId).filter((step) => step.sessionId === sessionId)
+      : [];
+    for (const entry of entries)
+      if (entry.stepId && !held.some((step) => step.id === entry.stepId)) delete entry.stepId;
+    return phases;
   }
 
   /** How many suggestions the owner must decide on. The next review of the agent has none. */

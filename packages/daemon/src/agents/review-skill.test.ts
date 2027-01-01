@@ -26,6 +26,7 @@ describe('the review skill', () => {
     const tools = new Set(Object.keys(toolSchemas));
     const known = new Set([
       ...briefingFields,
+      ...Object.keys(toolSchemas.report_status.shape.phases.unwrap().element.shape),
       'from_line',
       'waiting_for',
       'request_changes',
@@ -77,8 +78,10 @@ describe('the review skill', () => {
   });
 
   it('leaves the review phases to sessionhub with or without the skill', () => {
-    for (const instructions of [section('Phases'), REVIEW_RULE])
+    for (const instructions of [section('Phases'), REVIEW_RULE]) {
       expect(instructions).toContain('sessionhub updates the review phases');
+      expect(instructions).toContain('step_id');
+    }
   });
 
   it('asks for null instead of a guess when nothing states a section', () => {

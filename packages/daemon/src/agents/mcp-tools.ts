@@ -102,7 +102,7 @@ export interface McpToolsOptions {
   /** Runs `assess_review`, and answers the agent. */
   assessReview?: (sessionId: string, input: AssessmentInput) => Promise<string>;
   /** The current phases of a review session, even when the agent reports an older round. */
-  reviewPhases?: (sessionId: string) => Phase[];
+  reviewPhases?: (sessionId: string, reported: Phase[]) => Phase[];
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
@@ -888,7 +888,7 @@ export class McpTools {
     const review = isReviewSession(this.store, session.id);
     const history =
       review && this.reviewPhases
-        ? { phases: this.reviewPhases(session.id), kept: [] }
+        ? { phases: this.reviewPhases(session.id, reported), kept: [] }
         : keepPhaseHistory(previous?.phases ?? [], reported);
     const kept = history.kept;
     const { phases, refused } = linkPhases(this.projects, this.store, session, history.phases);

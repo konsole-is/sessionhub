@@ -119,8 +119,10 @@ of the intent. The second names the one consequence or open question that matter
 
 ## Phases
 
-In a review session, sessionhub updates the review phases. Leave \`phases\` out of
-\`report_status\`. After a review goes out, sessionhub shows when the author must act,
+In a review session, sessionhub updates the review phases. Send \`phases\` in
+\`report_status\` only to link an existing phase to a project step. Keep its title and
+state from \`read_status\` and add \`step_id\`.
+After a review goes out, sessionhub shows when the author must act,
 when the changes need another look and when the pull request is ready for approval.
 Use \`assess_review\` to report what each concern still needs.
 

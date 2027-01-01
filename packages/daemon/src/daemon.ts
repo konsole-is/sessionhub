@@ -400,7 +400,7 @@ export class Daemon {
         this.reviewSessions.updateDiscussed(sessionId, threadId, readId, body),
       writeUpdate: (sessionId, entries) => this.reviewSessions.writeUpdate(sessionId, entries),
       assessReview: (sessionId, input) => this.reviewFollower.assess(sessionId, input),
-      reviewPhases: (sessionId) => this.reviewSessions.phasesOf(sessionId),
+      reviewPhases: (sessionId, reported) => this.reviewSessions.phasesOf(sessionId, reported),
       store: this.store,
       sessions: this.sessions,
       threads: this.threads,
