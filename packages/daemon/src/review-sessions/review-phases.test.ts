@@ -1,3 +1,4 @@
+import { isReadyForAutopilot } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { autoreview } from '../../test/autoreview.ts';
@@ -171,6 +172,50 @@ describe('the phases of a review session', manyGitCommands, () => {
       await poll([], { comments, reviews: { nodes: [earlier, confirmed] } });
       expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
       expect(await turn()).toBe('approved');
+    },
+  );
+
+  it.each(['confirmed', 'superseded'] as const)(
+    'keeps approval pending through a reply until the verdict is %s',
+    async (result) => {
+      const { client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const earlier = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const threads = [thread('T_1', [asked()], 'owner')];
+      await poll(threads, { reviews: { nodes: [earlier] } });
+      expect(await turn()).toBe('approved');
+      const submit = (event: 'approve' | 'comment') =>
+        client.request('reviews.submit', { sessionId, event, body: '', head: repo.head });
+      const { reviewId } = await submit('approve');
+      await client.request('reviews.addDraft', {
+        sessionId,
+        replyTo: 'T_1',
+        body: 'Thanks for checking.',
+        origin: 'you',
+      });
+      expect(await submit('comment')).toEqual({ submitted: 1, reviewId: null });
+      expect(await phases()).toContainEqual(['Approve the pull request', 'doing']);
+      const reply = world.ownReviews().at(-1)!;
+      await poll(threads, { reviews: { nodes: [earlier, reply] } });
+      expect(await turn()).toBeUndefined();
+      expect(await phases()).toContainEqual(['Approve the pull request', 'doing']);
+      if (result === 'superseded') {
+        const newer = world.ownReview(
+          'R_3',
+          'CHANGES_REQUESTED',
+          repo.head,
+          new Date().toISOString(),
+        );
+        await poll(threads, { reviews: { nodes: [earlier, reply, newer] } });
+        expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+        expect(await turn()).toBe('author');
+      } else {
+        const confirmed = world.ownReview(reviewId!, 'APPROVED', repo.head, reply.submittedAt);
+        await poll(threads, { reviews: { nodes: [earlier, confirmed, reply] } });
+        expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+        expect(await turn()).toBe('approved');
+      }
     },
   );
 
@@ -925,7 +970,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it('finishes linked steps at closure and reuses them when the pull request reopens', async () => {
+  it('keeps skipped approval open and reuses the linked steps when the pull request reopens', async () => {
     const { client, daemon } = world.env;
     await report();
     const project = await client.request('projects.create', {
@@ -939,13 +984,75 @@ describe('the phases of a review session', manyGitCommands, () => {
     const reviews = { nodes: [] };
     await poll([], { state: 'CLOSED', closedAt: new Date().toISOString(), reviews });
     expect((await phases()).flat()).not.toContain('Approve the pull request');
-    expect(steps().every(({ state }) => state === 'done')).toBe(true);
+    expect(steps().map(({ state }) => state)).toEqual(['done', 'done', 'done', 'waiting']);
     expect(steps()[0]!.links).toEqual(links);
     world.answer([], { state: 'OPEN', closedAt: null, reviews });
     await daemon.reviewPoller.read(world.session.id);
     expect((await status()).phases.map(({ stepId }) => stepId)).toEqual(ids);
     expect(steps().map(({ state }) => state)).toEqual(['doing', 'next', 'next', 'next']);
   });
+
+  it.each(['CLOSED', 'MERGED'])(
+    'blocks autopilot after the PR is %s until the owner waives approval or GitHub confirms it',
+    async (state) => {
+      const { client, daemon, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const { id: projectId } = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const steps = () => daemon.projects.get(projectId).steps;
+      const approval = steps().find((step) => step.title === 'Approve the pull request')!.id;
+      await client.request('projects.changePlan', {
+        projectId,
+        changes: [{ kind: 'add', title: 'Release', after: approval, sessionId: null }],
+      });
+      const release = () => steps().find((step) => step.title === 'Release')!;
+      const stepId = release().id;
+      const ready = () => isReadyForAutopilot(release(), steps());
+      await client.request('projects.changePlan', {
+        projectId,
+        changes: [
+          { kind: 'wait', stepId, on: approval, reason: 'Release needs approval.' },
+          { kind: 'declare', stepId, waitsFor: [approval], repository: null },
+        ],
+      });
+      const earlier = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const reviews = { nodes: [earlier] };
+      await poll([], { reviews });
+      await client.request('reviews.submit', {
+        sessionId,
+        event: 'approve',
+        body: '',
+        head: repo.head,
+      });
+      const comments = { totalCount: 1, nodes: [comment('a', world.author, 'One more detail.')] };
+      await poll([], { comments, reviews });
+      await assess({ outcome: 'wait', reason: 'One fix remains.' });
+      const closed = { state, comments, closedAt: new Date().toISOString() };
+      await poll([], { ...closed, reviews });
+      await report();
+      expect(ready()).toBe(false);
+      if (state === 'CLOSED') {
+        await client.request('projects.changePlan', {
+          projectId,
+          changes: [
+            { kind: 'unwait', stepId, on: approval },
+            { kind: 'declare', stepId, waitsFor: [], repository: null },
+          ],
+        });
+      } else {
+        world.answer([], {
+          ...closed,
+          reviews: { nodes: [earlier, ...world.ownReviews().slice(1)] },
+        });
+        await daemon.reviewPoller.read(sessionId);
+        await status();
+      }
+      expect(ready()).toBe(true);
+    },
+  );
 
   it('returns to waiting for the author when the editor stops reporting typing', async () => {
     await report();

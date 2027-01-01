@@ -381,7 +381,7 @@ export class ReviewPoller {
       if (
         readIsNewer &&
         submitted &&
-        (covered !== submitted.id || read.viewerReviewIds.includes(submitted.id))
+        (isNew || covered === null || read.viewerReviewIds.includes(submitted.id))
       ) {
         patch.following = { ...(patch.following ?? this.followingOf(review.sessionId)) };
         delete patch.following.submitted;

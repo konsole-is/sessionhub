@@ -2208,7 +2208,7 @@ export class ReviewSessionService {
           reviewedCode: following.code,
           reviewedBaseRef: review.baseRefName,
         }),
-        ...(!repliesOnly && { submitted: { id: reviewId, event } }),
+        ...(!repliesOnly && { submitted: { id: reviewId, event, head } }),
         ownReviews,
         permission: afterSubmit(following.permission, approveWhenSettled),
         remind: remindEarly ?? following.remind,

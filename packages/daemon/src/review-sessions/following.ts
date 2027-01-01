@@ -247,8 +247,8 @@ export interface SentUpdate {
 
 /** What sessionhub keeps to follow a pull request after the owner's review. */
 export interface Following {
-  /** The review submitted in the app until the host confirms it. */
-  submitted?: { id: string; event: ReviewEvent };
+  /** The last unconfirmed review from the app, excluding submissions of replies alone. */
+  submitted?: { id: string; event: ReviewEvent; head?: string };
   /** Null until the owner chose, which is the same as `ask`. */
   permission: ReviewPermission | null;
   /** Oldest first. */

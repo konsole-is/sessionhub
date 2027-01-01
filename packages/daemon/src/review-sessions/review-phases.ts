@@ -17,8 +17,7 @@ import { reviewEvents } from './review-events.ts';
 function pendingSubmission(review: ReviewRecord) {
   const { submitted, assessment } = review.following;
   return submitted &&
-    submitted.id === review.coveredReview &&
-    review.reviewedHead === review.head &&
+    (submitted.head ?? review.reviewedHead) === review.head &&
     !review.hostData.sentReviews.some(({ id }) => id === submitted.id) &&
     (!assessment || (submitted.event === 'approve' && assessment.outcome === 'approve'))
     ? submitted.event
@@ -98,7 +97,7 @@ export function reviewProgress(
   }
   const phases = reviewPhases(review, moment, decision, turn, calls, steps, automatic);
   const end = phases.find(isEnd);
-  // A project must stop waiting on a skipped step and recover its link if the PR reopens.
+  // Keep the links for reopening. A skipped approval cannot satisfy a project dependency.
   if (end) {
     for (const [title, label] of skipped) {
       const stepId = steps.get(title);
@@ -106,7 +105,7 @@ export function reviewProgress(
         (end.items ??= []).push({
           title: label,
           stepId,
-          state: 'done',
+          state: title === approval ? 'waiting' : 'done',
           ...(title === firstReview && { links: end.links }),
         });
       }
@@ -274,7 +273,7 @@ function reviewPhases(
       if (!review.isOwn) history.push({ ...author, state: 'done' });
       history.push({ ...changes, state: 'done' });
     }
-    if (!review.isOwn && !pending && approvalCounts(review))
+    if (!review.isOwn && !following.submitted && approvalCounts(review))
       history.push({ ...approve, state: 'done' });
     return [...history, end];
   }
