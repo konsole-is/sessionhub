@@ -67,7 +67,10 @@ export function reviewProgress(
       if (stepId) steps.set(title, stepId);
     }
   }
-  const phases = reviewPhases(review, moment, wait, turn, calls, steps);
+  const reviewedBefore = automatic.some(
+    ({ title, state }) => title === firstReview && state === 'done',
+  );
+  const phases = reviewPhases(review, moment, wait, turn, calls, steps, reviewedBefore);
   const end = phases.find(isEnd);
   // A project must stop waiting on a skipped step and recover its link if the PR reopens.
   if (end) {
@@ -111,6 +114,10 @@ export function reviewProgress(
           : item,
       );
       if (saved.items.some((item) => item.state === 'waiting')) saved.state = 'waiting';
+      else if (saved.state === 'done') {
+        if (saved.items.some((item) => item.state === 'doing')) saved.state = 'doing';
+        else if (saved.items.some((item) => item.state === 'next')) saved.state = 'next';
+      }
     }
     phases.push(saved);
   }
@@ -121,7 +128,12 @@ export function reviewProgress(
 function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
   const { assessment } = review.following;
   const latest = review.hostData.sentReviews.findLast(({ state }) => state === 'approved');
-  if (latest && assessment?.outcome === 'wait' && assessment.at > latest.submittedAt) {
+  if (
+    latest &&
+    assessment &&
+    assessment.outcome !== 'approve' &&
+    assessment.at > latest.submittedAt
+  ) {
     const settled = Object.values(review.concernMarks).some(
       (mark) => mark.group === 'settled' && mark.at >= assessment.at,
     );
@@ -163,6 +175,7 @@ function reviewPhases(
   turn: ReviewTurn | undefined,
   calls: Attention[],
   steps: Map<string, string>,
+  reviewedBefore: boolean,
 ): Phase[] {
   const { url, number, following, hostData, state } = review;
   const first: Phase = {
@@ -189,6 +202,7 @@ function reviewPhases(
     hostData.sentReviews.some((sent) => sent.state !== 'approved');
   const showFollowUp = feedback || steps.has(author.title) || steps.has(changes.title);
   const reviewed =
+    reviewedBefore ||
     following.assessment?.outcome === 'wait' ||
     review.reviewedHead !== null ||
     hostData.sentReviews.length > 0 ||

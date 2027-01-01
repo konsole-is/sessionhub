@@ -185,6 +185,32 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await phases())[2]).toEqual(['Review changes', 'waiting']);
   });
 
+  it.each(['review_again', 'ask_owner'] as const)(
+    'leaves approval open for deferred %s advice',
+    async (outcome) => {
+      await report();
+      const approval = world.ownReview(
+        'R_2',
+        'APPROVED',
+        world.env.repo.head,
+        new Date().toISOString(),
+      );
+      const reviews = { nodes: [...world.ownReviews(), approval] };
+      await poll([], { reviews });
+      const headRefOid = world.push({ 'changed.txt': 'one\nTHREE\nthree\n' });
+      const patch = { reviews, headRefOid, reviewDecision: 'APPROVED' };
+      await poll([], patch);
+      world.setFollowing({ headAt: Date.now() - 5 * 60_000 });
+      await poll([], patch);
+      await assess({ outcome, reason: 'The retry needs a decision.' });
+      expect((await world.view()).advice).toBeNull();
+      expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+      world.setFollowing({ headAt: 0 });
+      await poll([], patch);
+      expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+    },
+  );
+
   it('shows approval even if the approving review includes an open suggestion', async () => {
     await report();
     const nit = comment('nit', 'owner', 'Consider renaming this later.');
@@ -457,6 +483,23 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await phases()).toContainEqual([older[1]!.title, 'waiting']);
   });
 
+  it.each(['doing', 'next'] as const)(
+    'keeps a parent open when its earlier item is %s',
+    async (state) => {
+      const { daemon } = world.env;
+      const id = world.session.id;
+      const old = {
+        title: 'Consider retrying',
+        state: 'doing' as const,
+        items: [{ title: 'Verify retries', state }],
+      };
+      daemon.store.setStatus(id, 'Export changes.', [old], null);
+      daemon.reviewSessions.reviewChanged(id, daemon.projects);
+      await report();
+      expect(await phases()).toContainEqual([old.title, state]);
+    },
+  );
+
   it('keeps completed titles from earlier reports after a refresh and a new report', async () => {
     const { daemon } = world.env;
     const saved = { title: 'Check retry behavior', state: 'done' as const };
@@ -668,6 +711,8 @@ describe('the phases of autoreview', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
     await pr.push('one\nTHREE\nthree\n');
     expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    await pr.assess({ outcome: 'ask_owner', author_asks: true, reason: 'Do we still need it?' });
+    expect(await phases()).toContainEqual(['Review changes', 'waiting']);
   });
 
   it('waits for the author to mark a clean draft ready', async () => {
@@ -676,6 +721,8 @@ describe('the phases of autoreview', manyGitCommands, () => {
     await pr.assess({ outcome: 'approve', reason: 'Everything is settled.' });
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
     expect(pr.submitted()).toEqual([]);
+    await pr.push('one\nTHREE\nthree\n');
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
   });
 
   it('skips the wait for a clean approval and checks again after a push', async () => {
