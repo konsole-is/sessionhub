@@ -31,7 +31,7 @@ import * as geminiInbox from './gemini-inbox.ts';
 import * as geminiExit from './gemini-exit.ts';
 import { GeminiQueue } from './gemini-queue.ts';
 import { labelled } from './message-label.ts';
-import { geminiSettings } from './gemini-status.ts';
+import { geminiSettings, geminiStatusReport } from './gemini-status.ts';
 import { transcriptEntries } from './transcript.ts';
 import { TurnReports } from './turn-reports.ts';
 import { Daemon } from '../daemon.ts';
@@ -142,19 +142,24 @@ async function waitForLaunch(id: string) {
       );
       child.stdin.end(input);
     });
-  const status = (conversation_id: string, patch = {}) =>
-    rawStatus(
-      JSON.stringify({
-        conversation_id,
-        agent_state: 'idle',
-        transcript_path: resolve(home, conversation_id + '.jsonl'),
-        ...patch,
-      }),
-    );
+  const statusInput = (conversation_id: string, patch = {}) =>
+    JSON.stringify({
+      conversation_id,
+      agent_state: 'idle',
+      transcript_path: resolve(home, conversation_id + '.jsonl'),
+      ...patch,
+    });
   return {
     id,
     args,
-    status,
+    status: (conversationId: string, patch = {}) =>
+      rpc.request('gemini.status', {
+        sessionId: id,
+        launchId: terminal.id,
+        ...geminiStatusReport(statusInput(conversationId, patch), env().PATH),
+      }),
+    cliStatus: (conversationId: string, patch = {}) =>
+      rawStatus(statusInput(conversationId, patch)),
     rawStatus,
     terminal,
     statusLine,
@@ -247,7 +252,7 @@ it('keeps the existing status command and passes its input through unchanged', a
   writeFileSync(settings(), original);
   const a = await start();
   expect(a.statusLine.stack_with_default).toBe(false);
-  expect(JSON.parse(await a.status('a', { email: 'personal@example.com' })).email).toBe(
+  expect(JSON.parse(await a.cliStatus('a', { email: 'personal@example.com' })).email).toBe(
     'personal@example.com',
   );
   expect(a.session().agentSessionId).toBe('a');
@@ -294,7 +299,7 @@ it('waits for the first Gemini status while the foreground check is pending', as
 it('rejects the old status command when Gemini reconnects to its saved conversation', async () => {
   if (process.platform === 'darwin') shellEnv.SHELL = '/bin/zsh';
   const first = await start();
-  await first.status('original');
+  await first.cliStatus('original');
   expect(first.session().agentSessionId).toBe('original');
 
   await daemon.sessions.stop(first.id);
@@ -305,15 +310,15 @@ it('rejects the old status command when Gemini reconnects to its saved conversat
   expect(resumed.args[resumed.args.indexOf('--conversation') + 1]).toBe('original');
 
   const pending = { agent_state: 'tool_use', tool_confirmation_pending: true };
-  await first.status('original', pending);
+  await first.cliStatus('original', pending);
   expect(daemon.sessions.geminiStatus(first.id)).toBeUndefined();
-  await resumed.status('original', pending);
+  await resumed.cliStatus('original', pending);
   expect(resumed.session().attentionKind).toBe('permission');
-  await first.status('original');
+  await first.cliStatus('original');
   expect(daemon.sessions.geminiStatus(first.id)?.toolConfirmationPending).toBe(true);
   expect(resumed.session().attentionKind).toBe('permission');
 
-  await resumed.status('original');
+  await resumed.cliStatus('original');
   expect(resumed.session().attention).toBeNull();
   await call('original', 'report_status', { summary: 'Reconnected' });
   expect(daemon.store.getStatus(first.id)?.summary).toBe('Reconnected');
@@ -387,13 +392,13 @@ it.each([
 it('shows work until the last Gemini subagent finishes, even without hooks', async () => {
   const a = await start();
   const subagents = [{ status: 'completed' }, { status: 'running' }];
-  await a.status('a', { subagents });
+  await a.cliStatus('a', { subagents });
   expect(a.session().state).toBe('working');
-  await a.status('a', { subagents, tool_confirmation_pending: true });
+  await a.cliStatus('a', { subagents, tool_confirmation_pending: true });
   expect(a.session()).toMatchObject({ state: 'needs_you', attentionKind: 'permission' });
-  await a.status('a', { subagents });
+  await a.cliStatus('a', { subagents });
   expect(a.session()).toMatchObject({ state: 'working', attention: null });
-  await a.status('a', { subagents: [{ status: 'completed' }] });
+  await a.cliStatus('a', { subagents: [{ status: 'completed' }] });
   expect(a.session().state).toBe('idle');
 });
 
@@ -2180,7 +2185,7 @@ it('does not execute a disabled status command', async () => {
   );
   const a = await start();
   expect(a.statusLine.stack_with_default).toBe(true);
-  expect(await a.status('a')).toBe('');
+  expect(await a.cliStatus('a')).toBe('');
   expect(a.session().agentSessionId).toBe('a');
 });
 
@@ -3401,7 +3406,7 @@ it.each([
       expect(safe).toBe(false);
       expect(midTurn.map((session) => session.id)).toEqual([a.id]);
     };
-    const before = Date.now();
+    const before = Date.now() - 1;
     const report =
       work === 'subagent'
         ? { subagents: [{ status: 'running' }] }
@@ -6445,6 +6450,7 @@ it('matches a queued follow-up to its own answer after a delayed Gemini Stop', a
         { ...prompt, content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>', at: at + 2 },
         { ...finalAnswer, content: 'Second answer.', at: at + 3 },
       ]);
+      await waitFor(() => Date.now() > at + 3);
       return true;
     });
   try {
@@ -7299,6 +7305,7 @@ it.skipIf(process.platform === 'win32')(
     await daemon.sessions.geminiMessages.settle();
     const [{ text, transcriptPath }] = send.mock.calls[0]!;
     await a.status('fork');
+    const at = Date.now();
     writeGeminiTurns(
       transcriptPath,
       [
@@ -7306,8 +7313,9 @@ it.skipIf(process.platform === 'win32')(
         { ...prompt, content: '<USER_REQUEST>\n' + text + '\n</USER_REQUEST>' },
         progress,
       ],
-      Date.now(),
+      at,
     );
+    await waitFor(() => Date.now() > at + 2);
     await a.status('a');
     await daemon.sessions.geminiMessages.settle();
     await pending;
