@@ -305,7 +305,7 @@ describe('McpTools.call', () => {
         generation: 1,
         turnRevision: 1,
         activitySinceIdle: true,
-        turn: { hooksSeen: false },
+        turn: { hooksSeen: false, startedAt: Date.now() },
       });
       const gemini = { rootConversationId: 'root', conversationId: 'root' };
       expect(await tools.call({ ...caller, gemini }, 'end_turn', wait)).not.toContain(warning);

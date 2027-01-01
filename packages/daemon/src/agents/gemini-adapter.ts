@@ -66,6 +66,7 @@ interface Launch {
   >;
   instructed?: boolean;
   turn?: {
+    startedAt: number;
     reminder?: 'pending' | 'continued';
     earlierPrompts?: Set<number>;
     hooksSeen: boolean;
@@ -89,7 +90,13 @@ function predatesSubmission(launch: Launch, at: number) {
 }
 
 function isNewReceipt(launch: Launch, at: number) {
-  const cutoffs = [launch.idleAt, launch.nonIdleStop?.canceledAt, launch.pendingSubmissionAt];
+  const cutoffs = [
+    launch.idleAt,
+    launch.nonIdleStop?.canceledAt,
+    launch.pendingSubmissionAt,
+    launch.turn?.startedAt,
+    launch.turn?.prompt?.at,
+  ];
   return Number.isFinite(at) && cutoffs.every((cutoff) => cutoff === undefined || at > cutoff);
 }
 
@@ -98,7 +105,7 @@ function hasSavedReport(session: SessionRecord) {
 }
 
 function saveAttention(launch: Launch, session: SessionRecord) {
-  if (launch.turn || !hasSavedReport(session)) return;
+  if (launch.turn || launch.pendingSubmissionAt !== undefined || !hasSavedReport(session)) return;
   const { state, attention, attentionKind, attentionOptions, waitingSince } = session;
   launch.savedAttention = { state, attention, attentionKind, attentionOptions, waitingSince };
 }
@@ -396,7 +403,7 @@ export class GeminiAdapter {
       launch.turn.reminder = 'continued';
       delete launch.turn.afterIdle;
     } else if (newWork) {
-      this.startTurnWithoutHook(launch, resetTurn, firstStatus);
+      this.startTurnWithoutHook(launch, resetTurn, reportedAt, firstStatus);
       patch.done = null;
     }
     if (toolConfirmationPending && (launch.turn || background || launch.savedAttention)) {
@@ -480,11 +487,17 @@ export class GeminiAdapter {
     return !!launch && this.latestBackgroundAt(launch) !== undefined;
   }
 
-  private startTurnWithoutHook(launch: Launch, resetTurn: ResetTurn, firstStatus = false) {
+  private startTurnWithoutHook(
+    launch: Launch,
+    resetTurn: ResetTurn,
+    reportedAt: number,
+    firstStatus = false,
+  ) {
     const { sessionId, pendingSubmissionAt } = launch;
     delete launch.savedAttention;
     launch.activitySinceIdle = true;
     launch.turn = {
+      startedAt: pendingSubmissionAt ?? reportedAt,
       hooksSeen: false,
       earlierPrompts: new Set(
         this.store.recoveredGeminiReplies(sessionId).map((reply) => reply.promptAt),
@@ -497,12 +510,12 @@ export class GeminiAdapter {
       delete launch.nonIdleStop;
     }
     if (!firstStatus) launch.turn.statusStartRevision = ++this.revision;
-    resetTurn(sessionId, pendingSubmissionAt ?? Date.now());
+    resetTurn(sessionId, launch.turn.startedAt);
   }
 
   beginToolCall(launch: Launch, resetTurn: ResetTurn) {
     if (launch.pendingSubmissionAt !== undefined) {
-      this.startTurnWithoutHook(launch, resetTurn);
+      this.startTurnWithoutHook(launch, resetTurn, launch.pendingSubmissionAt);
       invalidateStatus(launch);
       if (this.store.getSession(launch.sessionId)?.attentionKind !== 'permission')
         this.update(launch.sessionId, { state: 'working', attention: null, done: null });
@@ -525,6 +538,7 @@ export class GeminiAdapter {
       (launch.backgroundAt !== undefined && launch.status?.agentState === 'idle');
     if (launch.turn && !launch.turn.afterIdle && !parentIdle) return;
     if (launch.turn) launch.turn.afterIdle = true;
+    delete launch.savedAttention;
     launch.pendingSubmissionAt = Math.max(launch.pendingSubmissionAt ?? at, at);
     launch.turnRevision = ++this.revision;
   }
@@ -545,8 +559,7 @@ export class GeminiAdapter {
       return;
     this.submitted(launch, Date.now());
     this.questionAnswered(sessionId);
-    if (session.attentionKind === 'question')
-      this.update(sessionId, { state: 'working', attention: null });
+    if (hasSavedReport(session)) this.update(sessionId, { state: 'working', attention: null });
   }
 
   questionAnswered(sessionId: string, submittedAt?: number) {
@@ -577,7 +590,12 @@ export class GeminiAdapter {
           delivery.onAccepted?.(at);
         },
       });
-      if (accepted && isNewReceipt(launch, submittedAt)) this.submitted(launch, submittedAt);
+      if (
+        accepted &&
+        isNewReceipt(launch, submittedAt) &&
+        geminiDeliveryId(launch.turn?.prompt?.text) !== delivery.id
+      )
+        this.submitted(launch, submittedAt);
       return accepted;
     } finally {
       for (const client of this.launches.values())
@@ -713,14 +731,14 @@ export class GeminiAdapter {
       at: Math.max(previous?.at ?? at, at),
       canceledAt: canceled ? Math.max(previous?.canceledAt ?? at, at) : previous?.canceledAt,
     };
+    const session = this.store.getSession(launch.sessionId)!;
+    saveAttention(launch, session);
     if (canceled && launch.pendingSubmissionAt !== undefined && at >= launch.pendingSubmissionAt)
       delete launch.pendingSubmissionAt;
     if (!launch.turn) launch.activitySinceIdle = false;
     else if (launch.pendingSubmissionAt === undefined) delete launch.turn.afterIdle;
     if (launch.status) launch.staleStatus = launch.status;
     patch.done = null;
-    const session = this.store.getSession(launch.sessionId)!;
-    saveAttention(launch, session);
     if (permissionPending || session.attentionKind === 'permission')
       this.showPermission(session, patch);
     else {
@@ -745,11 +763,13 @@ export class GeminiAdapter {
   }
 
   private finishBackground(launch: Launch, at: number) {
-    const { sessionId, savedAttention } = launch;
+    const { sessionId, savedAttention, pendingSubmissionAt } = launch;
     const session = this.store.getSession(sessionId);
     this.finishIdle(launch, at);
     launch.activitySinceIdle = true;
-    if (showsActivity(session))
+    if (pendingSubmissionAt !== undefined)
+      this.update(sessionId, { state: 'idle', attention: null, done: null });
+    else if (showsActivity(session))
       this.update(sessionId, savedAttention ?? { state: 'idle', attention: null });
   }
 
@@ -843,7 +863,7 @@ export class GeminiAdapter {
           if (!launch.turn && event.event === 'PostToolUse' && submittedAt === undefined) return;
           this.advanceTurn(launch, this.latestBackgroundAt(launch));
           launch.activitySinceIdle = true;
-          launch.turn = { hooksSeen: true };
+          launch.turn = { hooksSeen: true, startedAt: at };
           if (submittedAt !== undefined) launch.turn.submittedAt = submittedAt;
           resetTurn(id, at);
           patch.done = null;
@@ -932,7 +952,7 @@ export class GeminiAdapter {
             at,
           );
         } else if (launch.pendingSubmissionAt !== undefined)
-          this.startTurnWithoutHook(launch, resetTurn);
+          this.startTurnWithoutHook(launch, resetTurn, at);
         break;
       }
       default:

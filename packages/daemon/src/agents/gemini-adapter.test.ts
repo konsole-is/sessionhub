@@ -3802,6 +3802,90 @@ it.each([
   },
 );
 
+it.each(['matching prompt', 'newer prompt', 'status only'])(
+  'keeps the current report when a late delivery receipt follows a turn started by %s',
+  async (source) => {
+    const a = await start();
+    await a.status('a');
+    const delivery = followUpDelivery();
+    const send = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async (input) => {
+      const at = Date.now();
+      await waitFor(() => Date.now() > at);
+      if (source === 'matching prompt')
+        await hook('a', 'PreInvocation', { lastUserInput: delivery.text }, at);
+      if (source === 'newer prompt') await invoke('a');
+      await a.status('a', { subagents: [{ status: 'running' }] });
+      await call('a', 'end_turn', completionReport);
+      input.onAccepted?.(source === 'matching prompt' ? at + 1 : at);
+      return true;
+    });
+    onTestFinished(() => send.mockRestore());
+    expect(await daemon.sessions.gemini.deliver(delivery)).toBe(true);
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+  },
+);
+
+it.each(
+  finalReports
+    .filter(({ report }) => report.waiting_for !== 'done')
+    .flatMap(({ report }) =>
+      ['before input', 'after input', 'canceled after input', 'none'].map((partial) => ({
+        report,
+        partial,
+      })),
+    ),
+)(
+  'retires a previous $report.waiting_for report on a fresh Stop after delivery (partial Stop $partial)',
+  async ({ report, partial }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', report);
+    await stop('a');
+    if (partial === 'before input') await stop('a', { fullyIdle: false });
+    const earlier = Date.now() + 1;
+    await waitFor(() => Date.now() > earlier);
+    const send = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async (delivery) => {
+      delivery.onAccepted?.(Date.now());
+      return true;
+    });
+    onTestFinished(() => send.mockRestore());
+    expect(await daemon.sessions.gemini.deliver(followUpDelivery())).toBe(true);
+    if (partial === 'after input') await stop('a', { fullyIdle: false });
+    if (partial === 'canceled after input')
+      await stop('a', { fullyIdle: false, terminationReason: 'USER_CANCELED' });
+    await hook('a', 'Stop', { fullyIdle: true }, earlier);
+    expect(daemon.store.geminiStops(a.id)).not.toContain(earlier);
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'idle',
+      attention: null,
+      attentionOptions: null,
+      waitingSince: null,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(['Stop', 'idle status', 'Stop without a partial Stop'])(
+  'forgets a previous external wait after owner input followed by %s',
+  async (next) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await call('a', 'end_turn', { waiting_for: 'external', waiting_on: 'the build' });
+    await stop('a');
+    if (next !== 'Stop without a partial Stop') await stop('a', { fullyIdle: false });
+    daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+    expect(a.session()).toMatchObject({ state: 'working', attention: null });
+    if (next === 'idle status') await a.status('a');
+    else await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null, waitingSince: null });
+  },
+);
+
 it.skipIf(process.platform === 'win32')(
   'keeps the current report when a follow-up is accepted before Stop',
   async () => {
