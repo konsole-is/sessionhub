@@ -34,3 +34,5 @@ Round nine reviewed 93e138aa. Opening a requested URL from Phases marks it as op
 Round ten reviewed 000fcd22. Opening a comment or concern reveals its file when Files is visible again. Resolving a question in Changes or a concern in a sent review updates the demo list. No findings were declined.
 
 Round eleven reviewed 8e22ea9d. Back restores the expanded row of links in Phases and the selected line concern. The review tests now set their own initial session. No findings were declined.
+
+Round twelve reviewed 2902d316. Back restores a row even if it stayed mounted. Opening the same PR twice reveals it both times. The demo sidebar uses the same counts as Reviews. No findings were declined.

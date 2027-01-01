@@ -8,7 +8,7 @@ import {
   type ReviewView,
   type Terminal,
 } from '@sessionhub/protocol';
-import { undecided } from '../../reviews/review.ts';
+import { waitingIn } from '../../reviews/review.ts';
 import type { FakeBridge, FakeHandlers } from '../../../demo/fake-bridge.ts';
 import { deliveryFile, deliveryStatus, deliveryView } from './delivery-review.ts';
 import { giftFiles } from './gift-code.ts';
@@ -44,9 +44,11 @@ const verdicts = {
 /** The tour edits #221. A story can make the other review interactive instead. */
 export function reviewsWorld(emit: FakeBridge['emit'], activeId = GIFT_REVIEW): FakeHandlers {
   const now = Date.now();
-  let sessions = [...demoSessions(now), ...demoReviews(now)];
-  let active = activeId === DELIVERY_REVIEW ? deliveryView(now) : giftView(now);
-  let other = activeId === DELIVERY_REVIEW ? giftView(now) : deliveryView(now);
+  const gift = giftView(now);
+  const delivery = deliveryView(now);
+  let sessions = [...demoSessions(now), ...demoReviews(now, gift, delivery)];
+  let active = activeId === DELIVERY_REVIEW ? delivery : gift;
+  let other = activeId === DELIVERY_REVIEW ? gift : delivery;
   let lastId = 100;
   /** The state of each rejected comment before the user rejected it. */
   const before = new Map<number, ReviewCommentState>();
@@ -62,17 +64,14 @@ export function reviewsWorld(emit: FakeBridge['emit'], activeId = GIFT_REVIEW): 
     sessionId === activeId ? { ...active, threads: threads.list() } : other;
   const change = (patch: Partial<ReviewView>) => {
     active = { ...active, ...patch };
-    const waiting = undecided(active).length;
+    const { count: waiting, label } = waitingIn(active);
     const turn = active.approval!.waitsOn === 'approved' ? 'approved' : 'author';
     sessions = sessions.map((session) =>
       session.id === activeId
         ? {
             ...session,
             state: waiting > 0 ? 'needs_you' : 'idle',
-            attention:
-              waiting > 0
-                ? `${waiting} ${waiting === 1 ? 'suggestion' : 'suggestions'} to decide`
-                : null,
+            attention: label || null,
             attentionKind: waiting > 0 ? 'review' : null,
             review: { ...session.review!, ...(active.reviewedHead && waiting === 0 && { turn }) },
           }

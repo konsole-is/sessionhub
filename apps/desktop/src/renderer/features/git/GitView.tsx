@@ -300,7 +300,7 @@ export function GitBrowser({
   const revealRow = useRef(false);
   useLayoutEffect(() => {
     revealRow.current = true;
-  }, [selected?.key, repoFirst, byPhase, repo, chosenSession, filter]);
+  }, [selected?.key, targeted, repoFirst, byPhase, repo, chosenSession, filter]);
   useLayoutEffect(() => {
     if (!revealRow.current || !rows.current || rows.current.closest('[hidden]')) return;
     revealRow.current = false;

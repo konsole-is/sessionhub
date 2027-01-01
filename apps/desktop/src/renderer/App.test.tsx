@@ -4764,6 +4764,53 @@ describe('App phase links', () => {
     await user.click(phases);
     await user.click(navigation);
     expect(scroll).toHaveBeenCalledTimes(1);
+    await user.click(phases);
+    await user.click(await screen.findByRole('link', { name: /#7$/ }));
+    await user.click(navigation);
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
+  it('reopens a folded row of phase links on Back within Changes', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (
+      this: Element,
+    ) {
+      return this.querySelector(':scope > [data-link-item]') ? 200 : 0;
+    });
+    const bounds = vi
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: Element) {
+        return new DOMRect(0, 0, this.hasAttribute('data-link-item') ? 200 : 0, 20);
+      });
+    onTestFinished(() => {
+      width.mockRestore();
+      bounds.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    const files = [changeFile(), changeFile({ path: 'backoff.go' })];
+    setup([session()], {
+      'overview.get': () => withLinks(files.map(({ path }) => ({ kind: 'file', path }))),
+      'changes.get': () => changesView({ workspaces: [workspace({ changes: [change(files)] })] }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const row = await screen.findByRole('button', { name: /backoff.go/ });
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('button', { name: /Show more/ }));
+    const link = screen.getByRole('link', { name: 'backoff.go' });
+    await user.click(link);
+    await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'));
+    await user.click(screen.getByRole('button', { name: 'Show less' }));
+    expect(link).not.toBeVisible();
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(link).toHaveFocus());
   });
 
   it('restores a file link in an expanded Git phase on Back from Changes', async () => {

@@ -70,6 +70,10 @@ describe('stories', () => {
       const user = userEvent.setup();
       const concerns = within(await screen.findByRole('region', { name: 'Open concerns' }));
       expect(concerns.getAllByRole('button')).toHaveLength(2);
+      const reviewed = screen.getByRole('checkbox', { name: 'Reviewed' });
+      await user.click(reviewed);
+      await waitFor(() => expect(reviewed).toBeChecked());
+      expect(screen.getByText(/acme\/storefront · 1 concern needs you/)).toBeInTheDocument();
       await user.click(screen.getAllByRole('button', { name: 'Resolve' })[0]!);
       await waitFor(() => expect(concerns.getAllByRole('button')).toHaveLength(1));
     });
@@ -79,6 +83,9 @@ describe('stories', () => {
       const first = render(<ReviewDraft />);
       const user = userEvent.setup();
       const suggestion = () => screen.queryByRole('button', { name: /pay\.ts · line 6/ });
+      expect(
+        await screen.findByText(/acme\/storefront · 4 suggestions to decide/),
+      ).toBeInTheDocument();
       await user.click(await screen.findByRole('button', { name: 'Discard review' }));
       expect(suggestion()).toBeVisible();
       await user.click(await screen.findByRole('button', { name: 'Discard' }));

@@ -555,10 +555,14 @@ export function PhaseLinkRows({
       <StepLinkRow
         label={label}
         key={label}
-        defaultExpanded={choices?.[0].get(key) ?? false}
-        onExpand={(expanded) => {
-          if (choices) choices[1](new Map(choices[0]).set(key, expanded));
-        }}
+        expansion={
+          choices
+            ? [
+                choices[0].get(key) ?? false,
+                (expanded) => choices[1](new Map(choices[0]).set(key, expanded)),
+              ]
+            : undefined
+        }
       >
         {links.map((link, index) => (
           <LinkLabel key={keys[index]} link={link} context={context} />
