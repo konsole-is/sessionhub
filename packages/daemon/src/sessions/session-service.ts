@@ -823,7 +823,10 @@ export class SessionService {
   private processRead: { at: number; rows: Promise<ProcessRow[]> } | null = null;
   private loggedUnreadableProcesses = false;
   private readonly queues = new Map<string, Promise<unknown>>();
-  private readonly archiving = new Map<string, Promise<void>>();
+  private readonly archiving = new Map<
+    string,
+    { count: number; finished: PromiseWithResolvers<void> }
+  >();
   private readonly closing = new Map<string, Promise<StopScan> | 'Stopped' | 'Ended'>();
   private readonly remainingPrograms = new Map<string, ProcessFamily>();
   private readonly stops = new Set<Promise<unknown>>();
@@ -1848,13 +1851,7 @@ export class SessionService {
     if (this.geminiConversation(session) !== 'stopped' || !this.usesSessionWorktree(session))
       return;
     // Stop closed the visible client. Antigravity can ask for trust outside its original folder.
-    const { id, cwd } = session;
-    const unchanged = captureFolder(cwd);
-    return this.watchGeminiUse(
-      { state: 'ended', id },
-      cwd,
-      () => unchanged() && !this.inUntrustedCode(cwd),
-    );
+    return this.watchGeminiUse({ state: 'ended', id: session.id }, session.cwd);
   }
 
   private requireGeminiIdle(watch: GeminiWatch | undefined) {
@@ -1873,7 +1870,6 @@ export class SessionService {
   private async watchGeminiUse(
     target: { state: 'ended'; id: string } | { state: 'archived'; folder: string },
     clientFolder?: string,
-    canStart = () => true,
   ) {
     const claims = () => {
       const sessions = this.store.listSessions();
@@ -1903,7 +1899,11 @@ export class SessionService {
       }
       return conversations;
     };
-    const before = canStart() ? claims() : null;
+    const before = claims();
+    const unchanged =
+      before?.length && clientFolder !== undefined ? captureFolder(clientFolder) : () => true;
+    const canStart = () =>
+      unchanged() && (clientFolder === undefined || !this.inUntrustedCode(clientFolder));
     const watch = before?.length
       ? await watchStoppedGemini(before, this.env, clientFolder, canStart)
       : undefined;
@@ -2157,6 +2157,21 @@ export class SessionService {
     );
   }
 
+  private markArchiving(id: string) {
+    const mark = this.archiving.get(id) ?? { count: 0, finished: Promise.withResolvers<void>() };
+    mark.count++;
+    this.archiving.set(id, mark);
+  }
+
+  private unmarkArchiving(ids: string[]) {
+    for (const id of ids) {
+      const mark = this.archiving.get(id)!;
+      if (--mark.count > 0) continue;
+      this.archiving.delete(id);
+      mark.finished.resolve();
+    }
+  }
+
   private async archiveNow(
     sessionId: string,
     running: 'keep' | 'archive' | 'failedStart',
@@ -2168,8 +2183,7 @@ export class SessionService {
     // whether a session below is ended. So each of them gets the mark only in its turn, when
     // it is ended then. The mark would also stop the agent of such a reopen.
     const marked = running === 'keep' ? [sessionId] : [...ids];
-    const finished = Promise.withResolvers<void>();
-    for (const id of marked) this.archiving.set(id, finished.promise);
+    for (const id of marked) this.markArchiving(id);
     const archived: string[] = [];
     const parents: string[] = [];
     const projectAnswers: Promise<void>[] = [];
@@ -2187,10 +2201,8 @@ export class SessionService {
               eligible = (current) => this.canArchiveStart(current, failedStart);
             } else if (running === 'keep' && id !== sessionId) {
               if (before !== 'ended') return;
-              if (!this.archiving.has(id)) {
-                marked.push(id);
-                this.archiving.set(id, finished.promise);
-              }
+              marked.push(id);
+              this.markArchiving(id);
               eligible = (current) => current.state === 'ended';
             }
             await using watch = await this.watchEndedGemini(session);
@@ -2217,9 +2229,7 @@ export class SessionService {
         ),
       );
     } finally {
-      for (const id of marked)
-        if (this.archiving.get(id) === finished.promise) this.archiving.delete(id);
-      finished.resolve();
+      this.unmarkArchiving(marked);
     }
     if (!this.startsClosed && running === 'keep') this.tellKeptSessions(parents);
     await this.finishArchive(archived, projectAnswers, results, starting);
@@ -2601,8 +2611,7 @@ export class SessionService {
   private async archiveEndedNow(sessionIds: string[]): Promise<number> {
     const starting = new Map(this.startingSiblings);
     const ids = [...new Set(sessionIds)].filter((id) => !this.archiving.has(id));
-    const finished = Promise.withResolvers<void>();
-    for (const id of ids) this.archiving.set(id, finished.promise);
+    for (const id of ids) this.markArchiving(id);
     const archived: string[] = [];
     const projectAnswers: Promise<void>[] = [];
     let results: PromiseSettledResult<void>[];
@@ -2625,9 +2634,7 @@ export class SessionService {
         ),
       );
     } finally {
-      for (const id of ids)
-        if (this.archiving.get(id) === finished.promise) this.archiving.delete(id);
-      finished.resolve();
+      this.unmarkArchiving(ids);
     }
     await this.finishArchive(archived, projectAnswers, results, starting);
     return archived.length;
@@ -5582,7 +5589,7 @@ export class SessionService {
 
   /** Reopen shares a queue with archive. Only the initial launch can wait here. */
   private pendingStop(sessionId: string) {
-    return this.stopScan(sessionId) ?? this.archiving.get(sessionId);
+    return this.stopScan(sessionId) ?? this.archiving.get(sessionId)?.finished.promise;
   }
 
   private mayLaunch(sessionId: string, action: 'start' | 'reopen' = 'start'): boolean {

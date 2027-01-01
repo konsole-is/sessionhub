@@ -471,6 +471,7 @@ describe('starting agents and typing to them', () => {
               exec node -e '
                 const fs = require("node:fs");
                 const file = process.env.HOME + "/conversation" + (process.argv[2] === "second" ? ".second" : "");
+                fs.appendFileSync(file + ".folders", fs.realpathSync(".") + "\\n");
                 const trusted = file + ".trusted";
                 let input = fs.readFileSync(file);
                 if (fs.existsSync(trusted) && fs.realpathSync(fs.readFileSync(trusted, "utf8")) !== fs.realpathSync("."))
@@ -1465,30 +1466,51 @@ describe('starting agents and typing to them', () => {
         expect(daemon.host.isAlive(shell.id)).toBe(true);
       });
 
-      it('blocks new shells while Archive checks an ended Gemini child', async () => {
-        await useGeminiWorktree();
-        await setConfig({ agents: { ...fakeWithModel(), gemini: DEFAULT_AGENTS.gemini! } });
-        const parent = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
-        const child = await daemon.sessions.create({
-          cwd: '.',
-          parentId: parent.id,
-          agent: 'gemini',
-        });
-        await launchArgs(child.id);
-        await reportIdle(child.id, 0, null);
-        await daemon.sessions.stop(child.id);
-        conversation();
-        writeFileSync(join(home, 'hold'), '');
-        const archive = daemon.sessions.archive(parent.id, 'keep');
-        try {
-          await waitFor(() => existsSync(join(home, 'checking')));
-          await expect(daemon.sessions.openShell(child.id)).rejects.toThrow(/archived/);
-        } finally {
-          rmSync(join(home, 'hold'));
-          await archive;
-        }
-        expect(daemon.sessions.get(child.id).state).toBe('archived');
+      it('keeps the worktree without starting cleanup in an untrusted main checkout', async () => {
+        const { id, cwd, status } = await geminiWorktree();
+        await status(0);
+        await daemon.sessions.stop(id);
+        const main = daemon.sessions.get(id).createdWorktree!.mainCheckout!;
+        daemon.store.setValue('untrustedWorktree:' + main, 'review');
+        await daemon.sessions.archive(id, 'archive');
+        expect(daemon.sessions.get(id).state).toBe('archived');
+        expect(readFileSync(join(home, 'conversation.folders'), 'utf8')).toBe(cwd + '\n');
+        expect(existsSync(join(cwd, '.git'))).toBe(true);
       });
+
+      it.each(['alone', 'overlapping Clear'])(
+        'blocks new shells while Archive checks an ended Gemini child (%s)',
+        async (mode) => {
+          await useGeminiWorktree();
+          await setConfig({ agents: { ...fakeWithModel(), gemini: DEFAULT_AGENTS.gemini! } });
+          const parent = await daemon.sessions.create({ cwd: repo, agent: 'fake' });
+          const child = await daemon.sessions.create({
+            cwd: '.',
+            parentId: parent.id,
+            agent: 'gemini',
+          });
+          await launchArgs(child.id);
+          await reportIdle(child.id, 0, null);
+          await daemon.sessions.stop(child.id);
+          conversation();
+          writeFileSync(join(home, 'hold'), '');
+          let clear;
+          if (mode === 'overlapping Clear') {
+            vi.spyOn(daemon.sessions.gemini, 'hasClaim').mockReturnValueOnce(true);
+            clear = daemon.sessions.archiveEnded([child.id]);
+          }
+          const archive = daemon.sessions.archive(parent.id, 'keep');
+          try {
+            if (clear) await expect(clear).rejects.toThrow(/Antigravity/);
+            await waitFor(() => existsSync(join(home, 'checking')));
+            await expect(daemon.sessions.openShell(child.id)).rejects.toThrow(/archived/);
+          } finally {
+            rmSync(join(home, 'hold'));
+            await archive;
+          }
+          expect(daemon.sessions.get(child.id).state).toBe('archived');
+        },
+      );
 
       it('keeps the Gemini worktree after Stop when a running server cannot confirm the conversation is idle', async () => {
         const { id, cwd, status } = await geminiWorktree();

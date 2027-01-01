@@ -133,7 +133,7 @@ export async function watchStoppedGemini(
     const dir = resources.use(mkdtempDisposableSync(join(tmpdir(), 'sessionhub-agy-')));
     // The session's own checkout can disappear before its other workspaces.
     const cwd = folder ?? dir.path;
-    const connected = () => geminiServerRunning(environment, cwd, timeoutMs);
+    const connected = async () => canStart() && geminiServerRunning(environment, cwd, timeoutMs);
     if (!(await connected()) || !canStart()) return;
     const checks: { id: string; idle: () => boolean | undefined }[] = [];
     resources.defer(async () => {
