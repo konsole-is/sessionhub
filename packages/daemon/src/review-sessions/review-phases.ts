@@ -80,7 +80,12 @@ export function reviewProgress(
     for (const [title, label] of skipped) {
       const stepId = steps.get(title);
       if (stepId && !phases.some((phase) => phase.title === title)) {
-        (end.items ??= []).push({ title: label, stepId, state: 'done' });
+        (end.items ??= []).push({
+          title: label,
+          stepId,
+          state: 'done',
+          ...(title === firstReview && { links: end.links }),
+        });
       }
     }
   }
@@ -144,7 +149,7 @@ export function reviewProgress(
 
 /** Whether feedback still needs a response despite the approval on the host. */
 function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
-  const concerns = concernsOf(review, moment);
+  const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
   const { assessment } = review.following;
   const latest = review.hostData.sentReviews.findLast(({ state }) => state === 'approved');
   if (
@@ -156,15 +161,12 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
     const outstanding = Object.entries(review.following.concerns).filter(
       ([, found]) => found.at === assessment.at && found.decision !== 'settled',
     );
-    const resolved = outstanding.every(([id]) => {
-      if (concerns.some((concern) => concern.id === id && concern.settledBy === 'you')) return true;
-      return review.following.points.some(
-        (point) => point.id === id && point.removed && (point.changedAt ?? 0) >= assessment.at,
-      );
-    });
-    if (outstanding.length === 0 || !resolved) return true;
+    if (
+      outstanding.length === 0 ||
+      outstanding.some(([id]) => open.some((concern) => concern.id === id))
+    )
+      return true;
   }
-  const open = concerns.filter(({ group }) => group !== 'settled');
   if (open.length === 0) return false;
   const approval = ownApproval(review);
   if (!approval || lastRoundAt(review) > approval.submittedAt) return true;

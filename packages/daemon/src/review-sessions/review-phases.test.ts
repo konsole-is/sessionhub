@@ -402,7 +402,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
   });
 
-  it.each(['added', 'restored'])(
+  it.each(['added', 'restored', 'deleted'])(
     'shows a request %s on the whole PR after approval',
     async (action) => {
       await report();
@@ -450,11 +450,14 @@ describe('the phases of a review session', manyGitCommands, () => {
       const { concerns } = await world.view();
       expect(concerns).toMatchObject([{ group: 'waiting' }]);
       expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
-      await world.env.client.request('reviews.settle', {
-        sessionId: world.session.id,
-        id: concerns![0]!.id,
-        settled: true,
-      });
+      if (action === 'deleted') {
+        expect((await poll([], approved)).concerns).toEqual([]);
+      } else
+        await world.env.client.request('reviews.settle', {
+          sessionId: world.session.id,
+          id: concerns![0]!.id,
+          settled: true,
+        });
       expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
     },
   );
@@ -763,10 +766,13 @@ describe('the phases of a review session', manyGitCommands, () => {
     });
     const steps = () => daemon.projects.get(project.id).steps;
     const ids = steps().map(({ id }) => id);
+    const links = steps()[0]!.links;
+    expect(links).toHaveLength(1);
     const reviews = { nodes: [] };
     await poll([], { state: 'CLOSED', closedAt: new Date().toISOString(), reviews });
     expect((await phases()).flat()).not.toContain('Approve the pull request');
     expect(steps().every(({ state }) => state === 'done')).toBe(true);
+    expect(steps()[0]!.links).toEqual(links);
     world.answer([], { state: 'OPEN', closedAt: null, reviews });
     await daemon.reviewPoller.read(world.session.id);
     expect((await status()).phases.map(({ stepId }) => stepId)).toEqual(ids);
