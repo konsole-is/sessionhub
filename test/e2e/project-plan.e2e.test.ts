@@ -279,7 +279,7 @@ it('starts independent steps and resumes only the session waiting for a prerequi
     const startup = async ({ id, state, hooksSeen }: Session) => {
       const step = id === parserId ? parser : guide;
       const prompt = existsSync(join(daemon.stateDir, id + '.prompts'));
-      const agent = await scriptAgentStatus(daemon, id, { timeoutMs: 1000 }).catch(
+      const agent = await scriptAgentStatus(daemon, id, 'diagnose').catch(
         () => 'terminal status unavailable',
       );
       return [

@@ -15,7 +15,7 @@ import { basename, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client as McpClient } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { RequestOptions, RpcClient, Session } from '@sessionhub/protocol';
+import type { RpcClient, Session } from '@sessionhub/protocol';
 import {
   connectToDaemon,
   isPipe,
@@ -276,21 +276,30 @@ export async function startScriptSession(
 export async function scriptAgentStatus(
   { client }: TestDaemon,
   sessionId: string,
-  options: RequestOptions = {},
+  mode: 'wait' | 'diagnose',
 ) {
+  const options = mode === 'diagnose' ? { timeoutMs: 1000 } : {};
   const terminals = await client.request('terminals.list', { sessionId }, options);
   const agent = terminals.find((terminal) => terminal.kind === 'agent');
   if (!agent) return 'no terminal';
   if (!agent.alive) return 'terminal exited';
   const terminal = { terminalId: agent.id };
   const screen = await client.request('terminals.attach', terminal, options);
-  await client.request('terminals.detach', terminal, options);
-  return screen.buffer.includes('fake agent ready') ? 'ready' : 'terminal open, no ready signal';
+  const status = screen.buffer.includes('fake agent ready')
+    ? 'ready'
+    : 'terminal open, no ready signal';
+  try {
+    await client.request('terminals.detach', terminal, options);
+  } catch (error) {
+    if (mode === 'wait') throw error;
+    return `${status} (detach failed)`;
+  }
+  return status;
 }
 
 export async function waitForScriptAgent(daemon: TestDaemon, sessionId: string): Promise<void> {
   await waitFor(
-    async () => (await scriptAgentStatus(daemon, sessionId)) === 'ready',
+    async () => (await scriptAgentStatus(daemon, sessionId, 'wait')) === 'ready',
     'the script agent did not start',
   );
 }
