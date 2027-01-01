@@ -367,6 +367,38 @@ describe('useSpeechController', () => {
     expect(recorder).toBeNull();
   });
 
+  describe('when the key goes up while the system opens the microphone', () => {
+    const tapDuringOpen = async (s: Setup) => {
+      const opening = Promise.withResolvers<never>();
+      vi.mocked(openRecorder).mockReturnValueOnce(opening.promise);
+      hold(s);
+      await waitFor(() => expect(s.speech.speech.start).toHaveBeenCalled());
+      await act(async () => s.speech.ready());
+      await waitFor(() => expect(openRecorder).toHaveBeenCalled());
+      release(s);
+      return () => act(async () => opening.reject(new DOMException('aborted', 'AbortError')));
+    };
+
+    it('brings other apps back only once the microphone is closed again', async () => {
+      const s = setup();
+      const closed = await tapDuringOpen(s);
+      expect(s.speech.speech.muteOthers.mock.calls).toEqual([[true]]);
+      await closed();
+      expect(s.speech.speech.muteOthers.mock.calls).toEqual([[true], [false]]);
+    });
+
+    it('leaves other apps silent for a dictation that started in the meantime', async () => {
+      const s = setup();
+      const closed = await tapDuringOpen(s);
+      s.speech.speech.start.mockClear();
+      await listen(s);
+      await closed();
+      expect(s.speech.speech.muteOthers.mock.calls).toEqual([[true], [true]]);
+      release(s);
+      expect(s.speech.speech.muteOthers.mock.calls).toEqual([[true], [true], [false]]);
+    });
+  });
+
   it('brings other apps back when the microphone fails', async () => {
     const s = setup();
     vi.mocked(openRecorder).mockRejectedValueOnce(new DOMException('no', 'NotFoundError'));
