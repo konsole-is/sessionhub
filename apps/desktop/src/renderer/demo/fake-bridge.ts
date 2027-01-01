@@ -125,6 +125,7 @@ export function createFakeBridge({
       pushAudio: () => {},
       stop: async () => {},
       cancel: async () => {},
+      muteOthers: async () => {},
       onEvent: none,
       listModels: async () => models,
       deleteModel: async (model) => {

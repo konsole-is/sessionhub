@@ -236,20 +236,28 @@ async function isTalkRead(host: CodeHost, review: ReviewRecord): Promise<boolean
   if (!read || read === 'missing' || read.kind !== 'pr') return false;
   const talkOf = (
     threads: HostReviewThread[],
-    { comments, reviews }: Pick<ReviewRecord['hostData'], 'comments' | 'reviews'>,
+    {
+      comments,
+      reviews,
+      sentReviews,
+    }: Pick<ReviewRecord['hostData'], 'comments' | 'reviews' | 'sentReviews'>,
   ) => [
     threads
       // The new threads of the review that goes out are on the host already, unpublished.
       .filter((thread) => published(thread).length > 0)
       .map((thread) => [thread.id, thread.resolved, published(thread).map(commentKey)]),
-    [...comments, ...reviews.filter(({ author }) => author.login === review.author)].map(
-      commentKey,
-    ),
+    [
+      ...comments,
+      ...reviews.filter(({ author }) => author.login === review.author),
+      ...(review.author === review.hostData.viewer ? sentReviews : []),
+    ].map(commentKey),
   ];
-  const { threads, comments, reviews } = read.detail;
-  const submitted = reviews.filter(({ state }) => state !== 'pending');
+  const { threads, comments, reviews, viewerReviews = [] } = read.detail;
+  const submitted = reviews.filter(
+    ({ author, state }) => author.login !== review.hostData.viewer && state !== 'pending',
+  );
   return isDeepStrictEqual(
-    talkOf(threads, { comments, reviews: submitted }),
+    talkOf(threads, { comments, reviews: submitted, sentReviews: viewerReviews }),
     talkOf(review.hostThreads, review.hostData),
   );
 }

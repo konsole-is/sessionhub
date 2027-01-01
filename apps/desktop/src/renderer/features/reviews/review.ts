@@ -200,9 +200,15 @@ export const adviceName: Record<ReviewAdvice['outcome'], string> = {
   finish_review: 'Finish your review',
 };
 
+/** The title of `outcome`, without promising an approval on the owner's own pull request. */
+export const adviceTitle = (outcome: ReviewAdvice['outcome'], isOwn = false): string =>
+  outcome === 'approve' && isOwn ? 'Review finished' : adviceName[outcome];
+
 /** What the agent called `agent` does in a review that it runs, for the choice to let it. */
-export const autoreviewHint = (agent: string) =>
-  `${agent} comments, follows the fixes and approves. Each comment is marked ${autoreviewLabel(agent)}.`;
+export const autoreviewHint = (agent: string, isOwn = false) =>
+  isOwn
+    ? `${agent} comments, follows the fixes and notifies you when nothing is left. Each comment is marked ${autoreviewLabel(agent)}.`
+    : `${agent} comments, follows the fixes and approves. Each comment is marked ${autoreviewLabel(agent)}.`;
 
 /** Such as "line 5" or "lines 5-7". */
 export const linesText = (from: number, to: number) =>

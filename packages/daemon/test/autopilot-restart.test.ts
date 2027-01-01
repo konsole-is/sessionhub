@@ -1900,8 +1900,10 @@ describe('project capacity during interrupted turn recovery', () => {
             expect(daemon.sessions.asShown([request])).toEqual([request]);
           }
           const terminalId = daemon.sessions.agentTerminal(id)!.id;
+          const output = () => daemon.host.buffer(terminalId);
+          await waitForAgentOutput(output, 'fake agent ready');
           await client.request('terminals.write', { terminalId, data: 'Continue\r' });
-          await waitForAgentOutput(() => daemon.host.buffer(terminalId), 'got: Continue');
+          await waitForAgentOutput(output, 'got: Continue');
           expect((await shown()).attention).toBe(warning.attention);
           await held();
           expect(send).toHaveBeenCalledOnce();

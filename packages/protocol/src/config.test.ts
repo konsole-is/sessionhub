@@ -160,8 +160,18 @@ describe('configSchema terminal.shellRows', () => {
 });
 
 describe('configSchema speech', () => {
-  it('gives a configuration without speech the Moonshine model', () => {
-    expect(configSchema.parse({}).speech).toEqual({ model: 'moonshine-base' });
+  it('gives a configuration without speech the Moonshine model, and mutes other apps', () => {
+    expect(configSchema.parse({}).speech).toEqual({ model: 'moonshine-base', muteOthers: true });
+  });
+
+  it('mutes other apps in a configuration from before the setting', () => {
+    expect(configSchema.parse({ speech: { model: 'parakeet-ultra' } }).speech.muteOthers).toBe(
+      true,
+    );
+  });
+
+  it('keeps the mute of other apps off', () => {
+    expect(configSchema.parse({ speech: { muteOthers: false } }).speech.muteOthers).toBe(false);
   });
 
   it.each(['parakeet-tdt-0.6b', 'parakeet-ultra'])('keeps the model %s', (model) => {

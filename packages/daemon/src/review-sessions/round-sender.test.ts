@@ -853,10 +853,7 @@ describe('autoreview', manyGitCommands, () => {
     });
   });
 
-  it.each([
-    [false, 'autoreview'],
-    [true, null],
-  ])('starts with a review, but not of an own pull request (%s)', async (isOwn, permission) => {
+  it.each([false, true])('starts with autoreview for isOwn=%s', async (isOwn) => {
     const env = await reviewDaemon();
     try {
       const { reviewable } = env.host;
@@ -867,14 +864,15 @@ describe('autoreview', manyGitCommands, () => {
         number: 1,
         autoreview: true,
       });
-      expect(env.daemon.store.review(id)!.following.permission).toBe(permission);
+      expect(env.daemon.store.review(id)!.following.permission).toBe('autoreview');
     } finally {
       await env.close();
     }
   });
 
-  it('is refused on the own pull request of the owner', async () => {
+  it('can be enabled on the own pull request of the owner', async () => {
     world.env.daemon.store.updateReview(world.session.id, { isOwn: true });
-    await expect(allow('autoreview')).rejects.toMatchObject({ code: 'invalid' });
+    await allow('autoreview');
+    expect(record().following.permission).toBe('autoreview');
   });
 });

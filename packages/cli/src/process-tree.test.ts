@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as protocol from '@sessionhub/protocol/node';
 import { ancestry, processFromProc, processesFromPs } from './process-tree.ts';
 
 /** The name and the arguments of a program that waits. */
@@ -30,6 +31,38 @@ describe('ancestry', () => {
 
   it('stops at the limit', () => {
     expect(ancestry(process.pid, 1).pids).toEqual([process.pid]);
+  });
+
+  it('keeps the agent and its terminal shell in a macOS hook when ps fails', () => {
+    const platform = process.platform;
+    const read = vi.spyOn(protocol, 'macProcessInfo').mockImplementation((pid) => {
+      if (pid === 103) return { ppid: 102, name: 'claude', started: '3' };
+      if (pid === 102) return { ppid: 1, name: 'sh', started: '2' };
+    });
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' });
+      vi.stubEnv('PATH', process.execPath);
+      expect(ancestry(103)).toEqual({ pids: [103, 102], names: ['claude', 'sh'] });
+      read.mockImplementationOnce(() => {
+        throw new Error('native process lookup unavailable');
+      });
+      expect(ancestry(103)).toEqual({ pids: [103], names: [''] });
+    } finally {
+      vi.unstubAllEnvs();
+      Object.defineProperty(process, 'platform', { value: platform });
+      read.mockRestore();
+    }
+  });
+
+  it.runIf(process.platform === 'darwin')('finds the real parent without ps on macOS', async () => {
+    await withChild((pid) => {
+      try {
+        vi.stubEnv('PATH', process.execPath);
+        expect(ancestry(pid, 2).pids).toEqual([pid, process.pid]);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
   });
 });
 

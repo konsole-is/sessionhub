@@ -53,7 +53,12 @@ type Result<Repository> = { viewer?: { login: string } } & Record<
 
 type RepositoryNode = { nameWithOwner: string; pullRequests: { nodes: Node[] } };
 
-function toRow(slug: string, node: Node, reviewRequested: boolean): HostPullRequestRow {
+function toRow(
+  slug: string,
+  node: Node,
+  reviewRequested: boolean,
+  isOwn = false,
+): HostPullRequestRow {
   return {
     slug,
     number: node.number,
@@ -65,6 +70,7 @@ function toRow(slug: string, node: Node, reviewRequested: boolean): HostPullRequ
     baseRefName: node.baseRefName,
     state: node.isDraft ? 'draft' : 'open',
     reviewRequested,
+    ...(isOwn ? { isOwn: true } : {}),
   };
 }
 
@@ -102,7 +108,12 @@ export async function openPullRequests(
       read.set(asked, {
         slug,
         pullRequests: repository.pullRequests.nodes.map((node) =>
-          toRow(slug, node, login !== null && asksFor(login, node)),
+          toRow(
+            slug,
+            node,
+            login !== null && asksFor(login, node),
+            login !== null && node.author?.login.toLowerCase() === login.toLowerCase(),
+          ),
         ),
       });
     });

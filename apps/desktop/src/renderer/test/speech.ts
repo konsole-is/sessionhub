@@ -34,6 +34,7 @@ export function fakeSpeech(models: SpeechModelInfo[] = []) {
       models = models.filter((info) => info.id !== model);
     }),
     requestMicrophone: vi.fn(async () => true),
+    muteOthers: vi.fn(async (_muted: boolean) => {}),
   } satisfies SpeechBridge;
   return {
     speech,

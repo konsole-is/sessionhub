@@ -269,15 +269,43 @@ export async function startScriptSession(
     ...(options.title ? { title: options.title } : {}),
   });
   // Change notes go only to a session whose agent runs, so the script must be up first.
-  await waitFor(async () => {
-    const terminals = await daemon.client.request('terminals.list', { sessionId: session.id });
-    const agent = terminals.find((terminal) => terminal.kind === 'agent');
-    if (!agent) return false;
-    const screen = await daemon.client.request('terminals.attach', { terminalId: agent.id });
-    await daemon.client.request('terminals.detach', { terminalId: agent.id });
-    return screen.buffer.includes('fake agent ready');
-  }, 'the script agent did not start');
+  await waitForScriptAgent(daemon, session.id);
   return session;
+}
+
+/**
+ * Both modes reject if listing or attaching to the terminal fails. If detach fails,
+ * 'wait' rejects and 'diagnose' returns the observed status with the failure.
+ */
+export async function scriptAgentStatus(
+  { client }: TestDaemon,
+  sessionId: string,
+  mode: 'wait' | 'diagnose',
+) {
+  const options = mode === 'diagnose' ? { timeoutMs: 1000 } : {};
+  const terminals = await client.request('terminals.list', { sessionId }, options);
+  const agent = terminals.find((terminal) => terminal.kind === 'agent');
+  if (!agent) return 'no terminal';
+  if (!agent.alive) return 'terminal exited';
+  const terminal = { terminalId: agent.id };
+  const screen = await client.request('terminals.attach', terminal, options);
+  const status = screen.buffer.includes('fake agent ready')
+    ? 'ready'
+    : 'terminal open, no ready signal';
+  try {
+    await client.request('terminals.detach', terminal, options);
+  } catch (error) {
+    if (mode === 'wait') throw error;
+    return `${status} (detach failed)`;
+  }
+  return status;
+}
+
+export async function waitForScriptAgent(daemon: TestDaemon, sessionId: string): Promise<void> {
+  await waitFor(
+    async () => (await scriptAgentStatus(daemon, sessionId, 'wait')) === 'ready',
+    'the script agent did not start',
+  );
 }
 
 /** A git repository with one commit, in the temporary folder of the daemon. */
@@ -298,12 +326,13 @@ export function gitRepo(daemon: TestDaemon, name: string): string {
 /** Waits until `check` is true. Fails with `message` after `timeoutMs`. */
 export async function waitFor(
   check: () => boolean | Promise<boolean>,
-  message: string,
+  message: string | (() => Promise<string>),
   timeoutMs = 10_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!(await check())) {
-    if (Date.now() > deadline) throw new Error(message);
+    if (Date.now() > deadline)
+      throw new Error(typeof message === 'string' ? message : await message());
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
 }

@@ -4,7 +4,7 @@ import { useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { adviceName, isUnsent, linesText } from './review.ts';
+import { adviceTitle, isUnsent, linesText } from './review.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { StaleReview } from './StaleReview.tsx';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
@@ -93,10 +93,11 @@ export function Advice({
   const { outcome, reason } = view.advice;
   const { sessionId, head, base } = view;
   const canApprove = (outcome === 'approve' || outcome === 'ask_owner') && !view.pullRequest.isOwn;
+  const title = adviceTitle(outcome, view.pullRequest.isOwn);
   const blocked = action.busy || held || stale;
   return (
-    <section className={styles.advice} aria-label={adviceName[outcome]} data-part>
-      <b>{adviceName[outcome]}</b>
+    <section className={styles.advice} aria-label={title} data-part>
+      <b>{title}</b>
       <p className={styles.wrap}>{reason}</p>
       {outcome !== 'review_again' && (unsaved || isUnsent(view)) ? (
         <div className={styles.adviceActions}>

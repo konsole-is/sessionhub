@@ -475,9 +475,7 @@ export class ProjectService {
    * for an unknown session, and with `in_other_project` for a session in another project.
    */
   create(params: ParamsOf<'projects.create'>): Project {
-    const name = typeof params.name === 'string' ? params.name.trim() : '';
-    if (!name || name.length > MAX_NAME_LENGTH)
-      throw new RpcError(`a project name has 1 to ${MAX_NAME_LENGTH} characters`, 'invalid');
+    const name = projectName(params.name);
     const from = params.fromSessionId === undefined ? null : this.liveSession(params.fromSessionId);
     const projectId = randomUUID();
     const body: ProjectEventBody = { kind: 'project.made', name, ownerId: this.identity.memberId };
@@ -488,6 +486,14 @@ export class ProjectService {
     this.notify('projects');
     if (from) this.joinedRepository(from);
     return this.store.project(projectId)!;
+  }
+
+  /**
+   * Gives the project another name for its owner. Fails with `invalid` for a name that
+   * `create` refuses, and with `not_found` for an unknown project.
+   */
+  rename(projectId: string, name: string): void {
+    allowed(this.request(projectId, { kind: 'rename', name: projectName(name) }, APP));
   }
 
   /**
@@ -977,9 +983,19 @@ function inOtherProject(store: Store, projectId: string, request: ProjectRequest
   };
 }
 
+/** The name without the spaces around it. Fails with `invalid` when it is empty or too long. */
+function projectName(value: unknown): string {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name || name.length > MAX_NAME_LENGTH)
+    throw new RpcError(`a project name has 1 to ${MAX_NAME_LENGTH} characters`, 'invalid');
+  return name;
+}
+
 /** The event of an allowed request. Each `add` gets the id of its new step here. */
 function eventBody(request: ProjectRequest): ProjectEventBody {
   switch (request.kind) {
+    case 'rename':
+      return { kind: 'project.renamed', name: request.name };
     case 'recordStartFailure':
       return {
         kind: 'autopilot.failed',

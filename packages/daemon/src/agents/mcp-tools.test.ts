@@ -320,13 +320,46 @@ describe('McpTools.call', () => {
     });
 
     it('names a pull request whose merge sessionhub tells to another session', async () => {
-      const { store, sessions, tools } = setup({ toldToOthers: () => ['acme/widgets #5'] });
+      const { store, sessions, tools } = setup({
+        toldToOthers: () => [{ label: 'acme/widgets #5', sessionId: 'b', hears: true }],
+      });
       store.insertSession(sessionRecord({ id: 'a' }));
+      store.insertSession(sessionRecord({ id: 'b' }));
       vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
       const answer = await tools.call(caller, 'end_turn', wait);
       expect(answer).toContain('Another session also has acme/widgets #5');
       expect(answer).toContain('ask the owner to tell you');
     });
+
+    it('tells a parent to wait for the message of the child that hears of the merge', async () => {
+      const { store, sessions, tools } = setup({
+        toldToOthers: () => [{ label: 'acme/widgets #5', sessionId: 'b', hears: true }],
+      });
+      store.insertSession(sessionRecord({ id: 'a' }));
+      store.insertSession(sessionRecord({ id: 'b', parentId: 'a' }));
+      vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
+      const answer = await tools.call(caller, 'end_turn', wait);
+      expect(answer).toContain('A child session works on acme/widgets #5');
+      expect(answer).not.toContain('ask the owner');
+    });
+
+    it.each([
+      ['is a child of its child', { parentId: 'between' }],
+      ['hears of no merge itself', { parentId: 'a', outside: true }],
+      ['hears of no merge in its state', { parentId: 'a' }, false],
+    ])(
+      'tells a parent to ask the owner when the session that has it %s',
+      async (_why, patch, hears = true) => {
+        const { store, sessions, tools } = setup({
+          toldToOthers: () => [{ label: 'acme/widgets #5', sessionId: 'b', hears }],
+        });
+        store.insertSession(sessionRecord({ id: 'a' }));
+        store.insertSession(sessionRecord({ id: 'between', parentId: 'a' }));
+        store.insertSession(sessionRecord({ id: 'b', ...patch }));
+        vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
+        expect(await tools.call(caller, 'end_turn', wait)).toContain('ask the owner to tell you');
+      },
+    );
 
     it('warns while sessionhub does not read pull requests', async () => {
       const { store, sessions, tools } = setup({ readsPullRequests: () => false });

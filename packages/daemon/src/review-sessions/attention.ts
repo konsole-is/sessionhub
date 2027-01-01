@@ -1,7 +1,7 @@
 import type { HostComment, ReviewAdvice, ReviewConcern, SessionAlert } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvalWait, finishReason, type Moment } from './approval.ts';
+import { approvalWait, finishReason, isAssessed, type Moment } from './approval.ts';
 import { concernParts, concernsOf, concernThreads, ownInConcerns } from './concerns.ts';
 import {
   ASSESS_MS,
@@ -9,7 +9,10 @@ import {
   awaitsAgent,
   awaitsRequest,
   commentKey,
+  isAutoreview,
   isFollowed,
+  isOwnAutoreview,
+  isSentReply,
   lastReviewAt,
   openRequest,
   ownKey,
@@ -33,6 +36,10 @@ export const ADVICE_TEXT: Record<ReviewAdvice['outcome'], string> = {
   finish_review: 'Finish your review',
 };
 
+/** What the owner must do, without promising an approval on their own pull request. */
+export const adviceText = (outcome: ReviewAdvice['outcome'], isOwn = false): string =>
+  outcome === 'approve' && isOwn ? 'Review finished' : ADVICE_TEXT[outcome];
+
 /** Whether the agent hears of `comment`, so that the owner does not hear of it first. */
 export function awaitsAssessment(comment: NewComment, review: ReviewRecord): boolean {
   if (!isFollowed(review)) return false;
@@ -55,8 +62,9 @@ function ownerAnswered(review: ReviewRecord, assessment: Assessment, now: number
   const matched = new Set(
     points.flatMap(({ since }) => since.map((each) => (each.kind === 'comment' ? each.id : ''))),
   );
+  const ownAuto = isOwnAutoreview(review);
   const isAnswer = (each: HostComment) =>
-    each.author.login === hostData.viewer &&
+    (ownAuto ? isSentReply(each.id, following) : each.author.login === hostData.viewer) &&
     !ownReplies.includes(commentKey(each)) &&
     !(each.id in following.updates) &&
     !matched.has(each.id);
@@ -147,6 +155,19 @@ function assessedAdvice(
   const isMoved =
     assessment.head !== head || assessment.base !== base || assessment.baseRefName !== baseRefName;
   if (outcome === 'approve') {
+    if (review.isOwn) {
+      if (
+        !isAutoreview(following) ||
+        review.endedAt !== null ||
+        moment.sendsRound ||
+        moment.owesRound
+      )
+        return null;
+      const concerns = concernsOf(review, moment);
+      if (concerns.some(({ group }) => group !== 'settled') || !isAssessed(review, concerns))
+        return null;
+      return { outcome, reason, at };
+    }
     const wait = approvalWait(review, moment);
     if (wait === 'unfinished' || wait === 'pending')
       return { outcome: 'finish_review', reason: finishReason(review, moment.unsent), at };
@@ -182,8 +203,10 @@ export interface Attention {
 
 /** Names what the owner asks for in `point` and what belongs to it. An edit makes another key. */
 function pointCallKey(point: Point, review: ReviewRecord): string {
-  const { comments, reviews } = review.hostData;
-  const keys = new Map([...comments, ...reviews].map((each) => [each.id, commentKey(each)]));
+  const { comments, reviews, sentReviews } = review.hostData;
+  const keys = new Map(
+    [...comments, ...reviews, ...sentReviews].map((each) => [each.id, commentKey(each)]),
+  );
   const matches = point.since.map((match) =>
     match.kind === 'commit' ? match.oid : (keys.get(match.id) ?? match.id),
   );
@@ -192,10 +215,20 @@ function pointCallKey(point: Point, review: ReviewRecord): string {
   return JSON.stringify([point.id, asked, matches]);
 }
 
+/** Stable fingerprint of what an own autoreview assessed before finishing. */
+function ownFinishAbout(review: ReviewRecord) {
+  const { following } = review;
+  const lastRound =
+    following.rounds.findLast(({ reviewId }) => reviewId !== null)?.reviewId ?? null;
+  const chatAnswers = Object.entries(following.chatAnswers).sort(([a], [b]) => a.localeCompare(b));
+  const read = Object.entries(following.read).sort(([a], [b]) => a.localeCompare(b));
+  return [review.head, lastRound, [...following.handled].sort(), chatAnswers, read];
+}
+
 /** What the agent found that needs the owner now. */
 export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   if (!isFollowed(review)) return [];
-  const { following, hostData } = review;
+  const { following } = review;
   const threads = new Map(concernThreads(review).map((thread) => [thread.id, thread]));
   const points = new Map(openPoints(review).map((point) => [point.id, point]));
   const calls: Attention[] = concernsOf(review, moment)
@@ -204,7 +237,7 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
       const { id } = concern;
       const thread = threads.get(id);
       if (!thread) return { key: pointCallKey(points.get(id)!, review), concern };
-      const { replies, resolved } = stateOfThread(thread, hostData.viewer!);
+      const { replies, resolved } = stateOfThread(thread, review);
       const own = ownKey(thread, review);
       const answers = following.concerns[id]?.answers ?? [];
       const outside = answers.length > 0 ? [[...answers].sort()] : [];
@@ -217,7 +250,12 @@ export function attentionOf(review: ReviewRecord, moment: Moment): Attention[] {
   // The questions on the concerns say it already, but not a question outside them.
   if (outcome === 'ask_owner' && !moment.round && !assessment!.authorAsks && calls.length > 0)
     return calls;
-  const about = outcome === 'ask_owner' ? assessment!.comments : review.head;
+  const about =
+    outcome === 'ask_owner'
+      ? assessment!.comments
+      : outcome === 'approve' && review.isOwn
+        ? ownFinishAbout(review)
+        : review.head;
   const key = JSON.stringify([
     outcome,
     lastReviewAt(review),
@@ -278,7 +316,7 @@ export function attentionAlert(review: ReviewRecord, calls: Attention[]): Sessio
     const { outcome, reason } = advice!;
     return {
       sessionId,
-      title: `${label}: ${ADVICE_TEXT[outcome]}`,
+      title: `${label}: ${adviceText(outcome, review.isOwn)}`,
       body: firstLine(reason),
       tab: outcome === 'review_again' || outcome === 'finish_review' ? 'changes' : 'reviews',
       advice: outcome,

@@ -37,7 +37,7 @@ import {
 import { repoKey } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { checkKey, checksReran, ciResultOf, failedChecks, type CiResult } from './ci-results.ts';
-import { describeChanges } from './describe-changes.ts';
+import { changesRequestedText, describeChanges } from './describe-changes.ts';
 import { isDue, isFinal, itemMembers, type Intervals, type ItemMember } from './items.ts';
 import {
   discussionEntry,
@@ -84,6 +84,11 @@ const MINUTE = 60_000;
 
 const waitingLook = (count: number) =>
   `${count} ${count === 1 ? 'thing waits' : 'things wait'} for you in the Git tab`;
+/** Whether `attention` tells of review feedback that `ref` can hold, and not of a failed check. */
+const isFeedbackLook = (attention: string | null, ref: ItemMember['ref']) =>
+  attention === REVIEW_QUESTION_NOTICE ||
+  attention === changesRequestedText(`${ref.repo} #${ref.number}`) ||
+  attention === waitingLook(Number.parseInt(attention ?? '', 10));
 
 /** How the daemon last reached a code host. */
 type HostReach = Omit<HostState, 'host' | 'hostName'>;
@@ -781,9 +786,12 @@ export class ReviewService {
       tracked.sessionId === member.ownerSessionId &&
       this.config().reviews.waits.comments &&
       this.autoFixReaches(tracked.sessionId);
+    const ownedByChild = !!member.artifacts
+      .find((entry) => entry.sessionId === member.ownerSessionId)
+      ?.ancestorIds.includes(tracked.sessionId);
     for (const event of describeChanges(name, tracked.pr, snapshot.status)) {
       this.store.addActivity(tracked.sessionId, event.text, event.tone);
-      if (event.attention && !(event.checks ? toldByCi : toldByAutoFix))
+      if (event.attention && !ownedByChild && !(event.checks ? toldByCi : toldByAutoFix))
         this.askOwner(tracked.sessionId, event.text);
     }
     this.store.setPullRequest(tracked.id, `#${ref.number} · ${snapshot.title}`, snapshot.status);
@@ -1036,9 +1044,10 @@ export class ReviewService {
 
   /**
    * The pull requests of the session `sessionId`, such as `acme/widgets #5`, that did not merge
-   * or close yet and whose news goes to another session that added them later.
+   * or close yet and whose news goes to another session, with the id of that session. `hears` is
+   * false when a merge would not reach that session in the state that it has now.
    */
-  toldToOthers(sessionId: string): string[] {
+  toldToOthers(sessionId: string): Array<{ label: string; sessionId: string; hears: boolean }> {
     const rows = this.store.hostItems();
     const { members } = itemMembers(this.store.trackedItems(), rows, (url) =>
       this.hosts.parseItemUrl(url),
@@ -1052,7 +1061,22 @@ export class ReviewService {
           ownerSessionId !== sessionId &&
           !isFinal(rows.get(key)?.detail ?? null),
       )
-      .map(({ ref }) => `${ref.owner}/${ref.repo} #${ref.number}`);
+      .map(({ ref, ownerSessionId }) => ({
+        label: `${ref.owner}/${ref.repo} #${ref.number}`,
+        sessionId: ownerSessionId,
+        hears:
+          this.config().reviews.ciResults ||
+          this.store.getSession(ownerSessionId)?.state === 'waiting',
+      }));
+  }
+
+  /** Whether the parent of the session that owns the item `key` lists it too, and did not end. */
+  parentHas(key: string): boolean {
+    const member = this.memberOf(key);
+    const parent = member && this.store.getSession(member.ownerSessionId)?.parentId;
+    return (
+      !!parent && member.sessions.has(parent) && this.store.getSession(parent)?.state !== 'ended'
+    );
   }
 
   markTold({ key, told }: PullRequestNews): void {
@@ -1638,11 +1662,22 @@ export class ReviewService {
   /**
    * Tells the Git tabs of the item's sessions that it changed. When nothing waits for its
    * owning session any more, the session stops showing review feedback as wanting the owner.
+   * So does a session that owned the item before, unless its notice is about something else.
    */
   private settle(member: ItemMember): void {
     for (const id of this.viewersOf(member)) gitChanged(this.notifier, this.store, id);
     this.notifier.changed('sessions');
-    const owner = this.store.getSession(member.ownerSessionId);
+    this.settleLook(member.ownerSessionId);
+    for (const id of member.sessions.keys())
+      if (
+        id !== member.ownerSessionId &&
+        isFeedbackLook(this.store.getSession(id)?.attention ?? null, member.ref)
+      )
+        this.settleLook(id);
+  }
+
+  private settleLook(sessionId: string): void {
+    const owner = this.store.getSession(sessionId);
     if (owner?.attentionKind !== 'review') return;
     const attention = this.looksOf(new Map([[owner.id, owner]])).get(owner.id);
     if (attention) {

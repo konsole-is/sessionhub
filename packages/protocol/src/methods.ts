@@ -220,7 +220,8 @@ export interface Methods {
   'sessions.archiveEnded': { params: { sessionIds: string[] }; result: number };
   /**
    * Moves each done session from the Done group of the sidebar to the Ended group, and
-   * returns how many it moved. It stops a done session that is still open.
+   * returns how many it moved. It stops a done session that is still open. An open review whose
+   * pull request merged or closed is done too, and moves to the Stopped group of the reviews.
    */
   'sessions.clearDone': { params: { sessionIds: string[] }; result: number };
   'sessions.retryDelivery': { params: { sessionId: string; id: string }; result: null };
@@ -500,7 +501,7 @@ export interface Methods {
    * Starts a review session for the pull request `number` of the main checkout `repo`, or
    * returns the live one. Fails with the code `not_cloned` when `repo` is not a main checkout.
    * With `approveWithoutReview`, sessionhub can approve a new review when the agent finds nothing.
-   * With `autoreview`, the agent runs a new review, except on the owner's own pull request.
+   * With `autoreview`, the agent runs a new review, also on the owner's own pull request.
    */
   'reviews.start': {
     params: {
@@ -712,10 +713,7 @@ export interface Methods {
    * proposed one, and the private discussions about them. A rejection can no longer be undone.
    */
   'reviews.discard': { params: { sessionId: string }; result: null };
-  /**
-   * Changes what sessionhub can do on the code host on its own in the review. Fails with the code
-   * `invalid` for `autoreview` on the owner's own pull request.
-   */
+  /** Changes what sessionhub can do on the code host on its own in the review. */
   'reviews.setPermission': {
     params: { sessionId: string; permission: ReviewPermission };
     result: null;
@@ -807,6 +805,8 @@ export interface Methods {
   };
   /** With `fromSessionId`, that session joins, and each of its phases becomes a step that it holds. */
   'projects.create': { params: { name: string; fromSessionId?: string }; result: Project };
+  /** Only the owner can rename a project. The name follows the rules of `projects.create`. */
+  'projects.rename': { params: { projectId: string; name: string }; result: null };
   /** `sessionId` is the asking session, absent for the app. */
   'projects.changePlan': {
     params: { projectId: string; changes: PlanChange[]; reason?: string; sessionId?: string };

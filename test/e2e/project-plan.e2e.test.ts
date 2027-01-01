@@ -1,21 +1,27 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PROJECT_CHANGED_NOTE,
   type Project,
   type ProjectAlert,
+  type ProjectStep,
   type Session,
 } from '@sessionhub/protocol';
 import {
   agentScript,
   gitRepo,
   saveLogOnFailure,
+  scriptAgentStatus,
   startScriptSession,
   startTestDaemon,
   waitFor,
   type AgentScript,
   type TestDaemon,
 } from './harness.ts';
+
+const projectAgent = fileURLToPath(new URL('./project-agent.mjs', import.meta.url));
 
 interface ReadProject {
   steps: { id: string; title: string; state: string; session: string | null; mine: boolean }[];
@@ -34,7 +40,7 @@ describe('the plan of a project, with script agents', () => {
   beforeEach(async () => {
     started = { agents: [] };
     // The hook must run under the session's terminal shell to reach the hosted agent.
-    daemon = await startTestDaemon(fileURLToPath(new URL('./project-agent.mjs', import.meta.url)));
+    daemon = await startTestDaemon(projectAgent);
     started.daemon = daemon;
     const repo = gitRepo(daemon, 'widgets');
     project = await daemon.client.request('projects.create', { name: 'Export' });
@@ -182,4 +188,167 @@ describe('the plan of a project, with script agents', () => {
     expect(await waiting()).toHaveLength(1);
     expect(alerts).toHaveLength(1);
   });
+});
+
+it('starts independent steps and resumes only the session waiting for a prerequisite', async ({
+  task,
+}) => {
+  const daemon = await startTestDaemon(projectAgent);
+  const { client } = daemon;
+  const agents: AgentScript[] = [];
+  const open = async (id: string) => {
+    const agent = await agentScript(daemon, id);
+    agents.push(agent);
+    await agent.call('read_project', {});
+    return agent;
+  };
+  const session = async (sessionId: string) =>
+    (await client.request('overview.get', { sessionId })).session;
+  const prompts = (id: string) =>
+    JSON.parse(readFileSync(join(daemon.stateDir, id + '.prompts'), 'utf8')) as string[];
+  const stop = async (sessionId: string, state: 'needs_you' | 'waiting') => {
+    const terminals = await client.request('terminals.list', { sessionId });
+    const terminalId = terminals.find((t) => t.kind === 'agent')!.id;
+    await client.request('terminals.write', { terminalId, data: 'stop\r' });
+    // The session state changes before the Stop process exits. Its exit during a
+    // resume would change the terminal job and cancel submission.
+    await waitFor(
+      () => existsSync(join(daemon.stateDir, sessionId + '.stopped')),
+      'the Stop hook did not finish',
+    );
+    expect((await session(sessionId)).state).toBe(state);
+  };
+  const report = (agent: AgentScript, step: ProjectStep, state: 'doing' | 'waiting' | 'done') =>
+    agent.call('report_status', {
+      summary: 'Building the export.',
+      phases: [{ title: step.title, step_id: step.id, state }],
+    });
+
+  try {
+    const cwd = gitRepo(daemon, 'widgets');
+    const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+    const view = () => client.request('projects.get', { projectId });
+    const autopilot = (enabled: boolean, prompt: string | null = null) =>
+      client.request('projects.setAutopilot', { projectId, enabled, limit: 2, prompt });
+    const config = await client.request('config.get', {});
+    const instructions = 'Use the existing test fixtures.';
+    await client.request('config.set', { config: { ...config, autopilotPrompt: instructions } });
+    const plannerSession = await client.request('sessions.create', {
+      cwd,
+      projectId,
+      prompt: 'Plan the export.',
+    });
+    await waitFor(
+      async () => (await session(plannerSession.id)).state === 'working',
+      'planner did not start',
+    );
+    const planner = await open(plannerSession.id);
+    const question = 'Which branch should I use?';
+    await planner.call('end_turn', { waiting_for: 'answer', question });
+    await stop(plannerSession.id, 'needs_you');
+
+    await client.request('projects.changePlan', {
+      projectId,
+      changes: ['Guide', 'Parser'].map((title) => ({
+        kind: 'add' as const,
+        title,
+        after: null,
+        sessionId: null,
+      })),
+    });
+    await client.request('projects.changePlan', {
+      projectId,
+      changes: (await view()).steps.map(({ id }) => ({
+        kind: 'declare' as const,
+        stepId: id,
+        waitsFor: [],
+        repository: null,
+      })),
+    });
+    await autopilot(true);
+    await waitFor(
+      async () => (await view()).steps.every((step) => step.sessionId),
+      'missing assignments',
+    );
+    const { steps } = await view();
+    const parser = steps.find((step) => step.title === 'Parser')!;
+    const guide = steps.find((step) => step.title === 'Guide')!;
+    const parserId = parser.sessionId!;
+    const guideId = guide.sessionId!;
+    let workers: Session[] = [];
+    const startup = async ({ id, state, hooksSeen }: Session) => {
+      const step = id === parserId ? parser : guide;
+      const prompt = existsSync(join(daemon.stateDir, id + '.prompts'));
+      const agent = await scriptAgentStatus(daemon, id, 'diagnose').catch(
+        () => 'terminal status unavailable',
+      );
+      return [
+        `${step.title} (${id}) state=${state}`,
+        `agent=${agent}`,
+        `promptReceived=${prompt}`,
+        `hooksSeen=${hooksSeen}`,
+      ].join(', ');
+    };
+    await waitFor(
+      async () => {
+        workers = await Promise.all([session(parserId), session(guideId)]);
+        return workers.every((s) => s.state === 'working');
+      },
+      async () => {
+        const details = await Promise.all(workers.map(startup));
+        return ['steps did not start in parallel', ...details].join('\n');
+      },
+    );
+    expect(new Set([cwd, ...workers.map((s) => s.cwd)]).size).toBe(3);
+    for (const id of [parserId, guideId])
+      expect(prompts(id)).toEqual([expect.stringContaining(instructions)]);
+
+    const writer = await open(guideId);
+    const developer = await open(parserId);
+    await report(developer, parser, 'doing');
+    await report(writer, guide, 'doing');
+    await writer.call('propose_plan_change', {
+      reason: 'The guide needs the parser flag names.',
+      changes: [
+        { kind: 'wait', step_id: guide.id, on: parser.id },
+        { kind: 'declare', step_id: guide.id, waits_for: [parser.id], repository: null },
+      ],
+    });
+    await report(writer, guide, 'waiting');
+    await writer.call('end_turn', {
+      waiting_for: 'external',
+      waiting_on: 'Parser flags',
+      dependency_step_id: guide.id,
+    });
+    await stop(guideId, 'waiting');
+    const override = 'Check the release notes.';
+    await autopilot(false, override);
+    await report(developer, parser, 'done');
+    expect((await view()).steps.find((step) => step.id === parser.id)?.state).toBe('done');
+    expect((await session(guideId)).state).toBe('waiting');
+    await autopilot(true, override);
+    await waitFor(async () => (await session(guideId)).state === 'working', 'guide did not resume');
+    await report(writer, guide, 'done');
+    const finished = await view();
+    expect(finished.steps.map((step) => step.state)).toEqual(['done', 'done']);
+    expect(finished.sessionIds).toHaveLength(3);
+    const turns = prompts(guideId);
+    expect(turns).toHaveLength(2);
+    expect(turns[1]).toContain(guide.id);
+    expect(turns[1]).not.toContain(instructions);
+    expect(turns[1]).not.toContain(override);
+    expect(await session(plannerSession.id)).toMatchObject({
+      state: 'needs_you',
+      attention: question,
+    });
+  } catch (error) {
+    saveLogOnFailure(daemon, { name: task.name, result: { state: 'fail' } });
+    throw error;
+  } finally {
+    try {
+      await Promise.all(agents.map((agent) => agent.close()));
+    } finally {
+      await daemon.stop();
+    }
+  }
 });

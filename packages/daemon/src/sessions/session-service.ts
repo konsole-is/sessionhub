@@ -201,6 +201,8 @@ export interface SessionServiceOptions {
    * order with the other changes of the review. Without it, the archive deletes them at once.
    */
   unpinReview?: (sessionId: string) => Promise<void>;
+  /** Whether what the agent of a review session waits for is over, so that the apps show it idle. */
+  isReviewWaitOver?: (session: SessionRecord) => boolean;
 }
 
 /** A slow start with many MCP servers takes seconds, and a prompt can wait forever. */
@@ -696,6 +698,14 @@ export const SUBMIT_DELAY_MS = 300;
 const RESUME_CHECK_MS = 200;
 const RESUME_CHECKS = 100;
 
+/**
+ * Whether Clear in the Done group applies to a session that is idle or ended: its report is not
+ * cleared, or it is an open review whose pull request ended.
+ */
+function awaitsClear({ done, review, state }: Pick<SessionRecord, 'done' | 'review' | 'state'>) {
+  return done?.clearedAt === null || (!!review?.ended && state !== 'ended');
+}
+
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref());
 
 interface SavedProjectPrompt {
@@ -839,6 +849,7 @@ export class SessionService {
   private readonly processFolders: typeof processFolders;
   private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
   private readonly unpinReviewOf: ((sessionId: string) => Promise<void>) | null;
+  private readonly isReviewWaitOver: (session: SessionRecord) => boolean;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
   private stopping = false;
   /** Set by `setProjects`: the daemon builds the projects after the sessions. */
@@ -900,6 +911,7 @@ export class SessionService {
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
     this.unpinReviewOf = options.unpinReview ?? null;
+    this.isReviewWaitOver = options.isReviewWaitOver ?? (() => false);
     this.instructionsDir = options.instructionsDir ?? null;
     this.shellStateDir =
       options.shellStateDir ?? join(tmpdir(), `sessionhub-shells-${process.pid}`);
@@ -2494,16 +2506,20 @@ export class SessionService {
   /**
    * Moves each done session from the Done group to Ended. It stops a done session that is
    * still open, unless it started outside sessionhub, and marks the done report of an ended
-   * one as cleared. The report stays. Returns how many it moved.
+   * one as cleared. The report stays. An open review whose pull request ended is done too, also
+   * without a report. Returns how many it moved.
    */
   async clearDone(sessionIds: string[]): Promise<number> {
     const now = Date.now();
     let cleared = 0;
     const stops: Promise<boolean>[] = [];
+    const stateOf = (session: SessionRecord) =>
+      session.review && this.isReviewWaitOver(session) ? 'idle' : session.state;
     for (const id of new Set(sessionIds)) {
       const session = this.store.getSession(id);
-      if (!session?.done || session.done.clearedAt !== null) continue;
-      if (session.state === 'idle' || (session.state === 'ended' && !session.outside)) {
+      if (!session || !awaitsClear(session)) continue;
+      const state = stateOf(session);
+      if (state === 'idle' || (state === 'ended' && !session.outside)) {
         // The check runs again in the turn, because work queued before it can make the
         // session work again. sessionhub cannot stop a session that started outside it.
         stops.push(
@@ -2513,15 +2529,15 @@ export class SessionService {
               'Stopped',
               (current) =>
                 !current.outside &&
-                (current.state === session.state || current.state === 'ended') &&
-                current.done?.clearedAt === null &&
-                current.done.at === session.done?.at,
+                (stateOf(current) === state || current.state === 'ended') &&
+                awaitsClear(current) &&
+                current.done?.at === session.done?.at,
             ),
           ),
         );
         continue;
       }
-      if (session.state !== 'ended') continue;
+      if (session.state !== 'ended' || !session.done) continue;
       this.store.updateSession(id, { done: { ...session.done, clearedAt: now } });
       cleared++;
     }

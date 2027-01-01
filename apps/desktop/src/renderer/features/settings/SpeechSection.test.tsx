@@ -18,9 +18,11 @@ const daemonWith = (features: string[]): DaemonInfo => ({
 const setup = async (
   models: SpeechModelInfo[] = [],
   daemonInfo: () => Promise<DaemonInfo> = async () => daemonWith([...FEATURES]),
+  platform = 'linux',
 ) => {
   const bridge = installBridge({ 'config.get': () => defaultConfig() });
   window.sessionhub!.daemonInfo = daemonInfo;
+  window.sessionhub!.platform = platform;
   const speech = fakeSpeech(models);
   window.sessionhub!.speech = speech.speech;
   renderWithQueries(<SettingsView onClose={() => {}} />);
@@ -38,7 +40,7 @@ describe('SpeechSection', () => {
     const choice = screen.getByRole('radiogroup', { name: 'Speech model' });
     expect(within(choice).getByRole('radio', { name: /Moonshine base/ })).toBeChecked();
     await user.click(await within(choice).findByRole('radio', { name }));
-    expect(saveConfig.mock.calls.at(-1)![0].speech).toEqual({ model });
+    expect(saveConfig.mock.calls.at(-1)![0].speech).toMatchObject({ model });
   });
 
   it('asks for a restart instead of offering Parakeet Ultra when the daemon does not know it', async () => {
@@ -72,11 +74,28 @@ describe('SpeechSection', () => {
   });
 
   it('offers Parakeet Ultra when a slow daemon answers that it knows it', async () => {
-    let answer = (_: DaemonInfo) => {};
-    await setup([], () => new Promise<DaemonInfo>((resolve) => (answer = resolve)));
+    const answer = Promise.withResolvers<DaemonInfo>();
+    await setup([], () => answer.promise);
     expect(screen.queryByText(/Restart the daemon/)).not.toBeInTheDocument();
-    answer(daemonWith([...FEATURES]));
+    answer.resolve(daemonWith([...FEATURES]));
     expect(await screen.findByRole('radio', { name: /Parakeet Ultra/ })).toBeInTheDocument();
+  });
+
+  it('mutes other apps by default and saves when the owner turns it off', async () => {
+    const { user, saveConfig } = await setup();
+    const mute = await screen.findByRole('switch', { name: 'Mute other apps while you speak' });
+    expect(mute).toBeChecked();
+    await user.click(mute);
+    expect(saveConfig.mock.calls.at(-1)![0].speech.muteOthers).toBe(false);
+  });
+
+  it.each([
+    ['the daemon does not know the setting', 'linux', FEATURES.filter((f) => f !== 'mute-others')],
+    ['the system is not Linux', 'darwin', [...FEATURES]],
+  ])('offers no mute of other apps when %s', async (_, platform, features) => {
+    await setup([], async () => daemonWith(features), platform);
+    await screen.findByRole('radio', { name: /Parakeet Ultra/ });
+    expect(screen.queryByRole('switch', { name: /Mute other apps/ })).not.toBeInTheDocument();
   });
 
   it('shows up in a search for Parakeet Ultra', async () => {
