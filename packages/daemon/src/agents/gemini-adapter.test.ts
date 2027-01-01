@@ -3718,6 +3718,20 @@ it.each(['terminal', 'saved prompt'])(
   },
 );
 
+function followUpDelivery() {
+  const id = crypto.randomUUID();
+  return {
+    id,
+    program: 'agy',
+    cwd: cwd(),
+    env: shellEnv,
+    conversationId: 'a',
+    transcriptPath: join(home, 'a.jsonl'),
+    text: labelled('Follow up', { from: 'owner', purpose: 'comment' }, null, id),
+    onAccepted: vi.fn(),
+  };
+}
+
 it.skipIf(process.platform === 'win32')(
   'starts a turn only after a confirmed follow-up between Stop and idle without hooks',
   async () => {
@@ -3727,31 +3741,64 @@ it.skipIf(process.platform === 'win32')(
     await call('a', 'end_turn', completionReport);
     await stop('a');
 
-    const id = crypto.randomUUID();
-    const onAccepted = vi.fn();
-    const delivery = {
-      id,
-      program: 'agy',
-      cwd: cwd(),
-      env: shellEnv,
-      conversationId: 'a',
-      transcriptPath: join(home, 'a.jsonl'),
-      text: labelled('Follow up', { from: 'owner', purpose: 'comment' }, null, id),
-      onAccepted,
-    };
+    const delivery = followUpDelivery();
     const gemini = daemon.sessions.gemini;
     expect(await gemini.deliver({ ...delivery, signal: AbortSignal.abort() })).toBe(false);
-    expect(onAccepted).not.toHaveBeenCalled();
+    expect(delivery.onAccepted).not.toHaveBeenCalled();
     await a.status('a', { agent_state: 'working' });
     expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
 
     expect(await gemini.deliver(delivery)).toBe(true);
-    expect(onAccepted).toHaveBeenCalledOnce();
+    expect(delivery.onAccepted).toHaveBeenCalledOnce();
     await a.status('a', { agent_state: 'working' });
     expect(a.session()).toMatchObject({ state: 'working', done: null });
     await call('a', 'end_turn', { waiting_for: 'answer', question: 'Where next?' });
     await stop('a');
     expect(a.session()).toMatchObject({ state: 'needs_you', attention: 'Where next?' });
+  },
+);
+
+it.each([
+  { terminationReason: 'USER_CANCELED', offset: -1 },
+  { terminationReason: 'ERROR', offset: -1 },
+  { terminationReason: 'USER_CANCELED', offset: 0 },
+  { terminationReason: 'ERROR', offset: 1 },
+  { terminationReason: 'NO_TOOL_CALL', offset: -1 },
+])(
+  'orders a Gemini receipt against $terminationReason during sender shutdown (offset $offset)',
+  async ({ terminationReason, offset }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    const fullyIdle = terminationReason === 'NO_TOOL_CALL';
+    const stopAt = Date.now() + 1;
+    const acceptedAt = stopAt + offset;
+    const send = vi.spyOn(geminiInbox, 'sendToGemini').mockImplementationOnce(async (delivery) => {
+      await waitFor(() => Date.now() > stopAt + 1);
+      await hook('a', 'Stop', { fullyIdle, terminationReason, continuationActive: true }, stopAt);
+      delivery.onAccepted?.(acceptedAt);
+      return true;
+    });
+    onTestFinished(() => send.mockRestore());
+    const delivery = followUpDelivery();
+    expect(await daemon.sessions.gemini.deliver(delivery)).toBe(true);
+    expect(delivery.onAccepted).toHaveBeenCalledWith(acceptedAt);
+    await a.status(
+      'a',
+      fullyIdle ? { agent_state: 'working' } : { subagents: [{ status: 'running' }] },
+    );
+    expect(a.session().state).toBe(fullyIdle ? 'idle' : 'working');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(fullyIdle);
+    const report = call('a', 'end_turn', completionReport);
+    if (offset > 0) await report;
+    else await expect(report).rejects.toMatchObject({ code: 'invalid' });
+    await stop('a');
+    expect(a.session()).toMatchObject({
+      state: 'idle',
+      attention: null,
+      done: offset > 0 ? { summary: 'Finished' } : null,
+    });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
 

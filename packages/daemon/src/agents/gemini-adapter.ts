@@ -88,6 +88,11 @@ function predatesSubmission(launch: Launch, at: number) {
   return submittedAt !== undefined && at < submittedAt;
 }
 
+function isNewReceipt(launch: Launch, at: number) {
+  const cutoffs = [launch.idleAt, launch.nonIdleStop?.canceledAt, launch.pendingSubmissionAt];
+  return Number.isFinite(at) && cutoffs.every((cutoff) => cutoff === undefined || at > cutoff);
+}
+
 function hasSavedReport(session: SessionRecord) {
   return session.attentionKind === 'question' || session.state === 'waiting';
 }
@@ -547,13 +552,11 @@ export class GeminiAdapter {
   questionAnswered(sessionId: string, submittedAt?: number) {
     for (const launch of this.launches.values()) {
       if (launch.sessionId !== sessionId) continue;
-      const cutoffs = [launch.idleAt, launch.nonIdleStop?.canceledAt, launch.pendingSubmissionAt];
       if (
         !launch.turn &&
         submittedAt !== undefined &&
-        Number.isFinite(submittedAt) &&
         this.latestBackgroundAt(launch) !== undefined &&
-        cutoffs.every((at) => at === undefined || submittedAt > at)
+        isNewReceipt(launch, submittedAt)
       ) {
         invalidateStatus(launch);
         this.submitted(launch, submittedAt);
@@ -574,7 +577,7 @@ export class GeminiAdapter {
           delivery.onAccepted?.(at);
         },
       });
-      if (accepted) this.submitted(launch, submittedAt);
+      if (accepted && isNewReceipt(launch, submittedAt)) this.submitted(launch, submittedAt);
       return accepted;
     } finally {
       for (const client of this.launches.values())
