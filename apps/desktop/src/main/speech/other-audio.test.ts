@@ -293,6 +293,52 @@ describe('OtherAudio', () => {
     expect(existsSync(file)).toBe(false);
   });
 
+  it('tries again at startup when PipeWire does not answer', async () => {
+    await audio.mute(WINDOW);
+    pipeWire.crash();
+    audio = new OtherAudio(file, pipeWire);
+    pipeWire.mode = 'fails';
+    await audio.recover();
+    pipeWire.mode = 'works';
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(loudness(10, 11)).toEqual([0.3, 0.8]));
+  });
+
+  it('brings back after the next dictation what it could not bring back at startup', async () => {
+    await audio.mute(WINDOW);
+    pipeWire.crash();
+    audio = new OtherAudio(file, pipeWire);
+    pipeWire.mode = 'fails';
+    await audio.recover();
+    await vi.advanceTimersByTimeAsync(10_000);
+    pipeWire.mode = 'works';
+    pipeWire.add(12, 0.6);
+    await audio.mute(WINDOW);
+    expect(loudness(10, 11, 12)).toEqual([0, 0, 0]);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ serials: [100, 101, 102] });
+    await finish();
+    expect(loudness(10, 11, 12)).toEqual([0.3, 0.8, 0.6]);
+  });
+
+  it('waits for a slow unmute before the next mute, also when another unmute failed', async () => {
+    await audio.mute(WINDOW);
+    const slow = Promise.withResolvers<void>();
+    const setProps = vi.spyOn(pipeWire, 'setProps');
+    setProps.mockRejectedValueOnce(new Error('no answer')).mockReturnValueOnce(slow.promise);
+    audio.unmute(WINDOW);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(setProps).toHaveBeenCalledTimes(2);
+    const started = vi.fn();
+    const next = audio.mute(WINDOW).then(started);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(started).not.toHaveBeenCalled();
+    slow.resolve();
+    await next;
+    expect(loudness(10, 11)).toEqual([0, 0]);
+    await finish();
+    expect(loudness(10, 11)).toEqual([0.3, 0.8]);
+  });
+
   it('leaves the streams alone at startup when PipeWire started again after the crash', async () => {
     await audio.mute(WINDOW);
     pipeWire.crash();
@@ -338,9 +384,11 @@ describe('OtherAudio', () => {
   });
 
   it('ignores a broken record at startup', async () => {
-    writeFileSync(file, '{');
-    await audio.recover();
-    expect(loudness(10)).toEqual([0.3]);
+    for (const broken of ['{', '{}', 'null']) {
+      writeFileSync(file, broken);
+      await audio.recover();
+      expect(audio.active).toBe(false);
+    }
   });
 
   it('lets the dictation start on a system without PipeWire', async () => {

@@ -91,18 +91,14 @@ export class OtherAudio {
   /** Unmutes what an app that crashed during a dictation left muted. Call it once, at startup. */
   recover(): Promise<void> {
     return this.queue(async () => {
-      let record: MutedRecord;
       try {
-        record = JSON.parse(await readFile(this.file, 'utf8')) as MutedRecord;
+        const record = JSON.parse(await readFile(this.file, 'utf8')) as MutedRecord;
+        for (const serial of record.serials) this.muted.set(serial, { mark: 0, seen: true });
+        this.cookie = record.cookie;
       } catch {
         return;
       }
-      const objects = await this.pipeWire.dump();
-      if (cookieOf(objects) === record.cookie) {
-        const left = streamsOf(objects).filter(({ serial }) => record.serials.includes(serial));
-        await Promise.all(left.map((stream) => this.unmuteStream(stream)));
-      }
-      await rm(this.file, { force: true });
+      await this.restore(RESTORE_TRIES);
     });
   }
 
@@ -147,7 +143,7 @@ export class OtherAudio {
     // The record comes before the mute, so a crash between the two leaves nothing muted.
     if (added.length > 0)
       await this.save([...this.muted.keys(), ...added.map(({ serial }) => serial)]);
-    await Promise.all(streams.map((stream) => this.muteStream(stream)));
+    await allDone(streams.map((stream) => this.muteStream(stream)));
   }
 
   /**
@@ -201,7 +197,7 @@ export class OtherAudio {
       const objects = await this.pipeWire.dump();
       if (cookieOf(objects) === this.cookie) {
         const ours = streamsOf(objects).filter(({ serial }) => this.muted.has(serial));
-        await Promise.all(ours.map((stream) => this.unmuteStream(stream)));
+        await allDone(ours.map((stream) => this.unmuteStream(stream)));
       }
     } catch (error) {
       if (tries > 1 && this.owner === null && !this.disposed) this.restoreLater(tries - 1);
@@ -225,6 +221,12 @@ export class OtherAudio {
     });
     return this.work;
   }
+}
+
+/** Waits until each of `work` ended, and then rejects if one of them failed. */
+async function allDone(work: Promise<void>[]): Promise<void> {
+  await Promise.allSettled(work);
+  await Promise.all(work);
 }
 
 /** PipeWire prints a volume with six decimals. */
