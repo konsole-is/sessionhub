@@ -211,6 +211,23 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it('shows another review while the agent looks for suggestions', async () => {
+    const { daemon, client } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    await poll([]);
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    vi.mocked(daemon.sessions.deliverToAgent).mockImplementationOnce(async (_id, _text, sent) => {
+      sent.beforeSubmit?.();
+      sent.onSubmitted?.();
+      return true;
+    });
+    await client.request('reviews.propose', { sessionId });
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    daemon.reviewSessions.turnEnded(sessionId, false);
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+  });
+
   it('shows approval even if the approving review includes an open suggestion', async () => {
     await report();
     const nit = comment('nit', 'owner', 'Consider renaming this later.');
@@ -752,6 +769,24 @@ describe('the phases of autoreview', manyGitCommands, () => {
     } finally {
       running.mockRestore();
     }
+  });
+
+  it('keeps the first review open while the host blocks submission', async () => {
+    await report();
+    const { host } = pr.world.env;
+    host.pendingTexts = ['My own words.'];
+    await pr.read();
+    await pr.propose('Why?');
+    await pr.assess({ outcome: 'wait', reason: 'The author must answer.' });
+    expect(pr.submitted()).toEqual([]);
+    expect((await phases()).slice(0, 2)).toEqual([
+      ['Review the pull request', 'waiting'],
+      ['Wait for the author', 'next'],
+    ]);
+    host.pendingTexts = null;
+    await pr.settle();
+    expect(pr.submitted()).toHaveLength(1);
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
   });
 
   it('waits for the author after a first assessment that sends no comments', async () => {

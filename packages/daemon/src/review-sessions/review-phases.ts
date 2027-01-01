@@ -210,7 +210,7 @@ function reviewPhases(
   const showFollowUp = feedback || steps.has(author.title) || steps.has(changes.title);
   const reviewed =
     reviewedBefore ||
-    following.assessment?.outcome === 'wait' ||
+    (following.assessment?.outcome === 'wait' && !moment.sendsRound && !moment.round) ||
     review.reviewedHead !== null ||
     hostData.sentReviews.length > 0 ||
     following.rounds.some(({ reviewId }) => reviewId !== null);
@@ -226,7 +226,11 @@ function reviewPhases(
     return [...history, end];
   }
   const advice = calls.find((call) => call.advice)?.advice;
-  const checking = turn === 'agent' || turn === 'stopped' || moment.sendsRound;
+  const checking =
+    turn === 'agent' ||
+    turn === 'stopped' ||
+    moment.sendsRound ||
+    review.suggestions?.state === 'asked';
   const needsOwner = calls.length > 0 || moment.unsent.suggestions > 0;
   const phases = [first, author, changes, approve];
   const { writing } = moment;
