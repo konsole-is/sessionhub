@@ -102,4 +102,17 @@ describe('the line that says who runs the review', () => {
     await waitFor(() => expect(namesAutoreview(client)).toBe(false));
     expect(takeOver()).not.toBeInTheDocument();
   });
+
+  it('is not there on an own pull request when the daemon lacks autoreview-own', async () => {
+    const { client } = show(
+      reviewView({ approval: runs, pullRequest: reviewPullRequest({ isOwn: true }) }),
+      {},
+      ['review-approval', 'autoreview'],
+    );
+    await screen.findByRole('tab', { name: 'Your concerns' });
+    await waitFor(() =>
+      expect(client.getQueryData(['daemon-feature', 'autoreview-own'])).toBe(false),
+    );
+    expect(takeOver()).not.toBeInTheDocument();
+  });
 });

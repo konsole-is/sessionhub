@@ -162,9 +162,10 @@ export function ApprovalRows() {
   const { view, agent } = useReviewState();
   const action = useAction();
   const canAutoreview = useFeature('autoreview') ?? false;
+  const canOwnAutoreview = useFeature('autoreview-own') ?? false;
   const { approval, reminder, pullRequest, sessionId } = view;
   const isEnded = pullRequest.state === 'merged' || pullRequest.state === 'closed';
-  if (!approval || isEnded || (pullRequest.isOwn && !canAutoreview)) return null;
+  if (!approval || isEnded || (pullRequest.isOwn && !canOwnAutoreview)) return null;
   const { waitsOn, permission } = approval;
   const choices = pullRequest.isOwn
     ? ownLevels(agent)

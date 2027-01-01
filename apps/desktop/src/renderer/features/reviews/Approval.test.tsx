@@ -132,7 +132,7 @@ describe('the approval of a review', () => {
     });
   });
 
-  it('hides the choice on an own pull request when the daemon lacks autoreview', async () => {
+  it('hides the choice on an own pull request when the daemon lacks autoreview-own', async () => {
     show(
       reviewView({
         host,
@@ -140,7 +140,7 @@ describe('the approval of a review', () => {
         approval: approval({ permission: 'ask', waitsOn: 'own' }),
       }),
       {},
-      ['review-approval'],
+      ['review-approval', 'autoreview'],
     );
     await screen.findByText('You raised no concern on this pull request.');
     await waitFor(() => expect(asksFeatures).toHaveBeenCalled());
@@ -160,8 +160,11 @@ describe('the approval of a review', () => {
     });
   });
 
-  it('has a fourth level, which hands the whole review to the agent', async () => {
-    const { request, user } = show(reviewView({ host, approval: approval() }));
+  it('has a fourth level on someone else’s pull request with autoreview alone', async () => {
+    const { request, user } = show(reviewView({ host, approval: approval() }), {}, [
+      'review-approval',
+      'autoreview',
+    ]);
     await user.click(await rowOf('When settled'));
     await user.click(
       await screen.findByRole('radio', {
