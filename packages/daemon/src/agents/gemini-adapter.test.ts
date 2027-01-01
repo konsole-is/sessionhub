@@ -5679,7 +5679,7 @@ it.skipIf(process.platform === 'win32').each([
   }
 });
 
-async function uncertainChoice() {
+async function uncertainDelivery(kind: 'choice' | 'comment' = 'choice') {
   const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
   onTestFinished(() => support.mockRestore());
   const a = await start();
@@ -5687,7 +5687,13 @@ async function uncertainChoice() {
   await askWhichBranch();
   const { gemini, geminiMessages: queue } = daemon.sessions;
   const send = vi.spyOn(gemini, 'deliver').mockResolvedValueOnce(false);
-  expect(await chooseOption(a.id, 0)).toBe(true);
+  if (kind === 'choice') expect(await chooseOption(a.id, 0)).toBe(true);
+  else
+    expect(
+      daemon.sessions.sendToAgent(a.id, 'Run the tests', {
+        label: { from: 'owner', purpose: 'comment' },
+      }),
+    ).toBe(true);
   await queue.settle();
   expect(queue.pending(a.id)?.state).toBe('uncertain');
   const [{ text, transcriptPath }] = send.mock.calls[0]!;
@@ -5703,10 +5709,68 @@ async function uncertainChoice() {
   return { a, queue, send, text, writeReceipt };
 }
 
+it.each(['retained turn', 'matching invocation'])(
+  'records a recovered comment once when a subagent keeps the parent turn open (%s)',
+  async (timing) => {
+    const { a, queue, text, writeReceipt } = await uncertainDelivery('comment');
+    const invoked = timing === 'matching invocation';
+    await hook('a', 'PreInvocation', { lastUserInput: invoked ? text : 'Previous request' });
+    await call('a', 'end_turn', completionReport);
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    const earlier = Date.now();
+    await waitFor(() => Date.now() > earlier);
+    writeReceipt(Date.now());
+    queue.wake(a.id);
+    await queue.settle();
+    expect(queue.pending(a.id)).toBeUndefined();
+    if (!invoked) {
+      await hook('a', 'Stop', { fullyIdle: true }, earlier);
+      expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+      await call('a', 'end_turn', { waiting_for: 'answer', question: 'Deploy?' });
+    }
+    await stop('a');
+    if (invoked) expect(a.session().done?.summary).toBe('Finished');
+    else expect(a.session().attention).toBe('Deploy?');
+  },
+);
+
+it.each(['background only', 'delayed Stop', 'older receipt', 'saved question'])(
+  'recovers a Gemini comment without treating it as a choice (%s)',
+  async (timing) => {
+    const { a, queue, send, writeReceipt } = await uncertainDelivery('comment');
+    const at = Date.now();
+    if (timing !== 'saved question')
+      await hook('a', 'Stop', { fullyIdle: false, terminationReason: 'USER_CANCELED' }, at);
+    await waitFor(() => Date.now() > at + 2);
+    writeReceipt(timing === 'older receipt' ? at - 1 : at + 2);
+    queue.wake(a.id);
+    await queue.settle();
+    expect(queue.pending(a.id)).toBeUndefined();
+    expect(send).toHaveBeenCalledOnce();
+    if (timing === 'older receipt' || timing === 'saved question') {
+      if (timing === 'older receipt') await stop('a');
+      expect(a.session()).toMatchObject({
+        state: 'needs_you',
+        attention: 'Which branch?',
+        attentionOptions: ['main', 'release'],
+      });
+      expect((await daemon.sessions.restartStatus()).safe).toBe(timing === 'older receipt');
+      return;
+    }
+    if (timing === 'delayed Stop') await hook('a', 'Stop', { fullyIdle: true }, at + 1);
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await a.status('a', { subagents: [{ status: 'running' }] });
+    await call('a', 'end_turn', completionReport);
+    await stop('a');
+    expect(a.session()).toMatchObject({ state: 'idle', done: { summary: 'Finished' } });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
 it.each(['reconnect', 'restart'])(
   'accepts end_turn for a receipt that predates the first idle report after %s',
   async (mode) => {
-    const { a, writeReceipt } = await uncertainChoice();
+    const { a, writeReceipt } = await uncertainDelivery();
     if (mode === 'reconnect') await detachGemini(a);
     else {
       rpc.close();
@@ -5734,7 +5798,7 @@ it.each(['reconnect', 'restart'])(
 );
 
 it('does not open a new turn for a receipt older than confirmed idle on reconnect', async () => {
-  const { a, queue, writeReceipt } = await uncertainChoice();
+  const { a, queue, writeReceipt } = await uncertainDelivery();
   await detachGemini(a);
   const earlier = Date.now();
   await daemon.sessions.reopen(a.id);
@@ -5751,7 +5815,7 @@ it('does not open a new turn for a receipt older than confirmed idle on reconnec
 it.each(['before status', 'working parent', 'subagent'])(
   'accepts end_turn after recovering a choice without prior background activity (%s)',
   async (next) => {
-    const { a, queue, send, writeReceipt } = await uncertainChoice();
+    const { a, queue, send, writeReceipt } = await uncertainDelivery();
     const before = Date.now();
     await waitFor(() => Date.now() > before);
     writeReceipt(Date.now());
@@ -5777,7 +5841,7 @@ it.each([
   'pending idle after subagent',
   'already idle',
 ])('checks restart safety when recovering a choice from the transcript (%s)', async (timing) => {
-  const { a, queue, send, writeReceipt } = await uncertainChoice();
+  const { a, queue, send, writeReceipt } = await uncertainDelivery();
   const beforeIdle = Date.now();
   if (timing === 'already idle') await a.status('a');
   if (timing === 'pending idle after partial Stop') await stop('a', { fullyIdle: false });
@@ -5821,7 +5885,7 @@ it.each([
 ])(
   'reconciles an uncertain choice receipt after a partial Stop ($timing)',
   async ({ offset, accepted, invoked, later, ordinary }) => {
-    const { a, queue, send, text, writeReceipt } = await uncertainChoice();
+    const { a, queue, send, text, writeReceipt } = await uncertainDelivery();
     const stopAt = Date.now();
     const terminationReason = ordinary ? 'NO_TOOL_CALL' : 'USER_CANCELED';
     await hook('a', 'Stop', { fullyIdle: false, terminationReason }, stopAt);
@@ -7525,6 +7589,65 @@ it.each([{ subagents: [{ status: 'running' }] }, { task_count: 1 }])(
     expect((await daemon.sessions.restartStatus()).safe).toBe(true);
   },
 );
+
+it.each([
+  { terminationReason: 'USER_CANCELED', permission: false },
+  { terminationReason: 'ERROR', permission: true },
+])(
+  'keeps known background work when $terminationReason omits fullyIdle',
+  async ({ terminationReason, permission }) => {
+    const a = await start();
+    await a.status('a');
+    await invoke('a');
+    await a.status('a', {
+      subagents: [{ status: 'running' }],
+      tool_confirmation_pending: permission,
+    });
+    await hook('a', 'Stop', { terminationReason });
+    if (permission) expect(a.session().attentionKind).toBe('permission');
+    else expect(a.session().state).toBe('working');
+    expect((await daemon.sessions.restartStatus()).safe).toBe(false);
+    await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({
+      code: 'invalid',
+    });
+    await a.status('a');
+    expect(a.session()).toMatchObject({ state: 'idle', attention: null, done: null });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+  },
+);
+
+it.each(
+  ['no turn', 'retained turn'].flatMap((turn) =>
+    ['older input', 'newer input', 'newer turn'].map((timing) => ({ turn, timing })),
+  ),
+)('orders a cancellation without fullyIdle against $timing ($turn)', async ({ turn, timing }) => {
+  const a = await start();
+  await a.status('a');
+  if (turn === 'retained turn') {
+    await invoke('a');
+    await a.status('a');
+  }
+  const earlier = Date.now();
+  await waitFor(() => Date.now() > earlier);
+  daemon.sessions.ownerTypes(a.terminal.id, 'Run the tests\r');
+  if (timing === 'newer turn') await a.status('a', { agent_state: 'working' });
+  const canceled = timing === 'older input';
+  await hook('a', 'Stop', { terminationReason: 'USER_CANCELED' }, canceled ? Date.now() : earlier);
+  const report = call('a', 'end_turn', completionReport);
+  if (canceled) {
+    await expect(report).rejects.toMatchObject({ code: 'invalid' });
+    expect((await daemon.sessions.restartStatus()).safe).toBe(true);
+    await a.status('a', { agent_state: 'working' });
+    await expect(call('a', 'end_turn', completionReport)).rejects.toMatchObject({
+      code: 'invalid',
+    });
+  } else await report;
+  await stop('a');
+  expect(a.session()).toMatchObject({
+    state: 'idle',
+    done: canceled ? null : { summary: 'Finished' },
+  });
+});
 
 it.each(['USER_CANCELED', 'ERROR'])(
   'does not reopen a canceled turn for a surviving subagent after %s',

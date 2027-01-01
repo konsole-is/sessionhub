@@ -91,7 +91,8 @@ function predatesSubmission(launch: Launch, at: number) {
   return submittedAt !== undefined && at < submittedAt;
 }
 
-function isNewReceipt(launch: Launch, at: number) {
+function isNewReceipt(launch: Launch, deliveryId: string, at: number) {
+  if (geminiDeliveryId(launch.turn?.prompt?.text) === deliveryId) return false;
   const cutoffs = [
     launch.idleAt,
     launch.turnEndedAt,
@@ -541,7 +542,7 @@ export class GeminiAdapter {
     invalidateStatus(launch);
   }
 
-  private submitted(launch: Launch, at: number) {
+  private submitted(launch: Launch, at: number, recovered = false) {
     if (launch.nonIdleStop) {
       launch.backgroundAt = this.latestBackgroundAt(launch);
       delete launch.nonIdleStop;
@@ -552,7 +553,7 @@ export class GeminiAdapter {
       (launch.backgroundAt !== undefined && launch.status?.agentState === 'idle');
     if (launch.turn && !launch.turn.afterIdle && !parentIdle) return;
     if (launch.turn) launch.turn.afterIdle = true;
-    delete launch.savedAttention;
+    if (!recovered) delete launch.savedAttention;
     launch.pendingSubmissionAt = Math.max(launch.pendingSubmissionAt ?? at, at);
     launch.turnRevision = ++this.revision;
   }
@@ -576,13 +577,16 @@ export class GeminiAdapter {
     if (hasSavedReport(session)) this.update(sessionId, { state: 'working', attention: null });
   }
 
-  questionAnswered(sessionId: string, submittedAt?: number) {
+  recoveredSubmission(sessionId: string, deliveryId: string, at: number) {
+    const launch = this.current(sessionId);
+    if (!launch || !isNewReceipt(launch, deliveryId, at)) return;
+    invalidateStatus(launch);
+    this.submitted(launch, at, true);
+  }
+
+  questionAnswered(sessionId: string) {
     for (const launch of this.launches.values()) {
       if (launch.sessionId !== sessionId) continue;
-      if (!launch.turn && submittedAt !== undefined && isNewReceipt(launch, submittedAt)) {
-        invalidateStatus(launch);
-        this.submitted(launch, submittedAt);
-      }
       if (launch.savedAttention?.attentionKind === 'question') delete launch.savedAttention;
     }
   }
@@ -599,11 +603,7 @@ export class GeminiAdapter {
           delivery.onAccepted?.(at);
         },
       });
-      if (
-        accepted &&
-        isNewReceipt(launch, submittedAt) &&
-        geminiDeliveryId(launch.turn?.prompt?.text) !== delivery.id
-      )
+      if (accepted && isNewReceipt(launch, delivery.id, submittedAt))
         this.submitted(launch, submittedAt);
       return accepted;
     } finally {
@@ -919,7 +919,11 @@ export class GeminiAdapter {
         break;
       }
       case 'Stop': {
-        const partial = payload.fullyIdle === false;
+        const missingIdle = canceled && payload.fullyIdle === undefined;
+        if (missingIdle && predatesSubmission(launch, at)) return;
+        const partial =
+          payload.fullyIdle === false ||
+          (missingIdle && this.latestBackgroundAt(launch) !== undefined);
         if (canceled && !stale && !predatesSubmission(launch, at))
           launch.turnEndedAt = Math.max(launch.turnEndedAt ?? at, at);
         if (partial) {
@@ -942,7 +946,8 @@ export class GeminiAdapter {
             return;
           }
         } else if (!canceled && payload.fullyIdle !== true) return;
-        if (stale || !launch.turn) {
+        const cancelsPending = missingIdle && launch.pendingSubmissionAt !== undefined;
+        if (stale || (!launch.turn && !cancelsPending)) {
           if (this.current(id) !== launch) return;
           if (!stale && payload.fullyIdle === true) {
             if (
@@ -970,6 +975,8 @@ export class GeminiAdapter {
             if (payload.fullyIdle === true) this.finishIdle(launch, at);
             else {
               this.advanceTurn(launch);
+              launch.activitySinceIdle = true;
+              delete launch.pendingSubmissionAt;
               delete launch.turn;
             }
             patch.state = 'idle';

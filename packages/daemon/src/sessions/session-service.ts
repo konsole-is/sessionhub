@@ -881,9 +881,12 @@ export class SessionService {
       options.confirmComment,
       options.canRetryFeedback,
       options.hasReadItem,
-      (id, submittedAt) => {
-        this.gemini.questionAnswered(id, submittedAt);
-        this.notifier.changed('sessions');
+      {
+        recovered: (id, deliveryId, at) => this.gemini.recoveredSubmission(id, deliveryId, at),
+        questionAnswered: (id) => {
+          this.gemini.questionAnswered(id);
+          this.notifier.changed('sessions');
+        },
       },
       options.geminiCommentAccepted,
       options.geminiNews,
