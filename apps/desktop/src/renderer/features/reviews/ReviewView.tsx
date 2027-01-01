@@ -57,6 +57,7 @@ import {
   concernThreads,
   countOf,
   nextToDecide,
+  reviewFile,
   waitingInConcerns,
   waitingSuggestions,
   type DraftEntry,
@@ -678,24 +679,14 @@ export function ReviewView({
   // for its refetch to settle. A failed refetch uses up the request.
   if (focus && handledFocus !== focus.nonce && (!isStale || error) && !isFetching) {
     setHandledFocus(focus.nonce);
-    const root = view.workspace.root;
     const thread = focus.path ? null : findFocusedThread(codeThreads(view), focus);
-    const target = focus.path
-      ? focus.path.startsWith(`${root}/`)
-        ? focus.path.slice(root.length + 1)
-        : focus.path.replace(/^\.\//, '')
-      : thread?.path;
-    const inChanges = (path: string) =>
-      view.workspace.changes.some((change) => change.files.some((file) => file.path === path));
-    const owner = view.workspace.changes
-      .flatMap((change) => change.files)
-      .find((file) => file.tests.some((test) => test.testPath === target));
-    if (target && inChanges(target)) {
-      setSelected(target);
-      setTestPath(null);
-    } else if (target && owner) {
-      setSelected(owner.path);
-      setTestPath(target);
+    const requested = focus.path ?? thread?.path;
+    const file = requested ? reviewFile(view, requested) : null;
+    const target = file?.testPath ?? file?.path ?? requested;
+    if (file) {
+      setSelected(file.path);
+      setTestPath(file.testPath);
+      setReveal((count) => count + 1);
     }
     setChangedOnly(false);
     setEntry(null);
@@ -810,6 +801,7 @@ export function ReviewView({
   return render(
     <NavigationLayout
       ref={panel}
+      visible={visible}
       navigation={
         <>
           {changed !== null && (

@@ -22,3 +22,5 @@ Round three reviewed 3c425c9a. Back restores the session panel and expanded phas
 Round four reviewed 0d050906. Back restores the scroll position in Phases. Files waits to scroll to a new selection until the list is visible. No findings were declined.
 
 Round five reviewed 25bae457. Shift+Up from a navigation tab reaches the session tabs, and Shift+Down from Phases uses the same focus order as Terminal. The Git list waits until it is visible to show a linked item. No findings were declined.
+
+Round six reviewed bcaca139. A pending file selection waits until both Changes and the list are visible. A phase link to a file outside the review opens the file reader. Changed files and their tests open in the review. No findings were declined.

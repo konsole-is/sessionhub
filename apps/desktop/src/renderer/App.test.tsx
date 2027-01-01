@@ -4621,6 +4621,71 @@ describe('App phase links', () => {
       },
     });
 
+  it('waits to reveal a linked file until both Changes and Navigation are visible', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'file', path: 'backoff.go' }]),
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace({ changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])] }),
+          ],
+        }),
+      'files.read': () => ({ content: fileContent }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    const changes = await screen.findByRole('tab', { name: 'Changes' });
+    await user.click(changes);
+    const row = await screen.findByRole('button', { name: /backoff.go/ });
+    const scroll = vi.fn();
+    row.scrollIntoView = scroll;
+    await user.click(screen.getByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
+    await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'));
+    await user.click(screen.getByRole('tab', { name: 'Git' }));
+    expect(scroll).not.toHaveBeenCalled();
+    await user.click(changes);
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads a file outside the pull request from review Phases and keeps PR files in Changes', async () => {
+    const current = session({
+      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+    });
+    setup([current], {
+      'overview.get': () => ({
+        ...withLinks([
+          { kind: 'file', path: 'plan.md' },
+          { kind: 'file', path: 'backoff.go' },
+        ]),
+        session: current,
+      }),
+      'reviews.get': () =>
+        reviewView({
+          sessionId: current.id,
+          workspace: workspace({
+            changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])],
+          }),
+        }),
+      'files.locate': ({ paths }) => [{ root: '/work/widgets-api', path: paths[0]! }],
+      'files.read': () => ({ content: '# Release checklist' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const row = await screen.findByRole('button', { name: /backoff.go/ });
+    row.scrollIntoView = vi.fn();
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    const link = await screen.findByRole('link', { name: 'plan.md' });
+    await user.click(link);
+    await screen.findByRole('heading', { name: 'Release checklist' });
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(link).toHaveFocus());
+    await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
+    await user.click(await screen.findByRole('tab', { name: 'Files' }));
+    await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'));
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+
   it('reveals a PR opened from Phases when Git navigation shows again', async () => {
     const item = prItem(7, { title: 'Retry restores' });
     setup([session()], {

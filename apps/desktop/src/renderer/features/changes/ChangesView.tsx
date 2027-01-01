@@ -398,7 +398,7 @@ export function ChangesView({
   const renderView = (navigation: ReactNode, main: ReactNode) => (
     <ViewerContext value={sessionId}>
       <div ref={layout} className={styles.view} data-tour="session-changes">
-        <NavigationLayout navigation={navigation}>
+        <NavigationLayout visible={visible} navigation={navigation}>
           {/* A click in the file view focuses it, so the keys that scroll start there. */}
           <div
             ref={mainScroller}

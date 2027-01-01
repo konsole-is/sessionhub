@@ -41,12 +41,14 @@ export const NavigationContext = createContext<SessionNavigation | null>(null);
 
 export function NavigationLayout({
   navigation,
+  visible = true,
   review,
   reviewCount,
   children,
   ref,
 }: {
   navigation: ReactNode;
+  visible?: boolean;
   review?: ReactNode;
   reviewCount?: { count: number; label: string };
   children: ReactNode;
@@ -126,7 +128,9 @@ export function NavigationLayout({
         onSide={choose}
       >
         <div className={styles.navigationList} hidden={side !== first}>
-          <NavigationVisible value={!minimized && side === first}>{navigation}</NavigationVisible>
+          <NavigationVisible value={visible && !minimized && side === first}>
+            {navigation}
+          </NavigationVisible>
         </div>
         {first === 'files' && (
           <div className={styles.navigationList} hidden={side !== 'review'}>

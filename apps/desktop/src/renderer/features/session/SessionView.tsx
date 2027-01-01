@@ -1,9 +1,10 @@
-import { useCallback, useId, useRef, useState, type Ref } from 'react';
+import { useCallback, useContext, useId, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import type { Session } from '@sessionhub/protocol';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { AskedDot } from '../../components/AskedDot.tsx';
+import { SharedFileContext } from '../overview/FilePage.tsx';
 import { Activity } from '../overview/Activity.tsx';
 import { usePanelHistory } from '../../navigation.ts';
 import { PhaseChoices, phaseLinkContext, usePhaseKeys } from '../overview/Phases.tsx';
@@ -19,7 +20,7 @@ import type { GitTarget, OpenGit } from '../git/target.ts';
 import { agentLabel } from '../../components/format.ts';
 import { signalingItems, waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
-import { waitingIn } from '../reviews/review.ts';
+import { reviewFile, waitingIn } from '../reviews/review.ts';
 import { Count, ReviewsView, type ReviewsPage } from '../reviews/ReviewsView.tsx';
 import { setWriting } from '../reviews/writing.ts';
 import { ReviewView } from '../reviews/ReviewView.tsx';
@@ -229,6 +230,14 @@ export function SessionView({
     return focusHeader(main) || focusFirstInOrder(main, barHost) || focusMainScroller(main);
   });
 
+  const reader = useContext(SharedFileContext);
+  const openPhaseFile = (path: string) => {
+    if (isReview && reader && (!review || !reviewFile(review, path))) {
+      reader.open({ path, line: null });
+      return;
+    }
+    onOpenFile?.(path);
+  };
   const phases = overview?.status?.phases;
   const choices = useState<Map<string, boolean>>(new Map());
   const phaseKeys = usePhaseKeys(phases ?? []);
@@ -269,7 +278,7 @@ export function SessionView({
               sessionId: session.id,
               cwd: session.cwd,
               asked: overview?.artifactRequest,
-              onOpenFile,
+              onOpenFile: onOpenFile && openPhaseFile,
               onOpenGitItem: !isReview && onOpenGit ? (url) => onOpenGit({ url }) : undefined,
             })}
           />
