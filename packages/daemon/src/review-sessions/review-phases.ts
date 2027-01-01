@@ -49,7 +49,8 @@ export function reviewProgress(
   const turn = reviewTurn(review, moment, wait);
   const calls = attentionOf(review, moment);
   const steps = new Map<string, string>();
-  for (const phase of [...previous.filter((phase) => phase.fromReview), ...reported]) {
+  const automatic = previous.filter((phase) => phase.reviewPhase === 'automatic');
+  for (const phase of [...automatic, ...reported]) {
     if (phase.stepId) steps.set(phase.title, phase.stepId);
     if (!isEnd(phase)) continue;
     for (const [title, label] of skipped) {
@@ -69,25 +70,38 @@ export function reviewProgress(
     }
   }
   for (const phase of phases) {
-    phase.fromReview = true;
+    phase.reviewPhase = 'automatic';
     const stepId = steps.get(phase.title);
     if (stepId) phase.stepId = stepId;
   }
   const active = phases.find(({ state }) => state === 'doing' || state === 'waiting');
   for (const old of previous) {
-    if (old.fromReview) continue;
+    if (old.reviewPhase === 'automatic') continue;
     if (
       old.state !== 'done' &&
       !(old.note || old.items || old.stepId || old.links || old.pullRequest)
     )
       continue;
-    const saved: Phase = { ...old, state: old.stepId ? (active?.state ?? 'done') : 'done' };
+    const saved: Phase = { ...old, state: 'done' };
+    if (old.stepId && (old.state !== 'done' || old.reviewPhase === 'linked')) {
+      saved.reviewPhase = 'linked';
+      saved.state = active?.state ?? 'done';
+    }
     if (isEnd(old) || skipped.has(old.title)) saved.title = `Earlier review (${old.title})`;
     if (!active && old.items) saved.items = old.items.map((item) => ({ ...item, state: 'done' }));
     else if (old.items?.some((item) => item.state === 'waiting')) saved.state = 'waiting';
     phases.push(saved);
   }
   return { turn, calls, phases };
+}
+
+/** Whether feedback still needs a response despite the approval on the host. */
+function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
+  const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
+  if (open.length === 0) return false;
+  const at = approvedAt(review);
+  if (at === null || lastRoundAt(review) > at) return true;
+  return open.some(({ id }) => (review.concernMarks[id]?.at ?? 0) >= at);
 }
 
 /** Each round reuses the same phases. Only a decision or action of the owner uses "waiting". */
@@ -130,12 +144,7 @@ function reviewPhases(
   const needsOwner = calls.length > 0 || moment.unsent.suggestions > 0;
   const phases = [first, author, changes, approve];
   const writing = moment.unsent.comments > 0;
-  // The host can keep the owner's approval even after a later review asks for a fix.
-  const approvalTime = turn === 'approved' ? approvedAt(review) : null;
-  const openConcern =
-    approvalTime !== null &&
-    lastRoundAt(review) > approvalTime &&
-    concernsOf(review, moment).some(({ group }) => group !== 'settled');
+  const openConcern = turn === 'approved' && feedbackAfterApproval(review, moment);
   const ready = !needsOwner && !writing && !openConcern && (turn === 'approved' || wait === null);
   if (!review.isOwn && !checking && (ready || advice?.outcome === 'approve')) {
     if (turn === 'approved') approve.state = approvalCounts(review) ? 'done' : 'doing';

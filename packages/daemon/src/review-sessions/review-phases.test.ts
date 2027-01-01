@@ -125,6 +125,55 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
   });
 
+  it('waits for the author again when the owner reopens an approved concern', async () => {
+    await report();
+    const approval = world.ownReview(
+      'R_2',
+      'APPROVED',
+      world.env.repo.head,
+      new Date().toISOString(),
+    );
+    const question = { ...asked(), createdAt: new Date(Date.now() - 1000).toISOString() };
+    const { concerns } = await poll([thread('T_1', [question])], {
+      reviews: { nodes: [...world.ownReviews(), approval] },
+    });
+    expect(concerns).toMatchObject([{ group: 'settled' }]);
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+    const decide = (settled: boolean) =>
+      world.env.client.request('reviews.settle', {
+        sessionId: world.session.id,
+        id: 'T_1',
+        settled,
+      });
+    await decide(false);
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    await decide(true);
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+  });
+
+  it('shows new feedback sent after Sessionhub approved a review', async () => {
+    await report();
+    await poll([]);
+    const { client, daemon, repo } = world.env;
+    const sessionId = world.session.id;
+    await client.request('reviews.setPermission', { sessionId, permission: 'after_review' });
+    await assess({ outcome: 'approve', reason: 'Everything is settled.' });
+    await daemon.reviewApprover.run(sessionId);
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+    const request = asked();
+    const followUp = world.ownReview('R_2', 'COMMENTED', repo.head, request.createdAt);
+    const discussion = {
+      ...thread('T_2', [request]),
+      reviewOf: { nodes: [{ pullRequestReview: { id: followUp.id } }] },
+    };
+    const { concerns, host } = await poll([discussion], {
+      reviews: { nodes: [...world.ownReviews(), followUp] },
+    });
+    expect(host!.sentReviews.at(-1)?.id).toBe(followUp.id);
+    expect(concerns).toMatchObject([{ group: 'waiting' }]);
+    expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+  });
+
   it('reopens the review when the author edits an answer after approval', async () => {
     await report();
     const q = asked();
@@ -237,6 +286,32 @@ describe('the phases of a review session', manyGitCommands, () => {
     daemon.reviewSessions.reviewChanged(world.session.id, daemon.projects);
     await report();
     expect(await phases()).toContainEqual([saved.title, 'done']);
+  });
+
+  it('keeps completed project steps done when a linked review continues', async () => {
+    const { daemon, client } = world.env;
+    const id = world.session.id;
+    daemon.store.setStatus(
+      id,
+      'Export changes.',
+      [
+        { title: 'Check retry behavior', state: 'done' },
+        { title: 'Review #1', state: 'doing' },
+      ],
+      null,
+    );
+    const project = await client.request('projects.create', { name: 'Export', fromSessionId: id });
+    const states = () => daemon.projects.get(project.id).steps.map(({ state }) => state);
+    daemon.reviewSessions.reviewChanged(id, daemon.projects);
+    await report();
+    expect(states()).toEqual(['done', 'doing']);
+    const reviews = { nodes: [] };
+    await poll([], { state: 'CLOSED', closedAt: new Date().toISOString(), reviews });
+    expect(states()).toEqual(['done', 'done']);
+    world.answer([], { state: 'OPEN', closedAt: null, reviews });
+    await daemon.reviewPoller.read(id);
+    await status();
+    expect(states()).toEqual(['done', 'doing']);
   });
 
   it.each(['Review #1', 'Review the pull request', 'Review changes'])(
