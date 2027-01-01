@@ -701,6 +701,31 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it('reopens the project step created from a closed pull request', async () => {
+    const { client, daemon } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const reviews = { nodes: [] };
+    await poll([], { state: 'CLOSED', closedAt: new Date().toISOString(), reviews });
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: sessionId,
+    });
+    const steps = () => daemon.projects.get(project.id).steps;
+    expect(steps()).toMatchObject([{ title: 'Pull request closed', state: 'done' }]);
+    const id = steps()[0]!.id;
+    world.answer([], { state: 'OPEN', closedAt: null, reviews });
+    await daemon.reviewPoller.read(sessionId);
+    await report();
+    await status();
+    expect(steps()).toMatchObject([{ id, state: 'doing' }]);
+    await poll([], { state: 'CLOSED', closedAt: new Date().toISOString(), reviews });
+    expect((await status()).phases).toMatchObject([
+      { title: 'Pull request closed', state: 'done', stepId: id },
+    ]);
+    expect(steps()).toMatchObject([{ id, state: 'done' }]);
+  });
+
   it('finishes linked steps at closure and reuses them when the pull request reopens', async () => {
     const { client, daemon } = world.env;
     await report();
@@ -824,6 +849,20 @@ describe('the phases of autoreview', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Review changes', 'doing']);
     await pr.assess({ outcome: 'ask_owner', author_asks: true, reason: 'Do we still need it?' });
     expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+  });
+
+  it('keeps completed follow-up work after a silent first review', async () => {
+    await report();
+    await pr.assess({ outcome: 'wait', reason: 'The author is preparing a fix.' });
+    await pr.push('one\nTHREE\nthree\n');
+    await pr.assess({ outcome: 'approve', reason: 'The author fixed it.' });
+    const completed = [
+      ['Wait for the author', 'done'],
+      ['Review changes', 'done'],
+    ];
+    expect((await phases()).slice(1, 3)).toEqual(completed);
+    await pr.change({ state: 'CLOSED', closedAt: new Date().toISOString() });
+    expect((await phases()).slice(1, 3)).toEqual(completed);
   });
 
   it('waits for the author to mark a clean draft ready', async () => {

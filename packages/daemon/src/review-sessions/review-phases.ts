@@ -37,6 +37,7 @@ const firstReview = 'Review the pull request';
 const waitForAuthor = 'Wait for the author';
 const reviewChanges = 'Review changes';
 const approval = 'Approve the pull request';
+const reopened = 'Reopened pull request';
 const skipped = new Map([
   [firstReview, 'Review skipped'],
   [waitForAuthor, 'Author wait skipped'],
@@ -64,16 +65,15 @@ export function reviewProgress(
   const automatic = previous.filter((phase) => phase.reviewPhase === 'automatic');
   for (const phase of [...automatic, ...reported]) {
     if (phase.stepId) steps.set(phase.title, phase.stepId);
+    const closure = phase.items?.find((item) => item.title === reopened)?.stepId;
+    if (closure) steps.set('Pull request closed', closure);
     if (!isEnd(phase)) continue;
     for (const [title, label] of skipped) {
       const stepId = phase.items?.find((item) => item.title === label)?.stepId;
       if (stepId) steps.set(title, stepId);
     }
   }
-  const reviewedBefore = automatic.some(
-    ({ title, state }) => title === firstReview && state === 'done',
-  );
-  const phases = reviewPhases(review, moment, wait, turn, calls, steps, reviewedBefore);
+  const phases = reviewPhases(review, moment, wait, turn, calls, steps, automatic);
   const end = phases.find(isEnd);
   // A project must stop waiting on a skipped step and recover its link if the PR reopens.
   if (end) {
@@ -90,6 +90,21 @@ export function reviewProgress(
     if (stepId) phase.stepId = stepId;
   }
   const active = phases.find(({ state }) => state === 'doing' || state === 'waiting');
+  const closure = steps.get('Pull request closed');
+  if (closure) {
+    if (end) end.stepId ??= closure;
+    else {
+      const current = active ?? phases.at(-1)!;
+      current.items = [
+        {
+          title: reopened,
+          state: current.state,
+          stepId: closure,
+          links: [{ kind: 'pr', url: review.url, number: review.number }],
+        },
+      ];
+    }
+  }
   for (const old of previous) {
     if (old.reviewPhase === 'automatic') continue;
     if (
@@ -182,7 +197,7 @@ function reviewPhases(
   turn: ReviewTurn | undefined,
   calls: Attention[],
   steps: Map<string, string>,
-  reviewedBefore: boolean,
+  previous: Phase[],
 ): Phase[] {
   const { url, number, following, hostData, state } = review;
   const first: Phase = {
@@ -207,9 +222,16 @@ function reviewPhases(
     pending === 'request_changes' ||
     pending === 'comment' ||
     hostData.sentReviews.some((sent) => sent.state !== 'approved');
-  const showFollowUp = feedback || steps.has(author.title) || steps.has(changes.title);
+  const showFollowUp =
+    feedback ||
+    steps.has(author.title) ||
+    steps.has(changes.title) ||
+    previous.some(
+      ({ title, state }) =>
+        (title === waitForAuthor || title === reviewChanges) && state !== 'next',
+    );
   const reviewed =
-    reviewedBefore ||
+    previous.some(({ title, state }) => title === firstReview && state === 'done') ||
     (following.assessment?.outcome === 'wait' && !moment.sendsRound && !moment.round) ||
     review.reviewedHead !== null ||
     hostData.sentReviews.length > 0 ||
