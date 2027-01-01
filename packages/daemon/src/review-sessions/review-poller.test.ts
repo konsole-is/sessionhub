@@ -356,16 +356,21 @@ describe('the review poller', manyGitCommands, () => {
       });
     });
 
-    it('pins nothing for a new commit on the base branch that keeps the merge base', async () => {
+    function advanceMain() {
       const { git } = env.repo;
-      // The first read stores the comments and reviews of the pull request.
-      answer(env.repo.head);
-      await env.daemon.reviewPoller.poll();
       const other = join(env.repo.home, 'other');
       writeFileSync(join(other, 'later.txt'), 'even later\n');
       git(other, 'commit', '-q', '-am', 'even later on main');
       git(other, 'push', '-q', 'origin', 'main');
-      answer(env.repo.head, { baseRefOid: git(other, 'rev-parse', 'HEAD') });
+      return git(other, 'rev-parse', 'HEAD');
+    }
+
+    it('stays quiet when a locally available tip keeps the same merge base', async () => {
+      // The first read stores the comments and reviews of the pull request.
+      answer(env.repo.head);
+      await env.daemon.reviewPoller.poll();
+      answer(env.repo.head, { baseRefOid: advanceMain() });
+      env.repo.git(env.repo.dir, 'fetch', '-q', env.repo.origin, 'main');
       const changed = vi.spyOn(env.daemon.notifier, 'changed');
       await env.daemon.reviewPoller.poll();
       expect(baseRef()).toBe(env.repo.mergeBase);
@@ -374,6 +379,39 @@ describe('the review poller', manyGitCommands, () => {
         baseRefName: 'main',
       });
       expect(changed).not.toHaveBeenCalledWith('reviews', session.id);
+    });
+
+    it('blocks the first approval until a new tip on the same branch can be verified', async () => {
+      const { repo, client, daemon, host } = env;
+      const approve = () =>
+        client.request('reviews.submit', {
+          sessionId: session.id,
+          head: repo.head,
+          base: repo.mergeBase,
+          event: 'approve',
+          body: '',
+        });
+      answer(repo.head, ownReviews());
+      await daemon.reviewPoller.poll();
+      const tip = advanceMain();
+      answer(repo.head, { ...ownReviews(), baseRefOid: tip });
+      const gate = Promise.withResolvers<boolean>();
+      const fetch = vi.mocked(fetchCommits).mockClear().mockReturnValueOnce(gate.promise);
+      const reading = daemon.reviewPoller.poll();
+      try {
+        await waitFor(() => fetch.mock.calls.length > 0);
+        await expect(approve()).rejects.toMatchObject({ code: 'outdated' });
+        expect((await get()).host?.openTarget).toMatchObject({ tip, mergeBase: null });
+      } finally {
+        gate.resolve(false);
+        await reading;
+      }
+      await expect(approve()).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      await daemon.reviewPoller.poll();
+      expect(baseRef()).toBe(repo.mergeBase);
+      await approve();
+      expect(host.submitted).toHaveLength(1);
     });
 
     it('keeps the old base when the new base cannot be fetched', async () => {

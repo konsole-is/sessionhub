@@ -284,7 +284,7 @@ export class ReviewPoller {
   private captureTarget(
     sessionId: string,
     start: ReadStart,
-    { state, baseRefName: name, closedAt, viewerReviews }: PullRequestSnapshot['detail'],
+    { state, baseRefName: name, closedAt }: PullRequestSnapshot['detail'],
     head: string | null,
     tip: string | null,
     at: number,
@@ -310,13 +310,6 @@ export class ReviewPoller {
           if (!tip) return current;
           const base = await mergeBase(mainCheckout, headRefOid, tip);
           if (base === current.base) return current;
-          if (
-            !base &&
-            ![...hostData.sentReviews, ...(viewerReviews ?? [])].some(
-              ({ state }) => state === 'approved',
-            )
-          )
-            return current;
         }
         this.store.updateReview(sessionId, {
           state,
