@@ -1357,6 +1357,25 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       await daemon.sessions.expireStarts(Date.now() + START_REPORT_MS);
     };
 
+    it('does not ask the owner to check on a running decision reviewer without hooks', async () => {
+      const alerts: SessionAlert[] = [];
+      client.on('session.alert', (alert) => alerts.push(alert));
+      const { id } = await daemon.sessions.create(
+        { cwd: repo, prompt: 'Review decision 001.' },
+        'owner',
+        {
+          decisionReview: { current: () => true, onFailure: () => {} },
+          beforeLaunch: async (session) => {
+            daemon.store.setValue('decision-reviewer:' + session.id, 'project');
+          },
+        },
+      );
+      await timeRunsOut(id);
+      expect((await shown(id)).attentionKind).not.toBe('startup');
+      expect(daemon.sessions.overdueStarts()).toEqual([]);
+      expect(alerts).toEqual([]);
+    });
+
     it('needs the owner until its first hook, and alerts once', async () => {
       const alerts: SessionAlert[] = [];
       client.on('session.alert', (alert) => alerts.push(alert));

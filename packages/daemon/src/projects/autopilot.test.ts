@@ -119,6 +119,7 @@ describe('project autopilot', () => {
 
   afterEach(async () => {
     vi.useRealTimers();
+    context.sessions.beginStop();
     await context.autopilot.stop();
     await context.projects.stop();
     context.store.db.close();
@@ -139,15 +140,17 @@ describe('project autopilot', () => {
   });
 
   it.each([
-    'codex -- "Check the parser."',
-    'codex resume --last',
-    'codex fork 123',
-    'claude --continue',
-    'claude -r previous',
-    'agy --server --conversation previous',
-  ])('requires a fresh task and conversation for a reviewer using %s', async (command) => {
+    { command: 'codex -- "Check the parser."' },
+    { command: 'codex resume --last' },
+    { command: 'codex fork 123' },
+    { command: 'claude --continue' },
+    { command: 'claude -r previous' },
+    { command: 'agy --server --conversation previous' },
+    { command: 'claude', prompt: '--continue --fork-session -- {prompt}' },
+    { command: 'codex', defaultModel: 'test', model: 'resume --last --model {model}' },
+  ])('requires a fresh task and conversation for a reviewer using %o', async (settings) => {
     const { profile, sessions } = context;
-    profile.command = command;
+    Object.assign(profile, settings);
     await expect(
       sessions.create(
         { cwd: '/missing-review-checkout', prompt: 'Review decision 001.' },

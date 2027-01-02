@@ -1006,6 +1006,7 @@ export class SessionService {
   }
 
   private startNotice(session: Session, start: UnreportedStart): string | undefined {
+    if (this.projects?.reviews.isReviewer(session.id)) return;
     if (this.awaitingShellPrompt(session, start) && session.attention === null)
       return SHELL_PROMPT_NOTICE;
     if (!start.restoredPrompt) return awaitsReport(session) ? START_NOTICE : undefined;
@@ -1181,11 +1182,6 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
-    if (internal.decisionReview && reusesConversation(agentConfig.command))
-      throw new RpcError(
-        'Decision reviews need a fresh conversation. Remove any resume, continue or fork options from the agent command.',
-        'invalid',
-      );
     if (internal.autopilot || internal.decisionReview) {
       const task = agentPrompt(agentConfig.command, this.shellName());
       if (task !== undefined)
@@ -1213,6 +1209,18 @@ export class SessionService {
       usesCodex,
       params.projectId !== undefined,
     );
+    const modelArguments = model !== null && template !== undefined ? modelArgs(template) : '';
+    const promptArguments = prompt ? promptArgs(agentConfig.prompt) : '';
+    if (
+      internal.decisionReview &&
+      reusesConversation(
+        addAgentArguments(agentConfig.command, modelArguments + promptArguments, this.shellName()),
+      )
+    )
+      throw new RpcError(
+        'Decision reviews need a fresh conversation. Remove any resume, continue or fork options from the agent profile.',
+        'invalid',
+      );
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
     const parentId = params.parentId ?? null;
     const { siblingOf } = internal;
@@ -1495,8 +1503,8 @@ export class SessionService {
       const command = this.launchCommand(
         record.id,
         agentConfig.command,
-        model !== null && template !== undefined ? modelArgs(template) : '',
-        prompt ? promptArgs(agentConfig.prompt) : '',
+        modelArguments,
+        promptArguments,
       );
       const { autopilot, steps } = internal;
       const launched = await this.startAgentTerminal(
