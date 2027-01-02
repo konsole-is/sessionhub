@@ -2311,6 +2311,20 @@ describe('App focus zones', () => {
     },
   );
 
+  it.each(['Enter', 'Escape'])('shows the zone ring when %s ends a session rename', async (key) => {
+    setup(twoSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    const name = { name: 'Rename Add retries' };
+    await user.click(screen.getByRole('button', name));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Session title' }), { key, code: key });
+    const title = screen.getByRole('button', name);
+    fireEvent.keyUp(title, { key, code: key });
+    expect(title).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(title);
+  });
+
   it('shows the zone ring when Enter submits a project rename and focus returns', async () => {
     setup([session({ projectId: 'p1' })], {
       'projects.list': () => [projectView().project],

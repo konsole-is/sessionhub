@@ -211,9 +211,8 @@ export function useZoneRegistry(): ZoneRegistry {
       mark(null);
     };
     const find = (target: Element | null) => {
-      if (!target) return null;
       if (pressed && navigates(pressed, true)) keyboard = true;
-      if (!keyboard) return null;
+      if (!keyboard || !target) return null;
       const zone = registry.zoneOf(target);
       return zone ? registry.elementOf(zone) : null;
     };
