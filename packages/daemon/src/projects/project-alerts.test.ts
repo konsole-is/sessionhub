@@ -244,6 +244,28 @@ describe('project alerts', () => {
       },
     );
 
+    it('returns queued reviews to the owner when their authors cannot release any slot', () => {
+      service.setAutopilot({
+        projectId,
+        enabled: true,
+        limit: 2,
+        prompt: null,
+        decisionMode: 'delegated',
+      });
+      const pending = ['a', 'b'].map((author) => {
+        store.updateSession(author, { state: 'starting', hooksSeen: false });
+        return service.review(
+          projectId,
+          { kind: 'propose', proposal: proposal('Choice ' + author) },
+          author,
+        )!.id;
+      });
+      service.startDecisionReviews(service.get(projectId), 0, () => false);
+      expect(waiting()).toEqual(
+        pending.map((decisionId) => ({ kind: 'decision', decisionId, revision: 1 })),
+      );
+    });
+
     it('includes a missed review alert on reconnect until the owner decides', () => {
       mode('delegated');
       const { id } = propose();

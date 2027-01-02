@@ -116,26 +116,28 @@ export class DecisionReviews {
   end(sessionId: string) {
     const review = [...this.active].find((r) => r.sessionId === sessionId);
     if (!review) return;
-    this.fail(review);
+    if (!review.revoked) this.fallback(review.projectId, review.decisionId, review.revision);
     this.retire(sessionId);
   }
 
   private readonly retiring = new Set<string>();
 
   retire(sessionId: string) {
-    if (this.retiring.has(sessionId) || this.store.getSession(sessionId)?.state === 'archived')
+    if (this.retiring.has(sessionId)) return;
+    const review = [...this.active].find((r) => r.sessionId === sessionId);
+    if (this.store.getSession(sessionId)?.state === 'archived') {
+      if (review) this.remove(review);
       return;
+    }
     this.retiring.add(sessionId);
     const task = this.sessions
       .archive(sessionId, 'archive')
       .then(
         () => {
-          const review = [...this.active].find((r) => r.sessionId === sessionId);
           if (review) this.remove(review);
         },
         (error: unknown) => {
-          const review = [...this.active].find((r) => r.sessionId === sessionId);
-          if (review) {
+          if (review && this.active.has(review)) {
             clearTimeout(review.timer);
             review.timer = setTimeout(() => this.retire(sessionId), 60_000).unref();
           }

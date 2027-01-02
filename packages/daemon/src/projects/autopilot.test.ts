@@ -157,6 +157,7 @@ describe('project autopilot', () => {
     'failed launch',
     'missing hooks',
     'archive retry',
+    'end turn before archive',
   ])('respects a single session slot during decision review after %s', async (cause) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const { projects, projectId, store, autopilot, sessions } = context;
@@ -231,9 +232,12 @@ describe('project autopilot', () => {
       ]);
       return;
     }
-    if (cause === 'archive retry') {
+    if (cause === 'archive retry' || cause === 'end turn before archive') {
       archive.mockRejectedValueOnce(new Error('Cannot confirm stop'));
-      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      if (cause === 'end turn before archive') {
+        projects.reviews.end('reviewer');
+        await settle();
+      } else await vi.advanceTimersByTimeAsync(10 * 60_000);
       expect(projects.startingSessions(projectId)).toBe(1);
       await vi.advanceTimersByTimeAsync(60_000);
       expect(archive).toHaveBeenCalledTimes(2);
@@ -253,6 +257,7 @@ describe('project autopilot', () => {
     expect(projects.reviews.of('reviewer')).toBeUndefined();
     expect(autopilot.canWake(store.getSession('writer')!)).toBe(false);
     projects.discussionEnded('reviewer');
+    await settle();
     expect(autopilot.canWake(store.getSession('writer')!)).toBe(true);
   });
 

@@ -3872,6 +3872,10 @@ describe('project design across sessions', () => {
     const recorded = JSON.parse(await call('api', 'read_decision', target));
     expect(recorded.outcome).toMatchObject({ mode: 'delegated', session_id: 'reviewer' });
     expect(recorded.comments.at(-1).text).toBe(verdict.reason);
+    vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
+    const archive = vi.spyOn(sessions, 'archive').mockResolvedValue(undefined);
+    await call('reviewer', 'end_turn', { waiting_for: 'nothing' });
+    expect(archive).toHaveBeenCalledWith('reviewer', 'archive');
     await expect(
       call('api', 'end_turn', {
         waiting_for: 'external',

@@ -429,20 +429,27 @@ export class ProjectService {
   startDecisionReviews(view: ProjectView, slots: number, canStart: () => boolean): number {
     if (!view.autopilot?.enabled || view.autopilot.decisionMode !== 'delegated') return slots;
     const id = view.project.id;
-    for (const decision of view.design?.decisions ?? []) {
-      if (!decision.reviewing || this.reviews.has(id, decision.id, decision.revision)) continue;
-      if (slots <= 0) {
-        const author = decision.sessionId && this.store.getSession(decision.sessionId);
+    const queued = (view.design?.decisions ?? []).filter(
+      (d) => d.reviewing && !this.reviews.has(id, d.id, d.revision),
+    );
+    if (slots <= 0 && queued.length >= view.autopilot.limit) {
+      const blocked = new Set<string>();
+      for (const { sessionId } of queued) {
+        if (!sessionId || !view.sessionIds.includes(sessionId)) continue;
+        const author = this.store.getSession(sessionId);
         if (
-          view.autopilot.limit === 1 &&
           author &&
-          view.sessionIds.includes(author.id) &&
           (author.outside || !author.hooksSeen) &&
           (author.state === 'working' || author.state === 'starting')
         )
-          this.returnToOwner(id, decision.id, decision.revision);
-        continue;
+          blocked.add(sessionId);
       }
+      if (blocked.size >= view.autopilot.limit) {
+        for (const decision of queued) this.returnToOwner(id, decision.id, decision.revision);
+      }
+    }
+    for (const decision of queued) {
+      if (slots <= 0) break;
       this.reviews.start(id, decision, this.reserveStart(id), canStart);
       slots--;
     }

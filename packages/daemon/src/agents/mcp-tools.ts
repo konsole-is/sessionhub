@@ -736,7 +736,7 @@ export class McpTools {
     if (
       name === 'end_turn' &&
       this.projects.reviews.isReviewer(session.id) &&
-      !this.sessions.tracksTurns(session.id)
+      (!session.hooksSeen || !this.sessions.tracksTurns(session.id))
     )
       this.projects.reviews.end(session.id);
     // read_project reads the change itself, and clears the mark.
