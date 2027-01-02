@@ -1485,8 +1485,8 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each(['first', 'second', 'overall', 'aggregate'])(
-    'reopens a finished self-review for a new %s change request on the same head',
+  it.each(['first', 'second', 'overall', 'aggregate', 'legacy'])(
+    'reopens a finished self-review for a change request on the same head (%s)',
     async (kind) => {
       const { daemon, client, repo } = world.env;
       const sessionId = world.session.id;
@@ -1503,6 +1503,11 @@ describe('the phases of a review session', manyGitCommands, () => {
         reviewDecision: prior.length ? 'CHANGES_REQUESTED' : null,
       };
       await finishSelfReview(await poll([], before));
+      if (kind === 'legacy') {
+        const heard = world.record().following.heard!;
+        delete heard.changeRequests;
+        world.setFollowing({ heard });
+      }
       const project = await client.request('projects.create', {
         name: 'Export',
         fromSessionId: sessionId,
@@ -1523,7 +1528,7 @@ describe('the phases of a review session', manyGitCommands, () => {
                   { ...request('pat'), body: kind === 'overall' ? 'Fix empty rows.' : '' },
                 ],
         },
-        reviewDecision: 'CHANGES_REQUESTED',
+        reviewDecision: kind === 'legacy' ? null : 'CHANGES_REQUESTED',
       };
       await poll([], after);
       expect(await phases()).toContainEqual(['Review changes', 'doing']);

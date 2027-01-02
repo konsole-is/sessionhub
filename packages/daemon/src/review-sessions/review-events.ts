@@ -193,10 +193,9 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
   const prior = before.changeRequests;
   const requests = now.changeRequests;
   if (
-    prior &&
     requests &&
-    (requests.ids.some((id) => !prior.ids.includes(id)) ||
-      (!requests.ids.length && requests.requested && !prior.requested))
+    (requests.ids.some((id) => !prior?.ids.includes(id)) ||
+      (!requests.ids.length && requests.requested && !prior?.requested))
   )
     events.push({ kind: 'changes_requested' });
   if (owed && isOvertaken(before, review)) events.push({ kind: 'review' });
