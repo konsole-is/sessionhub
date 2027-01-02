@@ -2269,7 +2269,7 @@ describe('App focus zones', () => {
     expect(zoneRing()[0]).toContainElement(next);
   });
 
-  it.each(['zoom', 'dictation', 'custom zoom'])(
+  it.each(['typing', 'zoom', 'dictation', 'custom zoom'])(
     'keeps the zone ring hidden after %s and shell exit',
     async (action) => {
       let open = true;
@@ -2300,8 +2300,8 @@ describe('App focus zones', () => {
         await user.keyboard('{Control>}{Enter}{/Control}');
       } else {
         await user.click(input);
-        await user.keyboard(action === 'zoom' ? '{Control>}={/Control}' : '{Alt>}v{/Alt}');
-        await user.keyboard('exit{Enter}');
+        if (action === 'typing') await user.keyboard('exit{Enter}');
+        else await user.keyboard(action === 'zoom' ? '{Control>}={/Control}' : '{Alt>}v{/Alt}');
       }
       open = false;
       await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
@@ -2482,18 +2482,28 @@ describe('App session switcher', () => {
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
   });
 
-  it('keeps the zone ring when Shift overlaps a session switch', async () => {
-    setup(threeSessions, liveTerminals());
-    await agentTextarea();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
-    await user.keyboard('{Control>}{Tab>}{Shift>}{/Tab}{/Shift}{/Control}');
-    expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
-    const agent = await agentTextarea();
-    expect(agent).toHaveFocus();
-    expect(zoneRing()).toHaveLength(1);
-    expect(zoneRing()[0]).toContainElement(agent);
-  });
+  it.each(['{Tab>}{Shift>}{/Tab}{/Shift}', '{Tab}='])(
+    'keeps the zone ring when other keys overlap a session switch with Ctrl and %s',
+    async (keys) => {
+      setup(
+        threeSessions,
+        { ...liveTerminals(), 'config.get': defaultConfig },
+        <>
+          <ZoomKeys />
+          <App />
+        </>,
+      );
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+      await user.keyboard('{Control>}' + keys + '{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+      const agent = await agentTextarea();
+      expect(agent).toHaveFocus();
+      expect(zoneRing()).toHaveLength(1);
+      expect(zoneRing()[0]).toContainElement(agent);
+    },
+  );
 
   it('goes back to the first session after a click on another one during the switch', async () => {
     setup(threeSessions, liveTerminals());

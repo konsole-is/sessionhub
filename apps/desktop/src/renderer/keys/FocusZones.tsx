@@ -113,7 +113,12 @@ export function ignoreFocusKey(event: KeyboardEvent) {
   nonNavigation.add(event);
 }
 
-function activatesControl({ key, target }: KeyboardEvent) {
+function navigates(event: KeyboardEvent, moving = false) {
+  if (nonNavigation.has(event)) return false;
+  if (event.defaultPrevented) return true;
+  const { key, target } = event;
+  if (moving && (event.eventPhase !== Event.NONE || key === 'Tab' || key.startsWith('Arrow')))
+    return true;
   if (target instanceof HTMLButtonElement) return key === 'Enter' || key === ' ';
   return key === 'Enter' && target instanceof HTMLInputElement && !!target.form;
 }
@@ -179,7 +184,6 @@ export function useZoneRegistry(): ZoneRegistry {
   // The session switcher stops Ctrl+Tab in a window capture listener it adds in useEffect.
   useLayoutEffect(() => {
     let keyboard = false;
-    let pending = false;
     let pressed: KeyboardEvent | null = null;
     let marked: HTMLElement | null = null;
     const mark = (element: HTMLElement | null) => {
@@ -188,37 +192,26 @@ export function useZoneRegistry(): ZoneRegistry {
       element?.setAttribute('data-zone-focused', '');
       marked = element;
     };
+    const finishKey = () => {
+      // The session switcher consumes the key but opens the session on release of a modifier.
+      if (pressed && navigates(pressed)) keyboard = true;
+      pressed = null;
+    };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (keyboard || ['Control', 'Alt', 'Meta', 'Shift'].includes(event.key)) return;
-      pending = false;
-      pressed = event.isComposing ? null : event;
+      finishKey();
+      if (!keyboard && !event.isComposing) pressed = event;
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (!pressed || pressed.code !== event.code) return;
-      // The session switcher consumes the key but opens the session on release of a modifier.
-      pending =
-        !nonNavigation.has(pressed) && (pressed.defaultPrevented || activatesControl(pressed));
-      pressed = null;
+      if (pressed?.code === event.code) finishKey();
     };
     const hideRing = () => {
       pressed = null;
-      pending = false;
       keyboard = false;
       mark(null);
     };
     const find = (target: Element | null) => {
       if (!target) return null;
-      if (
-        pending ||
-        (pressed &&
-          !nonNavigation.has(pressed) &&
-          (pressed.eventPhase !== Event.NONE ||
-            pressed.defaultPrevented ||
-            activatesControl(pressed) ||
-            pressed.key === 'Tab' ||
-            pressed.key.startsWith('Arrow')))
-      )
-        keyboard = true;
+      if (pressed && navigates(pressed, true)) keyboard = true;
       if (!keyboard) return null;
       const zone = registry.zoneOf(target);
       return zone ? registry.elementOf(zone) : null;
