@@ -2805,8 +2805,8 @@ it('stops only the confirmed idle Gemini conversation', async () => {
   expect(a.session().state).toBe('archived');
 });
 
-it.each(['restart', 'disconnect'])(
-  'reconnects an interrupted decision reviewer only to archive the original conversation after %s',
+it.each(['restart', 'disconnect', 'disconnect before check-in'])(
+  'returns a decision to the owner and releases the reviewer slot after %s',
   async (cause) => {
     const author = await start();
     await author.status('author');
@@ -2858,6 +2858,13 @@ it.each(['restart', 'disconnect'])(
         daemon.store.listSessions().find((s) => daemon.projects.reviews.isReviewer(s.id));
       await waitFor(() => !!assigned() && !!daemon.sessions.agentTerminal(assigned()!.id));
       const reviewer = await waitForLaunch(assigned()!.id);
+      if (cause === 'disconnect before check-in') {
+        daemon.host.kill(reviewer.terminal.id);
+        await waitFor(() => reviewer.session().needsReopen);
+        expect(daemon.projects.get(projectId).design!.decisions[0]?.reviewing).toBe(false);
+        expect(daemon.projects.startingSessions(projectId)).toBe(0);
+        return;
+      }
       await reviewer.status('review');
       await invoke('review');
       expect(daemon.projects.reviews.of(reviewer.id)?.decisionId).toBe(decision.id);

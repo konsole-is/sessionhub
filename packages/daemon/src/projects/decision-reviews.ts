@@ -164,7 +164,10 @@ export class DecisionReviews {
     const review = [...this.active].find((r) => r.sessionId === id);
     if (!review || this.disconnected.has(id) || this.retiring.has(id)) return;
     if (!review.revoked) this.fallback(review.projectId, review.decisionId, review.revision);
-    if (!agentSessionId) return;
+    if (!agentSessionId) {
+      this.remove(review);
+      return;
+    }
     this.retireOnReconnect(id, agentSessionId);
     const task = this.sessions.reopen(id).then(
       () => {},
