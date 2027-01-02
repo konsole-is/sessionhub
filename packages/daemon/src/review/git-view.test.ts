@@ -166,6 +166,7 @@ describe('ReviewService items', () => {
         url: PR,
         ownerSessionId: 'child',
         pullRequest: { state: 'merged' },
+        pullRequestStatus: null,
       });
       expect(keys(reviews.gitView('parent'))).toEqual([]);
     });

@@ -334,7 +334,7 @@ export function Repositories({
           <ReviewBadges
             includeState={false}
             pr={item.pullRequestStatus}
-            url={artifact?.url ?? url}
+            url={item.gitUrl ?? url}
             onOpenThreads={onOpenThreads}
           />
         )}

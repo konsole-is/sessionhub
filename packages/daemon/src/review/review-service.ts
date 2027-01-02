@@ -717,7 +717,9 @@ export class ReviewService {
         fetchedAt: row?.fetchedAt ?? null,
         error: row?.error ?? null,
         pullRequest: kind === 'pr' ? ((row?.detail as PullRequestDetail | null) ?? null) : null,
-        pullRequestStatus: member.artifacts.find((a) => tree.has(a.sessionId) && a.pr)?.pr ?? null,
+        pullRequestStatus: archived
+          ? null
+          : (member.artifacts.find((a) => tree.has(a.sessionId) && a.pr)?.pr ?? null),
         issue: kind === 'issue' ? ((row?.detail as IssueDetail | null) ?? null) : null,
         waiting,
         withAgent,

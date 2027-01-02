@@ -78,13 +78,15 @@ export function repositoryItems(
         : (localLinks.get(identity) ?? original);
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
-    const cached = records.find((record) => record.pr)?.pr ?? item.pullRequestStatus;
+    const fromChild = sessionId !== null && !localLinks.has(identity);
+    const cached =
+      records.find((record) => record.pr)?.pr ?? (fromChild ? item.pullRequestStatus : null);
     byUrl.delete(key);
 
     return {
       key,
       gitKey: original,
-      url: artifact?.url ?? item.registeredUrl ?? item.url,
+      url: artifact?.url ?? (fromChild && item.registeredUrl ? item.registeredUrl : item.url),
       title: (key !== original && artifact?.title) || item.title || artifact?.title || item.url,
       kind: item.kind,
       number: item.number,

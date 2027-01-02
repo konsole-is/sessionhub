@@ -2,7 +2,7 @@ import type { ComponentProps } from 'react';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { pullRequest } from '../../stories/fixtures.ts';
+import { artifact, pullRequest } from '../../stories/fixtures.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail } from '../../test/git.ts';
@@ -46,9 +46,12 @@ const links = () => screen.queryAllByRole('link').map((link) => link.getAttribut
 
 describe('Repositories', () => {
   it('shows checks and opens threads for a child pull request without a parent artifact', async () => {
+    const registeredUrl = 'https://github.com/acme/widgets/pull/5';
     const child = prItem(5, {
       ownerSessionId: 's2',
       sessionIds: ['s2'],
+      url: registeredUrl + '#issuecomment-456',
+      registeredUrl,
       pullRequestStatus: pullRequest({
         reviewDecision: 'changes_requested',
         checks: { total: 1, passed: 0, failed: 1, running: 0, failing: ['lint'] },
@@ -61,6 +64,23 @@ describe('Repositories', () => {
     expect(screen.getByText('Changes requested')).toBeVisible();
     await user.click(screen.getByRole('button', { name: '1 unresolved thread' }));
     expect(onOpenThreads).toHaveBeenCalledWith(child.url);
+  });
+
+  it('keeps the in-app pull request alongside a registered files link', async () => {
+    const url = 'https://github.com/acme/widgets/pull/5';
+    const files = url + '/files';
+    const open = vi.fn();
+    const user = show({
+      items: [prItem(5, { url, registeredUrl: files })],
+      sessionId: 's1',
+      artifacts: [artifact({ id: 8, kind: 'pr', url: files, title: 'Review target' })],
+      open,
+    });
+    expect(screen.getByRole('link', { name: /Review target/ })).toHaveAttribute('href', files);
+    const pull = screen.getByRole('link', { name: /Add widget export/ });
+    expect(pull).toHaveAttribute('href', url);
+    await user.click(pull);
+    expect(open).toHaveBeenCalledWith(url);
   });
 
   it('opens a child issue in Git even when another session registered a comment first', async () => {
