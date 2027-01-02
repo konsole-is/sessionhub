@@ -52,6 +52,27 @@ describe('statusText', () => {
     expect(statusText({ state: 'waiting', attention: null })).toBe('Waiting');
   });
 
+  it('shows the agent checking a change after a wait for the author', () => {
+    const waiting = { state: 'waiting' as const, attention: 'the author', agent: 'claude' };
+    const review = { ...reviewSession, turn: 'agent' as const };
+    expect(statusText({ ...waiting, review })).toBe('Claude is checking');
+    expect(statusText({ ...waiting, review, state: 'needs_you', attention: 'Allow this?' })).toBe(
+      'Allow this?',
+    );
+  });
+
+  it('asks the owner to restart a stopped agent after a wait for the author', () => {
+    const changed = session({
+      state: 'waiting',
+      attention: 'the author',
+      review: { ...reviewSession, turn: 'stopped' },
+    });
+    expect(needsYou(changed)).toBe(true);
+    expect(statusText(changed)).toBe(
+      'Needs you: the pull request changed, and the agent does not run',
+    );
+  });
+
   it('shows a pending discussion before a saved wait for the author', () => {
     const { review } = session({ review: { ...reviewSession, turn: 'discussion' } });
     expect(statusText({ state: 'waiting', attention: 'the author', review })).toBe(

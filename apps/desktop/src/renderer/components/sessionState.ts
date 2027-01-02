@@ -37,7 +37,9 @@ export function liveBelow(sessions: Pick<Session, 'id' | 'parentId' | 'state'>[]
 
 /** True for a review whose pull request changed while its agent does not run. */
 function reviewStopped({ state, review }: Pick<Session, 'state' | 'review'>): boolean {
-  return review?.turn === 'stopped' && (state === 'idle' || state === 'ended');
+  return (
+    review?.turn === 'stopped' && (state === 'idle' || state === 'waiting' || state === 'ended')
+  );
 }
 
 /** True for a session that the sidebar shows as one that needs the owner. */
@@ -60,8 +62,9 @@ function turnText({
   }
   if (reviewStopped({ state, review }))
     return 'Needs you: the pull request changed, and the agent does not run';
+  if (turn === 'agent' && (state === 'idle' || state === 'waiting'))
+    return `${agent ? agentLabel(agent) : 'The agent'} is checking`;
   if (state !== 'idle') return null;
-  if (turn === 'agent') return `${agent ? agentLabel(agent) : 'The agent'} is checking`;
   if (turn === 'author') return 'Waiting for the author';
   return turn === 'approved' ? 'Approved' : null;
 }
