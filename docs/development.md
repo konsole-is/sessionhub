@@ -84,7 +84,7 @@ make storybook-stop                  # stop the server
 
 Each worktree gets its own free port from 6006 up. If Storybook already runs for the worktree, the command prints the link of that server and starts no second one. The server keeps running after the command ends. Its output goes to `apps/desktop/node_modules/.cache/storybook.log`.
 
-An agent that changes a component gives the owner a link to the story, in the session overview. The Claude skill `.claude/skills/storybook` describes these steps. An agent without the skill runs the same command and attaches the link with `add_artifact`.
+When you ask the owner to review a preview, register each story URL you want them to open with `add_artifact`. Call `show_artifacts` once with only those URLs and a short note on what to try. This puts the links in Artifacts. The Claude skill `.claude/skills/storybook` describes these steps.
 
 ## Tours
 

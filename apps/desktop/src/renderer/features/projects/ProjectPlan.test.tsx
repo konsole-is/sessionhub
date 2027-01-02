@@ -345,6 +345,18 @@ describe('ProjectPlan', () => {
             pr: null,
             createdAt: 0,
           },
+          {
+            id: 8,
+            sessionId: 's2',
+            kind: 'other',
+            title: 'Export preview',
+            listed: false,
+            url: 'https://example.org/export',
+            path: null,
+            savedCopy: false,
+            pr: null,
+            createdAt: 0,
+          },
         ],
       }),
     });
@@ -359,6 +371,7 @@ describe('ProjectPlan', () => {
             links: [
               { kind: 'file', path: 'src/export.ts' },
               { kind: 'artifact', artifactId: 7 },
+              { kind: 'artifact', artifactId: 8 },
             ],
           }),
         ]}
@@ -372,6 +385,9 @@ describe('ProjectPlan', () => {
     expect(onOpenSession).toHaveBeenLastCalledWith('s2');
     onOpenSession.mockClear();
     await user.click(await screen.findByRole('link', { name: 'Export format' }));
+    expect(onOpenSession).toHaveBeenLastCalledWith('s2');
+    onOpenSession.mockClear();
+    await user.click(screen.getByRole('link', { name: 'Export preview' }));
     expect(onOpenSession).toHaveBeenLastCalledWith('s2');
   });
 

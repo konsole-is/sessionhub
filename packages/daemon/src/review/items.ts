@@ -49,7 +49,7 @@ export function itemMembers(
   tracked: TrackedItem[],
   rows: ReadonlyMap<string, HostItemRecord>,
   parseItemUrl: (url: string) => ItemRef | null,
-): { members: Map<string, ItemMember>; keep: Set<string> } {
+): { members: Map<string, ItemMember>; keep: Set<string>; entriesOf: Map<string, TrackedItem[]> } {
   const members = new Map<string, ItemMember>();
   const entriesOf = new Map<string, TrackedItem[]>();
   for (const entry of tracked) {
@@ -108,7 +108,7 @@ export function itemMembers(
       members.set(key, entry);
     }
   }
-  return { members, keep };
+  return { members, keep, entriesOf };
 }
 
 /** A merged or closed pull request, or a closed issue. */
