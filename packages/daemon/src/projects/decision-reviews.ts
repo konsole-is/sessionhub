@@ -7,6 +7,7 @@ interface Review {
   decisionId: string;
   revision: number;
   sessionId?: string;
+  conversationId?: string;
   timer: NodeJS.Timeout;
   release: () => void;
   revoked?: boolean;
@@ -52,6 +53,14 @@ export class DecisionReviews {
 
   of(sessionId: string) {
     return [...this.active].find((review) => !review.revoked && review.sessionId === sessionId);
+  }
+
+  observeConversation(sessionId: string, conversationId: string | null) {
+    if (!conversationId || !this.active.size) return;
+    const review = this.of(sessionId);
+    if (!review) return;
+    review.conversationId ??= conversationId;
+    if (review.conversationId !== conversationId) this.end(sessionId);
   }
 
   has(projectId: string, decisionId: string, revision: number) {
@@ -143,10 +152,10 @@ export class DecisionReviews {
   private readonly retiring = new Set<string>();
   private readonly disconnected = new Map<
     string,
-    { conversationId: string | null; release?: () => void }
+    { conversationId: string; release?: () => void }
   >();
 
-  retireOnReconnect(sessionId: string, conversationId: string | null, release?: () => void) {
+  retireOnReconnect(sessionId: string, conversationId: string, release?: () => void) {
     this.disconnected.set(sessionId, { conversationId, release });
   }
 

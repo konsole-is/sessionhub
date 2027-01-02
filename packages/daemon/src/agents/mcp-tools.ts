@@ -698,6 +698,7 @@ export class McpTools {
     const parsed = toolSchemas[name].safeParse(rawArgs ?? {});
     if (!parsed.success) throw new RpcError(parsed.error.message, 'invalid');
     const session = this.resolveCaller(caller);
+    this.projects.reviews.observeConversation(session.id, session.agentSessionId);
     if (
       this.projects.reviews.isReviewer(session.id) &&
       ![

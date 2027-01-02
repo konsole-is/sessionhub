@@ -341,6 +341,26 @@ describe('project autopilot', () => {
     expect(archive).toHaveBeenCalledWith('reviewer', 'archive');
   });
 
+  it('does not reserve a slot again after a Gemini reviewer failed before check-in', () => {
+    const { store, sessions, projects, projectId } = context;
+    store.insertSession(
+      sessionRecord({
+        id: 'reviewer',
+        agent: 'gemini',
+        agentSessionId: null,
+        state: 'idle',
+        needsReopen: true,
+        hooksSeen: false,
+      }),
+    );
+    store.setValue('decision-reviewer:reviewer', projectId);
+    store.setValue('gemini-conversation:reviewer', 'active');
+    expect(sessions.recoverAfterStart().has('reviewer')).toBe(false);
+    expect(projects.startingSessions(projectId)).toBe(0);
+    expect(projects.reviews.of('reviewer')).toBeUndefined();
+    expect(store.getSession('reviewer')?.needsReopen).toBe(true);
+  });
+
   it('counts a reservation for several steps once against the project limit', async () => {
     const {
       sessions,

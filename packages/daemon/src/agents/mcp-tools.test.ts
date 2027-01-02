@@ -3926,6 +3926,55 @@ describe('project design across sessions', () => {
     },
   );
 
+  it('returns the decision to the owner when the reviewer switches conversations', async () => {
+    const { call, projects, id, store, sessions } = projectSetup();
+    store.updateSession('api', { hooksSeen: true });
+    await call('api', 'publish_project', first);
+    projects.setAutopilot({
+      projectId: id,
+      enabled: true,
+      limit: 2,
+      prompt: null,
+      decisionMode: 'delegated',
+    });
+    vi.spyOn(sessions, 'create').mockImplementation(async (_params, _by, options) => {
+      const reviewer = sessionRecord({ id: 'reviewer' });
+      store.insertSession(reviewer);
+      await options!.beforeLaunch!(reviewer);
+      return reviewer;
+    });
+    vi.spyOn(sessions, 'archive').mockResolvedValue(undefined);
+    const section = projects.get(id).design!.sections[0]!;
+    const { decision_id, revision } = JSON.parse(
+      await call('api', 'propose_decision', {
+        title: 'Update policy',
+        reason: 'Avoid restarts',
+        alternatives: 'Rolling',
+        consequences: 'Opt in',
+        sections: [
+          { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+        ],
+      }),
+    );
+    projects.startDecisionReviews(projects.get(id), 1, () => true);
+    store.updateSession('reviewer', { agentSessionId: 'original' });
+    await call('reviewer', 'read_decision', { decision_id, revision });
+    store.updateSession('reviewer', { agentSessionId: 'fork' });
+    await expect(
+      call('reviewer', 'review_decision', {
+        decision_id,
+        revision,
+        verdict: 'accept',
+        reason: 'Approved in another conversation.',
+      }),
+    ).rejects.toThrow();
+    expect(projects.waiting([id])[0]?.waiting).toContainEqual({
+      kind: 'decision',
+      decisionId: decision_id,
+      revision,
+    });
+  });
+
   it('keeps Gemini working when it cannot receive a delegated verdict', async () => {
     const { call, projects, id, store, sessions, tools } = projectSetup();
     await call('api', 'publish_project', first);

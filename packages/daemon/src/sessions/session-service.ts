@@ -4784,11 +4784,12 @@ export class SessionService {
             state: 'idle',
             attention: null,
           });
-          this.projects.reviews.retireOnReconnect(
-            session.id,
-            session.agentSessionId,
-            this.projects.reserveStart(reviewProject),
-          );
+          if (session.agentSessionId)
+            this.projects.reviews.retireOnReconnect(
+              session.id,
+              session.agentSessionId,
+              this.projects.reserveStart(reviewProject),
+            );
           continue;
         }
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });

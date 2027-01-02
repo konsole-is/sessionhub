@@ -1131,6 +1131,7 @@ export class Daemon {
     }
     const session = this.claude.handle(event, spooled, recovering);
     if (session && !session.outside) {
+      this.projects.reviews.observeConversation(session.id, session.agentSessionId);
       if (
         event.event === 'Notification' &&
         event.payload.notification_type === 'idle_prompt' &&
@@ -1588,6 +1589,7 @@ export class Daemon {
         const status = await this.sessions.gemini.report(params, this.resetGeminiTurn);
         if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
         if (this.projects.reviews.reconnected(sessionId, status.conversationId)) return null;
+        this.projects.reviews.observeConversation(sessionId, status.conversationId);
         if (this.turns.restoreDependencyWait(sessionId, status.conversationId))
           this.autopilot.wake();
         if (status.transcriptPath && status.transcriptPath !== previous)
