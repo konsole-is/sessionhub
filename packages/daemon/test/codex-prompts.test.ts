@@ -1354,30 +1354,34 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
   });
 
-  it('rejects a stale click after a same-size rewrite with an identical menu and suffix', async () => {
-    const { terminal, file, ask, shown, choose } = await setup();
-    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
-    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
-    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
-    const timestamp = new Date().toISOString();
-    const rewrite = (group: string, modified: number) => {
-      writeFileSync(file, '');
-      ask(group, [question], 't', timestamp);
-      appendFileSync(file, JSON.stringify({ padding: 'x'.repeat(300) }) + '\n');
-      utimesSync(file, modified, modified);
-    };
-    rewrite('a', 1);
-    daemon.sessions.codexPrompts.poll();
-    const original = shown().pendingQuestions![0]!;
-    expect(original.status).toBe('ready');
-    rewrite('b', 2);
-    expect(await choose(original.id)).toBe(false);
-    expect(write).not.toHaveBeenCalled();
-    const replacement = shown().pendingQuestions![0]!;
-    expect(replacement.id).not.toBe(original.id);
-    expect(await choose(replacement.id)).toBe(true);
-    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '2');
-  });
+  it.each(['same-size', 'growing'])(
+    'rejects a stale click after a %s rewrite with an identical menu and suffix',
+    async (size) => {
+      const { terminal, file, ask, shown, choose } = await setup();
+      vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+      vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+      const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      const timestamp = new Date().toISOString();
+      const rewrite = (group: string, modified: number) => {
+        writeFileSync(file, '');
+        ask(group, [question], 't', timestamp);
+        appendFileSync(file, JSON.stringify({ padding: 'x'.repeat(300) }) + '\n');
+        utimesSync(file, modified, modified);
+      };
+      rewrite('a', 1);
+      daemon.sessions.codexPrompts.poll();
+      const original = shown().pendingQuestions![0]!;
+      expect(original.status).toBe('ready');
+      rewrite('b', 2);
+      if (size === 'growing') appendFileSync(file, '{"type":"event_msg"}\n');
+      expect(await choose(original.id)).toBe(false);
+      expect(write).not.toHaveBeenCalled();
+      const replacement = shown().pendingQuestions![0]!;
+      expect(replacement.id).not.toBe(original.id);
+      expect(await choose(replacement.id)).toBe(true);
+      expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '2');
+    },
+  );
 
   it('alerts once per group even when a poll sees an empty transcript before replay', async () => {
     const { ask, file, alerts, shown } = await setup();

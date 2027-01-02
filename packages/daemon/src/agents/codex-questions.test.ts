@@ -205,6 +205,30 @@ describe('CodexQuestions', () => {
     expect(ids()).toEqual([other]);
   });
 
+  it('rechecks a partially answered group when a rewrite preserves the old suffix and adds a record', () => {
+    const tail = event(reply(first)) + event({ type: 'Tool', text: 'x'.repeat(300) });
+    const original = next + event(agent) + tail;
+    writeFileSync(file, original);
+    questions.read();
+    expect(ids()).toEqual([other, second]);
+    writeFileSync(file, original.replace('When?', 'What?') + event({ type: 'Tool' }));
+    questions.read();
+    expect(questions.caughtUp).toBe(true);
+    expect(ids()).toEqual([other, second]);
+    expect(questions.pending.map((q) => q.title)).toEqual(['Where?', 'What?']);
+  });
+
+  it('drops a question joined to the preceding line even when its own bytes stay unchanged', () => {
+    const original = '{}\n' + event(agent) + event({ type: 'Tool', text: 'x'.repeat(300) });
+    writeFileSync(file, original);
+    questions.read();
+    expect(ids()).toEqual([first, second]);
+    writeFileSync(file, original.replace('\n', ' ') + next);
+    questions.read();
+    expect(questions.caughtUp).toBe(true);
+    expect(ids()).toEqual([other]);
+  });
+
   it('drops unread questions through an unscoped interrupt and accepts later turns', () => {
     writeFileSync(file, event(agent).slice(0, -1));
     questions.read();
