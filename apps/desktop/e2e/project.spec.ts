@@ -619,18 +619,36 @@ test('keeps a plan step readable when it waits for several other steps', async (
   const { window } = app;
   const plan = (await openProject(window, 'Export')).getByRole('region', { name: 'Plan' });
   const row = plan.locator(`[data-step-id="${review!.id}"]`);
+  const heading = row.getByText(title);
   const actions = row.getByRole('button', { name: /^Remove the wait/ });
   await expect(actions).toHaveCount(3);
-  for (const width of [1600, 720]) {
-    await window.setViewportSize({ width, height: 900 });
-    const heading = row.getByText(title);
+  const expectReadable = async () => {
     await expect(heading).toBeVisible();
     const lines = await heading.evaluate((element) =>
       Math.round(element.clientHeight / parseFloat(getComputedStyle(element).lineHeight)),
     );
     expect(lines).toBeLessThanOrEqual(2);
-    await actions.last().focus();
     expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  };
+  const expectControls = async () => {
+    await expectReadable();
+    expect(
+      await actions.evaluateAll((buttons) =>
+        buttons.every((button) => button.checkVisibility({ opacityProperty: true })),
+      ),
+    ).toBe(true);
+  };
+  for (const width of [1600, 720]) {
+    await window.setViewportSize({ width, height: 900 });
+    await window.mouse.move(0, 0);
+    await window.getByRole('tab', { name: 'Overview' }).focus();
+    await expectReadable();
+    await row.hover();
+    await expectControls();
+    await window.mouse.move(0, 0);
+    await actions.last().focus();
+    await expect(actions.last()).toBeFocused();
+    await expectControls();
   }
 });
 
