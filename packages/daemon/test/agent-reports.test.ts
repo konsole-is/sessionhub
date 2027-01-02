@@ -577,6 +577,51 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
+    it.each(['https://example.org/items/[draft]', 'http://[::1]:6006/?item[]=1#view[2]'])(
+      'recognizes a saved bracketed URL in Markdown and prose (%s)',
+      async (url) => {
+        const { stop } = await preview(url);
+        const reply = `[Preview](${url}) or ${url}.`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('matches a saved bracketed URL with lowercase escapes to a plain URL', async () => {
+      const { stop } = await preview('https://example.org/items/%5bdraft%5d!');
+      const reply = 'Try https://example.org/items/[draft]!.';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('distinguishes different bracketed URLs', async () => {
+      const { stop } = await preview('https://example.org/items/[draft]');
+      const reply = '[Preview](https://example.org/items/[final])';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each([
+      'Try <a href="http://localhost:6006/">preview</a>.',
+      'Try <a href="https&#58;//example.org/preview">preview</a>.',
+      `Open <A title="List > preview" HREF='${missing}'>the list</A>.`,
+      '<details>\n<a href=https://example.org/preview>preview</a>\n</details>',
+      `Try <a href="${saved}">the list</a> or ${missing}.`,
+    ])('asks for an unsaved preview in a reply with HTML (%s)', async (reply) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('checks the decoded HTML destination and skips the label and other attributes', async () => {
+      const { stop } = await preview(`${saved}&view=full`);
+      const reply = `Try <a data-href="${missing}" href="${saved}&amp;view=full">${missing}</a>.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('ignores HTML examples, comments and non-web destinations', async () => {
+      const { stop } = await preview();
+      const link = `<a href="${missing}">preview</a>`;
+      const reply = `Example: \`${link}\` <!-- ${link} --> <a href="#section">Section</a>\n\n~~~html\n${link}\n~~~`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
     it('preserves punctuation in saved Markdown destinations in long replies', async () => {
       const url = `${saved}?!`;
       const { stop } = await preview(url);

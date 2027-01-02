@@ -1,4 +1,5 @@
 import MarkdownIt from 'markdown-it';
+import { parseFragment } from 'parse5';
 import type { HookEventParams } from '@sessionhub/protocol';
 import type { Store } from '../store/store.ts';
 import { transcriptEntries } from './transcript.ts';
@@ -48,6 +49,20 @@ function* proseLinks(text: string) {
 const MAX_REPLY_LENGTH = 512_000;
 const markdown = new MarkdownIt('commonmark', { maxNesting: 64 });
 
+function* htmlLinks(html: string) {
+  if (!/<a\s/i.test(html)) return;
+  const nodes = parseFragment(html).childNodes;
+  while (nodes.length) {
+    const node = nodes.pop()!;
+    if (!('tagName' in node)) continue;
+    if (node.tagName === 'a') {
+      const url = node.attrs.find((attr) => attr.name === 'href')?.value.trim();
+      if (url) yield { url };
+    }
+    for (const child of node.childNodes) nodes.push(child);
+  }
+}
+
 function* webLinks(text: string): Generator<{ url: string; punctuated?: string }> {
   let blocks;
   try {
@@ -58,6 +73,7 @@ function* webLinks(text: string): Generator<{ url: string; punctuated?: string }
   }
   let lines: string[] | undefined;
   for (const block of blocks) {
+    if (block.type === 'html_block') yield* htmlLinks(block.content);
     // At its nesting limit markdown-it leaves the contents of the block out of the token stream.
     if (
       block.level === markdown.options.maxNesting - 1 &&
@@ -75,6 +91,12 @@ function* webLinks(text: string): Generator<{ url: string; punctuated?: string }
         const url = token.attrGet(token.type === 'image' ? 'src' : 'href');
         if (typeof url === 'string') yield { url };
         if (token.type === 'link_open') inLabel = true;
+      } else if (token.type === 'html_inline') {
+        if (/^<\/a\s*>$/i.test(token.content)) inLabel = false;
+        for (const link of htmlLinks(token.content)) {
+          inLabel = true;
+          yield link;
+        }
       } else if (token.type === 'link_close') inLabel = false;
       else if (!inLabel && token.type === 'code_inline' && !/\s/.test(token.content))
         yield { url: token.content };
@@ -83,8 +105,16 @@ function* webLinks(text: string): Generator<{ url: string; punctuated?: string }
   }
 }
 
+function normalizedUrl(value: string) {
+  const url = URL.parse(value);
+  return (
+    url &&
+    markdown.normalizeLink(url.href).replace(/%[\da-f]{2}/gi, (escape) => escape.toUpperCase())
+  );
+}
+
 function listedWithPunctuation(listed: Set<string>, bare: string, punctuated: string) {
-  const full = URL.parse(punctuated)?.href;
+  const full = normalizedUrl(punctuated);
   if (!full) return false;
   if (listed.has(full)) return true;
   // In "Try https://example.org/go!." the exclamation mark can belong to the saved URL.
@@ -102,17 +132,17 @@ export function hasMissingArtifact(
   stop: HookEventParams,
 ): boolean {
   const text = replyText(stop, store, sessionId, startedAt);
-  if (!text || text.length > MAX_REPLY_LENGTH || !/https?:\/\//i.test(text)) return false;
+  if (!text || text.length > MAX_REPLY_LENGTH || !/https?:\/\/|<a\s/i.test(text)) return false;
   const below = store.descendantsOf(sessionId).map((child) => child.id);
   const listed = new Set<string>();
   for (const { url } of store.artifactsOf([sessionId, ...below])) {
-    if (url) listed.add(URL.parse(url)?.href ?? url);
+    if (url) listed.add(normalizedUrl(url) ?? url);
   }
   for (const { url: link, punctuated } of webLinks(text)) {
     if (!/^https?:\/\//i.test(link)) continue;
-    const url = URL.parse(link);
-    if (!url || listed.has(url.href)) continue;
-    if (punctuated && listedWithPunctuation(listed, url.href, punctuated)) continue;
+    const url = normalizedUrl(link);
+    if (!url || listed.has(url)) continue;
+    if (punctuated && listedWithPunctuation(listed, url, punctuated)) continue;
     return true;
   }
   return false;
