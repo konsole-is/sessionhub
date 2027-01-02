@@ -37,7 +37,7 @@ export function trayView(sessions: Session[] | null): TrayView {
       id,
       title,
       state: dotState(session),
-      ...(isDone(session) && review?.ended && { ended: review.ended }),
+      ...(!hasPrompt(session) && isDone(session) && review?.ended && { ended: review.ended }),
     };
   });
   return {

@@ -91,4 +91,19 @@ describe('trayView', () => {
       more: 0,
     });
   });
+
+  it('keeps the attention dot on a merged review until its question closes', () => {
+    const review = { ended: 'merged' } as Session['review'];
+    const asking = session({
+      state: 'idle',
+      review,
+      pendingQuestions: [
+        { id: 'q', groupId: 'g', title: 'Ready?', options: [], at: 1, status: 'terminal' },
+      ],
+    });
+    const [row] = trayView([asking]).rows;
+    expect(row?.state).toBe('needs_you');
+    expect(row).not.toHaveProperty('ended');
+    expect(trayView([{ ...asking, pendingQuestions: [] }]).rows[0]?.ended).toBe('merged');
+  });
 });
