@@ -841,14 +841,13 @@ export const isAutoreview = ({ permission }: Following) => permission === 'autor
 export function isFollowed(review: ReviewRecord): boolean {
   const { reviewedHead, endedAt, following } = review;
   if (endedAt !== null) return false;
-  const changed = following.headAt > 0 || following.retargetedAt !== undefined;
   return (
     reviewedHead !== null ||
     following.permission === 'without_review' ||
     isAutoreview(following) ||
     following.rounds.length > 0 ||
     following.approvals.length > 0 ||
-    (changed && ownApproval(review) !== null)
+    ownApproval(review) !== null
   );
 }
 

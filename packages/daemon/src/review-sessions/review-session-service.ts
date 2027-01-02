@@ -2107,8 +2107,8 @@ export class ReviewSessionService {
 
   /**
    * Sends one review of the pull request with every draft that is not outdated, and marks
-   * those drafts as submitted. Rejects with `outdated` if the head or base differs from the pins
-   * or an approval or new thread cannot be tied to the live diff. Rejects with `invalid` for
+   * those drafts as submitted. A stale head fails with `outdated`. Only replies to existing
+   * threads can go out without checking the base and live target. Rejects with `invalid` for
    * approval or change requests on the owner's own PR, any review of a merged or closed PR,
    * or a second Submit while one runs. Rejects with `pending_review` while the owner has a pending
    * review on the host. A failure changes no comment and no field of the review. A draft or a
@@ -2243,8 +2243,6 @@ export class ReviewSessionService {
     if (this.behindHead(review)) await this.moveNow(review);
     if (head !== review.head)
       throw new RpcError(`the pinned head is ${review.head}, not ${head}`, 'outdated');
-    if (base !== undefined && base !== review.base)
-      throw new RpcError(`the pinned base is ${review.base}, not ${base}`, 'outdated');
     // The body is the text that the owner saw, and a Submit clears both texts.
     if (
       (overall !== undefined && overall !== (review.overall?.body ?? null)) ||
@@ -2282,6 +2280,8 @@ export class ReviewSessionService {
     const text = typeof body === 'string' && body.trim() !== '';
     const repliesOnly =
       event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
+    if (!repliesOnly && base !== undefined && base !== review.base)
+      throw new RpcError(`the pinned base is ${review.base}, not ${base}`, 'outdated');
     const missingTarget =
       review.following.retargetedAt !== undefined &&
       (base === undefined || baseRefName === undefined);

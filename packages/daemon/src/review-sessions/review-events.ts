@@ -12,6 +12,7 @@ import {
   keyedComment,
   lastReviewAt,
   NO_ANSWER,
+  ownApproval,
   published,
   resolvedByReviewer,
   sameState,
@@ -168,7 +169,9 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
   const owed = review.following.owedSince !== null;
   if (before === null) {
     const since = reviewEvents(heardAtReview(review), review);
-    const isDue = owed || since.length > 0 || review.reviewedHead === null;
+    const changed = review.following.headAt > 0 || review.following.retargetedAt !== undefined;
+    const needsReview = review.reviewedHead === null && (changed || !ownApproval(review));
+    const isDue = owed || since.length > 0 || needsReview;
     return isDue ? [{ kind: 'first' }, ...since] : [];
   }
   const now = heardOf(review);

@@ -688,6 +688,43 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await turn()).toBe('approved');
   });
 
+  it.each(['thread', 'pull request'])(
+    'sends the agent a new author reply on the %s when the approval commit is unknown',
+    async (where) => {
+      await report();
+      const question = asked();
+      const approval = world.ownReview('R_1', 'APPROVED', world.env.repo.head, question.createdAt);
+      const snapshot = {
+        reviews: { nodes: [{ ...approval, commit: null }] },
+        reviewDecision: 'APPROVED',
+      };
+      const inline = where === 'thread';
+      await poll(inline ? [thread('T_1', [question])] : [], snapshot);
+      expect(world.sends()).toEqual([]);
+      expect(await turn()).toBe('approved');
+      const reply = comment('reply', world.author, 'Can I drop the fallback?');
+      const refresh = () =>
+        poll(inline ? [thread('T_1', [question, reply])] : [], {
+          ...snapshot,
+          ...(!inline && { comments: { totalCount: 1, nodes: [reply] } }),
+        });
+      await refresh();
+      expect(world.sends()).toHaveLength(1);
+      expect(world.sends()[0]).toContain(reply.body);
+      expect(await turn()).toBe('agent');
+      expect(await phases()).toContainEqual(['Review changes', 'doing']);
+      expect(world.record().reviewedHead).toBeNull();
+      await assess({
+        concerns: inline ? [decide('T_1')] : [],
+        outcome: 'approve',
+        reason: 'The fallback is optional.',
+      });
+      await refresh();
+      expect(world.sends()).toHaveLength(1);
+      expect(await turn()).toBe('approved');
+    },
+  );
+
   it.each(['push', 'retarget', 'push and retarget'])(
     'rechecks the diff after a %s when the host omits the approval commit',
     async (change) => {
@@ -2324,6 +2361,36 @@ describe('the phases of a review session', manyGitCommands, () => {
     });
     await expect(submit('develop')).resolves.toMatchObject({ submitted: 1 });
     expect(host.submitted).toHaveLength(1);
+  });
+
+  it('sends only replies from an older merge base after a retarget', async () => {
+    const { client, repo, host } = world.env;
+    const sessionId = world.session.id;
+    const threads = [thread('T_1', [asked()])];
+    const reviews = { nodes: [] };
+    const before = await poll(threads, { reviews });
+    await client.request('reviews.addDraft', {
+      sessionId,
+      replyTo: 'T_1',
+      body: 'Thanks for checking.',
+      origin: 'you',
+    });
+    const after = await poll(threads, { reviews, baseRefName: 'develop', baseRefOid: repo.head });
+    expect(after.base).not.toBe(before.base);
+    const submit = (body: string) =>
+      client.request('reviews.submit', {
+        sessionId,
+        event: 'comment',
+        body,
+        head: before.head,
+        base: before.base,
+        baseRefName: before.pullRequest.baseRefName,
+      });
+    await expect(submit('A review of the old diff.')).rejects.toMatchObject({ code: 'outdated' });
+    expect(host.submitted).toHaveLength(0);
+    await expect(submit('')).resolves.toMatchObject({ submitted: 1, reviewId: null });
+    expect(host.submitted[0]?.replies).toEqual([{ threadId: 'T_1', body: 'Thanks for checking.' }]);
+    expect(world.record().reviewedHead).toBeNull();
   });
 
   it('keeps approval open when the owner only replies after a retarget', async () => {

@@ -252,6 +252,13 @@ export class ReviewFollower {
     const runs = isAutoreview(following);
     const changed = await changesSinceReview(review);
     const events = reviewEvents(following.heard, review);
+    if (
+      following.heard &&
+      following.message === 0 &&
+      review.reviewedHead === null &&
+      ownApproval(review)
+    )
+      events.unshift({ kind: 'first' });
     const fresh = new Set(events.flatMap((event) => (event.kind === 'comment' ? event.id : [])));
     return reviewFollowMessage(
       {
