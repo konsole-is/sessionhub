@@ -19,12 +19,13 @@ interface Run {
   queue: PendingQuestion[];
   sent: Set<string>;
   skipped: Set<string>;
-  deferredSkips: { index: number; count: number; at: number }[];
+  deferredSkips: { index: number; count: number; at: number; output: number }[];
   closedAtOutput?: number;
   opening: boolean;
   waitingForPrompt?: boolean;
   navigating?: boolean;
   ownerQuestion?: string;
+  otherSelected?: string;
   editing: Set<string>;
   drafts: DraftTracker;
   input: number;
@@ -141,11 +142,20 @@ export class CodexPrompts {
     const focus = codexFocus(screen);
     if (!focus || focus === 'unknown') return run.navigating ? 'unknown' : focus;
     if (focus !== 'prompt' && focus.count !== run.queue.length) return 'unknown';
-    const active = focus === 'prompt' ? undefined : run.queue[focus.index]?.id;
+    const question = focus === 'prompt' ? undefined : run.queue[focus.index];
+    const active = question?.id;
     if (run.navigating && active !== run.ownerQuestion) return 'unknown';
     delete run.navigating;
     if (active) run.ownerQuestion = active;
     else delete run.ownerQuestion;
+    if (question && screen) {
+      const selected = screen.inverse.findLast((i) => screen.lines[i]?.startsWith('  › '));
+      if (selected !== undefined) {
+        if (screen.lines[selected] === '  › ' + (question.options.length + 1) + '. Other')
+          run.otherSelected = question.id;
+        else delete run.otherSelected;
+      }
+    }
     return focus;
   }
 
@@ -266,6 +276,8 @@ export class CodexPrompts {
     const live = this.options.host.liveScreen(run.terminal);
     const screen = live === 'redrawing' ? null : live;
     const position = codexFocus(screen);
+    const output = this.options.host.outputEnd(run.terminal);
+    if (run.closedAtOutput === output) return data === '\x1d';
     if (
       session &&
       (data === '\x1d' ||
@@ -283,12 +295,16 @@ export class CodexPrompts {
     ) {
       if (
         data === '\x1d' &&
-        run.closedAtOutput !== this.options.host.outputEnd(run.terminal) &&
         position.index >= 0 &&
         position.index < position.count &&
         position.count > run.queue.length
       ) {
-        run.deferredSkips.push({ ...position, at: Date.now() });
+        const previous = run.deferredSkips.at(-1);
+        const sameFrame = previous?.output === output;
+        const count = sameFrame ? previous.count - 1 : position.count;
+        const index = sameFrame ? Math.min(previous.index, count - 1) : position.index;
+        if (count > 0) run.deferredSkips.push({ index, count, at: Date.now(), output });
+        if (count === 1) run.closedAtOutput = output;
       }
       return true;
     }
@@ -335,8 +351,7 @@ export class CodexPrompts {
       submitted = Number(data) <= q.options.length;
       if (Number(data) === q.options.length + 1) run.editing.add(q.id);
     } else if (data === '\r' || data === KITTY_ENTER) {
-      const menu = codexMenu(screen, [q]);
-      submitted = !!menu && menu.selected !== null;
+      submitted = run.otherSelected !== q.id;
       if (!submitted) run.editing.add(q.id);
     }
     if (submitted) {

@@ -581,7 +581,16 @@ describe('pending Codex questions', manyGitCommands, () => {
 
   it.each(
     ['before', 'after'].flatMap((timing) =>
-      ['choice', 'redrawing', 'opening', 'text', 'Other'].map((answer) => ({ timing, answer })),
+      [
+        'choice',
+        'redrawing',
+        'opening',
+        'text',
+        'Other',
+        'Enter',
+        'clipped Enter',
+        'highlighted Other',
+      ].map((answer) => ({ timing, answer })),
     ),
   )(
     'skips the next question $timing redraw while the $answer answer is in flight',
@@ -602,8 +611,43 @@ describe('pending Codex questions', manyGitCommands, () => {
         });
         daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2D');
       }
-      if (answer === 'text' || answer === 'Other') {
+      if (answer.endsWith('Enter')) {
+        screen.mockReturnValue(
+          answer === 'Enter'
+            ? 'redrawing'
+            : {
+                ...menu,
+                lines: ['    2. B', '    3. Other', menu.lines.at(-1)!],
+                inverse: [],
+              },
+        );
+        daemon.sessions.ownerTypes(terminal.id, '\r');
+        await vi.waitFor(() => expect(write).toHaveBeenCalledWith(terminal.id, '\r'), waitTimeout);
+      } else if (answer === 'text' || answer.endsWith('Other')) {
         if (answer === 'Other') daemon.sessions.ownerTypes(terminal.id, '3');
+        if (answer === 'highlighted Other') {
+          screen.mockReturnValue({
+            ...menu,
+            lines: [
+              menu.lines[0]!,
+              '  1 of 2',
+              '  Pick one',
+              '',
+              '    1. A',
+              '    2. B',
+              '  › 3. Other',
+              menu.lines.at(-1)!,
+            ],
+            inverse: [6],
+          });
+          daemon.sessions.ownerTypes(terminal.id, '\r');
+          await vi.waitFor(
+            () => expect(write).toHaveBeenCalledWith(terminal.id, '\r'),
+            waitTimeout,
+          );
+          expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+          write.mockClear();
+        }
         screen.mockReturnValue({
           ...menu,
           lines: [menu.lines[0]!, '  1 of 2', '  Pick one', '', '  › ', menu.lines.at(-1)!],
@@ -692,4 +736,35 @@ describe('pending Codex questions', manyGitCommands, () => {
       expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '\x1b[1;2D');
     },
   );
+
+  it.each(['2', '\x1d'])('keeps a draft typed just after the last menu key %j', async (key) => {
+    const { id, terminal, ask, reply } = await setup();
+    daemon.sessions.setInbox(id, null);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, key);
+    daemon.sessions.ownerTypes(terminal.id, 'private draft');
+    if (key === '2') reply();
+    screen.mockReturnValue(null);
+    daemon.sessions.codexPrompts.poll();
+    expect(daemon.sessions.takesMessage(id, 'review')).toBe(false);
+  });
+
+  it('applies consecutive skips to a batch before its record and next frame arrive', async () => {
+    const { terminal, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...menu,
+      lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+    });
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const timestamp = new Date().toISOString();
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    screen.mockReturnValue(null);
+    ask('a', [question, question], 't', timestamp);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+  });
 });
