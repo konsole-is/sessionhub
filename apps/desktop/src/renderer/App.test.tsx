@@ -2243,6 +2243,17 @@ describe('App focus zones', () => {
     expect(zoneRing()).toHaveLength(0);
   });
 
+  it('shows the zone ring when a custom shortcut moves focus after a click', async () => {
+    setup(twoSessions, { ...liveTerminals(), 'config.get': configWithSingleKeys });
+    const agent = await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await user.keyboard('t');
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(agent);
+  });
+
   it('hides the zone ring on clicks until the keyboard moves focus again', async () => {
     setup(twoSessions, liveTerminals());
     await agentTextarea();
@@ -6657,6 +6668,20 @@ describe('App: starting a session', () => {
     expect(screen.getByRole('heading', { name: 'widgets-api' })).toBeInTheDocument();
     const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
     expect(sidebar.getAllByText('widgets-api')).toHaveLength(1);
+  });
+
+  it('keeps the zone ring hidden when a stray key precedes automatic terminal focus', async () => {
+    const { refresh, request } = startSetup(async () =>
+      session({ id: 's9', title: 'widgets-api' }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Open a repo/ }));
+    await user.click(await screen.findByRole('option', { name: /widgets-api/ }));
+    await refresh();
+    await screen.findByText('Session ready');
+    await user.keyboard('x{Shift}');
+    await expectTerminal(request, 2000);
+    expect(zoneRing()).toHaveLength(0);
   });
 
   it('keeps the session the owner chose during the logo animation', async () => {

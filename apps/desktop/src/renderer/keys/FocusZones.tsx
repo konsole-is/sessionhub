@@ -2,13 +2,16 @@ import {
   createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type RefObject,
 } from 'react';
+import { isTerminal, isTextField } from '../shortcuts.ts';
 import type { Move, Zone } from './focus-map.ts';
+import { matchShortcut, type ShortcutMap } from './shortcuts-map.ts';
 
 interface Entry {
   ref: RefObject<HTMLElement | null>;
@@ -106,11 +109,26 @@ const items = (element: HTMLElement) =>
     (item) => !item.closest('[hidden]'),
   );
 
+const navigationKeys = new Set([
+  'Tab',
+  'Enter',
+  'Escape',
+  ' ',
+  'ArrowLeft',
+  'ArrowRight',
+  'ArrowUp',
+  'ArrowDown',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
 /**
  * When the keyboard moves focus, the registry marks the innermost zone with
  * `data-zone-focused` for the focus ring. A pointer press hides the ring even if focus stays put.
  */
-export function useZoneRegistry(): ZoneRegistry {
+export function useZoneRegistry(shortcuts?: ShortcutMap): ZoneRegistry {
   const entries = useRef(new Map<string, { zone: Zone; entry: Entry }>());
   // The element, because the number of a row changes when a row above it goes away.
   const lastShell = useRef<HTMLElement | null>(null);
@@ -164,6 +182,17 @@ export function useZoneRegistry(): ZoneRegistry {
     };
   }, []);
 
+  const isNavigation = useEffectEvent((event: KeyboardEvent) => {
+    if (event.isComposing) return false;
+    if (event.key === 'Tab' && event.ctrlKey) return true;
+    const shortcut = shortcuts && matchShortcut(shortcuts, event);
+    if (shortcut && !shortcut.startsWith('letter')) return true;
+    if (isTerminal(event.target)) return false;
+    if (isTextField(event.target))
+      return event.key === 'Tab' || event.key === 'Enter' || event.key === 'Escape';
+    return !!shortcut || navigationKeys.has(event.key);
+  });
+
   // The session switcher stops Ctrl+Tab in a window capture listener it adds in useEffect.
   useLayoutEffect(() => {
     let keyboard = false;
@@ -174,8 +203,8 @@ export function useZoneRegistry(): ZoneRegistry {
       element?.setAttribute('data-zone-focused', '');
       marked = element;
     };
-    const onKeyDown = () => {
-      keyboard = true;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!keyboard && isNavigation(event)) keyboard = true;
     };
     const hideRing = () => {
       keyboard = false;
