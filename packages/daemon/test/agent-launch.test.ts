@@ -30,6 +30,7 @@ import { readProcesses } from '../src/pty/background-commands.ts';
 import { TerminalHost } from '../src/pty/terminal-host.ts';
 import * as folderUse from '../src/worktrees/folders-in-use.ts';
 import { slashed, windowsLacks } from '../../../test/platform.ts';
+import { manyGitCommands } from '../../../test/timeouts.ts';
 import { writeProgram } from './fake-program.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
 import { fakeAgent, fakeAgentCommand, fakeCodex, oneLine, sessionRecord } from './helpers.ts';
@@ -867,6 +868,39 @@ describe('starting agents and typing to them', () => {
         await expect(remove()).rejects.toThrow(/uncommitted/);
         expect(readFileSync(join(path, 'draft'), 'utf8')).toBe('keep');
       });
+
+      it(
+        'keeps a merged Gemini worktree when tasks resume after a bulk scan',
+        manyGitCommands,
+        async () => {
+          const { id, cwd, status } = await geminiWorktree();
+          await status(0);
+          await git(repo, ['remote', 'add', 'origin', 'https://github.com/acme/widgets.git']);
+          const url = 'https://github.com/acme/widgets/pull/5';
+          const pr = daemon.store.addArtifact(id, { kind: 'pr', title: 'Export', url });
+          const headRefName = (await git(cwd, ['branch', '--show-current'])).trim();
+          const headRefOid = (await git(cwd, ['rev-parse', 'HEAD'])).trim();
+          daemon.store.setPullRequest(
+            pr.id,
+            'Export',
+            prRead({ state: 'MERGED', headRefName, headRefOid }).status,
+          );
+          conversation({ agent_state: 'working' });
+          await daemon.sessions.archive(id, 'archive');
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+
+          conversation();
+          const selection = await client.request('worktrees.checkArchived', { sessionId: id });
+          expect(selection).toMatchObject({ eligible: true, pullRequest: url });
+          conversation({ task_count: 1 });
+          const result = await client.request('worktrees.removeArchived', { selection });
+          expect(result).toMatchObject({
+            removed: false,
+            reason: 'A session or program uses this folder.',
+          });
+          expect(existsSync(join(cwd, '.git'))).toBe(true);
+        },
+      );
 
       it('keeps a Gemini worktree if work resumes between Stop and automatic removal', async () => {
         const { id, cwd, status } = await geminiWorktree();

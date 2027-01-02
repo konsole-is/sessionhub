@@ -1,4 +1,5 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
   existsSync,
   mkdirSync,
@@ -512,6 +513,32 @@ describe('worktrees of archived sessions', () => {
       expect((await client.request('worktrees.checkArchived', { sessionId: id })).eligible).toBe(
         false,
       );
+    });
+
+    it('keeps a merged worktree while a process works in a subfolder', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const child = spawn(
+        process.execPath,
+        ['-e', 'process.stdin.resume(); console.log("ready")'],
+        {
+          cwd: join(path, 'dist'),
+        },
+      );
+      const check = () => client.request('worktrees.checkArchived', { sessionId: id });
+      try {
+        await once(child.stdout, 'data');
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(join(path, 'restore.go'))).toBe(true);
+        expect(await check()).toMatchObject({
+          eligible: false,
+          reason: 'A session or program uses this folder.',
+        });
+      } finally {
+        const closed = once(child, 'close');
+        child.kill();
+        await closed;
+      }
+      expect((await check()).eligible).toBe(true);
     });
 
     it('keeps the checkout until Archive can identify a live terminal after a failed PID read', async () => {
