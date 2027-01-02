@@ -3845,6 +3845,7 @@ export class SessionService {
       beforeSubmit,
       onInboxRejected,
       returnOnInboxRejection,
+      projectNote,
       inboxOnly,
       onSubmitted,
       onUnconfirmed,
@@ -3853,6 +3854,7 @@ export class SessionService {
   ): Promise<boolean> {
     const due = () => !signal?.aborted && (ready?.() ?? true);
     let failed: AgentInbox | undefined;
+    let retriedAnswer = false;
     for (;;) {
       if (signal?.aborted) return false;
       const inbox = this.inboxes.get(terminalId);
@@ -3898,6 +3900,12 @@ export class SessionService {
         }
         onInboxRejected?.();
         if (this.stopping || returnOnInboxRejection) return false;
+        // A resumed Codex needs a queued message to start its first hook.
+        if (!retriedAnswer && this.queueOpen(sessionId) && projectNote?.()?.decisionAnswer) {
+          retriedAnswer = true;
+          await pause(RESUME_CHECK_MS);
+          continue;
+        }
       }
       failed = inbox;
       // Before the first hook, a login or trust dialog can be open that no event tells of.

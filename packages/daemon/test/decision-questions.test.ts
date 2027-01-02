@@ -243,4 +243,33 @@ describe('decision approval', manyGitCommands, () => {
       await client.request('projects.delete', { projectId });
     }
   });
+
+  it.each(['refused', 'unconfirmed'])(
+    'retries only a refused Codex approval before the first hook (%s)',
+    async (result) => {
+      const { projectId, ask, stop, current, accept } = await propose();
+      try {
+        daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+        await ask();
+        await stop();
+        await restartDaemon();
+        const { id } = current();
+        await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(id));
+        const send = vi.fn(async (_text: string) => true);
+        if (result === 'refused') send.mockResolvedValueOnce(false);
+        else send.mockRejectedValueOnce(new Error('Lost receipt'));
+        daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+        expect(daemon.sessions.queueOpen(id)).toBe(true);
+        const delivery = vi.spyOn(daemon.sessions, 'deliverToAgent');
+        await accept();
+        await waitFor(() => send.mock.calls.length > 0);
+        expect(await delivery.mock.results[0]!.value).toBe(result === 'refused');
+        expect(send).toHaveBeenCalledTimes(result === 'refused' ? 2 : 1);
+        const [changeId] = daemon.projects.updates.unread(id);
+        expect(send.mock.calls.at(-1)![0]).toContain(`read_change({change_id: "${changeId}"})`);
+      } finally {
+        await client.request('projects.delete', { projectId });
+      }
+    },
+  );
 });
