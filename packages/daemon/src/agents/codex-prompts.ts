@@ -331,11 +331,13 @@ export class CodexPrompts {
     let submitted = false;
     if (!q.options.length || run.editing.has(q.id)) {
       submitted = run.drafts.typed(q.id, data);
-    } else if (data === '\r' || data === KITTY_ENTER || /^[1-9]$/.test(data)) {
+    } else if (/^[1-9]$/.test(data)) {
+      submitted = Number(data) <= q.options.length;
+      if (Number(data) === q.options.length + 1) run.editing.add(q.id);
+    } else if (data === '\r' || data === KITTY_ENTER) {
       const menu = codexMenu(screen, [q]);
-      if (!menu || menu.selected === null || data === String(q.options.length + 1))
-        run.editing.add(q.id);
-      else submitted = data === '\r' || data === KITTY_ENTER || Number(data) <= q.options.length;
+      submitted = !!menu && menu.selected !== null;
+      if (!submitted) run.editing.add(q.id);
     }
     if (submitted) {
       run.sent.add(q.id);

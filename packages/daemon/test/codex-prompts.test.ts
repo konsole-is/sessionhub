@@ -581,7 +581,7 @@ describe('pending Codex questions', manyGitCommands, () => {
 
   it.each(
     ['before', 'after'].flatMap((timing) =>
-      ['choice', 'text', 'Other'].map((answer) => ({ timing, answer })),
+      ['choice', 'redrawing', 'opening', 'text', 'Other'].map((answer) => ({ timing, answer })),
     ),
   )(
     'skips the next question $timing redraw while the $answer answer is in flight',
@@ -594,8 +594,15 @@ describe('pending Codex questions', manyGitCommands, () => {
       const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
       ask('a', [answer === 'text' ? { title: question.title } : question, { title: 'What next?' }]);
       daemon.sessions.codexPrompts.poll();
-      if (answer === 'choice') daemon.sessions.ownerTypes(terminal.id, '2');
-      else {
+      if (answer === 'redrawing') screen.mockReturnValue('redrawing');
+      if (answer === 'opening') {
+        screen.mockReturnValue({
+          ...collapsed,
+          lines: collapsed.lines.map((s, i) => (i === 1 ? '  ? 2 questions' : s)),
+        });
+        daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2D');
+      }
+      if (answer === 'text' || answer === 'Other') {
         if (answer === 'Other') daemon.sessions.ownerTypes(terminal.id, '3');
         screen.mockReturnValue({
           ...menu,
@@ -605,7 +612,7 @@ describe('pending Codex questions', manyGitCommands, () => {
         daemon.sessions.ownerTypes(terminal.id, 'custom answer');
         daemon.sessions.ownerTypes(terminal.id, '\r');
         await vi.waitFor(() => expect(write).toHaveBeenCalledWith(terminal.id, '\r'), waitTimeout);
-      }
+      } else daemon.sessions.ownerTypes(terminal.id, '2');
       if (timing === 'after')
         screen.mockReturnValue({
           ...menu,
@@ -662,4 +669,27 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(await sent).toBe(true);
     expect(write.mock.calls.map(([, s]) => s)).toEqual(['queued comment', '\r']);
   });
+
+  it.each(['terminal', 'thread'])(
+    'rejects the same visible menu on a replacement %s',
+    async (replaced) => {
+      const { id, terminal, ask, shown, choose } = await setup();
+      vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(collapsed);
+      const generation = daemon.host.generationOf(terminal.id)!;
+      const write = vi.spyOn(daemon.host, 'write').mockImplementation((_, data) => {
+        if (data !== '\x1b[1;2D') return;
+        screen.mockReturnValue(menu);
+        if (replaced === 'thread') daemon.store.updateSession(id, { agentSessionId: 'new' });
+        else vi.spyOn(daemon.host, 'generationOf').mockReturnValue(generation + 1);
+      });
+      ask();
+      daemon.sessions.codexPrompts.poll();
+      const q = shown().pendingQuestions![0]!;
+      expect(await choose(q.id)).toBe(false);
+      expect(shown().pendingQuestions).toBeUndefined();
+      expect(await choose(q.id)).toBe(false);
+      expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '\x1b[1;2D');
+    },
+  );
 });
