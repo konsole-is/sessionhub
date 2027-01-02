@@ -1465,6 +1465,7 @@ export type ApprovalWait =
   | 'ended'
   /** An approval of the owner counts already. */
   | 'approved'
+  | 'verifying'
   | 'confirming'
   /** The owner did not submit a review. */
   | 'review'

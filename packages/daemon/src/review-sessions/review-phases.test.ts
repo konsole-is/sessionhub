@@ -241,6 +241,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       await assess({ outcome: 'approve', reason: 'The reply looks good.' });
       expect(await turn()).toBe('author');
       expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+      expect((await world.view()).approval?.waitsOn).toBe('author');
       expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe('next');
       const confirmed = { ...world.ownReviews().at(-1)!, body: 'Handle empty rows.' };
       await poll([], { headRefOid, comments, reviews: { nodes: [earlier, confirmed] } });
@@ -657,6 +658,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(world.record().reviewedHead).toBeNull();
     expect((await world.view()).approval?.waitsOn).toBe('approved');
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+    expect(await turn()).toBe('approved');
   });
 
   it.each(['push', 'retarget', 'push and retarget'])(
@@ -953,6 +955,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
         expect(step().state).not.toBe('done');
         expect(await turn()).not.toBe('approved');
+        expect((await world.view()).approval?.waitsOn).not.toBe('approved');
         await poll([], { ...closePullRequest('CLOSED'), reviews });
         await status();
         expect(step().state).toBe('waiting');
@@ -964,6 +967,30 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(await turn()).toBe('approved');
     },
   );
+
+  it('waits for confirmation again when a poll omits a counted automatic approval', async () => {
+    const { client, daemon, host } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const before = { reviews: { nodes: world.ownReviews() } };
+    await poll([], before);
+    await client.request('reviews.setPermission', { sessionId, permission: 'after_review' });
+    await assess({ outcome: 'approve', reason: 'Everything is settled.' });
+    await daemon.reviewApprover.run(sessionId);
+    const confirmed = async () => {
+      await poll([]);
+      expect(await turn()).toBe('approved');
+      expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+      expect((await world.view()).approval?.waitsOn).toBe('approved');
+    };
+    await confirmed();
+    await poll([], before);
+    expect(await turn()).not.toBe('approved');
+    expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'doing']);
+    expect((await world.view()).approval?.waitsOn).toBe('confirming');
+    await confirmed();
+    expect(host.submitted).toHaveLength(1);
+  });
 
   it('drops a dismissed automatic approval before counting a later browser approval', async () => {
     const { client, daemon, repo } = world.env;
@@ -1057,6 +1084,8 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
     await poll([], { reviews, reviewDecision: 'REVIEW_REQUIRED' });
     expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+    expect(await turn()).not.toBe('approved');
+    expect((await world.view()).approval?.waitsOn).not.toBe('approved');
   });
 
   it('shows new feedback sent after Sessionhub approved a review', async () => {
@@ -3510,6 +3539,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       await status();
       expect(step().state).toBe('next');
       expect(await turn()).toBe('verifying');
+      expect((await world.view()).approval?.waitsOn).toBe('verifying');
       expect(world.record().hostData.openTarget?.mergeBase).toBeNull();
       await poll([], { ...missing, baseRefOid: target === 'same' ? repo.baseTip : repo.head });
       if (target === 'moved') {

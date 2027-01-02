@@ -52,6 +52,8 @@ function waitText(view: ReviewView, agent: string, wait: ApprovalWait | null): s
       return 'GitHub refused it';
     case 'permission':
       return 'Ready to approve';
+    case 'verifying':
+      return 'Waiting to verify the pull request target';
     case 'confirming':
       return 'Waiting for GitHub to confirm approval';
     case 'approved':

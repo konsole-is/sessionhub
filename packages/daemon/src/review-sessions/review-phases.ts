@@ -49,29 +49,29 @@ function pendingSubmission(review: ReviewRecord) {
   return submitted.event;
 }
 
-export function approvalStatus(review: ReviewRecord, moment: Moment) {
+function submissionStatus(review: ReviewRecord, moment: Moment) {
+  const submitted = pendingSubmission(review);
   const wait = approvalWait(review, moment);
+  if (wait === 'approved' && submitted && submitted !== 'approve')
+    return { submitted, wait: 'author' as const };
+  return { submitted, wait };
+}
+
+export function approvalStatus(review: ReviewRecord, moment: Moment) {
+  const { submitted, wait } = submissionStatus(review, moment);
   if (wait === 'ended' || wait === 'own') return wait;
-  if (pendingSubmission(review) === 'approve') return 'confirming';
-  if (
-    wait === 'approved' &&
-    review.following.approvedDiff?.unconfirmed &&
-    !confirmedApproval(review)
-  )
+  if (needsTargetCheck(review)) return 'verifying';
+  if (submitted === 'approve' || (wait === 'approved' && !confirmedApproval(review)))
     return 'confirming';
   return wait;
 }
 
 function reviewDecision(review: ReviewRecord, moment: Moment) {
-  const submitted = pendingSubmission(review);
+  const { submitted, wait } = submissionStatus(review, moment);
   const { assessment } = review.following;
   const pending =
     submitted === 'approve' && assessment && assessment.outcome !== 'approve' ? null : submitted;
-  const wait = approvalWait(review, moment);
-  if (
-    wait === 'approved' &&
-    (pending ? pending !== 'approve' : feedbackAfterApproval(review, moment))
-  )
+  if (wait === 'approved' && !pending && feedbackAfterApproval(review, moment))
     return { pending, wait: 'author' as const };
   return { pending, wait };
 }
@@ -93,18 +93,19 @@ export function reviewTurn(
 ): ReviewTurn | undefined {
   if (moment.handoff === 'answer') return undefined;
   if (review.endedAt === null && needsTargetCheck(review)) return 'verifying';
-  if (!isFollowed(review)) return undefined;
+  const followed = isFollowed(review);
   // An open concern or an earlier approval can hide a change that the agent still has to check.
   if (
-    wait === 'agent' ||
-    wait === 'stopped' ||
-    review.following.owedSince !== null ||
-    reviewEvents(review.following.heard, review).length > 0
+    followed &&
+    (wait === 'agent' ||
+      wait === 'stopped' ||
+      review.following.owedSince !== null ||
+      reviewEvents(review.following.heard, review).length > 0)
   )
     return moment.agentRuns ? 'agent' : 'stopped';
   if (pending === 'approve' || wait === 'own') return undefined;
   if (wait === 'approved') return confirmedApproval(review) ? 'approved' : undefined;
-  return 'author';
+  return followed ? 'author' : undefined;
 }
 
 const firstReview = 'Review the pull request';
