@@ -46,7 +46,7 @@ import type {
 } from '@sessionhub/protocol';
 import type { ProjectEvent, ProjectEventBody, ProjectState } from '../projects/project-events.ts';
 import type { ConcernMarks } from '../review-sessions/concerns.ts';
-import { NOT_FOLLOWED, type Following } from '../review-sessions/following.ts';
+import { NOT_FOLLOWED, reviewsByClosure, type Following } from '../review-sessions/following.ts';
 import { json, type Database } from './db.ts';
 import { TableCache, type RowSource } from './table-cache.ts';
 
@@ -446,9 +446,7 @@ function toReview(row: Row): ReviewRecord {
     reviewedHead &&
     reviewedBase &&
     reviewedBaseRef &&
-    review.hostData.sentReviews.some(
-      ({ id, state }) => id === coveredReview && state === 'approved',
-    )
+    reviewsByClosure(review).some(({ id, state }) => id === coveredReview && state === 'approved')
   )
     following.approvedDiff = {
       reviewId: coveredReview,

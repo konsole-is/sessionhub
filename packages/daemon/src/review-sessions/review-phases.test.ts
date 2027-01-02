@@ -2470,7 +2470,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       await report();
       expect(approval().state).toBe('waiting');
       expect((await phases()).flat()).not.toContain('Approve the pull request');
-      const later = world.ownReview('R_2', 'APPROVED', headRefOid, new Date().toISOString());
+      const later = world.ownReview('R_2', 'APPROVED', headRefOid, closed.closedAt);
       world.answer([], {
         ...closed,
         reviews: { nodes: [earlier, later] },
@@ -3265,17 +3265,71 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['CLOSED', 'MERGED'])(
+    'counts only approvals submitted by the time the pull request was %s',
+    async (state) => {
+      const { client, daemon, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const closed = closePullRequest(state);
+      const after = new Date(Date.parse(closed.closedAt) + 1000).toISOString();
+      const late = world.ownReview('late', 'APPROVED', repo.head, after);
+      await poll([], { ...closed, reviews: { nodes: [late] } });
+      await status();
+      expect(step().state).toBe('waiting');
+      expect(world.record().following.approvedDiff).toBeUndefined();
+      expect((await world.view()).host!.sentReviews.at(-1)?.id).toBe(late.id);
+
+      const onTime = world.ownReview('on-time', 'APPROVED', repo.head, closed.closedAt);
+      world.answer([], { ...closed, reviews: { nodes: [onTime, late] } });
+      await daemon.reviewPoller.read(sessionId);
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('done');
+      expect(world.record().following.approvedDiff?.reviewId).toBe(onTime.id);
+
+      const dismissed = { ...onTime, state: 'DISMISSED', lastEditedAt: after };
+      world.answer([], { ...closed, reviews: { nodes: [dismissed, late] } });
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(step().state).toBe('waiting');
+    },
+  );
+
+  it('does not restore a post-closure approval from an older review record', async () => {
+    const { daemon, repo } = world.env;
+    const closed = closePullRequest('CLOSED');
+    const after = new Date(Date.parse(closed.closedAt) + 1000).toISOString();
+    const late = world.ownReview('late', 'APPROVED', repo.head, after);
+    await poll([], { ...closed, reviews: { nodes: [late] } });
+    const { sessionId, head, base, baseRefName, following } = world.record();
+    delete following.approvedDiff;
+    daemon.store.updateReview(sessionId, {
+      coveredReview: late.id,
+      reviewedHead: head,
+      reviewedBase: base,
+      following: { ...following, reviewedBaseRef: baseRefName },
+    });
+    expect(world.record().following.approvedDiff).toBeUndefined();
+  });
+
   it('preserves a verified head only for the same closure and restarts the polling window', async () => {
     const { daemon, repo } = world.env;
     const id = world.session.id;
     await report();
+    const closedAt = Date.now() - 86400000;
+    const submittedAt = new Date(closedAt - 1000).toISOString();
     const reviews = {
-      nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())],
+      nodes: [world.ownReview('R_1', 'APPROVED', repo.head, submittedAt)],
     };
     const first = {
       reviews,
       state: 'CLOSED',
-      closedAt: new Date(Date.now() - 86400000).toISOString(),
+      closedAt: new Date(closedAt).toISOString(),
     };
     await poll([], first);
     expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
@@ -3531,8 +3585,8 @@ describe('the phases of a review session', manyGitCommands, () => {
     const { daemon, repo } = world.env;
     await report();
     const merged = {
-      ...closePullRequest('MERGED'),
       reviews: { nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())] },
+      ...closePullRequest('MERGED'),
     };
     await poll([], { ...merged, mergeCommit: null });
     expect(world.record().reviewedHead).toBe(repo.head);
@@ -3741,7 +3795,8 @@ describe('the phases of a review session', manyGitCommands, () => {
         expect(await turn()).toBe('agent');
         await assess({ outcome: 'approve', reason: 'The change also works on develop.' });
       }
-      await poll([], { baseRefName, reviews, state: 'CLOSED', closedAt: new Date().toISOString() });
+      const closedAt = new Date(Math.max(Date.now(), at + 1000)).toISOString();
+      await poll([], { baseRefName, reviews, state: 'CLOSED', closedAt });
       await status();
       expect(step().state).toBe(when === 'before' || when === 'at closure' ? 'waiting' : 'done');
     },

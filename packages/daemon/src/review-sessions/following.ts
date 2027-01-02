@@ -444,6 +444,12 @@ export function editsAtClosure(
   return additions ?? prior;
 }
 
+/** All reviews while open, then only those submitted by closure, including later dismissals. */
+export function reviewsByClosure(review: ReviewRecord, reviews = review.hostData.sentReviews) {
+  const at = review.hostData.closedAt ?? review.endedAt;
+  return at === null ? reviews : reviews.filter(({ submittedAt }) => submittedAt <= at);
+}
+
 /** Limit feedback to the closed discussion without hiding later activity in the review view. */
 export function discussionAtClosure(review: ReviewRecord): ReviewRecord {
   const { hostData, following } = review;
@@ -453,10 +459,7 @@ export function discussionAtClosure(review: ReviewRecord): ReviewRecord {
   const before = <T extends HostComment | HostReview>(entries: T[]): T[] => {
     return entries.flatMap((entry) => {
       const submitted = 'submittedAt' in entry ? entry.submittedAt : shownAt(entry);
-      if (submitted > at) {
-        if ('state' in entry && entry.state !== 'commented') return [{ ...entry, body: '' }];
-        return [];
-      }
+      if (submitted > at) return [];
       if ((entry.editedAt ?? 0) <= at) return [entry];
       const original = originals?.[entry.id];
       if (original) return [{ ...entry, body: original.body, editedAt: original.editedAt }];

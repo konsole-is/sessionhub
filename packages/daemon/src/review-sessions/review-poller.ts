@@ -14,7 +14,13 @@ import { approvalsAfter } from './approval.ts';
 import type { AutomaticReviewer } from './automatic-review.ts';
 import { marksAfterRead, resolvedThreadsAfter, withReopened } from './concerns.ts';
 import { withFoundUpdates } from './author-update.ts';
-import { afterReview, editsAtClosure, isOwnAutoreview, type Following } from './following.ts';
+import {
+  afterReview,
+  editsAtClosure,
+  isOwnAutoreview,
+  reviewsByClosure,
+  type Following,
+} from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
 import { withRoundPoints } from './points.ts';
@@ -384,7 +390,6 @@ export class ReviewPoller {
   ): Promise<void> {
     const { detail } = read;
     const { sessionId } = review;
-    const listed = detail.viewerReviews ?? [];
     const open = detail.state === 'open' || detail.state === 'draft';
     const baseTip = commit(detail.baseRefOid);
     const merge = detail.state === 'merged' ? commit(read.status.mergeCommitOid) : null;
@@ -392,14 +397,16 @@ export class ReviewPoller {
     const at = Date.now();
     const snapshot = await this.captureTarget(sessionId, start, detail, reportedHead, baseTip, at);
     if (!snapshot) return;
+    const sentReviews = detail.viewerReviews ?? [];
+    const listed = reviewsByClosure(snapshot, sentReviews);
     const closure = open ? undefined : snapshot.hostData.baseAtClosure;
     const head = closure ? commit(snapshot.hostData.headRefOid) : reportedHead;
     const tip = closure ? commit(closure.tip) : baseTip;
     const baseRefName = closure?.name ?? detail.baseRefName;
     const observed = observedTarget(closure ?? snapshot.hostData.openTarget, baseRefName, tip, at);
-    const newest = newestReview(snapshot, read);
+    const newest = newestReview(snapshot, listed);
     const reviewed = commit(newest?.commitOid);
-    const newReview = reviewed !== null && hasNewReview(snapshot, read, viewer);
+    const newReview = reviewed !== null && hasNewReview(snapshot, read, viewer, listed);
     // After a merge, the base branch holds the pull request, so its tip gives no merge base.
     const reviewTip = newReview && detail.state !== 'merged' ? tip : null;
     const checkApproval =
@@ -407,7 +414,7 @@ export class ReviewPoller {
       !closure.mergeBase &&
       !snapshot.isOwn &&
       head &&
-      [...listed, ...snapshot.hostData.sentReviews].some(({ state }) => state === 'approved');
+      [...listed, ...reviewsByClosure(snapshot)].some(({ state }) => state === 'approved');
     const closingTarget = detail.state === 'merged' ? merge : tip;
     const wanted = checkApproval ? closingTarget : open && head === snapshot.head ? tip : reviewTip;
     const commits = wanted ? [wanted] : [];
@@ -475,7 +482,7 @@ export class ReviewPoller {
         reviews: detail.reviews.filter(
           ({ author, state }) => author.login !== viewer && state !== 'pending',
         ),
-        sentReviews: listed,
+        sentReviews,
         ...(current.isOwn &&
           detail.reviewDecision === 'changes_requested' && { changesRequested: true }),
         reviewRequest: detail.viewerReviewRequest ?? null,
@@ -521,7 +528,8 @@ export class ReviewPoller {
       }
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
-      const isNew = readIsNewer && newReview && !waits && hasNewReview(current, read, viewer);
+      const isNew =
+        readIsNewer && newReview && !waits && hasNewReview(current, read, viewer, listed);
       if (isNew && reviewed !== current.reviewedHead) patch.reviewedHead = reviewed;
       if (isNew && fetched)
         await this.reviews
@@ -610,7 +618,7 @@ export class ReviewPoller {
         covered &&
         current.following.emptyReviewId !== covered &&
         knownDiffReview(current) &&
-        !listed.some(({ id }) => id === covered)
+        !sentReviews.some(({ id }) => id === covered)
       ) {
         patch.following = {
           ...(patch.following ?? this.followingOf(sessionId)),
@@ -658,7 +666,9 @@ export class ReviewPoller {
         submitted &&
         (isNew ||
           covered === null ||
-          read.viewerReviewIds.includes(submitted.id) ||
+          (!open && submitted.event === 'approve'
+            ? listed.some(({ id }) => id === submitted.id)
+            : read.viewerReviewIds.includes(submitted.id)) ||
           (patch.following ?? current.following).approvals.some(
             ({ reviewId, supersedes }) => supersedes === submitted.id && listsApproval(reviewId),
           ))
@@ -937,19 +947,14 @@ const automaticReviews = ({ following }: ReviewRecord, listed: HostReview[]) => 
   rounds: roundsAfter(following.rounds, listed),
 });
 
-/** The newest review in the read `read` that the owner sent, and not sessionhub on its own. */
-function newestReview(review: ReviewRecord, { detail }: PullRequestSnapshot) {
+/** The newest review the owner sent manually. */
+function newestReview(review: ReviewRecord, listed: HostReview[]) {
   if (isOwnAutoreview(review)) return undefined;
-  const listed = detail.viewerReviews ?? [];
   const { approvals, reminders, rounds } = automaticReviews(review, listed);
   const automatic = new Set(
     [...approvals, ...reminders, ...rounds].map(({ reviewId }) => reviewId),
   );
-  const closedAt = review.hostData.closedAt ?? review.endedAt;
-  return listed.findLast(
-    ({ id, state, submittedAt }) =>
-      !automatic.has(id) && (state !== 'commented' || closedAt === null || submittedAt <= closedAt),
-  );
+  return listed.findLast(({ id }) => !automatic.has(id));
 }
 
 /**
@@ -960,8 +965,9 @@ function hasNewReview(
   review: ReviewRecord,
   read: PullRequestSnapshot,
   viewer: string | null,
+  listed: HostReview[],
 ): boolean {
-  const newest = newestReview(review, read);
+  const newest = newestReview(review, listed);
   if (!newest) return false;
   const covered = coveredBy(review, viewer);
   if (covered === null || coversOnlyReply(review, read)) return true;
