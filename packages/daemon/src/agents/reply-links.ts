@@ -8,19 +8,21 @@ function replyText(stop: HookEventParams, store: Store, sessionId: string, start
   if (typeof text === 'string') return text;
   const file = store.getSession(sessionId)?.transcriptPath;
   if (!file) return;
-  const last = transcriptEntries(file, undefined, stop.agent).at(-1);
+  const last = transcriptEntries(file, undefined, stop.agent, 'afterLastTool').at(-1);
   if (last?.role === 'assistant' && last.at >= startedAt && last.at <= stop.at) return last.text;
 }
 
 // In "(https://example.org/page(v2))." only the outer pair belongs to the sentence.
 function proseUrl(value: string) {
-  let open = 0;
+  const closers: string[] = [];
   for (let i = 0; i < value.length; i++) {
-    if (value[i] === '(') open++;
-    if (value[i] === ')' && open-- === 0) return value.slice(0, i);
+    const char = value[i]!;
+    const open = '([{'.indexOf(char);
+    if (open !== -1) closers.push(')]}'[open]!);
+    else if (')]}'.includes(char) && closers.pop() !== char) return value.slice(0, i);
   }
   let end = value.length;
-  while (end && '.,;:!?'.includes(value[end - 1]!)) end--;
+  while (end && ".,;:!?'".includes(value[end - 1]!)) end--;
   return value.slice(0, end);
 }
 
@@ -41,7 +43,7 @@ function webLinks(text: string) {
       references.add(node.identifier);
     else if (node.type === 'inlineCode' && !/\s/.test(node.value)) add(node.value);
     else if (node.type === 'text') {
-      for (const [url] of node.value.matchAll(/\bhttps?:\/\/[^\s<>"`]+/gi)) add(proseUrl(url));
+      for (const [url] of node.value.matchAll(/\bhttps?:\/\/[^\s<>"`|“”‘’]+/gi)) add(proseUrl(url));
     } else if ('children' in node) node.children.forEach(visit);
   }
   fromMarkdown(text).children.forEach(visit);

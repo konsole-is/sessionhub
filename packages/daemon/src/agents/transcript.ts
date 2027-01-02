@@ -208,6 +208,17 @@ function rolloutMessage(entry: RawEntry): TranscriptEntry | null {
   return null;
 }
 
+function toolEntry(entry: RawEntry, agent: string): boolean {
+  if (agent === 'gemini') return entry.type === 'TOOL_RESULT' || entry.type === 'TOOL_CALL';
+  if (agent === 'codex')
+    return entry.type === 'response_item' && /_call(_output)?$/.test(entry.payload?.type ?? '');
+  const content = entry.message?.content;
+  return (
+    Array.isArray(content) &&
+    content.some((part) => part?.type === 'tool_use' || part?.type === 'tool_result')
+  );
+}
+
 /**
  * Lists the text messages of the user and the agent in a transcript (JSON
  * lines), in the order of the file, without entries marked `isMeta`, except the messages that
@@ -217,6 +228,7 @@ export function transcriptEntries(
   file: string,
   tailBytes = 512_000,
   agent = 'claude',
+  scope: 'all' | 'afterLastTool' = 'all',
 ): TranscriptEntry[] {
   const raw = readTail(file, tailBytes);
   if (raw === null) return [];
@@ -231,6 +243,11 @@ export function transcriptEntries(
       continue;
     }
     if (!entry || typeof entry !== 'object') continue;
+    if (scope === 'afterLastTool' && toolEntry(entry, agent)) {
+      entries.length = 0;
+      seen.clear();
+      continue;
+    }
     if (agent === 'gemini') {
       const message = geminiMessage(entry);
       if (message) entries.push(message);

@@ -509,7 +509,7 @@ export class TurnReports {
     const { store } = this.options;
     if (stop && store && hasMissingArtifact(store, sessionId, turn.startedAt, stop))
       reasons.push(
-        'Your reply contains links missing from Artifacts. Use add_artifact for each result you want the owner to see. Skip incidental references. If you want review now, call show_artifacts once with the whole review set.',
+        'Your reply contains links missing from Artifacts. Use add_artifact for each result you want the owner to see. Skip incidental references. If you want review now, call show_artifacts once with up to ten items. Wait for a reply before showing more.',
       );
     if (!this.ends.has(sessionId)) reasons.push(`Call end_turn last: ${END_TURN_CHOICES}`);
     if (reasons.length === 0) return null;

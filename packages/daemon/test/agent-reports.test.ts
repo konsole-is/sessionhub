@@ -547,6 +547,7 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(decision).toBe('block');
       expect(reason).toContain('add_artifact');
       expect(reason).toContain('show_artifacts');
+      expect(reason).toContain('up to ten');
       expect(reason).not.toContain(missing);
       const overview = await client.request('overview.get', { sessionId });
       expect(overview.artifacts.map((item) => item.url)).toEqual([saved]);
@@ -566,6 +567,12 @@ describe('hooks and reports of agents', manyGitCommands, () => {
     it('checks a referenced preview and ignores an unused link definition', async () => {
       const { stop } = await preview();
       const reply = `Try [the list][full] or \`${saved}\`.\n\n[full]: ${saved}\n[unused]: ${missing}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('recognizes saved URLs surrounded by quotes, brackets and table cells', async () => {
+      const { stop } = await preview();
+      const reply = `Try '${saved}' or [${saved}].\n\n|Page|URL|\n|---|---|\n|Full|${saved}|`;
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
@@ -604,6 +611,16 @@ describe('hooks and reports of agents', manyGitCommands, () => {
     it('does not reuse the previous turn when the transcript ends before the new prompt', async () => {
       const { stop } = await preview();
       const file = transcript(row('assistant', missing, new Date(1)));
+      expect(await stop({ transcript_path: file })).toBeNull();
+    });
+
+    it('does not mistake progress before a tool result for the final reply', async () => {
+      const { stop } = await preview();
+      const file = transcript(
+        row('assistant', `Checking ${missing}`),
+        row('assistant', [{ type: 'tool_use', name: 'Bash' }]),
+        row('user', [{ type: 'tool_result', content: 'ok' }]),
+      );
       expect(await stop({ transcript_path: file })).toBeNull();
     });
 
