@@ -1646,7 +1646,10 @@ export interface ReviewHostData {
   /** Approval needs a fresh discussion for this target after a concurrent write. */
   discussionPending?: true;
   /** The first target and first known head at closure. Approval requires a verified merge base. */
-  baseAtClosure?: ReviewTarget & { head?: string | null };
+  baseAtClosure?: ReviewTarget & {
+    head?: string | null;
+    beforeMerge?: { head: string; mergeBase: string };
+  };
   /** The first resolution seen for each thread while the pull request was closed. */
   threadResolutionsAtClosure?: Record<string, Pick<HostReviewThread, 'resolved' | 'resolvedBy'>>;
   /** The comments on the whole pull request, oldest first. */

@@ -345,13 +345,22 @@ export function feedbackAtClosure(
 ): Following['atClosure'] {
   const at = next.hostData.closedAt ?? next.endedAt;
   if (at === null) return;
-  const discussion = discussionAtClosure(
-    {
-      ...next,
-      hostData: { ...next.hostData, reviews: [...next.hostData.reviews, ...clearedReviews] },
-    },
-    current,
-  );
+  let { hostData } = next;
+  if (clearedReviews.length) {
+    const sent = new Map(hostData.sentReviews.map((review) => [review.id, review]));
+    const reviews = [...hostData.reviews];
+    for (const review of clearedReviews) {
+      if (sent.has(review.id)) continue;
+      if (review.author.login === hostData.viewer) sent.set(review.id, review);
+      else reviews.push(review);
+    }
+    hostData = {
+      ...hostData,
+      reviews,
+      sentReviews: [...sent.values()].sort((a, b) => a.submittedAt - b.submittedAt),
+    };
+  }
+  const discussion = discussionAtClosure({ ...next, hostData }, current);
   let saved = discussion.following.atClosure;
   if (next.isOwn) return saved;
   const unreadAt = lastUnreadFeedback(discussion);

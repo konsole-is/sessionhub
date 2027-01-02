@@ -352,6 +352,10 @@ export class ReviewPoller {
         const headRefOid = head ?? (previous && previousHead);
         const savedHead = previous && (previous.head === undefined ? previousHead : previous.head);
         const ended = closedAt ?? (sameClosure ? hostData.closedAt : null);
+        const beforeMerge =
+          state === 'merged' && previousHead && openTarget?.name === name && openTarget.mergeBase
+            ? { head: previousHead, mergeBase: openTarget.mergeBase }
+            : previous?.beforeMerge;
         const captured = {
           ...observedTarget(
             previous ?? openTarget,
@@ -361,6 +365,7 @@ export class ReviewPoller {
           ),
           head: savedHead ?? head,
           mergeBase: savedHead ? (previous?.mergeBase ?? null) : null,
+          ...(beforeMerge && { beforeMerge }),
         };
         if (
           previous &&
@@ -446,11 +451,15 @@ export class ReviewPoller {
       newReview &&
       !waits &&
       (commits.includes(reviewed) || (await this.reviews.ensureCommit(snapshot, reviewed)));
-    // The first parent is the target just before the pull request landed.
-    const closingBase =
-      !waits && head && wanted && checkApproval
-        ? await mergeBase(snapshot.mainCheckout, head, merge ? `${merge}^1` : wanted)
-        : null;
+    let closingBase: string | null = null;
+    if (!waits && head && wanted && checkApproval) {
+      // On a fast-forward the first parent can be another commit from the pull request.
+      if (merge === head) {
+        if (closure.beforeMerge?.head === head) closingBase = closure.beforeMerge.mergeBase;
+      } else {
+        closingBase = await mergeBase(snapshot.mainCheckout, head, merge ? `${merge}^1` : wanted);
+      }
+    }
     const nextBase = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
       if (!current || this.superseded(sessionId, start)) return;

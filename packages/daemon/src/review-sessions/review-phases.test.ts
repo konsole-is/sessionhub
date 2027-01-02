@@ -2612,39 +2612,51 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each(['before', 'after'])(
-    'uses the previous review body only if the author cleared it %s closure',
-    async (when) => {
-      const { daemon, repo } = world.env;
-      await report();
-      const now = Date.now();
-      const time = (ms: number) => new Date(now + ms).toISOString();
-      const approved = world.ownReview('R_1', 'APPROVED', repo.head, time(-3000));
-      const request = {
-        ...world.ownReview('request', 'COMMENTED', repo.head, time(-2000)),
+  it.each([
+    ['author', 'before'],
+    ['author', 'after'],
+    ['owner', 'before'],
+    ['owner', 'after'],
+  ])('uses the previous review body only if the %s cleared it %s closure', async (by, when) => {
+    const { daemon, client, repo } = world.env;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: world.session.id,
+    });
+    const now = Date.now();
+    const time = (ms: number) => new Date(now + ms).toISOString();
+    const approved = world.ownReview('R_1', 'APPROVED', repo.head, time(-3000));
+    const request = {
+      ...world.ownReview('request', 'COMMENTED', repo.head, time(-2000)),
+      ...(by === 'author' && {
         viewerDidAuthor: false,
         author: { login: world.author, __typename: 'User' },
-        body: 'Please fix the export.',
-      };
-      await poll([], { reviews: { nodes: [approved, request] } });
-      const cleared = {
-        ...request,
-        body: '',
-        lastEditedAt: time(when === 'before' ? -1000 : 1000),
-      };
-      const view = await poll([], {
-        state: 'CLOSED',
-        closedAt: time(0),
-        reviews: { nodes: [approved, cleared] },
-      });
-      expect(view.host!.reviews).toEqual([]);
-      await daemon.reviewPoller.read(world.session.id);
-      const done = (await phases()).some(
-        ([title, state]) => title === 'Approve the pull request' && state === 'done',
-      );
-      expect(done).toBe(when === 'before');
-    },
-  );
+      }),
+      body: 'Please fix the export.',
+    };
+    await poll([], { reviews: { nodes: [approved, request] } });
+    const cleared = {
+      ...request,
+      body: '',
+      lastEditedAt: time(when === 'before' ? -1000 : 1000),
+    };
+    const view = await poll([], {
+      state: 'CLOSED',
+      closedAt: time(0),
+      reviews: { nodes: [approved, cleared] },
+    });
+    expect(view.host!.reviews).toEqual([]);
+    expect(view.host!.sentReviews.map(({ id }) => id)).toEqual([approved.id]);
+    await daemon.reviewPoller.read(world.session.id);
+    const done = (await phases()).some(
+      ([title, state]) => title === 'Approve the pull request' && state === 'done',
+    );
+    expect(done).toBe(when === 'before');
+    expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe(
+      when === 'before' ? 'done' : 'waiting',
+    );
+  });
 
   it('keeps the assessment of the closing diff when a comment review arrives after closure', async () => {
     const { daemon, repo } = world.env;
@@ -4736,6 +4748,55 @@ describe('the phases of a review session', manyGitCommands, () => {
         base: repo.mergeBase,
         baseRefName: 'main',
       });
+    },
+  );
+
+  it.each(['immediate', 'delayed', 'unverified', 'retargeted', 'pushed'])(
+    'checks a multi-commit fast-forward against the verified target before merge (%s)',
+    async (scenario) => {
+      const { daemon, repo, client } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const { git, origin, mergeBase } = repo;
+      git(origin, 'update-ref', 'refs/heads/main', mergeBase);
+      const head = repo.pushHead();
+      const open = { headRefOid: head, baseRefOid: mergeBase };
+      await poll([], { ...open, reviews: { nodes: [] } });
+      const reviews = {
+        nodes: [world.ownReview('R_1', 'APPROVED', head, new Date().toISOString())],
+      };
+      await poll([], { ...open, reviews });
+      await status();
+      expect(step().state).toBe('done');
+      if (scenario === 'unverified') await poll([], { ...open, reviews, baseRefOid: null });
+      const mergedHead = scenario === 'pushed' ? repo.pushHead() : head;
+      const branch = scenario === 'retargeted' ? 'release' : 'main';
+      git(origin, 'update-ref', `refs/heads/${branch}`, mergedHead);
+      const merged = {
+        reviews,
+        state: 'MERGED',
+        closedAt: new Date().toISOString(),
+        headRefOid: mergedHead,
+        baseRefName: branch,
+        baseRefOid: mergedHead,
+        mergeCommit: { oid: mergedHead },
+      };
+      if (scenario === 'delayed') {
+        await poll([], { ...merged, mergeCommit: null });
+        await status();
+        expect(step().state).toBe('waiting');
+        world.answer([], merged);
+        await daemon.reviewPoller.read(sessionId);
+      } else await poll([], merged);
+      await status();
+      const verified = scenario === 'immediate' || scenario === 'delayed';
+      expect(step().state).toBe(verified ? 'done' : 'waiting');
+      expect(world.record().hostData.baseAtClosure?.mergeBase).toBe(verified ? mergeBase : null);
     },
   );
 
