@@ -898,8 +898,10 @@ export class McpTools {
       {
         summary: status?.summary,
         phases: phases.map((phase) => ({
-          ...toolStep(phase, artifacts),
-          ...(phase.items ? { items: phase.items.map((item) => toolStep(item, artifacts)) } : {}),
+          ...toolStep(phase, artifacts, phase.reviewBeforeClose?.state),
+          items: phase.items?.map((item, index) =>
+            toolStep(item, artifacts, phase.reviewBeforeClose?.items[index]),
+          ),
         })),
         diagram: status?.diagram ?? undefined,
         ...(status?.briefing ? { briefing: toBriefingArgs(status.briefing) } : {}),
@@ -1553,11 +1555,11 @@ function pendingText(
 }
 
 /** A phase or step as report_status takes it, without its steps. */
-function toolStep(step: PhaseItem, artifacts: Artifact[]): ToolStep {
+function toolStep(step: PhaseItem, artifacts: Artifact[], state = step.state): ToolStep {
   const links = phaseLinks(step).flatMap((link) => phaseLinkText(link, artifacts) ?? []);
   return {
     title: step.title,
-    state: step.state,
+    state,
     ...(step.note === undefined ? {} : { note: step.note }),
     ...(links.length > 0 ? { links } : {}),
     ...(step.stepId === undefined ? {} : { step_id: step.stepId }),

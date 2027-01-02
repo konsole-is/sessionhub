@@ -4468,10 +4468,11 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await status()).phases.at(-1)?.items).toEqual(items);
   });
 
-  it('remembers decisions answered while closed when the PR reopens', async () => {
+  it('reopens only unanswered decisions after the agent resubmits a closed PR status', async () => {
     const { daemon, client } = world.env;
     const sessionId = world.session.id;
     const decision = { title: 'Keep retries?', state: 'waiting' as const };
+    const unanswered = { title: 'Limit retries?', state: 'waiting' as const };
     const items = ['Allow empty rows?', 'Keep the fallback?'].map((title) => ({
       title,
       state: 'waiting' as const,
@@ -4481,7 +4482,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     daemon.store.setStatus(
       sessionId,
       summary,
-      [decision, { title, state: 'waiting', items }],
+      [decision, unanswered, { title, state: 'waiting', items }],
       null,
     );
     const project = await client.request('projects.create', {
@@ -4491,24 +4492,33 @@ describe('the phases of a review session', manyGitCommands, () => {
     const reviews = { nodes: [] };
     await poll([], { ...closePullRequest('CLOSED'), reviews });
     expect(await phases()).toContainEqual([decision.title, 'done']);
-    await daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'report_status', {
-      summary,
-      phases: [
-        { title: decision.title, state: 'done' },
-        { title, state: 'waiting', items: [{ title: items[0]!.title, state: 'done' }] },
-      ],
-    });
+    const caller = { sessionEnv: sessionId, parentPid: 0 };
+    await daemon.mcp.call(caller, 'read_project', {});
+    const { phases: shown } = await read();
+    await daemon.mcp.call(caller, 'report_status', { summary, phases: shown });
+    const { phases: echoed } = await read();
+    expect(echoed.slice(-3)).toMatchObject([
+      decision,
+      unanswered,
+      { title, state: 'waiting', items },
+    ]);
+    echoed.at(-3).state = 'done';
+    echoed.at(-1).items[0].state = 'done';
+    await daemon.mcp.call(caller, 'report_status', { summary, phases: echoed });
     await report();
+    expect(await phases()).toContainEqual([unanswered.title, 'done']);
     world.answer([], { state: 'OPEN', closedAt: null, reviews });
     await daemon.reviewPoller.read(sessionId);
     const current = (await status()).phases;
     expect(current.find((phase) => phase.title === decision.title)?.state).toBe('done');
+    expect(current).toContainEqual(expect.objectContaining(unanswered));
     expect(current.find((phase) => phase.title === title)?.items).toEqual([
       { ...items[0], state: 'done' },
       items[1],
     ]);
     expect(daemon.projects.get(project.id).steps.map(({ state }) => state)).toEqual([
       'done',
+      'waiting',
       'waiting',
     ]);
   });
