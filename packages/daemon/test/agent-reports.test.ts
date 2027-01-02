@@ -577,6 +577,78 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
+    it('checks a bare www link when the reply contains no scheme', async () => {
+      const { stop } = await preview();
+      const reply = 'Try **www.example.org/preview**.';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('matches a www link to its HTTP destination and skips addresses in email and code', async () => {
+      const { stop } = await preview('http://www.example.org/list?q=1&amp;tab=edit');
+      const reply =
+        'Try WWW.example.org/list?q=1&amp;tab=edit. Send to me@www.other.org.\n\n~~~\nwww.other.org\n~~~';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('distinguishes www links with different paths', async () => {
+      const { stop } = await preview('http://www.example.org/items');
+      const reply = 'Compare www.example.org/items and www.example.org/items/new.';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('keeps a closing bracket inside a URL when more path text follows', async () => {
+      const { stop } = await preview('https://example.org/items/a%5Db');
+      expect(
+        await stop({ last_assistant_message: 'Try https://example.org/items/a]b.' }),
+      ).toBeNull();
+    });
+
+    it('does not match only the prefix before an internal bracket', async () => {
+      const { stop } = await preview('https://example.org/items/a');
+      const reply = 'Try https://example.org/items/a]b.';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('accepts the destination the desktop renders for a bare URL ending in a bracket', async () => {
+      const { stop } = await preview('https://example.org/items/%5Bdraft');
+      const reply = 'Try https://example.org/items/[draft].';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['[draft](v2)', '[draft][ref]'])(
+      'recognizes both the typed and rendered bracketed path %s',
+      async (path) => {
+        const base = 'https://example.org/items/';
+        const reply = `Try ${base}${path}.`;
+        for (const url of [base + path, base + '%5Bdraft']) {
+          const { stop } = await preview(url);
+          expect(await stop({ last_assistant_message: reply })).toBeNull();
+        }
+      },
+    );
+
+    it('still finds a second web link immediately after a bracketed path', async () => {
+      const { stop } = await preview('https://example.org/items/%5Bdraft');
+      const reply = `Try https://example.org/items/[draft](${missing})`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('preserves the final bracket in an explicit Markdown destination', async () => {
+      const { stop } = await preview('https://example.org/items/%5Bdraft');
+      const reply = '[Try](https://example.org/items/[draft])';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each(['[::1]', '[2001:db8::]'])(
+      'keeps the closing bracket on bare IPv6 host %s',
+      async (host) => {
+        const { stop } = await preview();
+        expect((await stop({ last_assistant_message: `Try http://${host}.` }))?.stdout).toContain(
+          'add_artifact',
+        );
+      },
+    );
+
     it.each(['https://example.org/items/[draft]', 'http://[::1]:6006/?item[]=1#view[2]'])(
       'recognizes a saved bracketed URL in Markdown and prose (%s)',
       async (url) => {
@@ -970,6 +1042,21 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       const answer = await stop({ transcript_path: file });
       expect(answer).not.toBeNull();
       expect(JSON.parse(answer!.stdout).reason).toContain('add_artifact');
+    });
+
+    it('finds a missing preview in a large UTF-8 transcript record within the reply limit', async () => {
+      const { stop } = await preview();
+      const file = transcript(
+        row('user', 'Compare'),
+        row('assistant', `${'界'.repeat(510_000)} ${missing}`),
+      );
+      expect((await stop({ transcript_path: file }))?.stdout).toContain('add_artifact');
+    });
+
+    it('still skips an oversized reply read from a UTF-8 transcript', async () => {
+      const { stop } = await preview();
+      const file = transcript(row('assistant', `${'界'.repeat(512_000)} ${missing}`));
+      expect(await stop({ transcript_path: file })).toBeNull();
     });
 
     it('prefers the Stop reply over an earlier message in this turn', async () => {

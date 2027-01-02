@@ -10,55 +10,84 @@ function replyText(stop: HookEventParams, store: Store, sessionId: string, start
   const file = store.getSession(sessionId)?.transcriptPath;
   if (!file) return;
   try {
-    const last = transcriptEntries(file, undefined, stop.agent, 'reply').at(-1);
+    const last =
+      transcriptEntries(file, undefined, stop.agent, 'reply').at(-1) ??
+      transcriptEntries(file, MAX_REPLY_RECORD_BYTES, stop.agent, 'reply').at(-1);
     if (last?.role === 'assistant' && last.at >= startedAt && last.at <= stop.at) return last.text;
   } catch {
     return;
   }
 }
 
-function punctuationStart(text: string, end: number) {
-  while (end > 0 && ".,;:!?'~".includes(text[end - 1]!)) end--;
-  return end;
+function trimProseUrl(url: string) {
+  const ipv6Host = /^https?:\/\/\[[\da-f:.]+\]/i.exec(url)?.[0];
+  let end = url.length;
+  while (end > (ipv6Host?.length ?? 0) && ".,;:!?'~]".includes(url[end - 1]!)) end--;
+  if (url[end] === ';' && /&(?:[a-z][a-z0-9]*|#\d+|#x[\da-f]+)$/i.test(url.slice(0, end))) {
+    end++;
+  }
+  return url.slice(0, end);
 }
 
+const PROSE_URL = /(?<!\w)https?:\/\/|(?<![\w@/])www\.(?=[\p{L}\d])/iu;
+const URL_BREAK = /[\s<>"`|“”‘’]/;
+
 function* proseLinks(text: string) {
-  const pattern = /(?<!\w)https?:\/\//gi;
+  const pattern = new RegExp(PROSE_URL, 'giu');
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const scheme = /^www/i.test(match[0]) ? 'http://' : '';
     // In "(https://example.org/page(v2))." only the outer pair belongs to the sentence.
     const closers: string[] = [];
     let end = pattern.lastIndex;
     while (end < text.length) {
       const char = text[end]!;
-      if (/[\s<>"`|“”‘’]/.test(char)) break;
+      if (URL_BREAK.test(char)) break;
+      if (
+        char === ']' &&
+        text[end + 1] === '(' &&
+        /^(?:https?:\/\/|www\.)/i.test(text.slice(end + 2))
+      )
+        break;
       const open = '([{'.indexOf(char);
       if (open !== -1) closers.push(')]}'[open]!);
-      else if (')]}'.includes(char) && closers.pop() !== char) break;
+      else if (closers.at(-1) === char) closers.pop();
+      else if (char === ')' || char === '}' || (char === ']' && text[match.index - 1] === '['))
+        break;
       end++;
     }
     pattern.lastIndex = end;
-    let bare = punctuationStart(text, end);
-    if (
-      text[bare] === ';' &&
-      /&(?:[a-z][a-z0-9]*|#\d+|#x[\da-f]+)$/i.test(text.slice(match.index, bare))
-    ) {
-      bare++;
-    }
-    const url = text.slice(match.index, bare);
+    const full = scheme + text.slice(match.index, end);
+    const url = trimProseUrl(full);
     if (text[match.index - 1] === '<' && /&gt;$/i.test(url)) {
       yield { url: url.slice(0, -4) };
       continue;
     }
+    const boundary = full.search(/\](?:\(|\[)/);
     yield {
       url,
-      punctuated: bare < end ? text.slice(match.index, end) : undefined,
+      punctuated: url === full ? undefined : full,
+      rendered: boundary < 0 ? undefined : full.slice(0, boundary),
     };
   }
 }
 
 // Parsing runs on the shared daemon thread within the Stop hook's deadline.
 const MAX_REPLY_LENGTH = 512_000;
+// JSON can use six bytes per UTF-16 code unit, plus metadata around the reply.
+const MAX_REPLY_RECORD_BYTES = 6 * MAX_REPLY_LENGTH + 64 * 1024;
 const markdown = new MarkdownIt('commonmark', { maxNesting: 64 });
+
+// The desktop ends a bare URL at ]( or ][ even when Markdown could start a link at [.
+markdown.inline.ruler.before('link', 'bare_url_bracket', (state, silent) => {
+  if (silent || state.src[state.pos] !== '[') return false;
+  let start = state.pending.length;
+  while (start && state.pending[start - 1] !== '[' && !URL_BREAK.test(state.pending[start - 1]!))
+    start--;
+  if (!PROSE_URL.test(state.pending.slice(start))) return false;
+  state.pending += '[';
+  state.pos++;
+  return true;
+});
 
 // The desktop keeps character references inside bare URLs only when the scheme is literal.
 markdown.inline.ruler2.push('bare_url_text', ({ src, tokens }) => {
@@ -66,7 +95,7 @@ markdown.inline.ruler2.push('bare_url_text', ({ src, tokens }) => {
   let urlLevel: number | undefined;
   for (const token of tokens) {
     if (token.type === 'text') {
-      for (const match of token.content.matchAll(/(https?:\/\/)|[\s<>"`|“”‘’]+/gi)) {
+      for (const match of token.content.matchAll(/(https?:\/\/|www\.)|[\s<>"`|“”‘’]+/gi)) {
         urlLevel = match[1] ? token.level : undefined;
       }
     } else if (token.type === 'text_special') {
@@ -123,7 +152,9 @@ function replyBlocks(text: string) {
   return lines ? markdown.parse(lines.join('\n'), {}) : blocks;
 }
 
-function* webLinks(text: string): Generator<{ url: string; punctuated?: string }> {
+function* webLinks(
+  text: string,
+): Generator<{ url: string; punctuated?: string; rendered?: string }> {
   let blocks;
   try {
     blocks = replyBlocks(text);
@@ -180,16 +211,17 @@ export function hasMissingArtifact(
   stop: HookEventParams,
 ): boolean {
   const text = replyText(stop, store, sessionId, startedAt);
-  if (!text || text.length > MAX_REPLY_LENGTH || !/http|&#/i.test(text)) return false;
+  if (!text || text.length > MAX_REPLY_LENGTH || !/http|www\.|&#/i.test(text)) return false;
   const below = store.descendantsOf(sessionId).map((child) => child.id);
   const listed = new Set<string>();
   for (const { url } of store.artifactsOf([sessionId, ...below])) {
     if (url) listed.add(normalizedUrl(url) ?? url);
   }
-  for (const { url: link, punctuated } of webLinks(text)) {
+  for (const { url: link, punctuated, rendered } of webLinks(text)) {
     if (!/^https?:\/\//i.test(link)) continue;
     const url = normalizedUrl(link);
     if (!url || listed.has(url)) continue;
+    if (rendered && listed.has(normalizedUrl(rendered) ?? rendered)) continue;
     if (punctuated && listedWithPunctuation(listed, url, punctuated)) continue;
     return true;
   }
