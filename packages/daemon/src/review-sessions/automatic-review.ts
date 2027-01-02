@@ -145,8 +145,10 @@ export abstract class AutomaticReviewer {
       pendingReview: false,
       following: { ...current.following, ...outgoing.refused(current.following, null) },
     });
-    function checkTarget(now: ReviewTarget | null): asserts now {
+    function checkTargetAndOwnerRequests(now: ReviewTarget | null): asserts now {
+      isHeldBack = reviews.isHeldBack(sessionId);
       if (
+        isHeldBack ||
         now?.state !== review.state ||
         now.headRefOid !== head ||
         now.baseRefName !== baseRefName ||
@@ -158,12 +160,10 @@ export abstract class AutomaticReviewer {
       const isSameTalk = !outgoing.answers || (await isTalkRead(host, review));
       // The host does not reject a review when only the base branch changes.
       const now = await host.pullRequestForReview(slug, number);
-      checkTarget(now);
+      checkTargetAndOwnerRequests(now);
       const current = this.liveReview(sessionId);
       const due = current && this.due(isStored ? withoutThis(current) : current);
-      isHeldBack = reviews.isHeldBack(sessionId);
       if (
-        isHeldBack ||
         !isSameTalk ||
         outgoing.allowedBy?.(now) === false ||
         // The owner can start to type, or to discuss a comment, during that read.
@@ -191,7 +191,7 @@ export abstract class AutomaticReviewer {
         replies,
         beforeWrite,
         beforePublish: stopIfChanged,
-        checkPendingTarget: checkTarget,
+        checkPendingTarget: checkTargetAndOwnerRequests,
       });
       update((following) => outgoing.sent(following, reviewId));
       store.updateReview(sessionId, {
