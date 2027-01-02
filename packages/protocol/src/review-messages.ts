@@ -318,8 +318,8 @@ export interface FollowUp {
   /** Each concern that needs a decision of the agent. */
   concerns: FollowedConcern[];
   toRead: CommentToRead[];
-  /** The comments of the author on the whole pull request that are new to the agent. */
-  comments: Array<{ id: string; author: string; body: string }>;
+  /** New feedback from the author or, on a self-review, from other reviewers. */
+  comments: Array<{ id: string; author: string; body: string; place?: string }>;
   /** The last update that the owner posted, which a new comment can answer. */
   update?: string;
   /** Given while the agent runs the review. */
@@ -508,11 +508,15 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
       ...(comments.length > 0
         ? [
             '',
-            'New comments of the author on the whole pull request:',
+            pr.isOwn && !autoreview
+              ? 'Feedback from other reviewers'
+              : 'New comments of the author on the whole pull request:',
             ...limited(
               comments,
               cut.rows,
-              ({ id, author, body }) => [quoted({ author: `${id} · ${author}`, body }, cut.most)],
+              ({ id, author, body, place }) => [
+                quoted({ author: [id, author, place].filter(Boolean).join(' · '), body }, cut.most),
+              ],
               (count) => `  and ${count} more. Read them on the host.`,
             ),
             ...(follow.update === undefined

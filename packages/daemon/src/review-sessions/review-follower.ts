@@ -63,6 +63,7 @@ import { pointsOf, unreadComments, type OwnerComment } from './points.ts';
 import { untouched } from './reminder.ts';
 import { atPins, isEmptyRound, isReplyLimit, type UnsentRound } from './rounds.ts';
 import {
+  externalComments,
   heardAtReview,
   heardOf,
   reviewEvents,
@@ -260,6 +261,9 @@ export class ReviewFollower {
     )
       events.unshift({ kind: 'first' });
     const fresh = new Set(events.flatMap((event) => (event.kind === 'comment' ? event.id : [])));
+    const external = new Set(
+      events.flatMap((event) => (event.kind === 'external' ? event.id : [])),
+    );
     return reviewFollowMessage(
       {
         message: following.message + 1,
@@ -273,9 +277,19 @@ export class ReviewFollower {
         approved: following.approvals.at(-1)?.head ?? null,
         concerns: openConcerns(review).map((concern) => followed(concern, review)),
         toRead: unreadComments(review).map((comment) => toRead(comment, review)),
-        comments: authorComments(review)
-          .filter(({ id }) => fresh.has(id))
-          .map(({ id, author, body }) => ({ id, author: author.login, body })),
+        comments: [
+          ...authorComments(review)
+            .filter(({ id }) => fresh.has(id))
+            .map(({ id, author, body }) => ({ id, author: author.login, body })),
+          ...externalComments(review)
+            .filter(({ comment }) => external.has(comment.id))
+            .map(({ comment: { id, author, body }, thread }) => ({
+              id,
+              author: author.login,
+              body,
+              place: thread && placeOf(thread),
+            })),
+        ],
         ...lastUpdate(review),
         ...(runs
           ? {
@@ -844,6 +858,8 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
         : `The base branch changed from ${event.from} to ${event.to}.`;
     case 'comment':
       return `${author} commented on the whole pull request.`;
+    case 'external':
+      return `Another reviewer added or edited comment ${event.id}. Check whether it calls for a fix.`;
     case 'own':
       return `The owner ${event.edited ? 'edited the comment' : 'wrote the comment'} ${event.id} on the whole pull request.`;
     case 'point':
@@ -870,7 +886,7 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
     case 'changes_requested':
       return 'Another reviewer requested changes on your pull request. Check the review on GitHub.';
     case 'changes_cleared':
-      return 'GitHub no longer shows any requests for changes. Check whether the pull request still needs a fix.';
+      return 'GitHub no longer requires changes. Check whether the pull request still needs a fix.';
     case 'request':
       return `${event.by ?? 'Someone'} asked the owner for a review.`;
     default: {

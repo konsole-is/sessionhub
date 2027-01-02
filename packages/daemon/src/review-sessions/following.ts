@@ -45,6 +45,7 @@ export interface Heard {
   own: Record<string, string>;
   /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
   comments: string[];
+  externalComments?: string[];
   /** The `commentKey` of each comment of the owner on the whole pull request. */
   ownReplies: string[];
   /** The comments of the owner on the whole pull request, as `OwnerComment.key`. */

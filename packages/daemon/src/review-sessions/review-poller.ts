@@ -18,7 +18,7 @@ import { afterReview, isOwnAutoreview, reviewsByClosure, type Following } from '
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
 import { withRoundPoints } from './points.ts';
-import { changeRequestsOf } from './review-events.ts';
+import { heardOf } from './review-events.ts';
 import { feedbackAtClosure } from './review-phases.ts';
 import { roundsAfter } from './rounds.ts';
 import type { ReviewFollower } from './review-follower.ts';
@@ -473,8 +473,10 @@ export class ReviewPoller {
       // A write after the read stored something that the read does not have.
       const readIsNewer = this.reviews.writes(sessionId) === start.writes;
       const sameBranch = baseRefName === current.baseRefName;
+      const verified = current.hostData.openTarget;
+      const alreadyChecked = verified?.name === baseRefName && verified.mergeBase === current.base;
       const openTarget =
-        readIsNewer && sameBranch && openBase === current.base
+        (readIsNewer || alreadyChecked) && sameBranch && openBase === current.base
           ? { name: baseRefName, mergeBase: openBase }
           : { ...observed, mergeBase: readIsNewer ? openBase : null };
       const target = closure
@@ -482,7 +484,7 @@ export class ReviewPoller {
             threadResolutionsAtClosure: snapshot.hostData.threadResolutionsAtClosure,
             baseAtClosure: {
               ...closure,
-              mergeBase: readIsNewer ? (closure.mergeBase ?? closingBase) : null,
+              mergeBase: closure.mergeBase ?? (readIsNewer ? closingBase : null),
             },
           }
         : { openTarget };
@@ -548,14 +550,25 @@ export class ReviewPoller {
             ...(resolvedThreads ? { resolvedThreads } : {}),
           };
       }
-      if (readIsNewer && current.isOwn && patch.hostData) {
+      if (readIsNewer && current.isOwn && (patch.hostData || patch.hostThreads)) {
         const following = patch.following ?? this.followingOf(sessionId);
         const { heard } = following;
-        if (heard?.changeRequests && !heard.changeRequests.versions) {
-          const { versions } = changeRequestsOf(current.hostData);
+        if (
+          heard &&
+          (!heard.externalComments || (heard.changeRequests && !heard.changeRequests.versions))
+        ) {
+          const previous = heardOf(current);
+          const requests = heard.changeRequests;
           patch.following = {
             ...following,
-            heard: { ...heard, changeRequests: { ...heard.changeRequests, versions } },
+            heard: {
+              ...heard,
+              externalComments: heard.externalComments ?? previous.externalComments,
+              changeRequests:
+                requests && !requests.versions
+                  ? { ...requests, versions: previous.changeRequests?.versions }
+                  : requests,
+            },
           };
         }
       }

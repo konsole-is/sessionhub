@@ -1,13 +1,27 @@
-import type { HostComment, ReviewHostData } from '@sessionhub/protocol';
+import type {
+  HostComment,
+  HostReview,
+  HostReviewThread,
+  ReviewHostData,
+} from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
-import { answeredNow, concernsOf, concernThreads, markKey, ownInConcerns } from './concerns.ts';
+import {
+  answeredNow,
+  concernsOf,
+  concernThreads,
+  isConcern,
+  markKey,
+  ownInConcerns,
+} from './concerns.ts';
 import {
   addedIn,
   approvalCounts,
   authorComments,
+  byOthers,
   commentKey,
   hasLost,
   isOvertaken,
+  isOwnAutoreview,
   isRewritten,
   keyedComment,
   lastReviewAt,
@@ -38,6 +52,7 @@ export type FollowEvent =
   /** The owner wrote another comment in a concern that is still open. */
   | { kind: 'replied'; concernId: string }
   | { kind: 'comment'; id: string }
+  | { kind: 'external'; id: string }
   /** A comment of the owner that the agent must go through. */
   | { kind: 'own'; id: string; edited: boolean }
   /** The owner marked, restored or corrected a point. */
@@ -66,7 +81,7 @@ function settledByOwner(review: ReviewRecord): string | null {
   return keys.length > 0 ? JSON.stringify(keys) : null;
 }
 
-export function changeRequestsOf({ reviews, textlessVerdicts, changesRequested }: ReviewHostData) {
+function changeRequestsOf({ reviews, textlessVerdicts, changesRequested }: ReviewHostData) {
   const requests = reviews.filter(({ state }) => state === 'changes_requested');
   const ids = requests.map(({ id }) => id);
   for (const { id, state } of textlessVerdicts ?? [])
@@ -76,6 +91,22 @@ export function changeRequestsOf({ reviews, textlessVerdicts, changesRequested }
     versions: Object.fromEntries(requests.map((request) => [request.id, commentKey(request)])),
     requested: changesRequested,
   };
+}
+
+export function externalComments(review: ReviewRecord) {
+  const { viewer, comments, reviews } = review.hostData;
+  const feedback: { comment: HostComment | HostReview; thread?: HostReviewThread }[] = [];
+  if (!review.isOwn || isOwnAutoreview(review) || viewer === null) return feedback;
+  for (const comment of comments)
+    if (!comment.pending && comment.author.login !== viewer && !comment.author.bot)
+      feedback.push({ comment });
+  for (const comment of reviews)
+    if (comment.state !== 'dismissed' && !comment.author.bot) feedback.push({ comment });
+  for (const thread of review.hostThreads) {
+    if (isConcern(thread, review)) continue;
+    for (const comment of byOthers(thread, review)) feedback.push({ comment, thread });
+  }
+  return feedback;
 }
 
 /** What the agent hears about `review` as it is stored now. */
@@ -101,7 +132,10 @@ export function heardOf(review: ReviewRecord): Heard {
       .map(pointKey),
     marks: Object.entries(review.concernMarks).map(([id, mark]) => markKey(id, mark)),
     dismissed: sentReviews.filter(({ state }) => state === 'dismissed').map(({ id }) => id),
-    ...(review.isOwn && { changeRequests: changeRequestsOf(hostData) }),
+    ...(review.isOwn && {
+      changeRequests: changeRequestsOf(hostData),
+      externalComments: externalComments(review).map(({ comment }) => commentKey(comment)),
+    }),
     request: reviewRequest?.at ?? null,
     settled: settledByOwner(review),
   };
@@ -150,6 +184,7 @@ export function heardAtReview(review: ReviewRecord): Heard {
     answered: then.answered ?? [],
     own: then.own,
     comments: then.comments,
+    externalComments: then.externalComments,
     changeRequests: then.changeRequests,
     ownComments: [],
     points: [],
@@ -189,7 +224,8 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
   if (before === null) {
     const since = reviewEvents(heardAtReview(review), review);
     const changed = review.following.headAt > 0 || review.following.retargetedAt !== undefined;
-    const needsReview = review.reviewedHead === null && (changed || !ownApproval(review));
+    const needsReview =
+      review.reviewedHead === null && (changed || !ownApproval(review) || !approvalCounts(review));
     const isDue = owed || since.length > 0 || needsReview;
     return isDue ? [{ kind: 'first' }, ...since] : [];
   }
@@ -208,10 +244,18 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
         !prior?.ids.includes(id) ||
         (prior.versions && prior.versions[id] !== requests.versions?.[id]),
     );
-    if (changed || (!requests.ids.length && requests.requested && !prior?.requested))
+    if (changed || (requests.requested && !prior?.requested))
       events.push({ kind: 'changes_requested' });
-    else if (!requests.ids.length && !requests.requested && (prior?.ids.length || prior?.requested))
+    else if (
+      !requests.requested &&
+      (prior?.requested || (!requests.ids.length && prior?.ids.length))
+    )
       events.push({ kind: 'changes_cleared' });
+  }
+  if (before.externalComments && now.externalComments) {
+    const known = new Set(before.externalComments);
+    for (const key of now.externalComments)
+      if (!known.has(key)) events.push({ kind: 'external', id: keyedComment(key) });
   }
   if (owed && isOvertaken(before, review)) events.push({ kind: 'review' });
   if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });

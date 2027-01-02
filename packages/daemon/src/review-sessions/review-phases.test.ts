@@ -688,6 +688,29 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await turn()).toBe('approved');
   });
 
+  it('checks the first diff when an approval without a commit cannot cover the latest push', async () => {
+    await report();
+    const approval = world.ownReview(
+      'R_1',
+      'APPROVED',
+      world.env.repo.head,
+      new Date().toISOString(),
+    );
+    const snapshot = {
+      reviews: { nodes: [{ ...approval, commit: null }] },
+      reviewDecision: 'REVIEW_REQUIRED',
+      baseRef: { branchProtectionRule: { requireLastPushApproval: true } },
+    };
+    await poll([], snapshot);
+    expect(await turn()).toBe('agent');
+    expect(world.sends()).toHaveLength(1);
+    expect(world.sends()[0]).toContain('Check the full diff');
+    await assess({ outcome: 'approve', reason: 'The current diff works.' });
+    await poll([], snapshot);
+    expect(world.sends()).toHaveLength(1);
+    expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+  });
+
   it.each(['thread', 'pull request'])(
     'sends the agent a new author reply on the %s when the approval commit is unknown',
     async (where) => {
@@ -1612,6 +1635,77 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['inline', 'reply', 'pull request', 'review'])(
+    'sends new and edited external feedback after a manual self-review (%s)',
+    async (where) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      daemon.store.updateReview(sessionId, { isOwn: true, author: 'owner' });
+      await report();
+      const earlier = comment('C_1', 'sam', 'This looks good.');
+      const update = (entry?: ReturnType<typeof comment>) => {
+        const reply = entry && where === 'reply' ? [entry] : [];
+        const threads = [thread('T_1', [earlier, ...reply])];
+        if (entry && where === 'inline') threads.push(thread('T_2', [entry]));
+        const comments = entry && where === 'pull request' ? [entry] : [];
+        const reviews =
+          entry && where === 'review'
+            ? [
+                {
+                  ...world.ownReview(entry.id, 'COMMENTED', repo.head, entry.createdAt),
+                  ...entry,
+                  viewerDidAuthor: false,
+                },
+              ]
+            : [];
+        return poll(threads, {
+          comments: { totalCount: comments.length, nodes: comments },
+          reviews: { nodes: reviews },
+          reviewDecision: null,
+        });
+      };
+      await finishSelfReview(await update());
+      if (where === 'reply') {
+        const heard = world.record().following.heard!;
+        delete heard.externalComments;
+        world.setFollowing({ heard });
+      }
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () =>
+        daemon.projects.get(project.id).steps.find(({ title }) => title === 'Review changes')!;
+      await update();
+      expect(await phases()).toContainEqual(['Review changes', 'done']);
+      expect(step().state).toBe('done');
+      const posted = comment('C_2', 'pat', 'What if the export is empty?');
+      const edited = {
+        ...posted,
+        body: 'Check the headings too.',
+        lastEditedAt: new Date().toISOString(),
+      };
+      for (const entry of [posted, edited]) {
+        const sent = world.sends().length;
+        await update(entry);
+        expect(await phases()).toContainEqual(['Review changes', 'doing']);
+        expect(step().state).toBe('doing');
+        expect(world.sends()).toHaveLength(sent + 1);
+        const message = world.sends().at(-1);
+        expect(message).toContain('Feedback from other reviewers');
+        expect(message).toContain(entry.body);
+        expect(message).toContain('pat');
+        expect(message).not.toContain(earlier.body);
+        if (where === 'inline' || where === 'reply') expect(message).toContain('changed.txt:2');
+        await assess({ outcome: 'approve', reason: 'Empty exports keep their headings.' });
+        await update(entry);
+        expect(await phases()).toContainEqual(['Review changes', 'done']);
+        expect(step().state).toBe('done');
+        expect(world.sends()).toHaveLength(sent + 1);
+      }
+    },
+  );
+
   it.each(['first', 'second', 'overall', 'aggregate', 'legacy'])(
     'reopens a finished self-review for a change request on the same head (%s)',
     async (kind) => {
@@ -1697,8 +1791,8 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(world.sends()).toHaveLength(sent + 1);
   });
 
-  it.each(['current', 'legacy'])(
-    'reassesses an edited change request and its dismissal on a finished self-review (%s)',
+  it.each(['current', 'legacy', 'later approval'])(
+    'reassesses an edited change request and its withdrawal on a finished self-review (%s)',
     async (snapshot) => {
       const { daemon, repo, client } = world.env;
       const sessionId = world.session.id;
@@ -1740,10 +1834,27 @@ describe('the phases of a review session', manyGitCommands, () => {
       await poll([], changed);
       expect(await phases()).toContainEqual(['Review changes', 'waiting']);
       expect(world.sends()).toHaveLength(sent + 1);
-      const cleared = {
-        reviews: { nodes: [{ ...edited, state: 'DISMISSED' }] },
-        reviewDecision: null,
-      };
+      const cleared =
+        snapshot === 'later approval'
+          ? {
+              reviews: {
+                nodes: [
+                  edited,
+                  {
+                    ...request,
+                    id: 'R_2',
+                    state: 'APPROVED',
+                    body: '',
+                    submittedAt: new Date().toISOString(),
+                  },
+                ],
+              },
+              reviewDecision: 'APPROVED',
+            }
+          : {
+              reviews: { nodes: [{ ...edited, state: 'DISMISSED' }] },
+              reviewDecision: null,
+            };
       await poll([], cleared);
       expect(await phases()).toContainEqual(['Review changes', 'doing']);
       expect(step().state).toBe('doing');
@@ -4503,6 +4614,43 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(step().state).toBe('done');
     expect(world.record().hostData.baseAtClosure?.mergeBase).toBe(repo.mergeBase);
   });
+
+  it.each(['OPEN', 'CLOSED'])(
+    'preserves a verified target across a concurrent discussion write (%s)',
+    async (state) => {
+      const { daemon, host, repo, client } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const snapshot = { reviews: { nodes: [approval] }, reviewDecision: 'APPROVED' };
+      const threads = [thread('T_1', [comment('C_1', 'pat')])];
+      await poll(threads, snapshot);
+      if (state === 'CLOSED') await poll(threads, { ...snapshot, ...closePullRequest(state) });
+      await status();
+      expect(step().state).toBe('done');
+      const fetch = host.fetchItems.bind(host);
+      vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+        const read = await fetch(refs);
+        await client.request('reviews.resolveThread', {
+          sessionId,
+          threadId: 'T_1',
+          resolved: true,
+        });
+        return read;
+      });
+      await daemon.reviewPoller.refresh(sessionId);
+      await status();
+      expect(world.record().hostThreads[0]?.resolved).toBe(true);
+      const { openTarget, baseAtClosure } = world.record().hostData;
+      expect((state === 'OPEN' ? openTarget : baseAtClosure)?.mergeBase).toBe(repo.mergeBase);
+      expect(step().state).toBe('done');
+    },
+  );
 
   it.each(['same head', 'new head'])(
     'waits for the discussion when a write races open target verification on the %s',
