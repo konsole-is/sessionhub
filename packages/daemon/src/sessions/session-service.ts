@@ -3574,7 +3574,7 @@ export class SessionService {
     const terminal = this.store.getTerminal(terminalId);
     const session = terminal?.kind === 'agent' ? this.store.getSession(terminal.sessionId) : null;
     const held = this.heldKeys.get(terminalId);
-    if (held && !(session && this.dialogOpen(session.id))) {
+    if (held && !(session && this.dialogOpen(session.id, 'owner'))) {
       held.push(data);
       return;
     }
@@ -3783,10 +3783,10 @@ export class SessionService {
   }
 
   /** True while a dialog of the agent takes each key as its answer. */
-  private dialogOpen(sessionId: string): boolean {
+  private dialogOpen(sessionId: string, source: 'owner' | 'automation' = 'automation'): boolean {
     const session = this.store.getSession(sessionId);
     return (
-      this.codexPrompts.blocksInput(sessionId) ||
+      this.codexPrompts.blocksInput(sessionId, source) ||
       (session?.state === 'needs_you' && !takesInput(session, 'now'))
     );
   }

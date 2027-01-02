@@ -354,6 +354,29 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
   });
 
+  it('navigates a newly extended queue before the next poll', async () => {
+    const { terminal, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const original = shown().pendingQuestions![0]!.id;
+    ask('b');
+    const draw = (position: number) =>
+      screen.mockReturnValue({
+        ...menu,
+        lines: menu.lines.map((s, i) => (i === 1 ? '  ' + position + ' of 2' : s)),
+      });
+    draw(1);
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2D');
+    draw(2);
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    screen.mockReturnValue(menu);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions?.map((q) => q.id)).toEqual([original]);
+  });
+
   it('matches a skip when Codex has added a question since the last poll', async () => {
     const { terminal, ask, shown } = await setup();
     const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
@@ -536,4 +559,49 @@ describe('pending Codex questions', manyGitCommands, () => {
     await vi.waitFor(() => expect(shown().pendingQuestions).toBeUndefined(), waitTimeout);
     expect(await choose(id)).toBe(false);
   });
+
+  it('holds a key during an ordinary redraw until the saved prompt is submitted', async () => {
+    const { id, terminal } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
+    const written = Promise.withResolvers<void>();
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => written.resolve());
+    const sent = daemon.sessions.sendPrompt(id, 'review', true);
+    await Promise.race([written.promise, sent]);
+    screen.mockReturnValue('redrawing');
+    daemon.sessions.ownerTypes(terminal.id, 'x');
+    screen.mockReturnValue(null);
+    expect(await sent).toBe(true);
+    await vi.waitFor(
+      () => expect(write.mock.calls.map(([, s]) => s)).toEqual(['review', '\r', 'x']),
+      waitTimeout,
+    );
+  });
+
+  it.each(['before', 'after'])(
+    'skips the next question %s redraw while the first answer is in flight',
+    async (timing) => {
+      const { id, terminal, ask, shown, reply } = await setup();
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+        ...menu,
+        lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+      });
+      vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      ask('a', [question, { title: 'What next?' }]);
+      daemon.sessions.codexPrompts.poll();
+      daemon.sessions.ownerTypes(terminal.id, '2');
+      if (timing === 'after')
+        screen.mockReturnValue({
+          ...menu,
+          lines: [...menu.lines.slice(0, 2), '  What next?', '', '  › ', menu.lines.at(-1)!],
+          inverse: [],
+        });
+      daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['Pick one']);
+      screen.mockReturnValue(null);
+      reply();
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions).toBeUndefined();
+      expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
+    },
+  );
 });
