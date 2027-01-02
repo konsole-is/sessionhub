@@ -174,12 +174,18 @@ export class ChangeNotes {
         .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
           returnOnInboxRejection: queueAnswer,
-          beforeSubmit: () => {
+          beforeSubmit: (viaInbox) => {
             undo = sessions.projectWakes?.().reserveWake(sessionId);
+            if (viaInbox && delivery) this.unsubmitted.delete(delivery.retry);
           },
+          onSubmitted: () => this.refused.delete(sessionId),
           onInboxRejected: () => {
             undo?.();
             undo = undefined;
+            if (delivery) {
+              if (this.stopped) delivery.retry();
+              else this.unsubmitted.add(delivery.retry);
+            }
             if (queueAnswer && !this.stopped) {
               const delay = Math.min(60_000, (this.refused.get(sessionId)?.delay ?? 250) * 2);
               this.refused.set(sessionId, { delay, retryAt: Date.now() + delay });
@@ -204,7 +210,7 @@ export class ChangeNotes {
           },
         })
         .then((sent) => {
-          if (sent || pending) this.refused.delete(sessionId);
+          if (pending) this.refused.delete(sessionId);
           if ((delivery && (sent || !current())) || !sameNote()) this.schedule();
           if (!delivery) return;
           this.unsubmitted.delete(delivery.retry);

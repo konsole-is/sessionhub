@@ -903,6 +903,10 @@ export class SessionService {
       options.hasReadItem,
       {
         recovered: (id, deliveryId, at) => this.gemini.recoveredSubmission(id, deliveryId, at),
+        reportingPermission: (id) => {
+          const claim = this.gemini.current(id)?.claim;
+          return !!claim?.pending && claim.toolConfirmationPending;
+        },
         questionAnswered: (id) => {
           this.gemini.questionAnswered(id);
           this.notifier.changed('sessions');

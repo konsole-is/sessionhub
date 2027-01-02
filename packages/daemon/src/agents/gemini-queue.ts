@@ -84,6 +84,7 @@ type Listener = { sessionId: string; options: SendOptions; resolve: (sent: boole
 interface DeliveryEvents {
   recovered(sessionId: string, deliveryId: string, at: number): void;
   questionAnswered(sessionId: string): void;
+  reportingPermission?(sessionId: string): boolean;
 }
 
 export interface GeminiNews {
@@ -701,6 +702,11 @@ export class GeminiQueue {
           return;
         }
         if (this.awaitingRefresh(message)) return;
+        if (
+          (message.projectNote || options?.projectNote) &&
+          this.deliveryEvents?.reportingPermission?.(sessionId)
+        )
+          return;
         const prompt = options?.pendingPrompt?.();
         if (prompt) {
           await Promise.race([prompt, aborted(runSignal, prompt)]);

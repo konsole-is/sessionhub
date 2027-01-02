@@ -250,6 +250,33 @@ describe('decision approval', manyGitCommands, () => {
     }
   });
 
+  it.each(['accepted', 'refused', 'unconfirmed'])(
+    'keeps the result of a Codex approval send during shutdown (%s)',
+    async (result) => {
+      const { projectId, ask, stop, current, accept } = await propose();
+      const receipt = Promise.withResolvers<boolean>();
+      const { id } = current();
+      try {
+        await ask();
+        await stop();
+        const send = vi.fn(() => receipt.promise);
+        daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
+        await accept();
+        await waitFor(() => send.mock.calls.length > 0);
+        const restarting = restartDaemon();
+        if (result === 'unconfirmed') receipt.reject(new Error('Lost receipt'));
+        else receipt.resolve(result === 'accepted');
+        await restarting;
+        if (result === 'refused')
+          expect(daemon.projects.updates.isAnswer(id, projectId)).toBe(true);
+        else expect(daemon.projects.updates.next(id)).toBeUndefined();
+      } finally {
+        receipt.resolve(false);
+        await client.request('projects.delete', { projectId });
+      }
+    },
+  );
+
   it.each(['refused', 'unconfirmed'])(
     'retries only a refused Codex approval before the first hook (%s)',
     async (result) => {
