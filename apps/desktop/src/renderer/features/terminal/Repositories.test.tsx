@@ -99,6 +99,34 @@ describe('Repositories', () => {
     expect(open).toHaveBeenCalledWith(child.url);
   });
 
+  it('keeps child status when the parent registers the same pull request before a poll', () => {
+    const child = prItem(5, {
+      ownerSessionId: 's2',
+      sessionIds: ['s1', 's2'],
+      pullRequestStatus: pullRequest({ unresolvedThreads: 1 }),
+    });
+    show({
+      items: [child],
+      sessionId: 's1',
+      artifacts: [artifact({ id: 8, kind: 'pr', url: child.url, title: 'Review target' })],
+    });
+    expect(screen.getByRole('button', { name: '1 unresolved thread' })).toBeVisible();
+  });
+
+  it('opens the pull request in Git when only a child registered its files link', async () => {
+    const child = prItem(5, {
+      ownerSessionId: 's2',
+      sessionIds: ['s2'],
+      registeredUrl: 'https://github.com/acme/widgets/pull/5/files',
+    });
+    const open = vi.fn();
+    const user = show({ items: [child], sessionId: 's1', open });
+    const link = screen.getByRole('link', { name: /PR #5/ });
+    expect(link).toHaveAttribute('href', child.url);
+    await user.click(link);
+    expect(open).toHaveBeenCalledWith(child.url);
+  });
+
   it('opens the repositories with open work and closes the others', async () => {
     const user = show({
       items: [merged('acme/alpha', 1), open('acme/web', 2), merged('acme/web', 1)],

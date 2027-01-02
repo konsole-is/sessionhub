@@ -72,21 +72,21 @@ export function repositoryItems(
     const repo = host ? host + '/' + item.repo.toLowerCase() : repositoryId(item);
     const identity = repo + '#' + item.number;
     const original = linkKey(item.url);
+    const canonical = isGitItemUrl(item.url);
     const key =
-      isGitItemUrl(item.url) || byUrl.has(original)
-        ? original
-        : (localLinks.get(identity) ?? original);
+      canonical || byUrl.has(original) ? original : (localLinks.get(identity) ?? original);
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
-    const fromChild = sessionId !== null && !localLinks.has(identity);
+    const registeredUrl = sessionId !== null && !canonical ? item.registeredUrl : undefined;
     const cached =
-      records.find((record) => record.pr)?.pr ?? (fromChild ? item.pullRequestStatus : null);
+      records.find((record) => record.pr)?.pr ??
+      (sessionId !== null ? item.pullRequestStatus : null);
     byUrl.delete(key);
 
     return {
       key,
       gitKey: original,
-      url: artifact?.url ?? (fromChild && item.registeredUrl ? item.registeredUrl : item.url),
+      url: artifact?.url ?? registeredUrl ?? item.url,
       title: (key !== original && artifact?.title) || item.title || artifact?.title || item.url,
       kind: item.kind,
       number: item.number,
