@@ -2458,6 +2458,19 @@ describe('App session switcher', () => {
       expect(target()).toBeNull();
     });
 
+    it('shows the zone ring when switching backwards after a click', async () => {
+      setup(mixed, liveTerminals());
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+      await user.keyboard('{Control>}{Alt>}{Shift>}j{/Shift}{/Alt}{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+      const agent = await agentTextarea();
+      expect(agent).toHaveFocus();
+      expect(zoneRing()).toHaveLength(1);
+      expect(zoneRing()[0]).toContainElement(agent);
+    });
+
     it('goes on to the next one, back with Shift, and wraps at the end', async () => {
       setup(mixed, liveTerminals());
       await agentTextarea();

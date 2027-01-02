@@ -9,9 +9,16 @@ import {
   useState,
   type RefObject,
 } from 'react';
-import { isTerminal, isTextField } from '../shortcuts.ts';
+import {
+  appShortcut,
+  focusKey,
+  isTerminal,
+  isTextField,
+  needsYouStep,
+  shellTabStep,
+} from '../shortcuts.ts';
 import type { Move, Zone } from './focus-map.ts';
-import { matchShortcut, type ShortcutMap } from './shortcuts-map.ts';
+import type { ShortcutMap } from './shortcuts-map.ts';
 
 interface Entry {
   ref: RefObject<HTMLElement | null>;
@@ -184,13 +191,21 @@ export function useZoneRegistry(shortcuts?: ShortcutMap): ZoneRegistry {
 
   const isNavigation = useEffectEvent((event: KeyboardEvent) => {
     if (event.isComposing) return false;
-    if (event.key === 'Tab' && event.ctrlKey) return true;
-    const shortcut = shortcuts && matchShortcut(shortcuts, event);
-    if (shortcut && !shortcut.startsWith('letter')) return true;
-    if (isTerminal(event.target)) return false;
-    if (isTextField(event.target))
-      return event.key === 'Tab' || event.key === 'Enter' || event.key === 'Escape';
-    return !!shortcut || navigationKeys.has(event.key);
+    const { key, code, ctrlKey, altKey, shiftKey, metaKey } = event;
+    if (key === 'Tab' && ctrlKey) return true;
+    const inTerminal = isTerminal(event.target);
+    const inTextField = isTextField(event.target);
+    if (!inTerminal && !inTextField && navigationKeys.has(key)) return true;
+    if (inTextField && (key === 'Tab' || key === 'Enter' || key === 'Escape')) return true;
+    if (!shortcuts || ((inTerminal || inTextField) && !ctrlKey && !altKey && !shiftKey && !metaKey))
+      return false;
+    const input = { key, code, ctrlKey, altKey, shiftKey, metaKey, inTerminal, inTextField };
+    return !!(
+      appShortcut(input, shortcuts) ||
+      focusKey(input, shortcuts) ||
+      shellTabStep(input, shortcuts) ||
+      needsYouStep(input, shortcuts, false)
+    );
   });
 
   // The session switcher stops Ctrl+Tab in a window capture listener it adds in useEffect.
