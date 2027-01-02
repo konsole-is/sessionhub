@@ -2805,6 +2805,22 @@ it('stops only the confirmed idle Gemini conversation', async () => {
   expect(a.session().state).toBe('archived');
 });
 
+it('reconnects an interrupted decision reviewer only to archive the original conversation', async () => {
+  const reviewer = await start();
+  await reviewer.status('review');
+  await invoke('review');
+  daemon.store.setValue('decision-reviewer:' + reviewer.id, 'project');
+  const resumed = await restartWithoutDetach(reviewer);
+  expect(resumed.args).toContain('review');
+  expect(resumed.args).not.toContain('--prompt-interactive');
+  expect(daemon.projects.reviews.of(reviewer.id)).toBeUndefined();
+  const archive = vi.spyOn(daemon.sessions, 'archive');
+  await resumed.status('review');
+  expect(archive).not.toHaveBeenCalled();
+  await resumed.status('review');
+  await waitFor(() => reviewer.session().state === 'archived');
+});
+
 it('keeps a detached Gemini conversation available for reconnect', async () => {
   const a = await start();
   await a.status('a', { agent_state: 'working' });

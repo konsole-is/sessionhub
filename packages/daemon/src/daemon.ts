@@ -1587,6 +1587,7 @@ export class Daemon {
         const previous = this.sessions.geminiStatus(sessionId)?.transcriptPath;
         const status = await this.sessions.gemini.report(params, this.resetGeminiTurn);
         if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
+        if (this.projects.reviews.reconnected(sessionId, status.conversationId)) return null;
         if (this.turns.restoreDependencyWait(sessionId, status.conversationId))
           this.autopilot.wake();
         if (status.transcriptPath && status.transcriptPath !== previous)

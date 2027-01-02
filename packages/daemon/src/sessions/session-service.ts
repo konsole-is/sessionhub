@@ -339,6 +339,7 @@ function mayReuseConversation(command: string) {
       args.some((arg) => /(?:^|\/)(?:claude|claude-code)(?:@.*)?$/.test(arg));
     return args.some(
       (arg) =>
+        /\$\{?[@*0-9]/.test(arg) ||
         arg === 'resume' ||
         arg === 'fork' ||
         /^(?:--continue|--resume|--fork-session|--session-id|--from-pr|--conversation)(?:=|$)/.test(
@@ -4774,6 +4775,17 @@ export class SessionService {
     for (const stored of this.store.listSessions()) {
       const session = stored.agent === 'gemini' ? this.gemini.recoverQuestion(stored) : stored;
       if (this.projects?.reviews.isReviewer(session.id)) {
+        if (session.state !== 'archived' && this.geminiConversation(session) === 'active') {
+          this.clearInitialPrompt(session.id);
+          this.store.updateSession(session.id, {
+            needsReopen: true,
+            state: 'idle',
+            attention: null,
+          });
+          if (session.agentSessionId)
+            this.projects.reviews.retireOnReconnect(session.id, session.agentSessionId);
+          continue;
+        }
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
         if (session.state !== 'archived') this.projects.reviews.retire(session.id);
         continue;

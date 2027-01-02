@@ -143,6 +143,7 @@ describe('project autopilot', () => {
     { command: 'codex -- "Check the parser."' },
     { command: 'codex resume --last' },
     { command: 'codex fork 123' },
+    { command: `bash -lc 'exec codex "$@"' -- fork --last` },
     { command: 'eval "$(mise activate bash)" && codex fork --last' },
     { command: 'claude --continue' },
     { command: 'npx -y @anthropic-ai/claude-code --continue --fork-session' },

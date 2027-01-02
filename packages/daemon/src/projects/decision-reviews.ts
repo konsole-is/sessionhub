@@ -131,6 +131,18 @@ export class DecisionReviews {
   }
 
   private readonly retiring = new Set<string>();
+  private readonly disconnected = new Map<string, string>();
+
+  retireOnReconnect(sessionId: string, conversationId: string) {
+    this.disconnected.set(sessionId, conversationId);
+  }
+
+  reconnected(sessionId: string, conversationId: string) {
+    if (this.disconnected.get(sessionId) !== conversationId) return false;
+    const current = this.sessions.gemini.stopCheck(sessionId);
+    if (current()?.conversationId === conversationId) this.retire(sessionId);
+    return true;
+  }
 
   retire(sessionId: string) {
     if (this.retiring.has(sessionId)) return;
@@ -144,6 +156,7 @@ export class DecisionReviews {
       .archive(sessionId, 'archive')
       .then(
         () => {
+          this.disconnected.delete(sessionId);
           if (review) this.remove(review);
         },
         (error: unknown) => {
