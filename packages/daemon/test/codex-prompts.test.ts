@@ -88,8 +88,8 @@ async function setup() {
       ],
     });
   const shown = () => daemon.overview(id).session;
-  const choose = (questionId: string) =>
-    client.request('sessions.choose', { sessionId: id, questionId, option: 1 });
+  const choose = (questionId: string, option = 1) =>
+    client.request('sessions.choose', { sessionId: id, questionId, option });
   return { id, terminal, file, send, ask, reply, alerts, shown, choose };
 }
 
@@ -1393,5 +1393,43 @@ describe('pending Codex questions', manyGitCommands, () => {
     const groups = () => alerts.map((alert) => alert.questionGroupId);
     await vi.waitFor(() => expect(groups()).toContain(second), waitTimeout);
     expect(groups()).toEqual([first, second]);
+  });
+
+  it.each([
+    { title: question.title, options: ['B', 'A'] },
+    { title: 'Pick another', options: question.options },
+  ])('rejects a delayed click after polling a replacement menu %j', async (updated) => {
+    const { terminal, file, ask, shown, choose } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const timestamp = new Date().toISOString();
+    ask('a', [question], 't', timestamp);
+    daemon.sessions.codexPrompts.poll();
+    const original = shown().pendingQuestions![0]!;
+    expect(original.status).toBe('ready');
+
+    renameSync(file, file + '.old');
+    ask('a', [updated], 't', timestamp);
+    screen.mockReturnValue({
+      ...menu,
+      lines: menu.lines.map((line) =>
+        line
+          .replace(question.title, updated.title)
+          .replace('1. A', '1. ' + updated.options[0])
+          .replace('2. B', '2. ' + updated.options[1]),
+      ),
+    });
+    daemon.sessions.codexPrompts.poll();
+    const replacement = shown().pendingQuestions![0]!;
+    expect(replacement).toMatchObject({
+      status: 'ready',
+      groupId: original.groupId,
+      ...updated,
+    });
+    expect(await choose(original.id, 0)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    expect(await choose(replacement.id)).toBe(true);
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '2');
   });
 });

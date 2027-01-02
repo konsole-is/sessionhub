@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { hash, randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { HookEventParams, PendingQuestion, Session, SessionAlert } from '@sessionhub/protocol';
@@ -48,6 +48,10 @@ interface Options {
 const SKIP = '\x1d';
 const NEXT = '\x1b[1;2D';
 const FOLD = '\x1b[1;2C';
+
+function displayedId({ id, title, options }: PendingQuestion) {
+  return id + ':' + hash('sha256', JSON.stringify([title, options]), 'base64url');
+}
 
 function visibleChoices(screen: LiveScreen | null) {
   if (!screen) return;
@@ -147,7 +151,8 @@ export class CodexPrompts {
 
   pending(session: Session) {
     const run = this.runs.get(session.id);
-    return run?.questions.length && this.current(session, run) ? run.questions : undefined;
+    if (!run?.questions.length || !this.current(session, run)) return;
+    return run.questions.map((q) => ({ ...q, id: displayedId(q) }));
   }
 
   private active(id: string) {
@@ -551,9 +556,9 @@ export class CodexPrompts {
   }
 
   /** True means a digit went to the menu. Only the matching transcript reply confirms it. */
-  async choose(id: string, questionId: string, option: number) {
+  async choose(id: string, displayedQuestionId: string, option: number) {
     const run = this.runs.get(id);
-    const question = run?.questions.find((q) => q.id === questionId);
+    const question = run?.questions.find((q) => displayedId(q) === displayedQuestionId);
     if (
       !run ||
       run.opening ||
@@ -563,6 +568,7 @@ export class CodexPrompts {
       !question.options[option]
     )
       return false;
+    const questionId = question.id;
     const { terminal, input } = run;
     const { host } = this.options;
     const group = host.foregroundGroup(terminal, true);
