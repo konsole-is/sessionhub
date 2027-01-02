@@ -975,13 +975,12 @@ export class ReviewSessionService {
     const agentRuns = this.sessions.agentRunning(sessionId);
     const session = this.store.getSession(sessionId);
     let handoff: ReviewMoment['handoff'];
-    if (
-      session?.state === 'needs_you' &&
-      session.attentionKind === 'question' &&
-      !session.needsReopen
-    )
-      handoff = 'answer';
-    else if (session && session.state !== 'starting' && !isFollowed(review)) {
+    let prompt: ReviewMoment['prompt'];
+    if (session?.state === 'needs_you' && !session.needsReopen) {
+      if (session.attentionKind === 'permission') prompt = 'permission';
+      else if (session.attentionKind === 'question' || session.attentionKind == null)
+        prompt = 'question';
+    } else if (session && session.state !== 'starting' && !isFollowed(review)) {
       if (session.state === 'ended' || session.needsReopen) handoff = 'restart';
       else if (session.state === 'idle' && this.store.getReport(sessionId))
         handoff = agentRuns ? 'submit' : 'restart';
@@ -989,6 +988,7 @@ export class ReviewSessionService {
     return {
       agentRuns,
       ...(handoff && { handoff }),
+      ...(prompt && { prompt }),
       now: Date.now(),
       writing:
         review.pendingReview || editing || overall || drafts.some(({ outdated }) => !outdated),

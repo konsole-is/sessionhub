@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { readRegularFile, readRegularFileAsync } from './fs/regular-file.ts';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   Config,
   HookAnswer,
@@ -652,6 +653,11 @@ export class Daemon {
           prompt: true,
         });
       }
+    }
+    if (!previous) return;
+    for (const id of new Set([...previous.keys(), ...this.prompts.keys()])) {
+      if (!isDeepStrictEqual(previous.get(id), this.prompts.get(id)))
+        this.reviewSessions.reviewChanged(id, this.projects);
     }
   }
 

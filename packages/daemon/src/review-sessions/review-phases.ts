@@ -97,7 +97,7 @@ export function reviewTurn(
   moment: ReviewMoment,
   { wait, pending } = reviewDecision(review, moment),
 ): ReviewTurn | undefined {
-  if (moment.handoff === 'answer') return undefined;
+  if (moment.prompt) return undefined;
   if (review.endedAt === null && needsTargetCheck(review)) return 'verifying';
   const followed = isFollowed(review);
   // An open concern or an earlier approval can hide a change that the agent still has to check.
@@ -109,7 +109,7 @@ export function reviewTurn(
       reviewEvents(review.following.heard, review).length > 0)
   )
     return moment.agentRuns ? 'agent' : 'stopped';
-  if (pending === 'approve' || wait === 'own') return undefined;
+  if (review.pendingReview || pending === 'approve' || wait === 'own') return undefined;
   if (wait === 'approved') return confirmedApproval(review) ? 'approved' : undefined;
   return followed ? 'author' : undefined;
 }
@@ -132,7 +132,11 @@ const isEnd = (phase: Phase) =>
   phase.title === 'Pull request closed' || phase.title === 'Pull request merged';
 
 /** An active editor or a draft that could go out in the next review counts as writing. */
-export type ReviewMoment = Moment & { writing: boolean; handoff?: 'submit' | 'restart' | 'answer' };
+export type ReviewMoment = Moment & {
+  writing: boolean;
+  handoff?: 'submit' | 'restart';
+  prompt?: 'question' | 'permission';
+};
 
 /** The sidebar and the phases use the same assessment and owner decisions. */
 export function reviewProgress(
@@ -519,7 +523,7 @@ function reviewPhases(
     : calls;
   const advice = actions.find((call) => call.advice)?.advice;
   const checking =
-    moment.handoff === 'answer' ||
+    moment.prompt !== undefined ||
     turn === 'verifying' ||
     turn === 'agent' ||
     turn === 'stopped' ||
@@ -532,7 +536,7 @@ function reviewPhases(
   const approving = pending
     ? pending === 'approve' && !writing && !needsOwner
     : ready || advice?.outcome === 'approve';
-  if (!review.isOwn && !checking && approving) {
+  if (!review.isOwn && !checking && !review.pendingReview && approving) {
     if (pending === 'approve') approve.state = 'doing';
     else if (wait === 'approved') approve.state = confirmedApproval(review) ? 'done' : 'doing';
     else approve.state = wait === null ? 'doing' : 'waiting';
@@ -550,13 +554,16 @@ function reviewPhases(
   const current = reviewed && !manual ? changes : first;
   if (current === changes) author.state = 'done';
   const handoff = !reviewed && !checking && !writing && moment.handoff;
-  if (moment.handoff === 'answer') {
+  if (moment.prompt) {
     current.state = 'waiting';
-    current.note = 'Answer the agent’s question.';
+    current.note =
+      moment.prompt === 'permission'
+        ? 'Respond to the agent’s permission request.'
+        : 'Answer the agent’s question.';
   } else if (turn === 'verifying') {
     current.state = 'doing';
     current.note = 'Waiting to verify the pull request target.';
-  } else if (review.pendingReview && !reviewed && !isFollowed(review)) {
+  } else if (review.pendingReview) {
     current.state = 'waiting';
     current.note = 'Submit or discard your pending review on GitHub.';
   } else if (needsOwner || turn === 'stopped' || handoff || (manual && !checking && !writing)) {

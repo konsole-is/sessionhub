@@ -854,9 +854,15 @@ describe('the phases of a review session', manyGitCommands, () => {
     await poll([], { reviews });
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
     await poll([], { reviews, ownPending: { totalCount: 1 } });
-    expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    expect((await status()).phases[2]).toMatchObject({
+      title: 'Review changes',
+      state: 'waiting',
+      note: 'Submit or discard your pending review on GitHub.',
+    });
+    expect(await turn()).toBeUndefined();
     await poll([], { reviews, ownPending: { totalCount: 0 } });
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+    expect(await turn()).toBe('approved');
   });
 
   it('shows a confirmed approval despite a leftover outdated draft', async () => {
@@ -2387,6 +2393,49 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each([true, false])(
+    'waits for a fresh resolution when the owner changes a thread during the closing read (resolved %s)',
+    async (resolved) => {
+      const { client, daemon, repo, host } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const approval = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const earlier = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const question = asked();
+      const followUp = world.ownReview('R_2', 'COMMENTED', repo.head, question.createdAt);
+      const reviews = { nodes: [earlier, followUp] };
+      const discussion = (settled: boolean) => ({
+        ...thread('T_2', [question], settled ? 'owner' : null),
+        reviewOf: { nodes: [{ pullRequestReview: { id: followUp.id } }] },
+      });
+      const other = thread('T_1', [comment('nit', 'owner')], 'owner');
+      const before = [discussion(!resolved), other];
+      await poll(before, { reviews });
+      const fetch = host.fetchItems.bind(host);
+      vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+        const read = await fetch(refs);
+        await client.request('reviews.resolveThread', { sessionId, threadId: 'T_2', resolved });
+        return read;
+      });
+      const closed = { state: 'CLOSED', reviews, closedAt: comment('end', 'owner').createdAt };
+      await poll(before, closed);
+      await status();
+      expect(approval().state).toBe('waiting');
+      expect(world.record().hostData.threadResolutionsAtClosure).toEqual({
+        T_1: { resolved: true, resolvedBy: 'owner' },
+      });
+      world.answer([discussion(resolved), other], closed);
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(approval().state).toBe(resolved ? 'done' : 'waiting');
+      expect(world.record().hostData.threadResolutionsAtClosure?.T_2?.resolved).toBe(resolved);
+    },
+  );
+
   it.each(['CLOSED', 'MERGED'])(
     'keeps approval blocked when a thread is resolved only after the PR is %s',
     async (state) => {
@@ -2939,6 +2988,64 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await turn()).toBe('stopped');
     expect((await status()).phases[2]!.note).toBe('Restart the agent to check the changes.');
   });
+
+  it.each(['first', 'follow-up'])(
+    'updates the %s review phase when tool questions and permission prompts open and clear',
+    async (round) => {
+      const { client } = world.env;
+      const sessionId = world.session.id;
+      const hook = (event: string, payload: Record<string, unknown> = {}) =>
+        client.request('hooks.event', {
+          agent: 'claude',
+          event,
+          payload: { session_id: 'agent-1', cwd: world.session.cwd, ...payload },
+          ancestors: [],
+          configDir: null,
+          sessionEnv: sessionId,
+          at: Date.now(),
+        });
+      await hook('SessionStart');
+      await hook('UserPromptSubmit', { prompt: 'Review the export.' });
+      await report();
+      if (round === 'follow-up') {
+        const config = await client.request('config.get', {});
+        config.reviews.notifications.enabled = false;
+        await client.request('config.set', { config });
+        await poll([]);
+        await poll([], { headRefOid: world.push({ 'added.txt': 'one\n' }) });
+      }
+      const title = round === 'first' ? 'Review the pull request' : 'Review changes';
+      const phase = async () => (await status()).phases.find((entry) => entry.title === title);
+      expect((await phase())?.state).toBe('doing');
+      const question = {
+        tool_name: 'AskUserQuestion',
+        tool_use_id: 'ask',
+        tool_input: { questions: [{ question: 'Review the old exporter too?' }] },
+      };
+      const permission = {
+        tool_name: 'Bash',
+        tool_use_id: 'test',
+        tool_input: { command: 'make test' },
+      };
+      await hook('PreToolUse', question);
+      expect(await phase()).toMatchObject({
+        state: 'waiting',
+        note: 'Answer the agent’s question.',
+      });
+      expect(await turn()).toBeUndefined();
+      await hook('PostToolUse', question);
+      expect((await phase())?.state).toBe('doing');
+      await hook('PermissionRequest', permission);
+      expect(await phase()).toMatchObject({
+        state: 'waiting',
+        note: 'Respond to the agent’s permission request.',
+      });
+      expect(await turn()).toBeUndefined();
+      await hook('PostToolUse', permission);
+      expect((await phase())?.state).toBe('doing');
+      if (round === 'follow-up') expect(await turn()).toBe('agent');
+    },
+  );
 
   it('waits for a terminal question during a follow-up review until the owner answers', async () => {
     const { daemon } = world.env;

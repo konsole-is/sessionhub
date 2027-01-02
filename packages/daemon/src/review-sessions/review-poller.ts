@@ -344,7 +344,9 @@ export class ReviewPoller {
           (!closedAt || !hostData.closedAt || hostData.closedAt === closedAt);
         const previous = sameClosure ? baseAtClosure : undefined;
         const saved = sameClosure ? threadResolutionsAtClosure : undefined;
-        const unseen = threads.filter(({ id }) => !saved?.[id]);
+        const unseen = threads.filter(
+          ({ id }) => !saved?.[id] && !this.reviews.resolvedSince(sessionId, id, start.writes),
+        );
         const headRefOid = head ?? (previous && previousHead);
         const ended = closedAt ?? (sameClosure ? hostData.closedAt : null);
         const captured = {
