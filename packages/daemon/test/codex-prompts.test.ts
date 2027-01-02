@@ -1241,4 +1241,61 @@ describe('pending Codex questions', manyGitCommands, () => {
       waitTimeout,
     );
   });
+
+  it.each(['a poll', 'Enter'])(
+    'keeps Other selected when %s reads the question before the arrow key redraws',
+    async (timing) => {
+      const { terminal, ask, shown, choose, reply } = await setup();
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+      vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
+      const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      daemon.sessions.ownerTypes(terminal.id, '\x1b[A');
+      ask();
+      if (timing === 'a poll') daemon.sessions.codexPrompts.poll();
+      daemon.sessions.ownerTypes(terminal.id, '\r');
+      await vi.waitFor(() => expect(write).toHaveBeenCalledWith(terminal.id, '\r'), waitTimeout);
+      const current = shown().pendingQuestions![0]!;
+      expect(current.status).toBe('terminal');
+      expect(await choose(current.id)).toBe(false);
+      screen.mockReturnValue({
+        ...menu,
+        lines: [menu.lines[0]!, '', '  Pick one', '', '  › ', menu.lines.at(-1)!],
+        inverse: [],
+      });
+      daemon.sessions.ownerTypes(terminal.id, 'custom answer');
+      expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+      daemon.sessions.ownerTypes(terminal.id, '\r');
+      await vi.waitFor(
+        () => expect(shown().pendingQuestions?.[0]?.status).toBe('sending'),
+        waitTimeout,
+      );
+      reply();
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions).toBeUndefined();
+    },
+  );
+
+  it.each(['a skip', 'an interrupt'])(
+    'does not carry an early arrow selection to the next question after %s',
+    async (action) => {
+      const { terminal, ask, send, shown } = await setup();
+      vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+      vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
+      vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      const timestamp = new Date().toISOString();
+      daemon.sessions.ownerTypes(terminal.id, '\x1b[A');
+      if (action === 'a skip') daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      else await send('Interrupt');
+      ask('a', [question], 't', timestamp);
+      await send('UserPromptSubmit', 'second');
+      ask('b', [question], 'second');
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions).toHaveLength(1);
+      daemon.sessions.ownerTypes(terminal.id, '\r');
+      await vi.waitFor(
+        () => expect(shown().pendingQuestions?.[0]?.status).toBe('sending'),
+        waitTimeout,
+      );
+    },
+  );
 });

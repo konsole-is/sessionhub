@@ -116,6 +116,7 @@ export class CodexPrompts {
       if (run.heldInput) run.heldInput.controls = '';
       run.deferred = [];
       for (const key of run.editing.keys()) if (typeof key === 'number') run.editing.delete(key);
+      if (typeof run.selection?.id === 'number') delete run.selection;
       delete run.nextPosition;
       this.interrupt(session, typeof turn === 'string' && turn ? turn : run.activeTurn, event.at);
       delete run.activeTurn;
@@ -262,8 +263,9 @@ export class CodexPrompts {
       if (run.queue.some((next) => next.id === q.id)) continue;
       run.editing.delete(q.id);
     }
-    if (!run.deferred.length && run.editing.size) {
+    if (!run.deferred.length && (run.editing.size || typeof run.selection?.id === 'number')) {
       for (const [index, q] of run.queue.entries()) {
+        if (run.selection?.id === index) run.selection.id = q.id;
         const draft = run.editing.get(index);
         if (!draft) continue;
         run.editing.set(q.id, draft);
@@ -467,6 +469,7 @@ export class CodexPrompts {
           if (!this.submitted(run, index, choices?.count ?? 0, data, output)) return true;
         }
         run.editing.delete(index);
+        if (run.selection?.id === index) delete run.selection;
         run.deferred.push({ index, count, at: Date.now(), skip });
         if (count === 1) {
           delete run.nextPosition;
