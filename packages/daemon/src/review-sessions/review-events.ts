@@ -62,6 +62,7 @@ export type FollowEvent =
   | { kind: 'settled' }
   | { kind: 'dismissed'; reviewId: string }
   | { kind: 'changes_requested' }
+  | { kind: 'change_request_dismissed'; reviewId: string }
   | { kind: 'changes_cleared' }
   | { kind: 'request'; by: string | null };
 
@@ -252,6 +253,11 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
       (prior?.requested || (!requests.ids.length && prior?.ids.length))
     )
       events.push({ kind: 'changes_cleared' });
+    if (requests.requested || requests.ids.length) {
+      for (const { id, state } of review.hostData.textlessVerdicts ?? [])
+        if (state === 'dismissed' && prior?.ids.includes(id))
+          events.push({ kind: 'change_request_dismissed', reviewId: id });
+    }
   }
   if (before.externalComments && now.externalComments) {
     const known = new Set(before.externalComments);

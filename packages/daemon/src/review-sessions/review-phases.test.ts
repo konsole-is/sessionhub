@@ -1882,6 +1882,44 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(world.sends()).toHaveLength(sent + 1);
   });
 
+  it.each(['CHANGES_REQUESTED', null])(
+    'reassesses a self-review when one of two textless change requests is dismissed (%s)',
+    async (reviewDecision) => {
+      const { daemon, repo } = world.env;
+      daemon.store.updateReview(world.session.id, { isOwn: true, author: 'owner' });
+      await report();
+      await finishSelfReview(await poll([], { reviews: { nodes: [] }, reviewDecision: null }));
+      const request = (id: string, login: string) => ({
+        ...world.ownReview(id, 'CHANGES_REQUESTED', repo.head, new Date().toISOString()),
+        viewerDidAuthor: false,
+        author: { login, __typename: 'User' },
+      });
+      const sam = request('R_1', 'sam');
+      const pat = request('R_2', 'pat');
+      const update = (state: string) =>
+        poll([], { reviews: { nodes: [{ ...sam, state }, pat] }, reviewDecision });
+      await update('CHANGES_REQUESTED');
+      await assess({ outcome: 'wait', reason: 'Address Sam’s request.' });
+      expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+      const sent = world.sends().length;
+
+      await update('DISMISSED');
+      expect(await phases()).toContainEqual(['Review changes', 'doing']);
+      expect(world.sends().at(-1)).toContain(sam.id);
+      expect(world.sends().at(-1)).not.toContain('no longer requires changes');
+      await assess({ outcome: 'wait', reason: 'Address Pat’s request.' });
+      await update('DISMISSED');
+      expect((await status()).phases).toContainEqual(
+        expect.objectContaining({
+          title: 'Review changes',
+          state: 'waiting',
+          note: 'Address Pat’s request.',
+        }),
+      );
+      expect(world.sends()).toHaveLength(sent + 1);
+    },
+  );
+
   it.each(['current', 'legacy', 'later approval'])(
     'reassesses an edited change request and its withdrawal on a finished self-review (%s)',
     async (snapshot) => {
