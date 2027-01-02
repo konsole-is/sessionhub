@@ -301,7 +301,7 @@ export class ReviewPoller {
   private captureTarget(
     sessionId: string,
     start: ReadStart,
-    { state, baseRefName: name, closedAt }: PullRequestSnapshot['detail'],
+    { state, baseRefName: name, closedAt, threads }: PullRequestSnapshot['detail'],
     head: string | null,
     tip: string | null,
     at: number,
@@ -311,7 +311,13 @@ export class ReviewPoller {
       if (!current || this.superseded(sessionId, start)) return;
       this.takenRead.set(sessionId, start.read);
       const { hostData, mainCheckout } = current;
-      const { openTarget, baseAtClosure, headRefOid: previousHead, ...stored } = hostData;
+      const {
+        openTarget,
+        baseAtClosure,
+        threadResolutionsAtClosure,
+        headRefOid: previousHead,
+        ...stored
+      } = hostData;
       if (state === 'open' || state === 'draft') {
         const headRefOid = head ?? previousHead ?? current.head;
         if (
@@ -342,6 +348,8 @@ export class ReviewPoller {
           state === current.state &&
           (!closedAt || !hostData.closedAt || hostData.closedAt === closedAt);
         const previous = sameClosure ? baseAtClosure : undefined;
+        const saved = sameClosure ? threadResolutionsAtClosure : undefined;
+        const unseen = threads.filter(({ id }) => !saved?.[id]);
         const headRefOid = head ?? (previous && previousHead);
         const ended = closedAt ?? (sameClosure ? hostData.closedAt : null);
         const captured = {
@@ -356,6 +364,7 @@ export class ReviewPoller {
         };
         if (
           previous &&
+          !unseen.length &&
           previous.tip === captured.tip &&
           headRefOid === previousHead &&
           ended === hostData.closedAt
@@ -369,6 +378,12 @@ export class ReviewPoller {
             ...(headRefOid && { headRefOid }),
             closedAt: ended,
             baseAtClosure: captured,
+            threadResolutionsAtClosure: {
+              ...saved,
+              ...Object.fromEntries(
+                unseen.map(({ id, resolved, resolvedBy }) => [id, { resolved, resolvedBy }]),
+              ),
+            },
           },
         });
       }
@@ -461,6 +476,7 @@ export class ReviewPoller {
           : { ...observed, mergeBase: readIsNewer ? openBase : null };
       const target = closure
         ? {
+            threadResolutionsAtClosure: snapshot.hostData.threadResolutionsAtClosure,
             baseAtClosure: {
               ...closure,
               mergeBase: readIsNewer ? (closure.mergeBase ?? closingBase) : null,
@@ -483,6 +499,8 @@ export class ReviewPoller {
           ({ author, state }) => author.login !== viewer && state !== 'pending',
         ),
         sentReviews,
+        ...(current.isOwn &&
+          read.textlessVerdicts?.length && { textlessVerdicts: read.textlessVerdicts }),
         ...(current.isOwn &&
           detail.reviewDecision === 'changes_requested' && { changesRequested: true }),
         reviewRequest: detail.viewerReviewRequest ?? null,

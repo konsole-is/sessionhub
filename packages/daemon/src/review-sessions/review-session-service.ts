@@ -201,6 +201,7 @@ function selfReviewFeedback({ hostData, hostThreads }: ReviewRecord): string | u
   const feedback = [
     ...external(comments),
     ...reviews.map(({ id, state, body, editedAt }) => [id, state, body, editedAt]),
+    ...(hostData.textlessVerdicts ?? []).map(({ id, state }) => [id, state]),
     ...hostThreads.flatMap(({ id, resolved, comments }) =>
       external(comments).map((comment) => [id, resolved, comment]),
     ),

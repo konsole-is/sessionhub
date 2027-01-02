@@ -589,5 +589,13 @@ export function toSnapshot(
       issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
     },
     viewerReviewIds: submitted.map(({ id }) => id),
+    textlessVerdicts: allReviews
+      .filter(
+        ({ viewerDidAuthor, body, state }) =>
+          !viewerDidAuthor &&
+          body.trim() === '' &&
+          (state === 'APPROVED' || state === 'CHANGES_REQUESTED' || state === 'DISMISSED'),
+      )
+      .map(({ id, state }) => ({ id, state: reviewStates[state]! })),
   };
 }

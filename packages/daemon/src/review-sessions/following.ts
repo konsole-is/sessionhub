@@ -476,7 +476,10 @@ export function discussionAtClosure(review: ReviewRecord): ReviewRecord {
       sentReviews: before(hostData.sentReviews),
     },
     hostThreads: review.hostThreads
-      .map((thread) => ({ ...thread, comments: before(thread.comments) }))
+      .map((thread) => {
+        const { resolved, resolvedBy } = hostData.threadResolutionsAtClosure?.[thread.id] ?? thread;
+        return { ...thread, resolved, resolvedBy, comments: before(thread.comments) };
+      })
       .filter((thread) => thread.comments.length > 0),
   };
 }

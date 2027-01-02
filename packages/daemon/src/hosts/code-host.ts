@@ -4,6 +4,7 @@ import type {
   PullRequestStatus,
   ReviewCandidate,
   ReviewEvent,
+  ReviewHostData,
 } from '@sessionhub/protocol';
 
 export type PullRequestState = PullRequestStatus['state'];
@@ -57,6 +58,7 @@ export interface PullRequestSnapshot {
    * out the ones that hold nothing to show, such as a direct reply.
    */
   viewerReviewIds: string[];
+  textlessVerdicts?: ReviewHostData['textlessVerdicts'];
 }
 
 /** What the daemon knows of an issue after a read. */

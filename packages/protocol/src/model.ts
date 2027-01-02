@@ -1631,10 +1631,14 @@ export interface ReviewHostData {
   openTarget?: ReviewTarget;
   /** The first target seen at closure. A missing merge base leaves approval unverified. */
   baseAtClosure?: ReviewTarget;
+  /** The first resolution seen for each thread while the pull request was closed. */
+  threadResolutionsAtClosure?: Record<string, Pick<HostReviewThread, 'resolved' | 'resolvedBy'>>;
   /** The comments on the whole pull request, oldest first. */
   comments: HostComment[];
   /** The reviews of other people that have a text, oldest first. */
   reviews: HostReview[];
+  /** Other reviewers' verdicts without a body, for detecting changes during self-review. */
+  textlessVerdicts?: Pick<HostReview, 'id' | 'state'>[];
   /** The submitted reviews of the owner, oldest first, as `PullRequestDetail.viewerReviews`. */
   sentReviews: HostReview[];
   /** The open request for a review of the owner, as `PullRequestDetail.viewerReviewRequest`. */

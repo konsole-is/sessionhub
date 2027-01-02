@@ -1,4 +1,4 @@
-import { isReadyForAutopilot } from '@sessionhub/protocol';
+import { isReadyForAutopilot, type ReviewView } from '@sessionhub/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { autoreview } from '../../test/autoreview.ts';
@@ -1365,10 +1365,20 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  function finishSelfReview(view: ReviewView) {
+    return world.env.client.request('reviews.finishSelfReview', {
+      sessionId: world.session.id,
+      head: view.head,
+      base: view.base,
+      baseRefName: view.pullRequest.baseRefName,
+      feedback: view.selfReviewFeedback,
+    });
+  }
+
   it.each(['review', 'inline', 'edit', 'verdict'])(
     'requires another look at new external feedback before finishing a self-review (%s)',
     async (change) => {
-      const { client, daemon, repo } = world.env;
+      const { daemon, repo } = world.env;
       const sessionId = world.session.id;
       daemon.store.updateReview(sessionId, { isOwn: true, author: 'owner' });
       const empty = { nodes: [] };
@@ -1394,17 +1404,40 @@ describe('the phases of a review session', manyGitCommands, () => {
         comments: { totalCount: 1, nodes: [change === 'edit' ? edited : note] },
         ...(change === 'verdict' && { reviewDecision: 'CHANGES_REQUESTED' }),
       });
-      const finish = (view: typeof before) =>
-        client.request('reviews.finishSelfReview', {
-          sessionId,
-          head: view.head,
-          base: view.base,
-          baseRefName: view.pullRequest.baseRefName,
-          feedback: view.selfReviewFeedback,
-        });
-      await expect(finish(before)).rejects.toMatchObject({ code: 'outdated' });
+      await expect(finishSelfReview(before)).rejects.toMatchObject({ code: 'outdated' });
       expect(world.record().reviewedHead).toBeNull();
-      await finish(await world.view());
+      await finishSelfReview(await world.view());
+      expect(world.record().reviewedHead).toBe(repo.head);
+    },
+  );
+
+  it.each(['added', 'replaced', 'dismissed'])(
+    'rejects a stale self-review when a textless verdict is %s and changes are still requested',
+    async (change) => {
+      const { daemon, repo } = world.env;
+      const sessionId = world.session.id;
+      daemon.store.updateReview(sessionId, { isOwn: true, author: 'owner' });
+      const request = (login: string) => ({
+        ...world.ownReview(login, 'CHANGES_REQUESTED', repo.head, new Date().toISOString()),
+        viewerDidAuthor: false,
+        author: { login, __typename: 'User' },
+      });
+      const first = request('sam');
+      const second = request('pat');
+      const reviewDecision = 'CHANGES_REQUESTED';
+      const before = await poll([], {
+        reviewDecision,
+        reviews: { nodes: change === 'added' ? [first] : [first, second] },
+      });
+      expect(before.canFinishSelfReview).toBe(true);
+      const current = { ...second };
+      if (change === 'replaced') current.id = 'replacement';
+      if (change === 'dismissed') current.state = 'DISMISSED';
+      world.answer([], { reviewDecision, reviews: { nodes: [first, current] } });
+      await expect(finishSelfReview(before)).rejects.toMatchObject({ code: 'outdated' });
+      expect(world.record().reviewedHead).toBeNull();
+      expect(world.record().hostData.reviews).toEqual([]);
+      await finishSelfReview(await world.view());
       expect(world.record().reviewedHead).toBe(repo.head);
     },
   );
@@ -2134,7 +2167,7 @@ describe('the phases of a review session', manyGitCommands, () => {
   );
 
   it.each(['CLOSED', 'MERGED'])(
-    'keeps approval blocked while feedback after approval remains open on a %s PR',
+    'keeps approval blocked when a thread is resolved only after the PR is %s',
     async (state) => {
       const { client, daemon, repo } = world.env;
       const sessionId = world.session.id;
@@ -2158,8 +2191,31 @@ describe('the phases of a review session', manyGitCommands, () => {
       await poll([discussion], closed);
       expect((await phases()).flat()).not.toContain('Approve the pull request');
       expect(approval().state).toBe('waiting');
-      world.answer([{ ...discussion, isResolved: true, resolvedBy: { login: 'owner' } }], closed);
+      const resolved = { ...discussion, isResolved: true, resolvedBy: { login: 'owner' } };
+      world.answer([resolved], closed);
       await daemon.reviewPoller.read(sessionId);
+      expect((await world.view()).hostThreads[0]).toMatchObject({
+        resolved: true,
+        resolvedBy: 'owner',
+      });
+      expect((await phases()).flat()).not.toContain('Approve the pull request');
+      expect(approval().state).toBe('waiting');
+      if (state === 'MERGED') return;
+
+      world.answer([resolved], { reviews, state: 'OPEN', closedAt: null });
+      await daemon.reviewPoller.read(sessionId);
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      const reclosed = {
+        ...closed,
+        closedAt: new Date(Date.parse(closed.closedAt) + 1000).toISOString(),
+      };
+      world.answer([resolved], reclosed);
+      await daemon.reviewPoller.read(sessionId);
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect(approval().state).toBe('done');
+      world.answer([discussion], reclosed);
+      await daemon.reviewPoller.read(sessionId);
+      expect((await world.view()).hostThreads[0]?.resolved).toBe(false);
       expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
       expect(approval().state).toBe('done');
     },
