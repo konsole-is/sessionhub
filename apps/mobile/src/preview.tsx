@@ -273,7 +273,9 @@ function Workspace({
     pinned: pinned || (!!centerGap && !!document),
     togglePin: () => setPinned(!pinned),
   });
-  const spanningChat = !!open && !!split?.gap && !docked && (currentView?.tab ?? 'Chat') === 'Chat';
+  const spanningContent =
+    currentView?.diffExpanded ||
+    (!!open && !!split?.gap && !docked && (currentView?.tab ?? 'Chat') === 'Chat');
   const navigation = !wide ? 'back' : showList ? 'hideSidebar' : 'showSidebar';
   const modal = placement?.mode === 'drawer';
   function dismissActivity() {
@@ -331,7 +333,7 @@ function Workspace({
           key={session.id}
           placement={placement}
           phoneDrawers={phoneControls}
-          split={spanningChat ? undefined : split}
+          split={spanningContent ? undefined : split}
           activityTab={
             activityTab
               ? {
@@ -718,8 +720,12 @@ function Workspace({
           />
         </ThemeArea>
       )}
-      {centerGap > 0 && (!spanningChat || showSettings || showNew || archive || modal) && (
-        <View pointerEvents="none" style={[styles.hinge, { left: listWidth, width: centerGap }]} />
+      {centerGap > 0 && (!spanningContent || showSettings || showNew || archive || modal) && (
+        <View
+          testID="simulated-hinge"
+          pointerEvents="none"
+          style={[styles.hinge, { left: listWidth, width: centerGap }]}
+        />
       )}
     </>
   );

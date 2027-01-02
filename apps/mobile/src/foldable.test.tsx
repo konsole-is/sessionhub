@@ -94,8 +94,10 @@ test('expanding a diff makes room for code and restoring it keeps the review, co
   expect(screen.queryByRole('tab', { name: 'Chat' })).toBeNull();
   await click('Mark file reviewed');
   rerender(view(744, 24));
+  expect(screen.queryByTestId('simulated-hinge')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Open app.json' })).toBeNull();
   await click('Restore diff layout');
+  expect(screen.getByTestId('simulated-hinge')).toBeDefined();
   expect(screen.getByRole('button', { name: 'Open app.json' })).toBeDefined();
   await click('Expand diff');
   rerender(view(390));
