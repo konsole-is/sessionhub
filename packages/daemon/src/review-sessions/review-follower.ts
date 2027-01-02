@@ -860,6 +860,8 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
       return `${author} commented on the whole pull request.`;
     case 'external':
       return `Another reviewer added or edited comment ${event.id}. Check whether it calls for a fix.`;
+    case 'withdrawn':
+      return `Comment ${event.id} is no longer open. Check whether the pull request still needs a fix.`;
     case 'own':
       return `The owner ${event.edited ? 'edited the comment' : 'wrote the comment'} ${event.id} on the whole pull request.`;
     case 'point':

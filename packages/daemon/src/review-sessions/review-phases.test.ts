@@ -1711,6 +1711,47 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['deleted comment', 'resolved thread', 'cleared review'])(
+    'reassesses withdrawn feedback after a manual self-review (%s)',
+    async (change) => {
+      const { daemon, repo } = world.env;
+      daemon.store.updateReview(world.session.id, { isOwn: true, author: 'owner' });
+      await report();
+      const empty = { reviews: { nodes: [] }, reviewDecision: null };
+      await finishSelfReview(await poll([], empty));
+      const question = comment('C_1', 'pat', 'Keep the headings.');
+      const update = (withdrawn: boolean) => {
+        if (change === 'resolved thread')
+          return poll([thread('T_1', [question], withdrawn ? 'pat' : null)], empty);
+        if (change === 'cleared review') {
+          const review = {
+            ...world.ownReview('R_1', 'COMMENTED', repo.head, question.createdAt),
+            viewerDidAuthor: false,
+            author: question.author,
+            body: withdrawn ? '' : question.body,
+          };
+          return poll([], { ...empty, reviews: { nodes: [review] } });
+        }
+        return poll(
+          [],
+          withdrawn ? empty : { ...empty, comments: { totalCount: 1, nodes: [question] } },
+        );
+      };
+      await update(false);
+      await assess({ outcome: 'wait', reason: 'Keep the headings.' });
+      expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+      const sent = world.sends().length;
+      await update(true);
+      expect(await phases()).toContainEqual(['Review changes', 'doing']);
+      expect(world.sends()).toHaveLength(sent + 1);
+      expect(world.sends().at(-1)).toContain(change === 'cleared review' ? 'R_1' : question.id);
+      await assess({ outcome: 'approve', reason: 'The reviewer withdrew the request.' });
+      await update(true);
+      expect(await phases()).toContainEqual(['Review changes', 'done']);
+      expect(world.sends()).toHaveLength(sent + 1);
+    },
+  );
+
   it.each(['first', 'second', 'overall', 'aggregate', 'legacy'])(
     'reopens a finished self-review for a change request on the same head (%s)',
     async (kind) => {

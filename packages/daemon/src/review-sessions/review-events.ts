@@ -53,6 +53,7 @@ export type FollowEvent =
   | { kind: 'replied'; concernId: string }
   | { kind: 'comment'; id: string }
   | { kind: 'external'; id: string }
+  | { kind: 'withdrawn'; id: string }
   /** A comment of the owner that the agent must go through. */
   | { kind: 'own'; id: string; edited: boolean }
   /** The owner marked, restored or corrected a point. */
@@ -103,7 +104,7 @@ export function externalComments(review: ReviewRecord) {
   for (const comment of reviews)
     if (comment.state !== 'dismissed' && !comment.author.bot) feedback.push({ comment });
   for (const thread of review.hostThreads) {
-    if (isConcern(thread, review)) continue;
+    if (thread.resolved || isConcern(thread, review)) continue;
     for (const comment of byOthers(thread, review)) feedback.push({ comment, thread });
   }
   return feedback;
@@ -256,6 +257,9 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     const known = new Set(before.externalComments);
     for (const key of now.externalComments)
       if (!known.has(key)) events.push({ kind: 'external', id: keyedComment(key) });
+    const remaining = new Set(now.externalComments.map(keyedComment));
+    for (const id of before.externalComments.map(keyedComment))
+      if (!remaining.has(id)) events.push({ kind: 'withdrawn', id });
   }
   if (owed && isOvertaken(before, review)) events.push({ kind: 'review' });
   if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });
