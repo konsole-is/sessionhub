@@ -23,6 +23,7 @@ export class ReviewApprover extends AutomaticReviewer {
 
   protected due(review: ReviewRecord): Outgoing | null {
     const { reviews } = this.deps;
+    if (review.hostData.discussionPending) return null;
     if (pendingSubmission(review) === 'approve') return null;
     if (approvalWait(review, reviews.momentOf(review.sessionId)) !== null) return null;
     if (reviews.owesRound(review)) return null;
