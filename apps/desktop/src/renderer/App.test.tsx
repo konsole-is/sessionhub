@@ -5622,6 +5622,29 @@ describe('App phase links', () => {
     expect(within(panel).getByText('Please check.')).toBeVisible();
   });
 
+  it('shows the zone ring when Enter follows a phase link into Repositories', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
+      'git.get': () => ({
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    const link = await overviewLink(pr.title);
+    act(() => link.focus());
+    fireEvent.blur(window);
+    fireEvent.focus(window);
+    expect(zoneRing()).toHaveLength(0);
+    await user.keyboard('{Enter}');
+    const target = await screen.findByRole('link', { name: /PR #7/ });
+    await waitFor(() => expect(target).toHaveFocus());
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(target);
+  });
+
   it('restores the filtered issue after visiting Repositories from a phase PR', async () => {
     setup([session()], {
       'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),

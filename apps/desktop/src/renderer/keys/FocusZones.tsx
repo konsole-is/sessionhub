@@ -120,6 +120,7 @@ function navigates(event: KeyboardEvent, moving = false) {
   if (moving && (event.eventPhase !== Event.NONE || key === 'Tab' || key.startsWith('Arrow')))
     return true;
   if (target instanceof HTMLButtonElement) return key === 'Enter' || key === ' ';
+  if (target instanceof HTMLAnchorElement) return key === 'Enter';
   return key === 'Enter' && target instanceof HTMLInputElement && !!target.form;
 }
 
