@@ -117,6 +117,7 @@ describe('project autopilot', () => {
 
   afterEach(async () => {
     await context.autopilot.stop();
+    await context.projects.stop();
     context.store.db.close();
   });
 
@@ -132,6 +133,66 @@ describe('project autopilot', () => {
     repo('/a');
     await settle();
     expect(starts).not.toHaveBeenCalled();
+  });
+
+  it('waits for a free slot and counts the decision reviewer until its turn ends', async () => {
+    const { projects, projectId, store, autopilot, sessions } = context;
+    store.insertSession(sessionRecord({ id: 'writer', state: 'working' }));
+    projects.addSession(projectId, 'writer');
+    projects.review(projectId, {
+      kind: 'publish',
+      requestId: 'begin',
+      summary: 'API',
+      sections: [{ id: 'api', title: 'API', notes: '', body: 'v1', global: true }],
+      links: [],
+      steps: [],
+      phases: [],
+    });
+    const sectionId = projects.get(projectId).design!.sections[0]!.id;
+    const create = vi
+      .spyOn(sessions, 'create')
+      .mockImplementation(async (_params, _by, options) => {
+        const agent = sessionRecord({ id: 'reviewer', state: 'working', hooksSeen: true });
+        store.insertSession(agent);
+        await options!.beforeLaunch!(agent);
+        return agent;
+      });
+    autopilot.start();
+    projects.setAutopilot({
+      projectId,
+      enabled: true,
+      limit: 1,
+      prompt: null,
+      decisionMode: 'delegated',
+    });
+    const { id } = projects.review(
+      projectId,
+      {
+        kind: 'propose',
+        proposal: {
+          title: 'Upgrade',
+          reason: 'Add fields',
+          alternatives: 'v1',
+          consequences: 'Update callers',
+          plan: [],
+          links: [],
+          sections: [
+            { sectionId, baseRevision: 1, title: 'API', notes: '', body: 'v2', global: true },
+          ],
+        },
+      },
+      'writer',
+    )!;
+    await settle();
+    expect(create).not.toHaveBeenCalled();
+    store.updateSession('writer', { state: 'idle' });
+    autopilot.wake();
+    await settle();
+    expect(create).toHaveBeenCalledOnce();
+    projects.review(projectId, { kind: 'reject', decisionId: id, revision: 1 });
+    expect(autopilot.canWake(store.getSession('writer')!)).toBe(false);
+    projects.discussionEnded('reviewer');
+    expect(autopilot.canWake(store.getSession('writer')!)).toBe(true);
   });
 
   it('counts a reservation for several steps once against the project limit', async () => {

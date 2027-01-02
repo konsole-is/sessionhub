@@ -1,4 +1,5 @@
 import { RpcError, type ProjectDecision } from '@sessionhub/protocol';
+import type { Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 
 interface Review {
@@ -7,6 +8,8 @@ interface Review {
   revision: number;
   sessionId?: string;
   timer: NodeJS.Timeout;
+  release: () => void;
+  revoked?: boolean;
 }
 
 const REVIEW_TIMEOUT = 10 * 60_000;
@@ -15,27 +18,47 @@ const REVIEW_TIMEOUT = 10 * 60_000;
 export class DecisionReviews {
   private readonly active = new Set<Review>();
   private readonly launches = new Set<Promise<void>>();
+  private readonly store: Store;
   private readonly sessions: SessionService;
   private readonly fallback: (projectId: string, decisionId: string, revision: number) => void;
 
   constructor(
+    store: Store,
     sessions: SessionService,
     fallback: (projectId: string, decisionId: string, revision: number) => void,
   ) {
+    this.store = store;
     this.sessions = sessions;
     this.fallback = fallback;
   }
 
-  of(sessionId: string) {
-    return [...this.active].find((review) => review.sessionId === sessionId);
+  isReviewer(sessionId: string) {
+    return this.store.value('decision-reviewer:' + sessionId) !== null;
   }
 
-  start(projectId: string, decision: ProjectDecision, cwd: string) {
+  of(sessionId: string) {
+    return [...this.active].find((review) => !review.revoked && review.sessionId === sessionId);
+  }
+
+  has(projectId: string, decisionId: string, revision: number) {
+    return [...this.active].some(
+      (r) => r.projectId === projectId && r.decisionId === decisionId && r.revision === revision,
+    );
+  }
+
+  start(projectId: string, decision: ProjectDecision, release: () => void) {
+    const author = decision.sessionId && this.store.getSession(decision.sessionId);
+    if (!author) {
+      release();
+      this.fallback(projectId, decision.id, decision.revision);
+      return;
+    }
     const { id: decisionId, revision } = decision;
     const review: Review = {
       projectId,
       decisionId,
       revision,
+      release,
       timer: setTimeout(() => this.fail(review), REVIEW_TIMEOUT).unref(),
     };
     this.active.add(review);
@@ -50,7 +73,7 @@ export class DecisionReviews {
     const launch = this.sessions
       .create(
         {
-          cwd,
+          cwd: author.cwd,
           title: 'Review decision ' + decisionId + ' · revision ' + revision,
           prompt,
           inMainCheckout: true,
@@ -60,6 +83,7 @@ export class DecisionReviews {
           beforeLaunch: async (session) => {
             if (!this.active.has(review) || session.id === decision.sessionId)
               throw new RpcError('Decision review expired', 'stale');
+            this.store.setValue('decision-reviewer:' + session.id, projectId);
             review.sessionId = session.id;
           },
         },
@@ -73,24 +97,37 @@ export class DecisionReviews {
   }
 
   end(sessionId: string) {
-    const review = this.of(sessionId);
+    const review = [...this.active].find((r) => r.sessionId === sessionId);
     if (review) this.fail(review);
   }
 
   cancel(projectId: string, decisionId?: string) {
     for (const review of this.active) {
-      if (review.projectId === projectId && (!decisionId || review.decisionId === decisionId))
+      if (review.projectId !== projectId || (decisionId && review.decisionId !== decisionId))
+        continue;
+      review.revoked = true;
+      const session = review.sessionId && this.store.getSession(review.sessionId);
+      if (
+        !decisionId ||
+        !session ||
+        (session.state !== 'working' &&
+          session.state !== 'starting' &&
+          (!session.hooksSeen || !this.sessions.tracksTurns(session.id)))
+      )
         this.remove(review);
     }
   }
 
   private remove(review: Review) {
     clearTimeout(review.timer);
-    return this.active.delete(review);
+    if (!this.active.delete(review)) return false;
+    review.release();
+    return true;
   }
 
   private fail(review: Review) {
-    if (this.remove(review)) this.fallback(review.projectId, review.decisionId, review.revision);
+    if (this.remove(review) && !review.revoked)
+      this.fallback(review.projectId, review.decisionId, review.revision);
   }
 
   async stop() {

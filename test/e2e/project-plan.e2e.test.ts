@@ -86,7 +86,7 @@ describe('the plan of a project, with script agents', () => {
       daemon.client.request('projects.setAutopilot', {
         projectId,
         enabled: true,
-        limit: 2,
+        limit: 3,
         prompt: null,
         decisionMode,
       });

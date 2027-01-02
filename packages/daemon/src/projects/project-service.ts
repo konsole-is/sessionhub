@@ -100,7 +100,7 @@ export class ProjectService {
   readonly discussions: DiscussionAgent;
   readonly reviews: DecisionReviews;
   constructor(options: ProjectServiceOptions) {
-    this.reviews = new DecisionReviews(options.sessions, (id, d, r) =>
+    this.reviews = new DecisionReviews(options.store, options.sessions, (id, d, r) =>
       this.returnToOwner(id, d, r),
     );
     this.updates = new ProjectUpdates(options.store);
@@ -314,11 +314,7 @@ export class ProjectService {
       return decisions[0];
     });
     this.notify('projects');
-    if (result && command.kind !== 'comment') {
-      this.reviews.cancel(id, result.id);
-      if (result.reviewing && sessionId)
-        this.reviews.start(id, result, this.store.getSession(sessionId)!.cwd);
-    }
+    if (result && command.kind !== 'comment') this.reviews.cancel(id, result.id);
     if (result && sessionId !== null) this.alertDecision(id, result, command);
     if (result && askAgent) this.discussions.ask(id, result, result.comments.at(-1)!);
     if (result && command.kind === 'comment' && command.replyTo && sessionId)
@@ -429,6 +425,18 @@ export class ProjectService {
       else this.reservations.delete(projectId);
       this.notify('projects');
     };
+  }
+
+  startDecisionReviews(view: ProjectView, slots: number): number {
+    if (!view.autopilot?.enabled || view.autopilot.decisionMode !== 'delegated') return slots;
+    const id = view.project.id;
+    for (const decision of view.design?.decisions ?? []) {
+      if (slots <= 0) break;
+      if (!decision.reviewing || this.reviews.has(id, decision.id, decision.revision)) continue;
+      this.reviews.start(id, decision, this.reserveStart(id));
+      slots--;
+    }
+    return slots;
   }
 
   startingSessions(projectId: string): number {
@@ -618,7 +626,7 @@ export class ProjectService {
   request(projectId: string, request: ProjectRequest, actor: Omit<Actor, 'memberId'>): Decision {
     if (
       request.kind === 'joinSession' &&
-      (this.discussions.of(request.sessionId) || this.reviews.of(request.sessionId))
+      (this.discussions.of(request.sessionId) || this.reviews.isReviewer(request.sessionId))
     )
       throw new RpcError('A discussion session cannot own project work.', 'invalid');
     const decision = this.store.transaction(() => {

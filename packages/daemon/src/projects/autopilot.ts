@@ -175,7 +175,7 @@ export class Autopilot {
   }
 
   private reconcile(view: ProjectView, tried = new Set<TurnEnd>()): void {
-    let slots = this.capacity(view);
+    let slots = this.options.projects.startDecisionReviews(view, this.capacity(view));
     for (const step of view.steps) {
       if (slots <= 0) return;
       const sessionId = step.sessionId;

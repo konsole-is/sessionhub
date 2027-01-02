@@ -19,7 +19,7 @@ function WaitingDecision({
 }) {
   const { data } = useProject(projectId);
   const decision = data?.design?.decisions.find((one) => one.id === decisionId);
-  if (decision?.status !== 'pending') return null;
+  if (decision?.status !== 'pending' || decision.reviewing) return null;
   const { revision } = decision;
   return (
     <button

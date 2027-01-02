@@ -85,8 +85,15 @@ describe('project alerts', () => {
     links: [],
   });
 
-  const propose = (title = 'Manual upgrades') =>
-    service.review(projectId, { kind: 'propose', proposal: proposal(title) }, 'a')!;
+  const propose = (title = 'Manual upgrades') => {
+    const decision = service.review(
+      projectId,
+      { kind: 'propose', proposal: proposal(title) },
+      'a',
+    )!;
+    service.startDecisionReviews(service.get(projectId), 1);
+    return decision;
+  };
 
   const mode = (decisionMode: ProjectAutopilot['decisionMode'], enabled = true) =>
     service.setAutopilot({ projectId, enabled, limit: 1, prompt: null, decisionMode });
@@ -115,6 +122,53 @@ describe('project alerts', () => {
       mode('autonomous', false);
       expect(propose().status).toBe('pending');
       expect(alerts).toHaveLength(1);
+    });
+
+    it('accepts dependent steps introduced in a single proposal', () => {
+      mode('autonomous');
+      const decision = service.review(
+        projectId,
+        {
+          kind: 'propose',
+          proposal: {
+            ...proposal('Add steps'),
+            plan: [
+              { kind: 'add', id: 'writer', title: 'Write', sessionId: null, after: null },
+              { kind: 'add', id: 'proof', title: 'Proofread', sessionId: null, after: 'writer' },
+            ],
+          },
+        },
+        'a',
+      )!;
+      expect(decision.status).toBe('accepted');
+      expect(service.get(projectId).steps.map((s) => s.title)).toEqual([
+        'Write',
+        'Proofread',
+        'Parser',
+      ]);
+    });
+    it('leaves a reserved step for the session that is starting', () => {
+      planChange([{ kind: 'add', title: 'Client', after: null, sessionId: null }]);
+      const free = service.get(projectId).steps[0]!.id;
+      mode('autonomous');
+      const reservation = service.reserveSteps(projectId, [free], false);
+      try {
+        const decision = service.review(
+          projectId,
+          {
+            kind: 'propose',
+            proposal: {
+              ...proposal('Take client'),
+              plan: [{ kind: 'assign', stepId: free, sessionId: 'a' }],
+            },
+          },
+          'a',
+        )!;
+        expect(decision.status).toBe('pending');
+        expect(service.get(projectId).steps[0]?.sessionId).toBeNull();
+      } finally {
+        reservation.cancel();
+      }
     });
 
     it('leaves edits to another session’s step for the owner', () => {
@@ -155,6 +209,8 @@ describe('project alerts', () => {
         'a',
       );
       expect(() => service.review(projectId, verdict(id, 2), 'private')).toThrow();
+      service.discussionEnded('private');
+      service.startDecisionReviews(service.get(projectId), 1);
       expect(() => service.review(projectId, verdict(id), 'another')).toThrow();
       const rejected = service.review(projectId, verdict(id, 2), 'another')!;
       expect(rejected).toMatchObject({
@@ -187,6 +243,14 @@ describe('project alerts', () => {
       },
     );
 
+    it('keeps an unread discussion answer after an agent decides', async () => {
+      mode('delegated');
+      const { id } = propose();
+      const commentId = await answerQuestion(id, 'Because of compatibility.', 'another');
+      service.review(projectId, verdict(id), 'private');
+      expect(waiting()).toEqual([{ kind: 'answer', decisionId: id, commentId }]);
+    });
+
     it('lets the owner decide while the reviewer is working', () => {
       mode('delegated');
       const { id } = propose();
@@ -201,7 +265,11 @@ describe('project alerts', () => {
     service.changePlan({ projectId, changes, reason, sessionId });
 
   /** The owner asks the agent about the decision, and the agent answers. */
-  async function answerQuestion(decisionId: string, text: string): Promise<string> {
+  async function answerQuestion(
+    decisionId: string,
+    text: string,
+    agent = 'private',
+  ): Promise<string> {
     const question = service
       .review(projectId, { kind: 'comment', decisionId, revision: 1, text: '@agent why?' })!
       .comments.at(-1)!;
@@ -210,7 +278,7 @@ describe('project alerts', () => {
       .review(
         projectId,
         { kind: 'comment', decisionId, revision: 1, text, replyTo: question.id },
-        'private',
+        agent,
       )!
       .comments.at(-1)!.id;
   }

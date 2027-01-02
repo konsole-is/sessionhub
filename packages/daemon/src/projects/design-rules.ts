@@ -21,7 +21,6 @@ import {
   type SectionEdit,
 } from '@sessionhub/protocol';
 import { applyChange, type AppliedPlanChange, type ProjectState } from './project-events.ts';
-import { decide } from './project-rules.ts';
 import { focusedChanges } from './design-impact.ts';
 import {
   editedStepIds,
@@ -455,14 +454,18 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
 }
 
 function decisionMode(view: ProjectView, decision: ProjectDecision) {
-  const { sessionId, memberId, proposal } = decision;
+  const { sessionId, proposal } = decision;
   if (!sessionId || !view.autopilot?.enabled) return 'manual';
-  const plan = decide(
-    view,
-    { kind: 'changePlan', changes: proposal.plan, reason: proposal.reason, touches: [] },
-    { memberId, sessionId, confirmed: [] },
-  );
-  return plan.kind === 'allow' ? (view.autopilot.decisionMode ?? 'manual') : 'manual';
+  for (const edit of proposal.plan) {
+    if (!('stepId' in edit)) continue;
+    const holder = view.steps.find((step) => step.id === edit.stepId)?.sessionId;
+    if (
+      view.starting?.includes(edit.stepId) ||
+      (holder && holder !== sessionId && view.sessionIds.includes(holder))
+    )
+      return 'manual';
+  }
+  return view.autopilot.decisionMode ?? 'manual';
 }
 
 function addComment(

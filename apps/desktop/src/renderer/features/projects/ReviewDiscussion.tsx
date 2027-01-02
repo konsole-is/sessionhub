@@ -98,7 +98,13 @@ export function Discussion({
         {decision.comments.map((comment) => (
           <div key={comment.id} className={styles.item} data-comment-id={comment.id} tabIndex={-1}>
             <div className={styles.row}>
-              <strong>{comment.replyTo ? 'Your agent' : context.author(comment)}</strong>
+              <strong>
+                {comment.replyTo
+                  ? 'Your agent'
+                  : comment.outcome && comment.sessionId
+                    ? 'Delegated reviewer · ' + context.sessionName(comment.sessionId)
+                    : context.author(comment)}
+              </strong>
               {comment.outcome} · {new Date(comment.at).toLocaleString()} · Revision{' '}
               {comment.revision}
               {comment.revision !== decision.revision && ' (earlier revision)'}

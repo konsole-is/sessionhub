@@ -677,7 +677,7 @@ export class McpTools {
     if (!parsed.success) throw new RpcError(parsed.error.message, 'invalid');
     const session = this.resolveCaller(caller);
     if (
-      this.projects.reviews.of(session.id) &&
+      this.projects.reviews.isReviewer(session.id) &&
       ![
         'read_status',
         'read_project',
@@ -711,6 +711,12 @@ export class McpTools {
       session,
       parsed.data as never,
     );
+    if (
+      name === 'end_turn' &&
+      this.projects.reviews.isReviewer(session.id) &&
+      !this.sessions.tracksTurns(session.id)
+    )
+      this.projects.reviews.end(session.id);
     // read_project reads the change itself, and clears the mark.
     if (name === 'read_project') return result;
     const note = this.takeProjectNote(session.id);
@@ -775,8 +781,13 @@ export class McpTools {
     args: never,
   ): Promise<string> {
     switch (name) {
-      case 'read_status':
+      case 'read_status': {
+        const review = this.projects.reviews.of(session.id);
+        if (review)
+          return `You are the decision reviewer for ${review.decisionId}, revision ${review.revision}. Read the proposal and return a verdict with review_decision. You have no project step to report.`;
+        if (this.projects.reviews.isReviewer(session.id)) return 'This decision review has ended.';
         return this.readStatus(session);
+      }
       case 'report_status':
         return this.reportStatus(session, args);
       case 'read_project':

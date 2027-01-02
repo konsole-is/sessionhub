@@ -23,7 +23,8 @@ const modeLabels = {
 };
 const modeHints = {
   manual: 'You accept or reject each proposal.',
-  delegated: 'A separate agent reviews each proposal. You decide if the review fails.',
+  delegated:
+    'A separate agent reviews each proposal when a session slot is free. You decide if the review fails.',
   autonomous: 'The proposing agent decides immediately, without a second review.',
 };
 

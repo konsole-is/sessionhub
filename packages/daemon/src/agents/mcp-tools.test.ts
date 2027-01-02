@@ -3830,10 +3830,12 @@ describe('project design across sessions', () => {
       }),
     );
     expect(receipt.reviewing).toBe(true);
+    projects.startDecisionReviews(projects.get(id), 1);
     expect(create).toHaveBeenCalledOnce();
     expect(create.mock.calls[0]![0].prompt).not.toContain('Require manual upgrades');
     const target = { decision_id: receipt.decision_id, revision: 1 };
     const verdict = { ...target, verdict: 'accept', reason: 'The API documents the opt-in.' };
+    expect(await call('reviewer', 'read_status')).toContain('decision reviewer');
     expect(JSON.parse(await call('reviewer', 'read_decision', target)).proposal.title).toBe(
       'Require manual upgrades',
     );
@@ -3850,6 +3852,7 @@ describe('project design across sessions', () => {
     await expect(call('docs', 'review_decision', verdict)).rejects.toThrow();
     expect(JSON.parse(await call('reviewer', 'review_decision', verdict)).status).toBe('accepted');
     await expect(call('reviewer', 'review_decision', verdict)).rejects.toThrow();
+    await expect(call('reviewer', 'name_session', { title: 'Writing code' })).rejects.toThrow();
     const recorded = JSON.parse(await call('api', 'read_decision', target));
     expect(recorded.outcome).toMatchObject({ mode: 'delegated', session_id: 'reviewer' });
     expect(recorded.comments[0].text).toBe(verdict.reason);
