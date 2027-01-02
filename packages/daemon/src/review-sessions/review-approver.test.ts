@@ -151,6 +151,7 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     await assess(approve);
     await settle();
     expect(record().hostData.discussionPending).toBe(true);
+    expect((await view()).approval?.waitsOn).toBe('discussion');
     expect(approvals()).toEqual([]);
     await poll([thread('T_1', [start], 'owner')], { comments });
     await settle();

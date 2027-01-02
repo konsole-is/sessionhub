@@ -104,6 +104,7 @@ export function reviewTurn(
   if (moment.prompt) return undefined;
   if (review.endedAt === null && needsTargetCheck(review)) return 'verifying';
   if (review.pendingReview) return undefined;
+  if (wait === 'discussion') return wait;
   const followed = isFollowed(review);
   // An open concern or an earlier approval can hide a change that the agent still has to check.
   if (
@@ -640,6 +641,9 @@ function reviewPhases(
   } else if (review.pendingReview) {
     current.state = 'waiting';
     current.note = 'Submit or discard your pending review on GitHub.';
+  } else if (turn === 'discussion') {
+    current.state = 'doing';
+    current.note = 'Waiting for the latest discussion from GitHub.';
   } else if (writing === 'draft' && !checking) {
     current.state = 'waiting';
     current.note = 'Submit or discard your draft in Changes.';

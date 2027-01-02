@@ -163,8 +163,11 @@ export function heardAtReview(review: ReviewRecord): Heard {
   const { comments, reviews, sentReviews, reviewRequest } = hostData;
   const at = lastReviewAt(review);
   const last = sentReviews.findLast(({ submittedAt }) => submittedAt === at);
+  const approved = sentReviews.some(
+    ({ submittedAt, state }) => submittedAt === at && state === 'approved',
+  );
   const knownAt = (time: number, login: string) =>
-    time < at || (time === at && (last?.state !== 'approved' || login === hostData.viewer));
+    time < at || (time === at && (!approved || login === hostData.viewer));
   const known = (all: HostComment[]) =>
     all
       .filter((comment) => knownAt(shownAt(comment), comment.author.login))

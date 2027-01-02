@@ -54,8 +54,10 @@ function turnText({
   review,
 }: Pick<Session, 'state' | 'review'> & { agent?: string }) {
   const turn = review?.turn;
-  if (turn === 'verifying' && (state === 'idle' || state === 'ended' || state === 'waiting'))
-    return 'Waiting to verify the pull request target';
+  if (state === 'idle' || state === 'ended' || state === 'waiting') {
+    if (turn === 'verifying') return 'Waiting to verify the pull request target';
+    if (turn === 'discussion') return 'Waiting for the latest discussion from GitHub';
+  }
   if (reviewStopped({ state, review }))
     return 'Needs you: the pull request changed, and the agent does not run';
   if (state !== 'idle') return null;

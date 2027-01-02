@@ -52,6 +52,13 @@ describe('statusText', () => {
     expect(statusText({ state: 'waiting', attention: null })).toBe('Waiting');
   });
 
+  it('shows a pending discussion before a saved wait for the author', () => {
+    const { review } = session({ review: { ...reviewSession, turn: 'discussion' } });
+    expect(statusText({ state: 'waiting', attention: 'the author', review })).toBe(
+      'Waiting for the latest discussion from GitHub',
+    );
+  });
+
   it('shows verification before a saved wait for the author', () => {
     const { review } = session({ review: { ...reviewSession, turn: 'verifying' } });
     expect(statusText({ state: 'waiting', attention: 'the author', review })).toBe(

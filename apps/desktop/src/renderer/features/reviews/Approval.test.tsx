@@ -66,6 +66,7 @@ describe('the approval of a review', () => {
     ['failed', 'GitHub refused it'],
     ['permission', 'Ready to approve'],
     ['verifying', 'Waiting to verify the pull request target'],
+    ['discussion', 'Waiting for the latest discussion from GitHub'],
     ['confirming', 'Waiting for GitHub to confirm approval'],
     ['approved', 'Approved'],
     [null, 'Every concern is settled'],

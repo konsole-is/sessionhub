@@ -999,16 +999,25 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(step().state).toBe('waiting');
   });
 
-  it.each(['thread', 'pull request'])(
-    'checks an author reply on the %s first seen in the same second as approval',
-    async (where) => {
+  it.each([
+    ['thread', 'earlier'],
+    ['pull request', 'earlier'],
+    ['thread', 'first in a tie'],
+    ['thread', 'last in a tie'],
+  ])(
+    'checks an author reply on the %s in the same second as approval (other review %s)',
+    async (where, order) => {
       await report();
       const question = asked();
       const reply = comment('reply', world.author, 'Can you check this again?');
       const approval = world.ownReview('R_2', 'APPROVED', world.env.repo.head, reply.createdAt);
+      const other =
+        order === 'earlier'
+          ? world.ownReviews()[0]!
+          : world.ownReview('R_1', 'COMMENTED', world.env.repo.head, reply.createdAt);
       const inline = where === 'thread';
       await poll(inline ? [thread('T_1', [question, reply])] : [], {
-        reviews: { nodes: [...world.ownReviews(), approval] },
+        reviews: { nodes: order === 'last in a tie' ? [approval, other] : [other, approval] },
         ...(!inline && { comments: { totalCount: 1, nodes: [reply] } }),
       });
       expect(await phases()).toContainEqual(['Review changes', 'doing']);
@@ -5598,6 +5607,43 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(host.submitted).toMatchObject([{ commit: head }]);
   });
 
+  it('pauses approval advice until a fresh poll saves the discussion', async () => {
+    const { daemon, host, client } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    await poll([]);
+    await assess({ outcome: 'approve', reason: 'Everything is settled.' });
+    expect((await world.view()).advice?.outcome).toBe('approve');
+    daemon.store.updateSession(sessionId, { state: 'idle' });
+    const fetch = host.fetchItems.bind(host);
+    vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+      const read = await fetch(refs);
+      daemon.reviewSessions.countWrite(sessionId);
+      return read;
+    });
+    const question = comment('question', world.author, 'Can you check this again?');
+    const snapshot = { comments: { totalCount: 1, nodes: [question] } };
+    const delayed = await poll([], snapshot);
+    expect(delayed.host?.discussionPending).toBe(true);
+    expect(delayed.advice).toBeNull();
+    expect(delayed.approval?.waitsOn).toBe('discussion');
+    expect(await turn()).toBe('discussion');
+    const listed = (await client.request('sessions.list', {})).find(({ id }) => id === sessionId);
+    expect(listed?.state).toBe('idle');
+    expect((await status()).phases).toContainEqual(
+      expect.objectContaining({
+        title: 'Review changes',
+        state: 'doing',
+        note: 'Waiting for the latest discussion from GitHub.',
+      }),
+    );
+    const fresh = await poll([], snapshot);
+    expect(fresh.approval?.waitsOn).toBe('agent');
+    expect(world.sends().at(-1)).toContain(question.body);
+    await assess({ outcome: 'approve', reason: 'The question is answered.' });
+    expect((await world.view()).advice?.outcome).toBe('approve');
+  });
+
   it.each(['same head', 'new head'])(
     'waits for the discussion when a write races open target verification on the %s',
     async (when) => {
@@ -5643,7 +5689,8 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(world.record().hostData.openTarget?.mergeBase).toBe(repo.mergeBase);
       expect((await world.view()).verifyingTarget).toBeUndefined();
       expect(world.record().hostData.comments).toEqual([]);
-      expect(await turn()).not.toBe('approved');
+      expect((await world.view()).approval?.waitsOn).toBe('discussion');
+      expect(await turn()).toBe('discussion');
       await daemon.reviewPoller.poll();
       await status();
       expect(world.record().hostData.openTarget?.mergeBase).toBe(repo.mergeBase);

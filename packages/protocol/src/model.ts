@@ -1314,10 +1314,10 @@ export interface SessionReview {
 }
 
 /**
- * `agent` has to look at a change, `stopped` is the same while the agent does not run, `author`
- * must act, `verifying` waits for the host target, and `approved` leaves nothing to do.
+ * `agent` checks a change. `stopped` needs a restart for that check. `author` must act.
+ * `verifying` waits for the target, `discussion` for fresh feedback. `approved` ends the wait.
  */
-export type ReviewTurn = 'agent' | 'stopped' | 'author' | 'approved' | 'verifying';
+export type ReviewTurn = 'agent' | 'stopped' | 'author' | 'approved' | 'verifying' | 'discussion';
 
 /**
  * Where a comment of a review is: `proposed` waits for the owner to accept it, `draft` goes out
@@ -1480,6 +1480,7 @@ export type ApprovalWait =
   /** An approval of the owner counts already. */
   | 'approved'
   | 'verifying'
+  | 'discussion'
   | 'confirming'
   /** The owner did not submit a review. */
   | 'review'

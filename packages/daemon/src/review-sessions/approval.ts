@@ -98,6 +98,7 @@ export function approvalWait(
   const { assessment, approvals, refused } = following;
   if (review.isOwn) return 'own';
   if (review.endedAt !== null) return 'ended';
+  if (review.hostData.discussionPending) return 'discussion';
   const concerns = concernsOf(review, { agentRuns, now });
   // An approval of the agent does not say that a concern of later is settled.
   const isOutdated =
