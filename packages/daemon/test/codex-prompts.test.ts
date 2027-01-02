@@ -833,4 +833,51 @@ describe('pending Codex questions', manyGitCommands, () => {
     daemon.sessions.codexPrompts.poll();
     expect(daemon.sessions.takesMessage(id, 'review')).toBe(true);
   });
+
+  it.each(['before', 'after', 'during redraw'])(
+    'matches a choice and skip with a delayed record (%s)',
+    async (when) => {
+      const { id, terminal, ask, shown, reply } = await setup();
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+      vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      ask();
+      daemon.sessions.codexPrompts.poll();
+      const timestamp = new Date().toISOString();
+      screen.mockReturnValue({
+        ...menu,
+        lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+      });
+      daemon.sessions.ownerTypes(terminal.id, '1');
+      if (when === 'before') ask('b', [question], 't', timestamp);
+      screen.mockReturnValue(when === 'during redraw' ? 'redrawing' : menu);
+      daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      if (when !== 'before') ask('b', [question], 't', timestamp);
+      screen.mockReturnValue(null);
+      reply();
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions).toBeUndefined();
+      expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
+    },
+  );
+
+  it('keeps an open question when an approval takes the next key during redraw', async () => {
+    const { id, terminal, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    daemon.store.updateSession(id, {
+      state: 'needs_you',
+      attentionKind: 'permission',
+      attention: 'Allow?',
+    });
+    screen.mockReturnValue('redrawing');
+    daemon.sessions.ownerTypes(terminal.id, '1');
+    daemon.store.updateSession(id, { state: 'working', attentionKind: null, attention: null });
+    screen.mockReturnValue(menu);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    expect(shown().pendingQuestions).toBeUndefined();
+  });
 });

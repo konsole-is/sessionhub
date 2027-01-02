@@ -4,7 +4,9 @@ import { isDeepStrictEqual } from 'node:util';
 import type { HookEventParams, PendingQuestion, Session, SessionAlert } from '@sessionhub/protocol';
 import type { LiveScreen } from '../pty/scrollback.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
+import { takesInput } from '../review/takes-input.ts';
 import { DraftTracker, KITTY_ENTER } from '../sessions/draft-tracker.ts';
+import type { SessionRecord } from '../store/store.ts';
 import { codexFocus, codexMenu } from './codex-menu.ts';
 import { CodexQuestions } from './codex-questions.ts';
 
@@ -20,6 +22,7 @@ interface Run {
   sent: Set<string>;
   skipped: Set<string>;
   deferredSkips: { index: number; count: number; at: number; output: number }[];
+  nextPosition?: { index: number; count: number; output: number };
   closedAtOutput?: number;
   opening: boolean;
   waitingForPrompt?: boolean;
@@ -33,7 +36,7 @@ interface Run {
 
 interface Options {
   host: TerminalHost;
-  session(id: string): Session | null;
+  session(id: string): SessionRecord | null;
   available(id: string, terminal: string): boolean;
   changed(id: string): void;
   alert(alert: SessionAlert): void;
@@ -101,6 +104,7 @@ export class CodexPrompts {
     run.reader.read();
     run.reader.interrupt(turn);
     run.deferredSkips = [];
+    delete run.nextPosition;
     run.input++;
     this.update(session, run);
   }
@@ -141,6 +145,8 @@ export class CodexPrompts {
   private focus(run: Run, screen: LiveScreen | null) {
     const focus = codexFocus(screen);
     if (!focus || focus === 'unknown') return run.navigating ? 'unknown' : focus;
+    if (run.nextPosition && run.nextPosition.output !== this.options.host.outputEnd(run.terminal))
+      delete run.nextPosition;
     if (focus !== 'prompt' && focus.count !== run.queue.length) return 'unknown';
     const question = focus === 'prompt' ? undefined : run.queue[focus.index];
     const active = question?.id;
@@ -264,7 +270,16 @@ export class CodexPrompts {
     return blocked;
   }
 
-  private advance(run: Run, index: number) {
+  private advance(run: Run, index: number, count = run.queue.length) {
+    if (index + 1 === run.queue.length && count > run.queue.length) {
+      run.nextPosition = {
+        index,
+        count: count - 1,
+        output: this.options.host.outputEnd(run.terminal),
+      };
+      return;
+    }
+    delete run.nextPosition;
     const next = run.queue[index + 1] ?? run.queue[index - 1];
     if (next) {
       run.ownerQuestion = next.id;
@@ -278,16 +293,19 @@ export class CodexPrompts {
     if (!run) return false;
     run.input++;
     const session = this.options.session(id);
+    if (!session || !takesInput(session, 'now')) return false;
     const live = this.options.host.liveScreen(run.terminal);
     const screen = live === 'redrawing' ? null : live;
-    const position = codexFocus(screen);
     const output = this.options.host.outputEnd(run.terminal);
+    const position =
+      run.nextPosition && (!screen || run.nextPosition.output === output)
+        ? run.nextPosition
+        : codexFocus(screen);
     if (run.closedAtOutput === output) return data === '\x1d';
     if (
-      session &&
-      (data === '\x1d' ||
-        data === '\x1b[1;2D' ||
-        (position && typeof position === 'object' && position.count !== run.queue.length))
+      data === '\x1d' ||
+      data === '\x1b[1;2D' ||
+      (position && typeof position === 'object' && position.count !== run.queue.length)
     ) {
       run.reader.read();
       this.update(session, run);
@@ -295,7 +313,7 @@ export class CodexPrompts {
     let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
     if (!run.navigating && position && typeof position === 'object') {
       if (position.index < 0 || position.index >= position.count) return true;
-      if (position.count > run.queue.length) {
+      if (position.index >= run.queue.length || run.deferredSkips.length) {
         if (data !== '\x1d') return true;
         const previous = run.deferredSkips.at(-1);
         const sameFrame = previous?.output === output;
@@ -305,22 +323,21 @@ export class CodexPrompts {
         if (count === 1) run.closedAtOutput = output;
         return true;
       }
-      if (position.count < run.queue.length)
-        focus = { index: position.index, count: run.queue.length };
+      focus = { index: position.index, count: Math.max(position.count, run.queue.length) };
     }
     // The terminal takes keys in order, even when it has not drawn the new selection yet.
     if (run.navigating && !run.ownerQuestion) focus = 'prompt';
-    if ((!screen || focus === 'unknown') && run.ownerQuestion) {
+    if (((!screen && !focus) || focus === 'unknown') && run.ownerQuestion) {
       const index = run.queue.findIndex((q) => q.id === run.ownerQuestion);
       if (index >= 0) focus = { index, count: run.queue.length };
     }
-    if (data === '\x1d' && session && focus !== 'prompt' && (focus || !screen)) {
+    if (data === '\x1d' && focus !== 'prompt' && (focus || !screen)) {
       const position = typeof focus === 'object' && focus ? focus : { index: 0, count: 1 };
       const question = run.queue[position.index];
       // Skip removes a question locally. Codex writes no reply to the transcript.
-      if (question && run.queue.length === position.count) {
+      if (question && run.queue.length <= position.count) {
         run.skipped.add(question.id);
-        this.advance(run, position.index);
+        this.advance(run, position.index, position.count);
         this.update(session, run);
       }
       return true;
@@ -343,7 +360,7 @@ export class CodexPrompts {
     }
     if (focus === 'prompt') return false;
     const q = run.queue[focus.index];
-    if (!q || run.queue.length !== focus.count) return true;
+    if (!q) return true;
     let submitted = false;
     if (!q.options.length || run.editing.has(q.id)) {
       submitted = run.drafts.typed(q.id, data);
@@ -361,9 +378,9 @@ export class CodexPrompts {
     }
     if (submitted) {
       run.sent.add(q.id);
-      this.advance(run, focus.index);
+      this.advance(run, focus.index, focus.count);
     }
-    if (session) this.update(session, run);
+    this.update(session, run);
     return true;
   }
 
