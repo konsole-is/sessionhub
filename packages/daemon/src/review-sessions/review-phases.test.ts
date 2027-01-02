@@ -1239,6 +1239,47 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['with pins', 'without pins'])(
+    'waits for a host read before counting a legacy automatic approval on startup (%s)',
+    async (format) => {
+      const { client, daemon, host } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      await poll([]);
+      await client.request('reviews.setPermission', { sessionId, permission: 'after_review' });
+      await assess({ outcome: 'approve', reason: 'Everything is settled.' });
+      await daemon.reviewApprover.run(sessionId);
+      const { following, hostData } = world.record();
+      const sent = following.approvals.at(-1)!;
+      expect(hostData.sentReviews.at(-1)).toMatchObject({ id: sent.reviewId, state: 'approved' });
+      if (format === 'with pins') delete following.approvedDiff!.unconfirmed;
+      else {
+        delete following.approvedDiff;
+        delete sent.base;
+        delete sent.baseRefName;
+      }
+      delete sent.sentAt;
+      daemon.store.updateReview(sessionId, { following });
+      daemon.reviewSessions.reviewChanged(sessionId, daemon.projects);
+      expect(step().state).toBe('doing');
+      expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'doing']);
+      expect((await world.view()).approval?.waitsOn).toBe('confirming');
+      expect(await turn()).not.toBe('approved');
+      await poll([]);
+      daemon.reviewSessions.reviewChanged(sessionId, daemon.projects);
+      expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('done');
+      expect((await world.view()).approval?.waitsOn).toBe('approved');
+      expect(await turn()).toBe('approved');
+      expect(host.submitted).toHaveLength(1);
+    },
+  );
+
   it('waits for confirmation again when a poll omits a counted automatic approval', async () => {
     const { client, daemon, host } = world.env;
     const sessionId = world.session.id;
@@ -5042,7 +5083,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it('counts a manual approval when the first poll sees a fast-forward merge', async () => {
+  it('cannot verify a fast-forward from the target at manual approval alone', async () => {
     const { daemon, repo, client } = world.env;
     const sessionId = world.session.id;
     await report();
@@ -5056,6 +5097,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     world.answer([], { baseRefOid: mergeBase, reviews: { nodes: [] } });
     await daemon.reviewSessions.submit({ sessionId, event: 'approve', body: '', head });
     await status();
+    expect(world.record().hostData.openTarget).toMatchObject({ name: 'main', mergeBase });
     expect(step().state).not.toBe('done');
     git(origin, 'update-ref', 'refs/heads/main', head);
     await poll([], {
@@ -5065,12 +5107,12 @@ describe('the phases of a review session', manyGitCommands, () => {
       baseRefOid: head,
       mergeCommit: { oid: head },
     });
-    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
-    expect(step().state).toBe('done');
+    expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+    expect(step().state).toBe('waiting');
   });
 
-  it.each(['immediate', 'delayed', 'unverified', 'retargeted', 'pushed'])(
-    'checks a multi-commit fast-forward against the verified target before merge (%s)',
+  it.each(['immediate', 'advanced', 'delayed', 'unverified', 'retargeted', 'pushed'])(
+    'leaves a multi-commit fast-forward unverified without the target at merge time (%s)',
     async (scenario) => {
       const { daemon, repo, client } = world.env;
       const sessionId = world.session.id;
@@ -5092,6 +5134,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       await status();
       expect(step().state).toBe('done');
       if (scenario === 'unverified') await poll([], { ...open, reviews, baseRefOid: null });
+      if (scenario === 'advanced') git(origin, 'update-ref', 'refs/heads/main', repo.head);
       const mergedHead = scenario === 'pushed' ? repo.pushHead() : head;
       const branch = scenario === 'retargeted' ? 'release' : 'main';
       git(origin, 'update-ref', `refs/heads/${branch}`, mergedHead);
@@ -5112,9 +5155,8 @@ describe('the phases of a review session', manyGitCommands, () => {
         await daemon.reviewPoller.read(sessionId);
       } else await poll([], merged);
       await status();
-      const verified = scenario === 'immediate' || scenario === 'delayed';
-      expect(step().state).toBe(verified ? 'done' : 'waiting');
-      expect(world.record().hostData.baseAtClosure?.mergeBase).toBe(verified ? mergeBase : null);
+      expect(step().state).toBe('waiting');
+      expect(world.record().hostData.baseAtClosure?.mergeBase).toBeNull();
     },
   );
 

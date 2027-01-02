@@ -30,9 +30,14 @@ import { reviewEvents } from './review-events.ts';
 function confirmedApproval(review: ReviewRecord, head = review.head) {
   const { hostData, following } = review;
   if (hostData.discussionPending || !approvalCounts({ head, hostData })) return false;
+  const counted = hostData.sentReviews.findLast(({ state }) => state === 'approved')!;
+  if (
+    hostData.confirmedApprovalId !== counted.id &&
+    following.approvals.some(({ reviewId }) => reviewId === counted.id)
+  )
+    return false;
   const pending = following.approvedDiff;
   if (!pending?.unconfirmed) return true;
-  const counted = hostData.sentReviews.findLast(({ state }) => state === 'approved')!;
   if (counted.id === pending.reviewId) return false;
   const sent = following.approvals.find(({ reviewId }) => reviewId === pending.reviewId);
   return (

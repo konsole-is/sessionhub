@@ -358,10 +358,6 @@ export class ReviewPoller {
         const headRefOid = head ?? (previous && previousHead);
         const savedHead = previous && (previous.head === undefined ? previousHead : previous.head);
         const ended = closedAt ?? (sameClosure ? hostData.closedAt : null);
-        const beforeMerge =
-          state === 'merged' && previousHead && openTarget?.name === name && openTarget.mergeBase
-            ? { head: previousHead, mergeBase: openTarget.mergeBase }
-            : previous?.beforeMerge;
         const captured = {
           ...observedTarget(
             previous ?? openTarget,
@@ -371,7 +367,6 @@ export class ReviewPoller {
           ),
           head: savedHead ?? head,
           mergeBase: savedHead ? (previous?.mergeBase ?? null) : null,
-          ...(beforeMerge && { beforeMerge }),
         };
         if (
           previous &&
@@ -438,6 +433,7 @@ export class ReviewPoller {
     const { snapshot, checkedBase } = captured;
     const sentReviews = detail.viewerReviews ?? [];
     const listed = reviewsByClosure(snapshot, sentReviews);
+    const approved = listed.findLast(({ state }) => state === 'approved');
     const closure = open ? undefined : snapshot.hostData.baseAtClosure;
     const head = closure ? commit(closure.head) : reportedHead;
     const tip = closure ? commit(closure.tip) : baseTip;
@@ -448,8 +444,11 @@ export class ReviewPoller {
     const newReview = reviewed !== null && hasNewReview(snapshot, read, viewer, listed, this.store);
     // After a merge, the base branch holds the pull request, so its tip gives no merge base.
     const reviewTip = newReview && detail.state !== 'merged' ? tip : null;
+    // Neither the last poll nor the head's parent proves the target just before a fast-forward.
+    const fastForward = merge !== null && merge === head;
     const checkApproval =
       closure &&
+      !fastForward &&
       !closure.mergeBase &&
       !snapshot.isOwn &&
       head &&
@@ -469,15 +468,11 @@ export class ReviewPoller {
       newReview &&
       !waits &&
       (commits.includes(reviewed) || (await this.reviews.ensureCommit(snapshot, reviewed)));
-    let closingBase: string | null = null;
-    if (!waits && head && wanted && checkApproval) {
-      // On a fast-forward the first parent can be another commit from the pull request.
-      if (merge === head) {
-        if (closure.beforeMerge?.head === head) closingBase = closure.beforeMerge.mergeBase;
-      } else {
-        closingBase = await mergeBase(snapshot.mainCheckout, head, merge ? `${merge}^1` : wanted);
-      }
-    }
+    const savedBase = fastForward ? null : closure?.mergeBase;
+    const closingBase =
+      !waits && head && wanted && checkApproval
+        ? await mergeBase(snapshot.mainCheckout, head, merge ? `${merge}^1` : wanted)
+        : null;
     const nextBase = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
       if (!current || this.superseded(sessionId, start)) return;
@@ -509,7 +504,7 @@ export class ReviewPoller {
             threadResolutionsAtClosure: snapshot.hostData.threadResolutionsAtClosure,
             baseAtClosure: {
               ...closure,
-              mergeBase: closure.mergeBase ?? (readIsNewer ? closingBase : null),
+              mergeBase: savedBase ?? (readIsNewer ? closingBase : null),
             },
           }
         : { openTarget };
@@ -530,6 +525,7 @@ export class ReviewPoller {
           ({ author, state }) => author.login !== viewer && state !== 'pending',
         ),
         sentReviews,
+        ...(approved && { confirmedApprovalId: approved.id }),
         ...(current.isOwn &&
           read.textlessVerdicts?.length && { textlessVerdicts: read.textlessVerdicts }),
         ...(current.isOwn &&
@@ -612,7 +608,6 @@ export class ReviewPoller {
         await this.reviews
           .pinNow(current, reviewRefs(current.sessionId).reviewed, reviewed)
           .catch(() => {});
-      const approved = listed.findLast(({ state }) => state === 'approved');
       const waitsForMerge =
         detail.state === 'merged' &&
         approved?.commitOid === reviewed &&

@@ -1646,10 +1646,7 @@ export interface ReviewHostData {
   /** Approval needs a fresh discussion for this target after a concurrent write. */
   discussionPending?: true;
   /** The first target and first known head at closure. Approval requires a verified merge base. */
-  baseAtClosure?: ReviewTarget & {
-    head?: string | null;
-    beforeMerge?: { head: string; mergeBase: string };
-  };
+  baseAtClosure?: ReviewTarget & { head?: string | null };
   /** The first resolution seen for each thread while the pull request was closed. */
   threadResolutionsAtClosure?: Record<string, Pick<HostReviewThread, 'resolved' | 'resolvedBy'>>;
   /** The comments on the whole pull request, oldest first. */
@@ -1663,6 +1660,8 @@ export interface ReviewHostData {
   })[];
   /** The submitted reviews of the owner, oldest first, as `PullRequestDetail.viewerReviews`. */
   sentReviews: HostReview[];
+  /** The last approval listed by the host. A local submission also appears in `sentReviews`. */
+  confirmedApprovalId?: string;
   /** The open request for a review of the owner, as `PullRequestDetail.viewerReviewRequest`. */
   reviewRequest?: { by: string | null; at: number } | null;
   /** When a draft last became ready for review, or null for never. */
