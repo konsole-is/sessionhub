@@ -1,6 +1,7 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test } from 'vitest';
+import { BackHandler, Platform } from 'react-native';
+import { afterEach, expect, test, vi } from 'vitest';
 import { SessionWorkspace } from './preview';
 
 afterEach(cleanup);
@@ -132,6 +133,49 @@ function projectDrawer() {
     press: (name: string) => user.click(screen.getByRole('button', { name })),
   };
 }
+
+test.each(['Accept', 'Reject'])(
+  'Android Back cancels %s and keeps the selected revision and draft before returning to the list',
+  async (action) => {
+    const original = Platform.OS;
+    const listener = vi.spyOn(BackHandler, 'addEventListener').mockReturnValue({ remove: vi.fn() });
+    try {
+      Object.assign(Platform, { OS: 'android' });
+      const { user, tab, press } = projectDrawer();
+      const back = () =>
+        act(() => {
+          const handle = listener.mock.lastCall![1];
+          expect(handle({ type: 'hardwareBackPress', timeStamp: 1 })).toBe(true);
+        });
+      await tab('Decisions');
+      await press('Open decision 014');
+      await press(action);
+      expect(screen.getByText(action + ' decision 014 · Revision 2?')).toBeDefined();
+      back();
+      expect(screen.getByRole('tab', { name: 'Proposal', selected: true })).toBeDefined();
+      await tab('Changes');
+      await press('Comment on Unanswered questions');
+      await user.type(screen.getByLabelText('Discussion comment'), 'Keep this draft');
+      await press(action + ' with comment');
+      await tab('Activity');
+      back();
+      expect(screen.getByText(action + ' decision 014 · Revision 2?')).toBeDefined();
+      back();
+      expect(screen.getByText('Decision 014')).toBeDefined();
+      expect(screen.getByText('Revision 2')).toBeDefined();
+      expect(screen.getByText('Pending')).toBeDefined();
+      expect(screen.getByLabelText('Comment on').textContent).toContain('Unanswered questions');
+      expect(screen.getByDisplayValue('Keep this draft')).toBe(
+        screen.getByLabelText('Discussion comment'),
+      );
+      back();
+      expect(screen.getByRole('button', { name: 'Open decision 014' })).toBeDefined();
+    } finally {
+      Object.assign(Platform, { OS: original });
+      listener.mockRestore();
+    }
+  },
+);
 
 test('Activity stays third across phone project pages and the drawer preserves the decision discussion', async () => {
   const { user, tab, press } = projectDrawer();

@@ -1,5 +1,5 @@
 import type { PaneSplit } from './pane-layout';
-import { useState } from 'react';
+import { useState, type RefObject } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
@@ -304,6 +304,7 @@ export function ProjectIndex(props: Context & { split: boolean }) {
 
 export function ProjectReader(
   props: ReaderProps & {
+    cancelConfirmation: RefObject<(() => boolean) | null>;
     openPanel?: (panel: 'References' | 'Impact') => void;
     rightIndex: boolean;
   },
@@ -377,6 +378,7 @@ export function ProjectReader(
           {decision && (
             <DecisionReview
               key={decision.id}
+              cancelConfirmation={props.cancelConfirmation}
               library={library}
               save={save}
               decision={decision}

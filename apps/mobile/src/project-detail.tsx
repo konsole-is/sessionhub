@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import List from 'lucide-react-native/icons/list';
@@ -81,6 +81,7 @@ export function ProjectDetail(props: Props) {
   const modal = !!drawer && (!wide || placement?.mode === 'drawer');
   const inline = wide && !!side && !docked && !activity;
   const [menu, setMenu] = useState<'project' | 'panel' | 'drawer'>();
+  const cancelConfirmation = useRef<(() => boolean) | null>(null);
   const more = menu === 'project';
   const { library } = props;
   const pending = library.decisions.filter((d) => d.status === 'Pending');
@@ -161,7 +162,9 @@ export function ProjectDetail(props: Props) {
     if (Platform.OS !== 'android') return;
     const listener = BackHandler.addEventListener('hardwareBackPress', () => {
       if (menu) setMenu(undefined);
-      else if (drawer || (wide && side)) closePanel();
+      else if (drawer) closePanel();
+      else if (cancelConfirmation.current?.()) return true;
+      else if (wide && side) closePanel();
       else if (props.backToActivity) props.backToActivity();
       else if (project.selection && contentWidth < 610)
         update({ ...project, selection: undefined, revision: undefined, part: undefined });
@@ -454,6 +457,7 @@ export function ProjectDetail(props: Props) {
                 ) : (
                   <ProjectReader
                     {...props}
+                    cancelConfirmation={cancelConfirmation}
                     panes={indexSplit}
                     width={contentWidth}
                     openPanel={wide ? undefined : showActivity}

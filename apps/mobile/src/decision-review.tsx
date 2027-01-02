@@ -1,4 +1,4 @@
-import { useState, useRef, type ComponentRef } from 'react';
+import { useImperativeHandle, useState, useRef, type ComponentRef, type RefObject } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import ChevronDown from 'lucide-react-native/icons/chevron-down';
 import Check from 'lucide-react-native/icons/check';
@@ -12,6 +12,7 @@ import { createStyles } from './theme';
 const parts = ['Proposal', 'Changes', 'Discussion'] as const;
 export type DecisionPart = (typeof parts)[number];
 type Props = {
+  cancelConfirmation: RefObject<(() => boolean) | null>;
   library: Library;
   save: (value: Library) => void;
   decision: Decision;
@@ -68,6 +69,7 @@ function Action({
 }
 
 export function DecisionReview({
+  cancelConfirmation,
   library,
   save,
   decision,
@@ -85,6 +87,12 @@ export function DecisionReview({
   const [picking, setPicking] = useState(false);
   const [confirm, setConfirm] = useState<Verdict>();
   const [targets, setTargets] = useState(false);
+  function cancel() {
+    if (!confirm) return false;
+    setConfirm(undefined);
+    return true;
+  }
+  useImperativeHandle(cancelConfirmation, () => cancel);
   const { id, title, author, status, revisions, comments } = decision;
   const proposal = revisions[revision - 1]!;
   const current = revision === revisions.length;
@@ -136,7 +144,7 @@ export function DecisionReview({
         )}
         <Text style={ui.detail}>This decision stays in the preview until you reload.</Text>
         <View style={styles.reviewActions}>
-          <Action variant="cancel" name="Cancel" onPress={() => setConfirm(undefined)} />
+          <Action variant="cancel" name="Cancel" onPress={cancel} />
           <Action
             name={accept ? 'Confirm acceptance' : 'Confirm rejection'}
             variant={accept ? 'accept' : 'reject'}
