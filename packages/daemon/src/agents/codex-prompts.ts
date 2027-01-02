@@ -463,6 +463,7 @@ export class CodexPrompts {
       !run.nextPosition &&
       !run.pasting &&
       !held &&
+      !data.includes(INTERRUPT) &&
       !data.includes(SKIP) &&
       !data.includes('\x1b')
     )
@@ -470,7 +471,9 @@ export class CodexPrompts {
     let draft = '';
     let offset = 0;
     for (const { key, paste, pasting } of terminalKeys(data, run.pasting)) {
-      if (held && !paste && key === INTERRUPT) held.cancelled = true;
+      const interrupt = !paste && key === INTERRUPT;
+      if (interrupt) run.choiceAfterOutput = this.options.host.outputEnd(run.terminal);
+      if (held && interrupt) held.cancelled = true;
       else if (!this.ownerKey(run, session, screen, displayed, key, paste)) {
         if (held) {
           const immediate = this.holdInput(id, held, data.slice(offset));

@@ -332,6 +332,53 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '1');
   });
 
+  it('rejects a click after Ctrl+C before the interrupt hook or menu redraw', async () => {
+    const { terminal, ask, shown, choose, send } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const original = shown().pendingQuestions![0]!;
+    expect(original.status).toBe('ready');
+    daemon.sessions.ownerTypes(terminal.id, '\x03');
+    await vi.waitFor(() => expect(write).toHaveBeenCalledWith(terminal.id, '\x03'), waitTimeout);
+    expect(await choose(original.id)).toBe(false);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toEqual([{ ...original, status: 'terminal' }]);
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '\x03');
+    await send('Interrupt');
+    expect(shown().pendingQuestions).toBeUndefined();
+    await send('UserPromptSubmit', 'next');
+    ask('b', [question], 'next');
+    daemon.sessions.codexPrompts.poll();
+    const next = shown().pendingQuestions![0]!;
+    expect(await choose(next.id)).toBe(false);
+    screen.mockReturnValue(redrawn);
+    daemon.sessions.codexPrompts.poll();
+    expect(await choose(next.id)).toBe(true);
+    expect(write).toHaveBeenLastCalledWith(terminal.id, '2');
+  });
+
+  it('rejects an in-flight choice when the owner presses Ctrl+C during the foreground check', async () => {
+    const { id, terminal, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const original = shown().pendingQuestions![0]!;
+    expect(original.status).toBe('ready');
+    const click = daemon.sessions.codexPrompts.choose(id, original.id, 1);
+    daemon.sessions.ownerTypes(terminal.id, '\x03');
+    expect(await click).toBe(false);
+    await vi.waitFor(
+      () => expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '\x03'),
+      waitTimeout,
+    );
+  });
+
   it('skips the new question when the owner advances and skips before the next frame', async () => {
     const { terminal, ask, shown } = await setup();
     vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
@@ -1122,12 +1169,13 @@ describe('pending Codex questions', manyGitCommands, () => {
     daemon.sessions.codexPrompts.poll();
     const original = shown().pendingQuestions![0]!;
     expect(original.status).toBe('ready');
-    const first = '\x1b[200~1\x1d\r';
+    const first = '\x1b[200~1\x1d\x03\r';
     const last = '\x1d\x1b[201~\x1b[1;2R\x1b]11;rgb:1/2/3\x07\x1b[M 12';
     daemon.sessions.ownerTypes(terminal.id, first);
     daemon.sessions.ownerTypes(terminal.id, '\x1d');
     daemon.sessions.ownerTypes(terminal.id, last);
     await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(3), waitTimeout);
+    daemon.sessions.codexPrompts.poll();
     expect(shown().pendingQuestions).toEqual([original]);
     const choice = '\x1b[?1;2c\x1b[B\x1b[13u';
     daemon.sessions.ownerTypes(terminal.id, choice);

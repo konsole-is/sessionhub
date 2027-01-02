@@ -900,6 +900,7 @@ export class SessionService {
         )
           return false;
         const launch = this.launches.get(terminal);
+        if (launch?.firstKeys && !launch.checkedKeys) return false;
         if (launch?.stateFile) return readShellJob(launch.stateFile) === 'agent';
         const group = this.host.foregroundGroup(terminal, true);
         return (
