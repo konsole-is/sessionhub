@@ -24,7 +24,9 @@ interface OverviewProps {
   sessionId: string;
   requests?: ReturnType<typeof useAgentRequests>;
   onResult?: ((loaded: boolean) => void) | undefined;
+  questionGroupId?: string | undefined;
   onShowSession: (sessionId: string) => void;
+  onAnswerInTerminal?: () => void;
   onShowArtifact?: (id: number) => void;
   canShowArtifact?: (id: number) => boolean;
   onOpenGit?: OpenGit;
@@ -97,7 +99,9 @@ export function Overview({
   sessionId,
   requests,
   onResult,
+  questionGroupId,
   onShowSession,
+  onAnswerInTerminal,
   onShowArtifact,
   canShowArtifact,
   onOpenGit,
@@ -108,9 +112,17 @@ export function Overview({
   const prompt = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!onResult || isFetching || isPending) return;
-    if (isSuccess) prompt.current?.scrollIntoView?.({ block: 'nearest' });
+    if (isSuccess && prompt.current) {
+      const card = questionGroupId
+        ? Array.from(prompt.current.querySelectorAll<HTMLElement>('[data-question-group]')).find(
+            (element) => element.dataset.questionGroup === questionGroupId,
+          )
+        : undefined;
+      if (card) card.scrollIntoView?.({ block: 'start' });
+      else prompt.current.scrollIntoView?.({ block: 'nearest' });
+    }
     onResult(isSuccess);
-  }, [onResult, isFetching, isPending, isSuccess]);
+  }, [onResult, questionGroupId, isFetching, isPending, isSuccess]);
   const { data: git } = useGit(sessionId);
   const ownRequests = useAgentRequests(requests ? undefined : overview, git?.items);
   const now = useNow();
@@ -151,6 +163,7 @@ export function Overview({
         gitItems={git?.items}
         onOpenGit={onOpenGit}
         onOpenFile={onOpenFile}
+        onAnswerInTerminal={onAnswerInTerminal}
       />
       {overview.pendingDelivery && (
         <Delivery

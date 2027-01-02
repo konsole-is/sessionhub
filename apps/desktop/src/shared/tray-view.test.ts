@@ -15,6 +15,25 @@ const session = (over: Partial<Session>): Session =>
 const done = { at: 1, clearedAt: null } as Session['done'];
 
 describe('trayView', () => {
+  it('counts a session with questions once for attention and keeps its working count', () => {
+    const question = {
+      id: 'q1',
+      groupId: 'g',
+      title: 'Ready?',
+      options: [],
+      at: 1,
+      status: 'terminal' as const,
+    };
+    const pendingQuestions = [question, { ...question, id: 'q2' }];
+    const view = trayView([
+      session({ id: 'busy' }),
+      session({ id: 'asking', pendingQuestions }),
+      session({ state: 'needs_you', pendingQuestions }),
+    ]);
+    expect(view.summary).toBe('2 need you, 2 working');
+    expect(view.rows.map(({ id }) => id).slice(0, 2)).toContain('asking');
+  });
+
   it('puts the sessions that need the user first, then by state', () => {
     const view = trayView([
       session({ id: 'idle', state: 'idle' }),
@@ -71,5 +90,20 @@ describe('trayView', () => {
       rows: [],
       more: 0,
     });
+  });
+
+  it('keeps the attention dot on a merged review until its question closes', () => {
+    const review = { ended: 'merged' } as Session['review'];
+    const asking = session({
+      state: 'idle',
+      review,
+      pendingQuestions: [
+        { id: 'q', groupId: 'g', title: 'Ready?', options: [], at: 1, status: 'terminal' },
+      ],
+    });
+    const [row] = trayView([asking]).rows;
+    expect(row?.state).toBe('needs_you');
+    expect(row).not.toHaveProperty('ended');
+    expect(trayView([{ ...asking, pendingQuestions: [] }]).rows[0]?.ended).toBe('merged');
   });
 });

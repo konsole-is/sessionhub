@@ -761,7 +761,17 @@ export function App({
         if ('move' in key) {
           if (target.hasAttribute('data-pane-handle')) return;
           if (!key.plain && !input.inTerminal && selectionAt(target)) return;
-          // From a terminal, a move never reaches the program, also when it goes nowhere.
+          if (
+            input.inTerminal &&
+            selected?.pendingQuestions?.length &&
+            zones.zoneOf(target)?.kind === 'agent' &&
+            event.shiftKey &&
+            !event.ctrlKey &&
+            !event.altKey &&
+            !event.metaKey &&
+            (event.code === 'ArrowLeft' || event.code === 'ArrowRight')
+          )
+            return;
           if (!moveFocus(target, key.move, key.plain) && !input.inTerminal) return;
         } else if (view !== 'session' || !header) return;
         // A row of another session must not rename, archive or open the open session.
@@ -1115,6 +1125,11 @@ export function App({
                     onFocusHandled={clearFocus}
                     gitTarget={gitTarget?.sessionId === pageSession.id ? gitTarget : null}
                     reviewTarget={reviewTarget?.sessionId === pageSession.id ? reviewTarget : null}
+                    questionGroupId={
+                      openedNotice?.source.kind === 'session'
+                        ? openedNotice.source.questionGroupId
+                        : undefined
+                    }
                     onOverviewResult={
                       openedNotice?.source.kind === 'session' && !openedNotice.source.tab
                         ? (loaded) => {

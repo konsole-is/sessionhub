@@ -86,6 +86,7 @@ interface SessionViewProps {
   reviewTarget?: ReviewTarget | null;
   reviewPanel?: 'files' | 'review' | undefined;
   onOverviewResult?: ((loaded: boolean) => void) | undefined;
+  questionGroupId?: string | undefined;
   onShowSession: (sessionId: string) => void;
   onOpenProject?: (projectId: string) => void;
   /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
@@ -135,6 +136,7 @@ export function SessionView({
   reviewTarget = null,
   reviewPanel,
   onOverviewResult,
+  questionGroupId,
   onShowSession,
   onOpenProject,
   onOpenThreads,
@@ -205,7 +207,9 @@ export function SessionView({
     minimized &&
     tab === 'terminal' &&
     overview &&
-    (overview.artifactRequest || requestsFor(overview.session, items).length > 0);
+    (overview.artifactRequest ||
+      !!overview.session.pendingQuestions?.length ||
+      requestsFor(overview.session, items).length > 0);
   const tabRow = useRef<HTMLDivElement>(null);
   // Move one tab row between the active views to keep its state and keyboard focus.
   const [barHost] = useState(createPortalHost);
@@ -409,6 +413,7 @@ export function SessionView({
                       onShowSession,
                       onShowTerminal: () => onTab('terminal'),
                       onResult: onOverviewResult,
+                      questionGroupId,
                     },
                   }
                 : {})}

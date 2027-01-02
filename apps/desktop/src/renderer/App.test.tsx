@@ -10,6 +10,7 @@ import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
 import {
   pendingChange,
+  pendingQuestion,
   projectDecision,
   projectStep,
   projectView,
@@ -1856,6 +1857,30 @@ describe('App focus zones', () => {
     expect(textarea).toHaveFocus();
   });
 
+  it('leaves Shift and the horizontal arrows to the Codex question menu in the agent terminal', async () => {
+    const codex = session({
+      agent: 'codex',
+      state: 'working',
+      pendingQuestions: [pendingQuestion({ status: 'terminal', options: [] })],
+    });
+    setup([codex], {
+      ...liveTerminals(1),
+      'overview.get': () => overviewOf({ session: codex }),
+    });
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    for (const key of ['ArrowLeft', 'ArrowRight']) {
+      expect(fireEvent.keyDown(agent, { key, code: key, shiftKey: true })).toBe(true);
+      expect(agent).toHaveFocus();
+    }
+    const [shell] = await screen.findAllByRole('region', { name: 'Shell' });
+    const input = shell!.querySelector<HTMLElement>('.xterm-helper-textarea')!;
+    act(() => input.focus());
+    expect(fireEvent.keyDown(input, { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true })).toBe(
+      false,
+    );
+  });
+
   it('lets Escape in a terminal reach the program', async () => {
     setup([session({ state: 'idle' })], liveTerminals(1));
     const agent = await agentTextarea();
@@ -3102,6 +3127,27 @@ describe('App alerts', () => {
     prompt.scrollIntoView = vi.fn();
     act(() => alerts.open({ kind: 'session', sessionId: 's2' }, 'question'));
     await waitFor(() => expect(prompt.scrollIntoView).toHaveBeenCalled());
+  });
+
+  it('scrolls to the question group that raised the alert', async () => {
+    const working = session({
+      id: 's1',
+      agent: 'codex',
+      state: 'working',
+      pendingQuestions: [
+        pendingQuestion(),
+        pendingQuestion({ id: 'b', groupId: 'second', title: 'What next?' }),
+      ],
+    });
+    const { alerts } = setup([working], { 'overview.get': () => overviewOf({ session: working }) });
+    const source = { kind: 'session' as const, sessionId: 's1', questionGroupId: 'second' };
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open(source, 'first-open'));
+    const card = await screen.findByRole('group', { name: 'What next?' });
+    card.scrollIntoView = vi.fn();
+    act(() => alerts.open(source, 'second-open'));
+    await waitFor(() => expect(alerts.mark).toHaveBeenCalledWith(['second-open'], true));
+    expect(card.scrollIntoView).toHaveBeenCalled();
   });
 
   it('leaves a session alert unread when the overview fails to load', async () => {

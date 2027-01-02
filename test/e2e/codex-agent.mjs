@@ -1,8 +1,18 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { codexHookTimeout } from '../timeouts.ts';
+
+const transcript = join(process.cwd(), 'rollout.jsonl');
+function record(item) {
+  const event = {
+    timestamp: new Date().toISOString(),
+    type: 'event_msg',
+    payload: { type: 'item_completed', thread_id: 'thread', turn_id: 'turn', item },
+  };
+  appendFileSync(transcript, JSON.stringify(event) + '\n');
+}
 
 // Like Codex, one native process starts a fresh shell for each hook and writes JSON to stdin.
 const { hooks } = JSON.parse(readFileSync(join(process.cwd(), '.codex', 'hooks.json'), 'utf8'));
@@ -10,6 +20,7 @@ function hook(event) {
   const { command, timeout } = hooks[event][0].hooks[0];
   const input = JSON.stringify({
     session_id: 'thread',
+    transcript_path: transcript,
     hook_event_name: event,
     cwd: process.cwd(),
     prompt: 'Fix it',
@@ -37,5 +48,19 @@ if (modelIndex !== -1) console.log('Model received:', process.argv[modelIndex + 
 hook('SessionStart');
 hook('UserPromptSubmit');
 lines.on('line', (line) => {
+  if (line === 'ask') {
+    record({
+      type: 'AgentMessage',
+      id: 'call',
+      delivery: 'async',
+      questions: [{ title: 'Where?', options: ['Here', 'There'] }],
+    });
+  }
+  if (line === 'there') {
+    const questionItemId = JSON.stringify(['request_user_input_async', 'call', 0]);
+    const reply = JSON.stringify([{ questionItemId, answer: 'There' }]);
+    const text = `<send_user_message_question_reply>\n${reply}\n</send_user_message_question_reply>`;
+    record({ type: 'UserMessage', content: [{ type: 'text', text }] });
+  }
   if (line === 'stop') hook('Stop');
 });

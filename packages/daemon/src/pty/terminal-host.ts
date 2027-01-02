@@ -318,6 +318,18 @@ export class TerminalHost extends EventEmitter<TerminalHostEvents> {
     );
   }
 
+  liveScreen(id: string) {
+    return this.running.get(id)?.scrollback.liveScreen() ?? null;
+  }
+
+  outputEnd(id: string): number {
+    return this.running.get(id)?.scrollback.end ?? 0;
+  }
+
+  generationOf(id: string): number | undefined {
+    return this.running.get(id)?.generation;
+  }
+
   screenTail(id: string, lines = 30): string {
     return this.running.get(id)?.scrollback.tail(lines) ?? '';
   }

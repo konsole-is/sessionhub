@@ -1,8 +1,8 @@
 import type { Session, SessionState } from '@sessionhub/protocol';
-import { endLabel, isDone, isLive } from '../../shared/session-state.ts';
+import { dotState, endLabel, hasPrompt, isDone, isLive } from '../../shared/session-state.ts';
 import { agentLabel } from './format.ts';
 
-export { endLabel, isDone, isLive };
+export { dotState, endLabel, hasPrompt, isDone, isLive };
 
 export const stateLabel: Record<SessionState, string> = {
   starting: 'Starting',
@@ -41,8 +41,10 @@ function reviewStopped({ state, review }: Pick<Session, 'state' | 'review'>): bo
 }
 
 /** True for a session that the sidebar shows as one that needs the owner. */
-export function needsYou(session: Pick<Session, 'state' | 'done' | 'review'>): boolean {
-  if (session.state === 'needs_you') return true;
+export function needsYou(
+  session: Pick<Session, 'state' | 'done' | 'review' | 'pendingQuestions'>,
+): boolean {
+  if (hasPrompt(session)) return true;
   const inDoneGroup = session.done?.clearedAt === null;
   return reviewStopped(session) && !session.review?.ended && !inDoneGroup;
 }
@@ -62,17 +64,21 @@ function turnText({
   return turn === 'approved' ? 'Approved' : null;
 }
 
-/**
- * What a session waits for when it needs the owner, what it waits on when it waits on
- * outside work, "Done" when it is done, with how the pull request of a review ended, whose turn
- * it is in a review, otherwise the name of its state.
- */
-export function statusText(
-  session: Pick<Session, 'state' | 'attention' | 'done' | 'review'> & { agent?: string },
-): string {
+type Status = Pick<Session, 'state' | 'attention' | 'done' | 'review' | 'pendingQuestions'> & {
+  agent?: string;
+};
+
+function stateText(session: Status): string {
   if (session.state === 'needs_you' && session.attention) return session.attention;
   if (session.state === 'waiting' && session.attention) return `Waiting: ${session.attention}`;
   if (isDone(session) && !needsYou(session))
     return session.review?.ended ? `Done · ${endLabel[session.review.ended]}` : 'Done';
   return turnText(session) ?? stateLabel[session.state];
+}
+
+/** Shows the state of the turn alongside any questions still open. */
+export function statusText(session: Status): string {
+  const state = stateText(session);
+  const count = session.pendingQuestions?.length;
+  return count ? `${state} · ${count} ${count === 1 ? 'question' : 'questions'}` : state;
 }

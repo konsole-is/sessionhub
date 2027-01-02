@@ -21,6 +21,16 @@ const compress = promisify(deflateRaw);
 const blockSize = 64 * 1024;
 const pageSize = 96 * 1024;
 
+export interface LiveScreen {
+  lines: string[];
+  cursorX: number;
+  cursorY: number;
+  highlighted: number[];
+  rowBackground: readonly (number | undefined)[];
+  /** End offset of the last write that printed nonblank text on each row. */
+  printed: readonly number[];
+}
+
 interface Block {
   data: string | Buffer;
   /** Original write boundaries, so compression cannot change the eviction policy. */
@@ -310,6 +320,11 @@ export class Scrollback {
     return { ...snapshot(prefix), sizes };
   }
 
+  /** Only a fully parsed alternate screen is safe for a menu choice. */
+  liveScreen(): LiveScreen | 'redrawing' | null {
+    return this.pending || this.modes.incomplete ? 'redrawing' : this.current.liveScreen();
+  }
+
   text(): string {
     return this.blocks
       .map((block, i) => unpack(block.data).slice(i === 0 ? this.skip : 0))
@@ -429,6 +444,10 @@ class TerminalModes {
   private readonly modes = new Map<string, number>();
   private partial = '';
   private heldString = '';
+
+  get incomplete() {
+    return this.partial.length > 0;
+  }
 
   update(chunk: string): string {
     const raw = this.partial + chunk;
@@ -560,6 +579,8 @@ function scrollRegion({ _buffer }: ScreenBuffer, rows: number) {
 
 class TerminalScreen {
   private readonly terminal: xterm.Terminal;
+  private readonly printed: number[] = [];
+  private readonly printedRows = new Set<number>();
   private readonly pages?: HistoryPages;
   private readonly replies?: ScreenReplies;
 
@@ -577,7 +598,67 @@ class TerminalScreen {
     if (pages) {
       boundLinkMarkers(this.terminal);
       this.replies = new ScreenReplies(this.terminal);
+      this.trackPrintedRows();
     } else this.terminal.parser.registerOscHandler(8, () => true);
+  }
+
+  private trackPrintedRows() {
+    // xterm refreshes the cursor row even for a bell or a title change.
+    const { _inputHandler } = (
+      this.terminal as unknown as {
+        _core: { _inputHandler: { print(data: Uint32Array, start: number, end: number): void } };
+      }
+    )._core;
+    const print = _inputHandler.print.bind(_inputHandler);
+    _inputHandler.print = (data, start, end) => {
+      const buffer = this.terminal.buffer.active;
+      if (buffer.type !== 'alternate') return print(data, start, end);
+      const first = buffer.cursorY;
+      print(data, start, end);
+      while (start < end && data[start] === 0x20) start++;
+      if (start === end) return;
+      for (let row = first; row <= buffer.cursorY; row++) this.printedRows.add(row);
+    };
+  }
+
+  liveScreen(): LiveScreen | 'redrawing' | null {
+    const buffer = this.terminal.buffer.active;
+    if (this.terminal.modes.synchronizedOutputMode) return 'redrawing';
+    if (buffer.type !== 'alternate') return null;
+    const { cursorX, cursorY } = buffer;
+    const lines: string[] = [];
+    const highlighted: number[] = [];
+    const rowBackground: number[] = [];
+    for (let row = 0; row < this.terminal.rows; row++) {
+      const line = buffer.getLine(buffer.baseY + row);
+      const text = line?.translateToString(true, 0, this.terminal.cols) ?? '';
+      lines.push(text);
+      const first = text.search(/\S/);
+      const marker = first >= 0 ? line?.getCell(first) : undefined;
+      const left = line?.getCell(0);
+      if (left?.isBgRGB()) {
+        const right = line?.getCell(this.terminal.cols - 1);
+        if (right?.isBgRGB() && left.getBgColor() === right.getBgColor())
+          rowBackground[row] = left.getBgColor();
+      }
+      if (
+        marker?.isInverse() ||
+        (marker?.isBold() &&
+          marker.isFgRGB() &&
+          marker.isBgRGB() &&
+          left?.isBgRGB() &&
+          marker.getBgColor() !== left.getBgColor())
+      )
+        highlighted.push(row);
+    }
+    return {
+      lines,
+      cursorX,
+      cursorY,
+      highlighted,
+      rowBackground,
+      printed: this.printed.slice(0, lines.length),
+    };
   }
 
   private serializeRows(width: number, count?: number, alternate = false): string {
@@ -688,7 +769,11 @@ class TerminalScreen {
 
   write(data: string, done: () => void, end?: number): void {
     this.terminal.write(data, () => {
-      if (end !== undefined) this.replies?.finishWrite(end);
+      if (end !== undefined) {
+        for (const row of this.printedRows) this.printed[row] = end;
+        this.printedRows.clear();
+        this.replies?.finishWrite(end);
+      }
       done();
     });
   }

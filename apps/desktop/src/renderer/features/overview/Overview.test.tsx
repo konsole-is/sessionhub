@@ -15,6 +15,7 @@ import { claimMove } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
 import {
   pendingChange,
+  pendingQuestion,
   projectDecision,
   projectView,
   session,
@@ -54,6 +55,83 @@ const show = (initial: SideChoice | null = null) =>
   renderWithQueries(<Workspace initial={initial} />);
 
 describe('Overview', () => {
+  it('sends a long choice once by question ID and index while Codex works', async () => {
+    const long = 'Include shared servers that already have a read-only copy of the archive. '
+      .repeat(5)
+      .trim();
+    const question = pendingQuestion({ options: ['Dedicated only', long] });
+    const choose = vi.fn(() => true);
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({ agent: 'codex', state: 'working', pendingQuestions: [question] }),
+        }),
+      'sessions.choose': choose,
+    });
+    show();
+    const panel = await screen.findByRole('region', { name: 'Needs you' });
+    expect(within(panel).getByText('Which servers?')).toBeVisible();
+    const buttons = within(panel).getAllByRole('button');
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      'Dedicated only',
+      long,
+      'Answer in terminal',
+    ]);
+    await userEvent.dblClick(buttons[1]!);
+    expect(choose).toHaveBeenCalledExactlyOnceWith({
+      sessionId: 's1',
+      questionId: 'item:0',
+      option: 1,
+    });
+  });
+
+  it('keeps questions in order beside a permission and waits for confirmation', async () => {
+    const first = pendingQuestion({ status: 'terminal' });
+    const second = pendingQuestion({
+      id: 'item:1',
+      title: 'What time?',
+      options: ['Noon', 'Midnight'],
+      status: 'sending',
+      at: 2,
+    });
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            agent: 'codex',
+            state: 'needs_you',
+            attentionKind: 'permission',
+            attention: 'Allow updates?',
+            pendingQuestions: [first, second],
+          }),
+          canAnswerPermission: true,
+        }),
+    });
+    show();
+    const panel = await screen.findByRole('region', { name: 'Needs you' });
+    expect(within(panel).getByRole('button', { name: 'Allow once' })).toBeVisible();
+    expect(panel).toHaveTextContent(
+      /Which servers\?.*Dedicated.*Shared.*What time\?.*Noon.*Midnight/,
+    );
+    expect(within(panel).getByRole('status')).toHaveTextContent(/confirm/i);
+    expect(within(panel).queryByRole('button', { name: 'Dedicated' })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Midnight' })).toBeNull();
+    expect(within(panel).getAllByRole('button', { name: 'Answer in terminal' })).toHaveLength(2);
+  });
+
+  it('keeps an unconfirmed question open with a terminal action', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({ session: session({ pendingQuestions: [pendingQuestion()] }) }),
+      'sessions.choose': () => false,
+    });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Shared' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/confirm/i);
+    expect(screen.getByText('Which servers?')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Answer in terminal' })).toBeVisible();
+  });
+
   it('lets the owner recheck an unconfirmed Gemini message before retrying', async () => {
     const retry = vi.fn(() => null);
     installBridge({
@@ -448,6 +526,28 @@ describe('Overview', () => {
       'Waiting on CI on #120 for 12m. The agent wakes up when it finishes.',
     );
     expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
+  });
+
+  it('keeps the report of an idle turn visible alongside a pending question', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'idle',
+            done: {
+              delivered: [],
+              leftOut: [],
+              summary: 'All changes ready.',
+              at: 1,
+              clearedAt: null,
+            },
+            pendingQuestions: [pendingQuestion()],
+          }),
+        }),
+    });
+    show();
+    expect(await screen.findByText('Which servers?')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Done' })).toHaveTextContent('All changes ready.');
   });
 
   it('shows the Done card with what was delivered, what was left out, and the summary', async () => {

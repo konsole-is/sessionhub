@@ -4,6 +4,7 @@ import {
   REVIEW_QUESTION_NOTICE,
   type HostItem,
   type Overview,
+  type PendingQuestion,
   type Session,
   type WaitingEntry,
 } from '@sessionhub/protocol';
@@ -169,12 +170,71 @@ function Answers({ session, canAnswer }: { session: Session; canAnswer: boolean 
   );
 }
 
+function Question({
+  question,
+  sessionId,
+  onAnswerInTerminal,
+}: {
+  question: PendingQuestion;
+  sessionId: string;
+  onAnswerInTerminal: (() => void) | undefined;
+}) {
+  const action = useAction();
+  // The choice can return before the overview reflects the new menu.
+  const [submitted, setSubmitted] = useState(false);
+  const choose = (option: number) =>
+    void action.run(async () => {
+      if (!(await request('sessions.choose', { sessionId, questionId: question.id, option })))
+        throw new Error('Codex did not confirm the answer. Check the terminal.');
+      setSubmitted(true);
+    });
+  return (
+    <div role="group" aria-label={question.title} data-question-group={question.groupId}>
+      <div className={styles.requestLabel}>
+        <Icon name="comment" size={15} />
+        Question
+      </div>
+      <p>{question.title}</p>
+      {question.status !== 'ready' && question.options.length > 0 && (
+        <ol className={styles.options}>
+          {question.options.map((option, index) => (
+            <li key={index}>{option}</li>
+          ))}
+        </ol>
+      )}
+      {question.status === 'sending' && (
+        <p role="status">Waiting for Codex to confirm the answer.</p>
+      )}
+      <div className={styles.actions}>
+        {question.status === 'ready' &&
+          question.options.map((option, index) => (
+            <Button
+              key={index}
+              size="sm"
+              disabled={action.busy || submitted}
+              onClick={() => choose(index)}
+            >
+              {option}
+            </Button>
+          ))}
+        {onAnswerInTerminal && (
+          <Button size="sm" onClick={onAnswerInTerminal}>
+            Answer in terminal
+          </Button>
+        )}
+      </div>
+      <ErrorText error={action.error} />
+    </div>
+  );
+}
+
 export function AgentRequest({
   overview,
   requests,
   gitItems,
   onOpenGit,
   onOpenFile,
+  onAnswerInTerminal,
   ref,
 }: {
   overview: Overview;
@@ -182,6 +242,7 @@ export function AgentRequest({
   gitItems: HostItem[] | undefined;
   onOpenGit: OpenGit | undefined;
   onOpenFile: ((path: string) => void) | undefined;
+  onAnswerInTerminal: (() => void) | undefined;
   ref?: Ref<HTMLElement>;
 }) {
   const { session, artifactRequest: asked, artifacts } = overview;
@@ -199,7 +260,7 @@ export function AgentRequest({
       gitAction.current?.focus();
   }, [requests, focused]);
   const open = useArtifactOpener(true, session, onOpenFile);
-  if (!requests.length && !asked) return null;
+  if (!requests.length && !asked && !session.pendingQuestions?.length) return null;
   const visible = expanded ? requests : requests.slice(0, 1);
   const more = requests.length - 1;
   return (
@@ -278,6 +339,14 @@ export function AgentRequest({
           {expanded ? 'Show less' : 'Show ' + more + ' more'}
         </Button>
       )}
+      {session.pendingQuestions?.map((question) => (
+        <Question
+          key={question.id}
+          question={question}
+          sessionId={session.id}
+          onAnswerInTerminal={onAnswerInTerminal}
+        />
+      ))}
       {asked && (
         <div>
           <div className={styles.requestLabel}>

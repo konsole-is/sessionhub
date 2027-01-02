@@ -1,11 +1,22 @@
 import type {
   PendingPlanChange,
+  PendingQuestion,
   PlanChangeTouch,
   ProjectStep,
   ProjectDecision,
   ProjectView,
   Session,
 } from '@sessionhub/protocol';
+
+export const pendingQuestion = (patch: Partial<PendingQuestion> = {}): PendingQuestion => ({
+  id: 'item:0',
+  groupId: 'item',
+  title: 'Which servers?',
+  options: ['Dedicated', 'Shared'],
+  at: 1,
+  status: 'ready',
+  ...patch,
+});
 
 export const session = (patch: Partial<Session> = {}): Session => ({
   id: 's1',

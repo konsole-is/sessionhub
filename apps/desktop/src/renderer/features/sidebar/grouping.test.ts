@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Project, Session } from '@sessionhub/protocol';
+import { pendingQuestion } from '../../test/fixtures.ts';
 import { groupSessions, navigationOrder, needsYouOrder } from './grouping.ts';
 
 const session = (id: string, patch: Partial<Session> = {}): Session => ({
@@ -505,6 +506,20 @@ function doneReport() {
 }
 
 describe('needsYouOrder', () => {
+  it('visits each session with questions once, even while working or after a turn ends', () => {
+    const pendingQuestions = [pendingQuestion(), pendingQuestion({ id: 'item:1' })];
+    const grouped = groupSessions([
+      session('a', { state: 'working', pendingQuestions }),
+      session('b', { state: 'needs_you', pendingQuestions }),
+      session('c', {
+        state: 'idle',
+        done: { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null },
+        pendingQuestions,
+      }),
+    ]);
+    expect(needsYouOrder(grouped)).toEqual(['a', 'b', 'c']);
+  });
+
   const project = {
     id: 'p1',
     name: 'Export',

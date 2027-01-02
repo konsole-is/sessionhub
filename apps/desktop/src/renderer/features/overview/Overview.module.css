@@ -102,6 +102,12 @@
   overflow-wrap: anywhere;
 }
 
+.options {
+  margin: var(--space-2) 0;
+  padding-inline-start: var(--space-5);
+  color: var(--text);
+}
+
 .requestLabel {
   display: flex;
   align-items: center;

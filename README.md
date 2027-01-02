@@ -193,6 +193,10 @@ Sessionhub adds hooks and the MCP server under `CODEX_HOME` (by default `~/.code
 2. Run `sessionhub install --agent codex --status` to check the hooks, skills and MCP configuration. Run `codex mcp get sessionhub` to inspect the stdio server. The `sessionhub_hosted` entry stays disabled until sessionhub launches Codex.
 3. Start a Codex session in sessionhub and send a prompt. If the terminal still shows no hook events, check `/hooks` and make sure that **Settings** > **Agents** > **Integrations** shows Codex as **Connected**.
 
+Codex can ask a question and keep working. For sessions you start in sessionhub, you get one notification per group of questions. Even with notifications off, the sidebar shows the count beside the session status, for example **Working · 1 question**.
+
+Open **Overview** or **Terminal** to read the questions. Choose an answer when sessionhub can match the choices to the live Codex menu. If there are no buttons for the choices or you want to write your own reply, select **Answer in terminal**. The question stays open until Codex records your answer or you skip it.
+
 If you remove the integration, sessionhub keeps edited entries and skills that another Codex home still uses.
 
 ## Contributing

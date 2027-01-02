@@ -488,6 +488,38 @@ describe('a notice that waits for the owner', () => {
   const question = { sessionId: 's', title: 'Search needs you', body: 'Which branch?' };
   const review = { sessionId: 's', title: 'Review again', body: '', tab: 'changes' as const };
 
+  it('marks each group read after its last question clears, independently of a permission', async () => {
+    const prompt = { ...question, prompt: true as const };
+    const inbox = inboxWith(
+      { ...prompt, questionGroupId: 'first' },
+      { ...prompt, questionGroupId: 'second' },
+      { ...prompt, body: 'Allow?' },
+    );
+    const pending = {
+      id: 'first:1',
+      groupId: 'first',
+      title: 'Which branch?',
+      options: [],
+      status: 'terminal' as const,
+      at: 1,
+    };
+    await inbox.syncPrompts(async () => [
+      { id: 's', state: 'needs_you', pendingQuestions: [pending] },
+      { id: 'other', state: 'working', pendingQuestions: [{ ...pending, groupId: 'second' }] },
+    ]);
+    expect(inbox.list()).toMatchObject([
+      { body: 'Allow?', read: false },
+      { source: { questionGroupId: 'second' }, read: true },
+      { source: { questionGroupId: 'first' }, read: false },
+    ]);
+    await inbox.syncPrompts(async () => [
+      { id: 's', state: 'working', pendingQuestions: [pending] },
+    ]);
+    expect(inbox.list().map((notice) => notice.read)).toEqual([true, true, false]);
+    await inbox.syncPrompts(async () => [{ id: 's', state: 'working' }]);
+    expect(inbox.list().every((notice) => notice.read)).toBe(true);
+  });
+
   it('is read once its session no longer needs the owner, also when it is gone', async () => {
     const prompt = true as const;
     const inbox = inboxWith(
