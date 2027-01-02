@@ -1970,6 +1970,7 @@ export class SessionService {
         ? { state: 'idle', attention: null }
         : {}),
     });
+    if (!this.stopping) this.projects?.reviews.detached(session);
     this.store.addActivity(id, 'Detached from Antigravity. Reconnect to check the conversation.');
     this.notifier.changed('sessions');
   }
@@ -4774,7 +4775,8 @@ export class SessionService {
     const interrupted = new Map<string, Interrupted>();
     for (const stored of this.store.listSessions()) {
       const session = stored.agent === 'gemini' ? this.gemini.recoverQuestion(stored) : stored;
-      if (this.projects?.reviews.isReviewer(session.id)) {
+      const reviewProject = this.projects?.reviews.projectOf(session.id);
+      if (reviewProject && this.projects) {
         if (session.state !== 'archived' && this.geminiConversation(session) === 'active') {
           this.clearInitialPrompt(session.id);
           this.store.updateSession(session.id, {
@@ -4782,8 +4784,11 @@ export class SessionService {
             state: 'idle',
             attention: null,
           });
-          if (session.agentSessionId)
-            this.projects.reviews.retireOnReconnect(session.id, session.agentSessionId);
+          this.projects.reviews.retireOnReconnect(
+            session.id,
+            session.agentSessionId,
+            this.projects.reserveStart(reviewProject),
+          );
           continue;
         }
         if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });

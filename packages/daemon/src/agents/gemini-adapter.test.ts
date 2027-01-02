@@ -2805,21 +2805,94 @@ it('stops only the confirmed idle Gemini conversation', async () => {
   expect(a.session().state).toBe('archived');
 });
 
-it('reconnects an interrupted decision reviewer only to archive the original conversation', async () => {
-  const reviewer = await start();
-  await reviewer.status('review');
-  await invoke('review');
-  daemon.store.setValue('decision-reviewer:' + reviewer.id, 'project');
-  const resumed = await restartWithoutDetach(reviewer);
-  expect(resumed.args).toContain('review');
-  expect(resumed.args).not.toContain('--prompt-interactive');
-  expect(daemon.projects.reviews.of(reviewer.id)).toBeUndefined();
-  const archive = vi.spyOn(daemon.sessions, 'archive');
-  await resumed.status('review');
-  expect(archive).not.toHaveBeenCalled();
-  await resumed.status('review');
-  await waitFor(() => reviewer.session().state === 'archived');
-});
+it.each(['restart', 'disconnect'])(
+  'reconnects an interrupted decision reviewer only to archive the original conversation after %s',
+  async (cause) => {
+    const author = await start();
+    await author.status('author');
+    const { id: projectId } = daemon.projects.create({ name: 'Parser', fromSessionId: author.id });
+    try {
+      daemon.projects.review(projectId, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'Parser',
+        sections: [{ id: 'api', title: 'API', notes: '', body: 'v1', global: true }],
+        links: [],
+        steps: [],
+        phases: [],
+      });
+      daemon.projects.setAutopilot({
+        projectId,
+        enabled: true,
+        prompt: null,
+        limit: 1,
+        decisionMode: 'delegated',
+      });
+      const section = daemon.projects.get(projectId).design!.sections[0]!;
+      const decision = daemon.projects.review(
+        projectId,
+        {
+          kind: 'propose',
+          proposal: {
+            title: 'Upgrade',
+            reason: 'Add fields',
+            alternatives: 'v1',
+            consequences: 'Update callers',
+            sections: [
+              {
+                sectionId: section.id,
+                baseRevision: 1,
+                title: 'API',
+                notes: '',
+                body: 'v2',
+                global: true,
+              },
+            ],
+            plan: [],
+            links: [],
+          },
+        },
+        author.id,
+      )!;
+      const assigned = () =>
+        daemon.store.listSessions().find((s) => daemon.projects.reviews.isReviewer(s.id));
+      await waitFor(() => !!assigned() && !!daemon.sessions.agentTerminal(assigned()!.id));
+      const reviewer = await waitForLaunch(assigned()!.id);
+      await reviewer.status('review');
+      await invoke('review');
+      expect(daemon.projects.reviews.of(reviewer.id)?.decisionId).toBe(decision.id);
+      if (cause === 'restart') {
+        rpc.close();
+        await daemon.stop();
+        await boot();
+      } else {
+        daemon.host.kill(reviewer.terminal.id);
+      }
+      await waitFor(() => {
+        const current = daemon.sessions.agentTerminal(reviewer.id);
+        return !!current && current.id !== reviewer.terminal.id && !reviewer.session().needsReopen;
+      });
+      const resumed = await waitForLaunch(reviewer.id);
+      expect(daemon.projects.startingSessions(projectId)).toBe(1);
+      expect(resumed.args).toContain('review');
+      expect(resumed.args).not.toContain('--prompt-interactive');
+      expect(daemon.projects.reviews.of(reviewer.id)).toBeUndefined();
+      expect(daemon.projects.get(projectId).design!.decisions[0]?.reviewing).toBe(false);
+      const archive = vi.spyOn(daemon.sessions, 'archive');
+      await resumed.status('review');
+      expect(archive).not.toHaveBeenCalled();
+      await resumed.status('review');
+      await waitFor(
+        () =>
+          reviewer.session().state === 'archived' &&
+          daemon.projects.startingSessions(projectId) === 0,
+      );
+    } finally {
+      await daemon.projects.deleteProject(projectId);
+    }
+  },
+  2 * waitTimeout,
+);
 
 it('keeps a detached Gemini conversation available for reconnect', async () => {
   const a = await start();

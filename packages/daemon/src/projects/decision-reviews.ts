@@ -42,8 +42,12 @@ export class DecisionReviews {
     );
   }
 
+  projectOf(sessionId: string) {
+    return this.store.value('decision-reviewer:' + sessionId);
+  }
+
   isReviewer(sessionId: string) {
-    return this.store.value('decision-reviewer:' + sessionId) !== null;
+    return this.projectOf(sessionId) !== null;
   }
 
   of(sessionId: string) {
@@ -125,20 +129,51 @@ export class DecisionReviews {
 
   end(sessionId: string) {
     const review = [...this.active].find((r) => r.sessionId === sessionId);
-    if (!review) return;
+    if (!review) {
+      if (this.disconnected.has(sessionId)) {
+        const state = this.store.getSession(sessionId)?.state;
+        if (state === 'ended' || state === 'archived') this.finishReconnect(sessionId);
+      }
+      return;
+    }
     if (!review.revoked) this.fallback(review.projectId, review.decisionId, review.revision);
     this.retire(sessionId);
   }
 
   private readonly retiring = new Set<string>();
-  private readonly disconnected = new Map<string, string>();
+  private readonly disconnected = new Map<
+    string,
+    { conversationId: string | null; release?: () => void }
+  >();
 
-  retireOnReconnect(sessionId: string, conversationId: string) {
-    this.disconnected.set(sessionId, conversationId);
+  retireOnReconnect(sessionId: string, conversationId: string | null, release?: () => void) {
+    this.disconnected.set(sessionId, { conversationId, release });
+  }
+
+  detached(session: SessionRecord) {
+    const { id, agentSessionId } = session;
+    const review = [...this.active].find((r) => r.sessionId === id);
+    if (!review || this.disconnected.has(id) || this.retiring.has(id)) return;
+    if (!review.revoked) this.fallback(review.projectId, review.decisionId, review.revision);
+    if (!agentSessionId) return;
+    this.retireOnReconnect(id, agentSessionId);
+    const task = this.sessions.reopen(id).then(
+      () => {},
+      (error: unknown) => {
+        process.stderr.write(`Could not reconnect decision reviewer ${id}: ${String(error)}\n`);
+      },
+    );
+    this.launches.add(task);
+    void task.finally(() => this.launches.delete(task));
+  }
+
+  private finishReconnect(sessionId: string) {
+    this.disconnected.get(sessionId)?.release?.();
+    this.disconnected.delete(sessionId);
   }
 
   reconnected(sessionId: string, conversationId: string) {
-    if (this.disconnected.get(sessionId) !== conversationId) return false;
+    if (this.disconnected.get(sessionId)?.conversationId !== conversationId) return false;
     const current = this.sessions.gemini.stopCheck(sessionId);
     if (current()?.conversationId === conversationId) this.retire(sessionId);
     return true;
@@ -156,7 +191,7 @@ export class DecisionReviews {
       .archive(sessionId, 'archive')
       .then(
         () => {
-          this.disconnected.delete(sessionId);
+          this.finishReconnect(sessionId);
           if (review) this.remove(review);
         },
         (error: unknown) => {
@@ -200,6 +235,7 @@ export class DecisionReviews {
   }
 
   async stop() {
+    for (const id of this.disconnected.keys()) this.finishReconnect(id);
     for (const review of this.active) this.remove(review);
     await Promise.allSettled(this.launches);
   }
