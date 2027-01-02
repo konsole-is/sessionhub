@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { invalidateTopic, keys } from './api/queries.ts';
 import { App } from './App.tsx';
+import { ZoomKeys } from './features/zoom/ZoomKeys.tsx';
 import { loadPage } from './load-page.ts';
 import type { Notice } from '../shared/bridge.ts';
 import { installBridge } from './test/bridge.ts';
@@ -2255,26 +2256,53 @@ describe('App focus zones', () => {
     expect(zoneRing()[0]).toContainElement(heading);
   });
 
-  it('keeps the zone ring hidden when a shell closes after typing exit', async () => {
+  it('keeps the zone ring hidden after zooming and typing exit in a shell', async () => {
     let open = true;
-    const { client } = setup([session({ state: 'idle' })], {
-      ...liveTerminals(),
-      'terminals.list': () => [
-        terminal({ id: 'agent' }),
-        ...(open ? [terminal({ id: 'sh1', kind: 'shell', title: 'shell' })] : []),
-      ],
-    });
+    const { client } = setup(
+      [session({ state: 'idle' })],
+      {
+        ...liveTerminals(),
+        'config.get': defaultConfig,
+        'terminals.list': () => [
+          terminal({ id: 'agent' }),
+          ...(open ? [terminal({ id: 'sh1', kind: 'shell', title: 'shell' })] : []),
+        ],
+      },
+      <>
+        <ZoomKeys />
+        <App />
+      </>,
+    );
     const shell = await screen.findByRole('region', { name: 'Shell' });
     const input = shell.querySelector<HTMLElement>('.xterm-helper-textarea')!;
     input.addEventListener('keydown', (event) => event.preventDefault());
     const user = userEvent.setup();
     await user.click(input);
-    await user.keyboard('exit{Enter}');
+    await user.keyboard('{Control>}={/Control}exit{Enter}');
     open = false;
     await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
     await waitFor(() => expect(input).not.toBeInTheDocument());
     expect(await agentTextarea()).toHaveFocus();
     expect(zoneRing()).toHaveLength(0);
+  });
+
+  it('shows the zone ring when Enter submits a project rename and focus returns', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView(),
+      'projects.rename': () => null,
+    });
+    const user = userEvent.setup();
+    const group = await screen.findByRole('group', { name: 'Session export' });
+    await user.click(within(group).getByRole('button', { name: /^Session export/ }));
+    const more = await screen.findByRole('button', { name: 'More' });
+    await user.click(more);
+    await user.click(screen.getByRole('menuitem', { name: /Rename project/ }));
+    expect(screen.getByRole('textbox', { name: 'Project name' })).toHaveFocus();
+    await user.keyboard('Backup{Enter}');
+    await waitFor(() => expect(more).toHaveFocus());
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(more);
   });
 
   it('shows the zone ring when the Settings search shortcut moves focus', async () => {
