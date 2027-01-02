@@ -61,17 +61,24 @@ const MAX_REPLY_LENGTH = 512_000;
 const markdown = new MarkdownIt('commonmark', { maxNesting: 64 });
 
 // The desktop keeps character references inside bare URLs only when the scheme is literal.
-markdown.inline.ruler2.push('bare_url_entities', ({ src, tokens }) => {
-  if (!src.includes('&')) return;
-  let inUrl = false;
+markdown.inline.ruler2.push('bare_url_text', ({ src, tokens }) => {
+  if (!/[&*_]/.test(src)) return;
+  let urlLevel: number | undefined;
   for (const token of tokens) {
     if (token.type === 'text') {
       for (const match of token.content.matchAll(/(https?:\/\/)|[\s<>"`|“”‘’]+/gi)) {
-        inUrl = !!match[1];
+        urlLevel = match[1] ? token.level : undefined;
       }
     } else if (token.type === 'text_special') {
-      if (inUrl && token.info === 'entity') token.content = token.markup;
-    } else inUrl = false;
+      if (urlLevel !== undefined && token.info === 'entity') token.content = token.markup;
+    } else if (
+      urlLevel !== undefined &&
+      token.level >= urlLevel &&
+      (token.tag === 'em' || token.tag === 'strong')
+    ) {
+      token.type = 'text';
+      token.content = token.markup;
+    } else urlLevel = undefined;
   }
 });
 
@@ -89,17 +96,10 @@ function* htmlLinks(html: string) {
   }
 }
 
-function* webLinks(text: string): Generator<{ url: string; punctuated?: string }> {
-  let blocks;
-  try {
-    blocks = markdown.parse(text, {});
-  } catch {
-    // A parser failure must not discard the other reminders for this turn.
-    return;
-  }
+function replyBlocks(text: string) {
+  const blocks = markdown.parse(text, {});
   let lines: string[] | undefined;
   for (const block of blocks) {
-    if (block.type === 'html_block') yield* htmlLinks(block.content);
     // At its nesting limit markdown-it leaves the contents of the block out of the token stream.
     if (
       block.level === markdown.options.maxNesting - 1 &&
@@ -109,8 +109,30 @@ function* webLinks(text: string): Generator<{ url: string; punctuated?: string }
         block.type.endsWith('_list_open'))
     ) {
       lines ??= text.split(/\r\n?|\n/);
-      yield* proseLinks(lines.slice(...block.map).join('\n'));
+      const [start, end] = block.map;
+      const prefix = /^(?:[ \t]*(>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]))+/.exec(lines[start]!);
+      if (!prefix) continue;
+      const outer = prefix[0].slice(0, -prefix[1]!.length);
+      const indent = outer.replace(/[^>\t]/g, ' ');
+      for (let i = start; i < end; i++) {
+        const line = lines[i]!;
+        if (line.startsWith(outer) || line.startsWith(indent)) lines[i] = line.slice(outer.length);
+      }
     }
+  }
+  return lines ? markdown.parse(lines.join('\n'), {}) : blocks;
+}
+
+function* webLinks(text: string): Generator<{ url: string; punctuated?: string }> {
+  let blocks;
+  try {
+    blocks = replyBlocks(text);
+  } catch {
+    // A parser failure must not discard the other reminders for this turn.
+    return;
+  }
+  for (const block of blocks) {
+    if (block.type === 'html_block') yield* htmlLinks(block.content);
     let inLabel = false;
     for (const token of block.children ?? []) {
       if (token.type === 'link_open' || token.type === 'image') {

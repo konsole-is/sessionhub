@@ -763,6 +763,22 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
     });
 
+    it.each(['*item*', '**item**', '_item_', '__item__'])(
+      'recognizes a saved URL containing %s inside outer emphasis',
+      async (part) => {
+        const url = `${saved}/${part}/preview`;
+        const { stop } = await preview(url);
+        const reply = `**Try ${url}** or ${url}.`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('finds a missing URL when only the prefix before emphasis markers is saved', async () => {
+      const { stop } = await preview();
+      const reply = `Try ${saved}*draft*view.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
     it('does not drop a literal suffix after earlier emphasis closes', async () => {
       const { stop } = await preview();
       const reply = `${'x'.repeat(33000)} **Preview**: ${saved}*`;
@@ -887,6 +903,31 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       const answer = await client.request('hooks.event', hookEvent('Stop', reply, env));
       expect(answer?.stdout).toContain('end_turn');
       expect(answer?.stdout).not.toContain('add_artifact');
+    });
+
+    it.each(['> ', '- ', '1. ', '> - '])(
+      'skips fenced code and unused definitions past the nesting limit (%s)',
+      async (marker) => {
+        const { stop } = await preview();
+        const prefix = marker.repeat(80);
+        const indent = prefix.replace(/[-1.]/g, ' ');
+        const fence = `${prefix}~~~text\n${indent}${missing}\n${indent}~~~`;
+        const reply = `${fence}\n\n${prefix}[unused]: ${missing}\n\n${saved}`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('checks a deeply nested reference when the reply uses it', async () => {
+      const { stop } = await preview();
+      const reply = `Try [the list][deep].\n\n${'>'.repeat(100)} [deep]: ${missing}`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('ignores a deeply nested unused definition and inline code example', async () => {
+      const { stop } = await preview();
+      const quote = '>'.repeat(8000);
+      const reply = `${quote} [unused]: ${missing}\n\n${quote} \`curl ${missing}\``;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
     it.each(['>', '- ', '1. '])(
