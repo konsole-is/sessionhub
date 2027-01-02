@@ -5,8 +5,6 @@ import type { ReviewRecord } from '../store/store.ts';
 import {
   authorComments,
   commentKey,
-  discussionAtClosure,
-  editsAtClosure,
   isOwnAutoreview,
   isSentReply,
   isSubmittedReview,
@@ -98,24 +96,6 @@ export function lastUnreadFeedback(review: ReviewIdentity, unread = unreadCommen
     latest = Math.max(latest, edited ?? at);
   }
   return latest;
-}
-
-/** Unread feedback stays with this closure even if someone later deletes the question. */
-export function feedbackAtClosure(
-  current: ReviewRecord,
-  next: ReviewRecord,
-): Following['atClosure'] {
-  const at = next.hostData.closedAt ?? next.endedAt;
-  if (at === null) return;
-  const saved = editsAtClosure(current, next);
-  if (next.isOwn) return saved;
-  const discussion = discussionAtClosure({
-    ...next,
-    following: { ...next.following, atClosure: saved },
-  });
-  const unreadAt = lastUnreadFeedback(discussion);
-  if (unreadAt <= (saved?.unreadAt ?? 0)) return saved;
-  return { at, originals: {}, ...saved, unreadAt };
 }
 
 /**

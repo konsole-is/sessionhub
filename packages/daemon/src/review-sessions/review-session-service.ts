@@ -118,6 +118,7 @@ import {
   withPoint,
 } from './points.ts';
 import type { ProposalRow } from './proposals.ts';
+import { heardOf } from './review-events.ts';
 import { dueRound, roundWait, takesProposals, type UnsentRound } from './rounds.ts';
 import {
   approvalStatus,
@@ -2170,10 +2171,13 @@ export class ReviewSessionService {
       this.store.updateReview(sessionId, {
         reviewedHead: head,
         reviewedBase: base,
-        following: afterReview(review.following, {
-          reviewedCode: review.following.code,
-          reviewedBaseRef: baseRefName,
-        }),
+        following: {
+          ...afterReview(review.following, {
+            reviewedCode: review.following.code,
+            reviewedBaseRef: baseRefName,
+          }),
+          heard: heardOf(review),
+        },
       });
       this.notifier.changed('reviews', sessionId);
       return null;

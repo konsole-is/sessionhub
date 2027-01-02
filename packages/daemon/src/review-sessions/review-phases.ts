@@ -7,6 +7,7 @@ import {
   type PhaseState,
   type ReviewTurn,
 } from '@sessionhub/protocol';
+import type { PullRequestSnapshot } from '../hosts/code-host.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, type Moment } from './approval.ts';
 import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
@@ -15,11 +16,13 @@ import {
   allWideBefore,
   approvalCounts,
   discussionAtClosure,
+  editsAtClosure,
   isFollowed,
   matchedAnswers,
   ownApproval,
   published,
   shownAt,
+  type Following,
 } from './following.ts';
 import { lastUnreadFeedback, unreadComments } from './points.ts';
 import { reviewEvents } from './review-events.ts';
@@ -322,9 +325,39 @@ export function reviewProgress(
   return { turn, calls, phases };
 }
 
+/** Keep the blockers at closure even if someone later settles a concern or deletes a reply. */
+export function feedbackAtClosure(
+  current: ReviewRecord,
+  next: ReviewRecord,
+  clearedReviews: PullRequestSnapshot['clearedReviews'] = [],
+): Following['atClosure'] {
+  const at = next.hostData.closedAt ?? next.endedAt;
+  if (at === null) return;
+  let saved = editsAtClosure(current, next);
+  if (next.isOwn) return saved;
+  const cleared = new Set(
+    clearedReviews.filter(({ editedAt }) => editedAt > at).map(({ id }) => id),
+  );
+  const recovered = current.hostData.reviews.filter(
+    ({ id, editedAt }) => cleared.has(id) && (editedAt ?? 0) <= at,
+  );
+  const discussion = discussionAtClosure({
+    ...next,
+    hostData: { ...next.hostData, reviews: [...next.hostData.reviews, ...recovered] },
+    following: { ...next.following, atClosure: saved },
+  });
+  const unreadAt = lastUnreadFeedback(discussion);
+  if (unreadAt > (saved?.unreadAt ?? 0)) saved = { at, originals: {}, ...saved, unreadAt };
+  const latest = discussion.hostData.sentReviews.findLast(({ state }) => state === 'approved');
+  if (latest && saved?.concerns?.approvalId !== latest.id) {
+    const blocking = blockingConcerns(discussion).map(({ id }) => id);
+    saved = { at, originals: {}, ...saved, concerns: { approvalId: latest.id, blocking } };
+  }
+  return saved;
+}
+
 /** Whether feedback still needs a response despite the approval on the host. */
 function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
-  const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
   const { assessment } = review.following;
   const latest = review.hostData.sentReviews.findLast(({ state }) => state === 'approved');
   if (latest) {
@@ -341,18 +374,35 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
     assessment.outcome !== 'approve' &&
     assessment.at > latest.submittedAt
   ) {
-    const outstanding = assessment.blockingConcerns;
-    if (!outstanding?.length || open.some(({ id }) => outstanding.includes(id))) return true;
+    if (!assessment.blockingConcerns?.length) return true;
   }
-  if (open.length === 0) return false;
+  const saved = review.following.atClosure;
+  if (
+    saved?.at === (review.hostData.closedAt ?? review.endedAt) &&
+    saved?.concerns &&
+    saved.concerns.approvalId === latest?.id
+  )
+    return saved.concerns.blocking.length > 0;
+  return blockingConcerns(review, moment).length > 0;
+}
+
+function blockingConcerns(review: ReviewRecord, moment?: Moment) {
+  const open = concernsOf(review, moment).filter(({ group }) => group !== 'settled');
   const approval = ownApproval(review);
-  if (!approval) return true;
+  if (!approval) return open;
+  const { assessment } = review.following;
+  const latest = review.hostData.sentReviews.findLast(({ state }) => state === 'approved')!;
+  const outstanding =
+    assessment && assessment.outcome !== 'approve' && assessment.at > latest.submittedAt
+      ? assessment.blockingConcerns
+      : undefined;
   const later = review.hostData.sentReviews.slice(
     review.hostData.sentReviews.indexOf(approval) + 1,
   );
   const at = approval.submittedAt;
   // A suggestion in the approving review can stay open without holding up approval.
-  return open.some(({ id, kind }) => {
+  return open.filter(({ id, kind }) => {
+    if (outstanding?.includes(id)) return true;
     if ((review.concernMarks[id]?.at ?? 0) >= at) return true;
     if (kind === 'point') {
       const point = review.following.points.find((point) => point.id === id)!;

@@ -45,6 +45,7 @@ export type FollowEvent =
   /** The owner settled or removed the last open concern, so nothing holds the agent back. */
   | { kind: 'settled' }
   | { kind: 'dismissed'; reviewId: string }
+  | { kind: 'changes_requested' }
   | { kind: 'request'; by: string | null };
 
 /**
@@ -87,6 +88,14 @@ export function heardOf(review: ReviewRecord): Heard {
       .map(pointKey),
     marks: Object.entries(review.concernMarks).map(([id, mark]) => markKey(id, mark)),
     dismissed: sentReviews.filter(({ state }) => state === 'dismissed').map(({ id }) => id),
+    ...(review.isOwn && {
+      changeRequests: {
+        ids: [...hostData.reviews, ...(hostData.textlessVerdicts ?? [])]
+          .filter(({ state }) => state === 'changes_requested')
+          .map(({ id }) => id),
+        requested: hostData.changesRequested,
+      },
+    }),
     request: reviewRequest?.at ?? null,
     settled: settledByOwner(review),
   };
@@ -181,6 +190,15 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     (assessment?.outcome === 'approve' && assessment.at > lastReviewAt(review));
   const isSettled = now.settled !== null && now.settled !== (before.settled ?? null) && !isDone;
   const events: FollowEvent[] = [];
+  const prior = before.changeRequests;
+  const requests = now.changeRequests;
+  if (
+    prior &&
+    requests &&
+    (requests.ids.some((id) => !prior.ids.includes(id)) ||
+      (!requests.ids.length && requests.requested && !prior.requested))
+  )
+    events.push({ kind: 'changes_requested' });
   if (owed && isOvertaken(before, review)) events.push({ kind: 'review' });
   if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });
   // A push moves the merge base too. Alone, it moves only with the base branch.

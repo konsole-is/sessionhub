@@ -589,6 +589,11 @@ export function toSnapshot(
       issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
     },
     viewerReviewIds: submitted.map(({ id }) => id),
+    clearedReviews: allReviews.flatMap(({ id, state, body, lastEditedAt }) =>
+      state !== 'PENDING' && lastEditedAt && !body.trim()
+        ? [{ id, editedAt: Date.parse(lastEditedAt) }]
+        : [],
+    ),
     textlessVerdicts: allReviews
       .filter(
         ({ viewerDidAuthor, body, state }) =>

@@ -58,6 +58,7 @@ export interface PullRequestSnapshot {
    * out the ones that hold nothing to show, such as a direct reply.
    */
   viewerReviewIds: string[];
+  clearedReviews?: { id: string; editedAt: number }[];
   textlessVerdicts?: ReviewHostData['textlessVerdicts'];
 }
 
