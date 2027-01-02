@@ -340,10 +340,10 @@ export function reviewProgress(
 
 function missingThreadFeedback(
   discussion: ReviewRecord,
-  other: ReviewRecord,
+  other: ReviewRecord | undefined,
   key: (comment: HostComment) => string,
 ) {
-  const known = new Set(other.hostThreads.flatMap(published).map(key));
+  const known = new Set(other?.hostThreads.flatMap(published).map(key));
   const missing = discussion.hostThreads.flatMap((thread) =>
     published(thread)
       .filter((entry) => !entry.author.bot && !known.has(key(entry)))
@@ -395,7 +395,19 @@ export function feedbackAtClosure(
           ({ id }) => id,
         )
       : [];
-  const unreadAt = Math.max(lastUnreadFeedback(discussion), ...deleted.map(({ at }) => at));
+  const received =
+    first || current.hostThreads !== next.hostThreads
+      ? missingThreadFeedback(
+          discussion,
+          first ? undefined : discussionAtClosure(current),
+          commentKey,
+        )
+      : [];
+  const unreadAt = Math.max(
+    lastUnreadFeedback(discussion),
+    ...deleted.map(({ at }) => at),
+    ...received.map(({ at }) => at),
+  );
   if (unreadAt > (saved?.unreadAt ?? 0)) saved = { at, originals: {}, ...saved, unreadAt };
   const latest = discussion.hostData.sentReviews.findLast(({ state }) => state === 'approved');
   if (latest && saved?.concerns?.approvalId !== latest.id) {
@@ -407,12 +419,9 @@ export function feedbackAtClosure(
       ...saved,
       concerns: { approvalId: latest.id, blocking: [...blocking] },
     };
-  } else if (latest && saved?.concerns && current.hostThreads !== next.hostThreads) {
-    const before = discussionAtClosure(current);
-    const delayed = missingThreadFeedback(discussion, before, commentKey);
-    if (!delayed.length) return saved;
+  } else if (latest && saved?.concerns && received.length) {
     const blocking = new Set(saved.concerns.blocking);
-    for (const { id } of delayed) blocking.add(id);
+    for (const { id } of received) blocking.add(id);
     if (blocking.size !== saved.concerns.blocking.length)
       saved = { ...saved, concerns: { approvalId: latest.id, blocking: [...blocking] } };
   }

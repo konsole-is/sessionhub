@@ -3059,6 +3059,65 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each([
+    ['CLOSED', 'after', 'first', 'waiting'],
+    ['MERGED', 'after', 'first', 'waiting'],
+    ['CLOSED', 'after', 'later', 'waiting'],
+    ['CLOSED', 'before', 'first', 'done'],
+  ] as const)(
+    'checks a deleted reply on a %s PR against a late approval (posted %s approval, seen on a %s poll)',
+    async (state, when, seen, expected) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const question = asked();
+      const earlier = world.ownReview(
+        'R_2',
+        'APPROVED',
+        repo.head,
+        comment('ok', 'owner').createdAt,
+      );
+      const reviews = { nodes: [...world.ownReviews(), earlier] };
+      const initial = thread('T_1', [question]);
+      await poll([initial], { reviews });
+      const post = () => comment('reply', world.author, 'Can you check this again?');
+      const before = when === 'before' ? post() : null;
+      const { reviewId } = await client.request('reviews.submit', {
+        sessionId,
+        event: 'approve',
+        body: '',
+        head: repo.head,
+      });
+      const approval = world.ownReview(
+        reviewId!,
+        'APPROVED',
+        repo.head,
+        comment('approved', 'owner').createdAt,
+      );
+      const reply = before ?? post();
+      const closed = { ...closePullRequest(state), closedAt: comment('end', 'owner').createdAt };
+      if (seen === 'later') await poll([initial], { ...closed, reviews });
+      world.answer([thread('T_1', [question, reply])], { ...closed, reviews });
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(step().state).toBe('waiting');
+      world.answer([initial], { ...closed, reviews });
+      await daemon.reviewPoller.read(sessionId);
+      expect((await world.view()).hostThreads[0]!.comments).toHaveLength(1);
+      await status();
+      expect(step().state).toBe('waiting');
+      world.answer([initial], { ...closed, reviews: { nodes: [...reviews.nodes, approval] } });
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(step().state).toBe(expected);
+    },
+  );
+
   it.each(['reply', 'edit', 'post-closure reply'])(
     'checks delayed inline feedback against the time of closure (%s)',
     async (kind) => {
