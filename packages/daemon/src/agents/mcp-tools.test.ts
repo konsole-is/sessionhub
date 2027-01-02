@@ -3880,14 +3880,15 @@ describe('project design across sessions', () => {
     expect(projects.get(id).design!.sections[0]?.body).toBe('Manual');
   });
 
-  it.each(['manual', 'autonomous'] as const)(
-    'rejects delegated waits on an old %s decision',
+  it.each(['manual', 'autonomous', 'delegated'] as const)(
+    'rejects a wait on a %s decision when already decided manually, accepted on submission or proposed outside Sessionhub',
     async (decisionMode) => {
-      const { call, projects, id } = projectSetup();
+      const { call, projects, id, store } = projectSetup();
+      if (decisionMode === 'delegated') store.updateSession('api', { outside: true });
       await call('api', 'publish_project', first);
       projects.setAutopilot({ projectId: id, enabled: true, limit: 1, prompt: null, decisionMode });
       const section = projects.get(id).design!.sections[0]!;
-      const { decision_id } = JSON.parse(
+      const { decision_id, next } = JSON.parse(
         await call('api', 'propose_decision', {
           title: 'Update policy',
           reason: 'Avoid restarts',
@@ -3898,6 +3899,10 @@ describe('project design across sessions', () => {
           ],
         }),
       );
+      if (decisionMode === 'delegated') {
+        expect(next).toContain('read_decision');
+        expect(next).not.toContain('delegated_decision_id');
+      }
       if (decisionMode === 'manual')
         projects.review(id, { kind: 'accept', decisionId: decision_id, revision: 1 });
       await expect(

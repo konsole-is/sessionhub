@@ -244,6 +244,15 @@ describe('project alerts', () => {
       },
     );
 
+    it('includes a missed review alert on reconnect until the owner decides', () => {
+      mode('delegated');
+      const { id } = propose();
+      service.start();
+      expect(service.waiting([], true)).toMatchObject([{ projectId, returnedReviews: alerts }]);
+      service.review(projectId, verdict(id));
+      expect(service.waiting([], true).flatMap((found) => found.returnedReviews ?? [])).toEqual([]);
+    });
+
     it('keeps an unread discussion answer after an agent decides', async () => {
       mode('delegated');
       const { id } = propose();

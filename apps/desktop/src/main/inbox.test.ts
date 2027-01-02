@@ -456,6 +456,17 @@ describe('a notice about a project', () => {
     expect(inbox.list().map((n) => n.read)).toEqual([false, true]);
   });
 
+  it('recovers a review returned to the owner before reconnect without repeating a read notice', async () => {
+    const inbox = new Inbox(fileOf(), () => {});
+    const item = decision('002');
+    const read = async () => [{ projectId: 'p1', waiting: [item], returnedReviews: [about(item)] }];
+    await inbox.syncProjects(read, true);
+    expect(inbox.list()).toMatchObject([{ read: false, source: { projectId: 'p1', item } }]);
+    inbox.mark([inbox.list()[0]!.id], true);
+    await inbox.syncProjects(read, true);
+    expect(inbox.list().map((n) => n.read)).toEqual([true]);
+  });
+
   it('asks the daemon nothing while no notice of a project is unread', async () => {
     const inbox = new Inbox(fileOf(), () => {});
     inbox.receive(alert);

@@ -97,7 +97,8 @@ export interface ProjectDecision extends DecisionRevision {
   id: string;
   kind: 'decision' | 'correction';
   status: 'pending' | 'accepted' | 'rejected';
-  reviewing?: true;
+  /** False when an unfinished agent review has returned to the owner. */
+  reviewing?: boolean;
   outcome?: {
     memberId: string;
     at: number;

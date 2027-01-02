@@ -311,10 +311,13 @@ export class Inbox {
   }
 
   /**
-   * Marks the unread notices of projects read whose item no longer waits for the owner. A notice
-   * that arrives during `read` stays as it is.
+   * Marks resolved notices read. Recovery adds missed reviews on reconnect.
+   * Notices that arrive during the read keep their state.
    */
-  async syncProjects(read: (projectIds: string[]) => Promise<ResultOf<'projects.waiting'>>) {
+  async syncProjects(
+    read: (projectIds: string[]) => Promise<ResultOf<'projects.waiting'>>,
+    recoverReviews = false,
+  ) {
     const before = new Set<string>();
     const projectIds = new Set<string>();
     for (const { id, source, read: isRead } of this.items) {
@@ -322,8 +325,19 @@ export class Inbox {
       before.add(id);
       projectIds.add(source.projectId);
     }
-    if (!before.size) return;
+    if (!before.size && !recoverReviews) return;
     const found = await read([...projectIds]);
+    for (const { returnedReviews } of found) {
+      for (const alert of returnedReviews ?? []) {
+        const known = this.items.some(
+          ({ source }) =>
+            source.kind === 'project' &&
+            source.projectId === alert.projectId &&
+            sameItem(source.item, alert.item),
+        );
+        if (!known) this.receive(alert);
+      }
+    }
     const waiting = new Map(found.map((each) => [each.projectId, each.waiting]));
     const over = this.items.filter(({ id, read, source }) => {
       if (read || !before.has(id) || source.kind !== 'project') return false;

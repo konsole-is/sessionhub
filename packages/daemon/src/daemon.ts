@@ -1470,7 +1470,8 @@ export class Daemon {
       'projects.list': () => this.projects.list(),
       'projects.get': ({ projectId }) => this.projects.get(projectId),
       'projects.setAutopilot': (params) => this.projects.setAutopilot(params),
-      'projects.waiting': ({ projectIds }) => this.projects.waiting(projectIds),
+      'projects.waiting': ({ projectIds, recoverReviews }) =>
+        this.projects.waiting(projectIds, recoverReviews),
       'projects.create': (params) => this.projects.create(params),
       'projects.rename': ({ projectId, name }) => (this.projects.rename(projectId, name), null),
       'projects.changePlan': (params) => this.projects.changePlan(params),

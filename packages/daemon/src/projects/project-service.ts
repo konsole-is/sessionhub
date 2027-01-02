@@ -204,8 +204,7 @@ export class ProjectService {
     const decision = state.design?.decisions.find((d) => d.id === decisionId);
     if (!decision?.reviewing || decision.revision !== revision) return;
     this.reviews.cancel(id, decisionId);
-    const pending = { ...decision };
-    delete pending.reviewing;
+    const pending = { ...decision, reviewing: false };
     this.store.transaction(() =>
       this.append(
         state,
@@ -518,14 +517,28 @@ export class ProjectService {
     };
   }
 
-  /** What waits for the owner in each project. Nothing waits in a project that does not exist. */
-  waiting(projectIds: string[]): ResultOf<'projects.waiting'> {
-    return projectIds.map((projectId) => ({
+  /** Missing projects return no items. Recovery also includes projects with returned reviews. */
+  waiting(projectIds: string[], recoverReviews = false): ResultOf<'projects.waiting'> {
+    const ids = [...projectIds];
+    const returned = new Map<string, ProjectAlert[]>();
+    if (recoverReviews) {
+      for (const project of this.list()) {
+        const alerts = (this.store.projectDesign(project.id)?.decisions ?? [])
+          .filter((d) => d.status === 'pending' && d.reviewing === false)
+          .map((d) => decisionAlert(project, d));
+        if (alerts.length) {
+          if (!ids.includes(project.id)) ids.push(project.id);
+          returned.set(project.id, alerts);
+        }
+      }
+    }
+    return ids.map((projectId) => ({
       projectId,
       waiting: waitingItems(
         this.store.projectDesign(projectId)?.decisions ?? [],
         this.store.pendingChanges(projectId),
       ),
+      ...(returned.has(projectId) && { returnedReviews: returned.get(projectId) }),
     }));
   }
 

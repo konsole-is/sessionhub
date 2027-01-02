@@ -796,12 +796,16 @@ export interface Methods {
     result: ProjectView;
   };
   /**
-   * What still waits for the owner in each project, in the order of the ids. An alert whose item
-   * is not in the answer is over. A project that does not exist has nothing that waits.
+   * Pending items in request order. Missing projects have none. An absent item closes its alert.
+   * Recovery also returns alerts for unfinished reviews handed back to the owner in any project.
    */
   'projects.waiting': {
-    params: { projectIds: string[] };
-    result: Array<{ projectId: string; waiting: ProjectAlertItem[] }>;
+    params: { projectIds: string[]; recoverReviews?: boolean };
+    result: Array<{
+      projectId: string;
+      waiting: ProjectAlertItem[];
+      returnedReviews?: ProjectAlert[];
+    }>;
   };
   /** With `fromSessionId`, that session joins, and each of its phases becomes a step that it holds. */
   'projects.create': { params: { name: string; fromSessionId?: string }; result: Project };

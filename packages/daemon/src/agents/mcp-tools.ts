@@ -292,6 +292,11 @@ export class McpTools {
     if (this.projects.reviews.isReviewer(session.id) && args.waiting_for !== 'nothing')
       throw new RpcError('A decision reviewer must end its turn with "nothing".', 'invalid');
     if (args.delegated_decision_id !== undefined) {
+      if (session.outside)
+        throw new RpcError(
+          'Sessionhub cannot resume outside terminals. Omit delegated_decision_id and check read_decision for the verdict.',
+          'invalid',
+        );
       const decision = this.projects
         .get(this.projectIdOf(session))
         .design?.decisions.find((d) => d.id === args.delegated_decision_id);
@@ -784,7 +789,9 @@ export class McpTools {
             ...(result.reviewing && {
               reviewing: true,
               ...(result.sessionId === session.id && {
-                next: 'Keep to the current design. If blocked, call end_turn with waiting_for "external", waiting_on and this decision ID in delegated_decision_id. Autopilot resumes you after the verdict.',
+                next: session.outside
+                  ? 'Sessionhub cannot resume outside terminals. Keep to the current design and check read_decision for the verdict.'
+                  : 'Keep to the current design. If blocked, call end_turn with waiting_for "external", waiting_on and this decision ID in delegated_decision_id. Autopilot resumes you after the verdict.',
               }),
             }),
             ...(result.outcome?.mode && { outcome: result.outcome }),
