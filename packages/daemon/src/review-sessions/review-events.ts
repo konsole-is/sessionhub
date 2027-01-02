@@ -29,6 +29,7 @@ import {
   ownApproval,
   published,
   resolvedByReviewer,
+  reviewsOfOwner,
   sameState,
   shownAt,
   stateOfThread,
@@ -175,7 +176,19 @@ export function heardAtReview(review: ReviewRecord): Heard {
   const { hostData, hostThreads, following } = review;
   const { comments, reviews, sentReviews, reviewRequest } = hostData;
   const at = lastReviewAt(review);
-  const last = sentReviews.findLast(({ submittedAt }) => submittedAt === at);
+  const last = reviewsOfOwner(review).findLast(({ submittedAt }) => submittedAt === at);
+  const order = hostData.verdictOrder ?? [];
+  const lastIndex = last ? order.indexOf(last.id) : -1;
+  const knownVerdict = ({
+    id,
+    state,
+    submittedAt,
+  }: NonNullable<ReviewHostData['textlessVerdicts']>[number]) => {
+    if (submittedAt === undefined || submittedAt > at) return false;
+    if (!review.isOwn || state !== 'changes_requested' || submittedAt < at) return true;
+    const index = order.indexOf(id);
+    return index >= 0 && index < lastIndex;
+  };
   const approved = sentReviews.some(
     ({ submittedAt, state }) => submittedAt === at && state === 'approved',
   );
@@ -199,12 +212,12 @@ export function heardAtReview(review: ReviewRecord): Heard {
     hostData: {
       ...hostData,
       comments: known(comments),
-      reviews: reviews.filter(({ submittedAt, editedAt, author }) =>
-        knownAt(Math.max(submittedAt, editedAt ?? 0), author.login),
+      reviews: reviews.filter(
+        (entry) =>
+          knownVerdict(entry) &&
+          knownAt(Math.max(entry.submittedAt, entry.editedAt ?? 0), entry.author.login),
       ),
-      textlessVerdicts: hostData.textlessVerdicts?.filter(
-        ({ submittedAt }) => submittedAt !== undefined && submittedAt <= at,
-      ),
+      textlessVerdicts: hostData.textlessVerdicts?.filter(knownVerdict),
       sentReviews: sentReviews.filter(({ submittedAt }) => submittedAt <= at),
     },
   });

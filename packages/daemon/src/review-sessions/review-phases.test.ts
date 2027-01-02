@@ -2011,9 +2011,19 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each(['textless', 'with a body', 'earlier only'])(
-    'follows a later change request first seen with the owner’s self-review (%s)',
-    async (kind) => {
+  it.each([
+    ['later', 'textless', true],
+    ['later', 'written', true],
+    ['earlier', 'written', false],
+    ['tied before', 'textless', false],
+    ['tied before', 'written', false],
+    ['tied after', 'textless', true],
+    ['tied after', 'written', true],
+    ['order unknown', 'textless', true],
+    ['order unknown', 'written', true],
+  ] as const)(
+    'follows a change request first seen with the owner’s self-review when %s (%s)',
+    async (timing, kind, followUp) => {
       const { daemon, client, repo } = world.env;
       const sessionId = world.session.id;
       daemon.store.updateReview(sessionId, { isOwn: true, author: 'owner' });
@@ -2025,18 +2035,21 @@ describe('the phases of a review session', manyGitCommands, () => {
         author: { login, __typename: 'User' },
         body,
       });
-      const nodes = [
-        request('sam', at - 1000, ''),
-        request('lee', at - 500, 'Check the old format.'),
-        {
-          ...world.ownReview('self', 'COMMENTED', repo.head, new Date(at).toISOString()),
-          body: 'Reviewed.',
-        },
-      ];
-      const later = kind !== 'earlier only';
-      if (later)
-        nodes.push(request('pat', at + 1000, kind === 'textless' ? '' : 'Keep empty rows.'));
-      const snapshot = { reviews: { nodes }, reviewDecision: 'CHANGES_REQUESTED' };
+      const self = {
+        ...world.ownReview('self', 'COMMENTED', repo.head, new Date(at).toISOString()),
+        body: 'Reviewed.',
+      };
+      const time = timing === 'later' ? at + 1000 : timing === 'earlier' ? at - 500 : at;
+      const change = request('pat', time, kind === 'textless' ? '' : 'Keep empty rows.');
+      const nodes = [request('sam', at - 1000, '')];
+      if (timing === 'earlier' || timing === 'tied before') nodes.push(change, self);
+      else if (timing === 'order unknown') nodes.push(change);
+      else nodes.push(self, change);
+      const snapshot = {
+        reviews: { nodes },
+        ownReviews: { nodes: [self] },
+        reviewDecision: 'CHANGES_REQUESTED',
+      };
       await poll([], snapshot);
       const project = await client.request('projects.create', {
         name: 'Export',
@@ -2044,17 +2057,17 @@ describe('the phases of a review session', manyGitCommands, () => {
       });
       const step = () =>
         daemon.projects.get(project.id).steps.find(({ title }) => title === 'Review changes')!;
-      const expected = later ? 'doing' : 'done';
+      const expected = followUp ? 'doing' : 'done';
       expect(await phases()).toContainEqual(['Review changes', expected]);
       expect(step().state).toBe(expected);
-      if (later) {
+      if (followUp) {
         expect(world.sends()).toEqual([expect.stringContaining('requested changes')]);
         await assess({ outcome: 'approve', reason: 'Empty rows already work.' });
       }
       await poll([], snapshot);
       expect(await phases()).toContainEqual(['Review changes', 'done']);
       expect(step().state).toBe('done');
-      expect(world.sends()).toHaveLength(later ? 1 : 0);
+      expect(world.sends()).toHaveLength(followUp ? 1 : 0);
     },
   );
 

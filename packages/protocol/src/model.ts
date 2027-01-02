@@ -1654,7 +1654,7 @@ export interface ReviewHostData {
   comments: HostComment[];
   /** The reviews of other people that have a text, oldest first. */
   reviews: HostReview[];
-  /** Other reviewers' approval and change request IDs in host order, including textless reviews. */
+  /** IDs of owner reviews, approvals and change requests in host order, even without text. */
   verdictOrder?: string[];
   /** Other reviewers' verdicts without a body, for detecting changes during self-review. */
   textlessVerdicts?: (Pick<HostReview, 'id' | 'state'> & {

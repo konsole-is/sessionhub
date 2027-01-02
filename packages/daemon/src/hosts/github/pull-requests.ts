@@ -598,7 +598,9 @@ export function toSnapshot(
     verdictOrder: allReviews
       .filter(
         ({ viewerDidAuthor, state }) =>
-          !viewerDidAuthor && (state === 'APPROVED' || state === 'CHANGES_REQUESTED'),
+          (viewerDidAuthor && state !== 'PENDING') ||
+          state === 'APPROVED' ||
+          state === 'CHANGES_REQUESTED',
       )
       .map(({ id }) => id),
     emptyViewerReviewIds: submitted
