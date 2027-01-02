@@ -4,7 +4,7 @@ import { applyDesignCommand } from './design-rules.ts';
 import { chooseSteps, waitRefusal, waitsOutside } from './start-steps.ts';
 import { ProjectMirror } from './project-mirror.ts';
 import { answerAlert, decisionAlert, planChangeAlert, waitingItems } from './project-alerts.ts';
-import { type DecisionAnswer, ProjectUpdates } from './project-updates.ts';
+import { ProjectUpdates } from './project-updates.ts';
 import { ProposalNotes } from './proposal-notes.ts';
 import { asksAgent, DiscussionAgent } from './discussion-agent.ts';
 import { randomUUID } from 'node:crypto';
@@ -72,7 +72,6 @@ export interface ProjectServiceOptions {
     projectId: string,
     decision: ProjectDecision,
   ) => (() => void) | undefined;
-  decisionAnswer?: (sessionId: string) => DecisionAnswer | undefined;
   /** Takes each alert once, when an agent leaves something in a project that waits for the owner. */
   alert?: (alert: ProjectAlert) => void;
   now?: () => number;
@@ -104,7 +103,7 @@ export class ProjectService {
   private readonly proposals: ProposalNotes;
   readonly discussions: DiscussionAgent;
   constructor(options: ProjectServiceOptions) {
-    this.updates = new ProjectUpdates(options.store, options.decisionAnswer);
+    this.updates = new ProjectUpdates(options.store);
     this.prepareDecisionAnswer = options.prepareDecisionAnswer;
     this.proposals = new ProposalNotes(options.store);
     this.discussions = new DiscussionAgent(options.store, options.sessions, (id, d, c) =>
@@ -283,6 +282,8 @@ export class ProjectService {
       if (command.kind === 'accept') {
         this.proposals.accepted(id, command.decisionId);
         if (decisions[0]) afterCommit = this.prepareDecisionAnswer?.(id, decisions[0]);
+        if (afterCommit && decisions[0]?.sessionId)
+          this.updates.markAnswer(decisions[0].sessionId, id, String(seq));
       }
       if (command.kind === 'reject') this.proposals.rejected(id, command.decisionId);
       return decisions[0];

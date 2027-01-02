@@ -502,22 +502,33 @@ describe('project autopilot', () => {
       },
     );
 
-    it('offers the slot to an approval answer when a dependency resume is refused', async () => {
-      const { sessions, store, projects, notifier, autopilot, retryNotes } = context;
-      const notes = new ChangeNotes({ store, sessions, projects, notifier });
-      retryNotes.mockImplementation(() => notes.schedule());
-      store.updateSession('a', { state: 'idle', attention: null });
-      vi.spyOn(projects.updates, 'isAnswer').mockImplementation((id) => id === 'a');
-      vi.spyOn(sessions, 'tracksTurns').mockImplementation((id) => id === 'a');
-      vi.mocked(sessions.deliverToAgent).mockResolvedValueOnce(false);
-      complete();
-      await settle();
-      expect(projects.peekNote('a')).not.toBeNull();
-      autopilot.start();
-      await settle();
-      notes.stop();
-      expect(vi.mocked(sessions.deliverToAgent).mock.calls.map(([id]) => id)).toEqual(['s', 'a']);
-    });
+    it.each(['dependency resume', 'inbox message'])(
+      'offers the slot to an approval answer after a refused %s',
+      async (kind) => {
+        const { sessions, store, projects, notifier, autopilot, retryNotes } = context;
+        const notes = new ChangeNotes({ store, sessions, projects, notifier });
+        retryNotes.mockImplementation(() => notes.schedule());
+        store.updateSession('a', { state: 'idle', attention: null });
+        vi.spyOn(projects.updates, 'isAnswer').mockImplementation((id) => id === 'a');
+        vi.spyOn(sessions, 'tracksTurns').mockImplementation((id) => id === 'a');
+        if (kind === 'dependency resume') {
+          vi.mocked(sessions.deliverToAgent).mockResolvedValueOnce(false);
+          complete();
+        }
+        await settle();
+        expect(projects.peekNote('a')).not.toBeNull();
+        if (kind === 'inbox message') {
+          const undo = autopilot.reserveWake('s');
+          await notes.run();
+          expect(messages).toEqual([]);
+          undo!();
+        } else autopilot.start();
+        await settle();
+        notes.stop();
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toMatch(/^a /);
+      },
+    );
 
     it('leaves ordinary external waits alone even if the reason matches', async () => {
       context.turns.noteCall('s', 'end_turn', { waiting_for: 'external', waiting_on: 'Parser' });

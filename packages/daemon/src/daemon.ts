@@ -296,7 +296,6 @@ export class Daemon {
       geminiCallback: this.geminiCallback,
     });
     this.projects = new ProjectService({
-      decisionAnswer: (id) => this.turns.turnEnd(id)?.decisionAnswer,
       prepareDecisionAnswer: (projectId, decision) => {
         const answer = this.turns.prepareDecisionAnswer(projectId, decision);
         if (!answer) return;
@@ -1597,7 +1596,7 @@ export class Daemon {
       'gemini.status': async (params) => {
         const { sessionId } = params;
         const previous = this.sessions.geminiStatus(sessionId)?.transcriptPath;
-        const status = await this.sessions.gemini.report(params, this.resetGeminiTurn, this.turns);
+        const status = await this.sessions.gemini.report(params, this.resetGeminiTurn);
         if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
         if (this.turns.restoreDependencyWait(sessionId, status.conversationId))
           this.autopilot.wake();

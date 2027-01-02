@@ -5,17 +5,15 @@ function affectedSections(change: FocusedChange) {
   return [...change.sections.map((s) => s.after.id), ...(change.withdrawnSectionIds ?? [])];
 }
 
-export type DecisionAnswer = { projectId: string; changeId: string };
+function readChange(body: unknown): FocusedChange {
+  const { answerFor: _answerFor, ...change } = JSON.parse(String(body));
+  return change;
+}
 
 export class ProjectUpdates {
   private readonly store: Store;
-  private readonly answer: (sessionId: string) => DecisionAnswer | undefined;
-  constructor(
-    store: Store,
-    answer: (sessionId: string) => DecisionAnswer | undefined = () => undefined,
-  ) {
+  constructor(store: Store) {
     this.store = store;
-    this.answer = answer;
   }
 
   add(projectId: string, alerts: Record<string, FocusedChange>) {
@@ -43,24 +41,35 @@ export class ProjectUpdates {
       .all(sessionId)
       .map((row) => String(row.seq));
   }
-  /** The answer to the current turn's question takes precedence over older notices. */
+  /** Keep an undelivered answer with its change, even if another turn starts first. */
+  markAnswer(sessionId: string, projectId: string, changeId: string) {
+    this.store.db
+      .prepare(
+        `UPDATE project_updates SET body=json_set(body, '$.answerFor', ?)
+         WHERE session_id=? AND project_id=? AND seq=?`,
+      )
+      .run(this.store.getSession(sessionId)?.agentSessionId ?? '', sessionId, projectId, changeId);
+  }
+  /** Answers for this conversation take precedence over older notices. */
   next(sessionId: string): FocusedChange | undefined {
-    const answer = this.answer(sessionId);
     const row = this.store.db
       .prepare(
         `SELECT body FROM project_updates WHERE session_id=? AND delivered=0
-         ORDER BY (project_id=? AND seq=?) DESC, seq LIMIT 1`,
+         ORDER BY coalesce(json_extract(body, '$.answerFor')=?, 0) DESC, seq LIMIT 1`,
       )
-      .get(sessionId, answer?.projectId ?? null, answer?.changeId ?? null);
-    return row && (JSON.parse(String(row.body)) as FocusedChange);
+      .get(sessionId, this.store.getSession(sessionId)?.agentSessionId ?? '');
+    return row && readChange(row.body);
   }
   /** Without a claimed change ID, checks the next notice due for the session. */
   isAnswer(sessionId: string, projectId: string, changeId?: string): boolean {
-    const answer = this.answer(sessionId);
-    return (
-      answer?.projectId === projectId &&
-      answer.changeId === (changeId ?? this.next(sessionId)?.changeId)
-    );
+    const id = changeId ?? this.next(sessionId)?.changeId;
+    if (!id) return false;
+    return !!this.store.db
+      .prepare(
+        `SELECT 1 FROM project_updates WHERE session_id=? AND project_id=? AND seq=?
+         AND acknowledged=0 AND json_extract(body, '$.answerFor')=?`,
+      )
+      .get(sessionId, projectId, id, this.store.getSession(sessionId)?.agentSessionId ?? '');
   }
   setDelivered(sessionId: string, changeId: string, delivered: boolean) {
     this.store.db
@@ -76,7 +85,7 @@ export class ProjectUpdates {
       .prepare('SELECT body FROM project_updates WHERE project_id=? AND session_id=? AND seq=?')
       .get(projectId, sessionId, changeId);
     if (!row) throw new RpcError('No such change for this session', 'not_found');
-    const change = JSON.parse(String(row.body)) as FocusedChange;
+    const change = readChange(row.body);
     const sections = new Set(affectedSections(change));
     const steps = new Set(change.stepIds);
     const later = db

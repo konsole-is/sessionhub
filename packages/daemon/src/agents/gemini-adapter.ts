@@ -372,7 +372,7 @@ export class GeminiAdapter {
    * An idle parent can still have running subagents or tasks. They keep the turn active.
    * A conversation switch suspends the original binding until the owner returns to it.
    */
-  async report(params: unknown, resetTurn: ResetTurn, turns?: TurnReports) {
+  async report(params: unknown, resetTurn: ResetTurn) {
     const identity = launchSchema.safeParse(params);
     if (!identity.success) return null;
     const { sessionId: id, launchId } = identity.data;
@@ -398,14 +398,12 @@ export class GeminiAdapter {
     const ownerLaunch = owner && (owner.id === id ? launch : this.attached(owner.id));
     const workInProgress = (client: Launch) =>
       client.nonIdleStop !== undefined || client.backgroundAt !== undefined;
-    const awaitingAnswer = () => !!turns?.turnEnd(id)?.decisionAnswer;
     const confirmsWork = (client: Launch) =>
       listedWork ||
       (parentActive && workInProgress(client)) ||
       (toolConfirmationPending &&
         (client !== launch ||
-          ((owner?.attentionKind === 'question' || awaitingAnswer()) &&
-            (!parentWorking || client.activitySinceIdle)) ||
+          (owner?.attentionKind === 'question' && (!parentWorking || client.activitySinceIdle)) ||
           client.turn !== undefined ||
           client.pendingSubmissionAt !== undefined));
     const reportedAt = Date.now();
@@ -469,8 +467,7 @@ export class GeminiAdapter {
     }
     const active = parentActive || background;
     const idle = agentState === 'idle' && !active && launch.reconnect !== 'awaitingStatus';
-    // A subagent can ask for permission while the answer still waits for an autopilot slot.
-    const savedReport = hasSavedReport(session) || awaitingAnswer();
+    const savedReport = hasSavedReport(session);
     const submittedAt = launch.pendingSubmissionAt;
     const continuesAfterStop =
       !launch.turn &&

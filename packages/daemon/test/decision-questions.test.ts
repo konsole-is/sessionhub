@@ -225,4 +225,22 @@ describe('decision approval', manyGitCommands, () => {
       await client.request('projects.delete', { projectId });
     }
   });
+
+  it('delivers an approval that was still queued when a different turn started', async () => {
+    const { projectId, ask, hook, accept, call, stop, received } = await propose();
+    try {
+      daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+      await ask();
+      await stop();
+      const interval = vi.spyOn(daemon.projects, 'noteDueAt').mockReturnValue(Date.now() + 60_000);
+      await accept();
+      await hook('UserPromptSubmit', { prompt: 'Check the CI result' });
+      await call('end_turn', { waiting_for: 'nothing' });
+      interval.mockRestore();
+      await stop();
+      await received();
+    } finally {
+      await client.request('projects.delete', { projectId });
+    }
+  });
 });

@@ -3,7 +3,6 @@ import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import type { ProjectDecision } from '@sessionhub/protocol';
 import { filesCommittedSince, headCommit, uncommittedFiles, withGitSignal } from '../git/git.ts';
-import type { DecisionAnswer } from '../projects/project-updates.ts';
 import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { PROJECT_UPDATE_TOOLS } from './project-skill.ts';
@@ -95,7 +94,6 @@ export interface TurnEnd {
   question: string | null;
   decisionConversationId?: string;
   decisionQuestion?: { projectId: string; decisionId: string };
-  decisionAnswer?: DecisionAnswer;
   waitingOn: string | null;
   /** The held step whose prerequisites alone delay this turn. */
   dependencyStepId?: string;
@@ -332,7 +330,8 @@ export class TurnReports {
     return end ?? null;
   }
 
-  saveDecisionWait(sessionId: string, end = this.turnEnd(sessionId)): void {
+  saveDecisionWait(sessionId: string): void {
+    const end = this.turnEnd(sessionId);
     if (end?.decisionConversationId)
       this.options.store?.setValue(decisionWaitKey(sessionId), JSON.stringify(end));
   }
@@ -344,7 +343,7 @@ export class TurnReports {
     const end: TurnEnd = JSON.parse(saved);
     if (
       end.decisionConversationId === session.agentSessionId &&
-      session.projectId === (end.decisionQuestion ?? end.decisionAnswer)?.projectId &&
+      session.projectId === end.decisionQuestion?.projectId &&
       (session.state === 'idle' ||
         (session.state === 'needs_you' && session.attentionKind === 'question'))
     )
@@ -372,10 +371,8 @@ export class TurnReports {
       question: null,
       options: null,
       waitingOn: null,
-      decisionConversationId: end.decisionConversationId,
-      decisionAnswer: { projectId, changeId: decision.outcome.changeId },
     };
-    this.saveDecisionWait(id, answer);
+    store.setValue(decisionWaitKey(id), null);
     if (
       session.state === 'needs_you' &&
       session.attentionKind === 'question' &&

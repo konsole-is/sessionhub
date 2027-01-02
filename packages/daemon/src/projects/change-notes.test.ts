@@ -24,7 +24,6 @@ describe('change notes', () => {
   let typed: Array<[string, string]>;
   let tracking: Set<string>;
   let dependencies: Set<string>;
-  let answerId: string | undefined;
   let hasSlot: boolean;
   let starting: Set<string>;
   /** The sessions whose owner writes a draft. */
@@ -51,7 +50,6 @@ describe('change notes', () => {
     typed = [];
     tracking = new Set(['a', 'b']);
     dependencies = new Set();
-    answerId = undefined;
     hasSlot = true;
     starting = new Set();
     drafting = new Set();
@@ -84,8 +82,6 @@ describe('change notes', () => {
       },
     } as unknown as SessionService;
     projects = new ProjectService({
-      decisionAnswer: (id) =>
-        id === 'b' && answerId ? { projectId, changeId: answerId } : undefined,
       store,
       identity,
       sessions,
@@ -248,7 +244,8 @@ describe('change notes', () => {
 
     it('keeps the answer when autopilot fills the last slot before submission', async () => {
       decide('accept');
-      answerId = projects.updates.next('b')!.changeId;
+      const answerId = projects.updates.next('b')!.changeId;
+      projects.updates.markAnswer('b', projectId, answerId);
       vi.setSystemTime(minutes(1));
       setState('b', { state: 'idle' });
       projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });

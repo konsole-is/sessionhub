@@ -172,6 +172,7 @@ export class Autopilot {
     return () => {
       undo();
       this.wake();
+      this.options.retryNotes?.();
     };
   }
 
