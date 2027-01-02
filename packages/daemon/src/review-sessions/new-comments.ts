@@ -60,6 +60,10 @@ export function newComments(review: ReviewRecord): NewComment[] {
       .map(shownAt),
   );
   const found: NewComment[] = [];
+  const publishedAt = (comment: HostComment | HostReview) =>
+    'submittedAt' in comment ? comment.submittedAt : shownAt(comment);
+  const feedbackAt = (comment: HostComment | HostReview) =>
+    Math.max(publishedAt(comment), comment.editedAt ?? 0);
   const add = (
     comment: HostComment | HostReview,
     place: Pick<NewComment, 'entry' | 'did'>,
@@ -67,8 +71,8 @@ export function newComments(review: ReviewRecord): NewComment[] {
   ) => {
     const { login, bot } = comment.author;
     if (login === viewer || bot || seen.has(comment.id)) return;
-    const at = 'submittedAt' in comment ? comment.submittedAt : shownAt(comment);
-    if (at < review.newSince || Math.max(at, comment.editedAt ?? 0) <= over) return;
+    const at = feedbackAt(comment);
+    if (publishedAt(comment) < review.newSince || at <= over) return;
     found.push({
       id: comment.id,
       author: login,
@@ -80,16 +84,16 @@ export function newComments(review: ReviewRecord): NewComment[] {
     });
   };
   for (const comment of comments)
-    if (shownAt(comment) > ownAt) add(comment, { entry: { kind: 'others' }, did: 'commented' });
+    if (feedbackAt(comment) > ownAt) add(comment, { entry: { kind: 'others' }, did: 'commented' });
   for (const sent of reviews)
-    if (sent.submittedAt > ownAt) add(sent, { entry: { kind: 'others' }, did: 'reviewed' });
+    if (feedbackAt(sent) > ownAt) add(sent, { entry: { kind: 'others' }, did: 'reviewed' });
   for (const thread of review.hostThreads) {
     const entry = entryOfThread(thread, review);
     const owners = thread.comments[0]?.author.login === viewer;
-    const shown = thread.comments
-      .filter(({ pending }) => !pending)
-      .sort((a, b) => shownAt(a) - shownAt(b));
     const own = new Set(writtenByOwner(thread, review).map(({ id }) => id));
+    const at = (comment: HostComment) =>
+      own.has(comment.id) ? shownAt(comment) : feedbackAt(comment);
+    const shown = thread.comments.filter(({ pending }) => !pending).sort((a, b) => at(a) - at(b));
     const answered = shown.findLastIndex(({ id }) => own.has(id) && !seen.has(id));
     for (const comment of shown.slice(answered + 1))
       add(comment, { entry, did: `${owners ? 'answered' : 'wrote'} on ${thread.path}` }, owners);

@@ -420,7 +420,10 @@ export const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>)
 export const published = (thread: HostReviewThread) =>
   thread.comments.filter(({ pending }) => !pending);
 
-function discussion({ hostData, hostThreads }: Pick<ReviewRecord, 'hostData' | 'hostThreads'>) {
+export function discussion({
+  hostData,
+  hostThreads,
+}: Pick<ReviewRecord, 'hostData' | 'hostThreads'>) {
   const { comments, reviews, sentReviews } = hostData;
   return [
     ...comments,

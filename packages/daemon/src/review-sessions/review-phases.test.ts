@@ -885,11 +885,43 @@ describe('the phases of a review session', manyGitCommands, () => {
         expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
         expect(await turn()).toBe('approved');
         expect((await world.view()).approval?.waitsOn).toBe('approved');
+
+        const edited = {
+          ...question,
+          body: 'Does the fallback still handle empty rows?',
+          lastEditedAt: comment('edit', world.author).createdAt,
+        };
+        const refresh = () => poll([other, thread('T_1', [edited])], { reviews });
+        const alerts = world.alerts.length;
+        expect((await refresh()).newComments).toContain(question.id);
+        expect((await status()).phases).toContainEqual(waiting);
+        expect(await turn()).toBeUndefined();
+        await client.request('reviews.markSeen', { sessionId, ids: [question.id] });
+        await refresh();
+        expect(await turn()).toBe('approved');
+        expect(world.alerts).toHaveLength(alerts);
       } finally {
         running.mockRestore();
       }
     },
   );
+
+  it('marks only the edited comment unread when a push arrives with the edit', async () => {
+    const first = comment('first', world.author);
+    const second = comment('second', world.author);
+    const threads = () => [thread('T_1', [first, second])];
+    await poll(threads());
+    await world.env.client.request('reviews.markSeen', {
+      sessionId: world.session.id,
+      ids: [first.id, second.id],
+    });
+    expect((await world.view()).newComments).toEqual([]);
+    const head = world.push({ 'added.txt': 'one\n' });
+    first.body = 'Is the fallback still needed?';
+    const view = await poll(threads(), { headRefOid: head });
+    expect(view.head).toBe(head);
+    expect(view.newComments).toEqual([first.id]);
+  });
 
   it.each(['thread', 'pull request'])(
     'sends the agent a new author reply on the %s when the approval commit is unknown',
@@ -4219,21 +4251,42 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  const hook = (event: string, payload: Record<string, unknown> = {}) =>
+    world.env.client.request('hooks.event', {
+      agent: 'claude',
+      event,
+      payload: { session_id: 'agent-1', cwd: world.session.cwd, ...payload },
+      ancestors: [],
+      configDir: null,
+      sessionEnv: world.session.id,
+      at: Date.now(),
+    });
+
+  it('hands back an idle first review without a report only after the agent takes the prompt', async () => {
+    const sessionId = world.session.id;
+    const overview = () => world.env.client.request('overview.get', { sessionId });
+    await hook('SessionStart');
+    expect((await overview()).reviewPhases?.[0]?.state).toBe('doing');
+    await hook('UserPromptSubmit', { prompt: 'Review the export.' });
+    await hook('Stop', { stop_hook_active: true });
+    const waiting = {
+      title: 'Review the pull request',
+      state: 'waiting',
+      note: 'Ask the agent to finish the review briefing.',
+    };
+    const idle = await overview();
+    expect(idle.session.state).toBe('idle');
+    expect(idle.status).toBeNull();
+    expect(idle.reviewPhases?.[0]).toMatchObject(waiting);
+    expect((await read()).phases[0]).toMatchObject(waiting);
+    await hook('UserPromptSubmit', { prompt: 'Finish the briefing.' });
+    expect((await overview()).reviewPhases?.[0]?.state).toBe('doing');
+  });
+
   it.each(['first', 'follow-up', 'verifying'])(
     'updates the %s review phase when tool questions and permission prompts open and clear',
     async (round) => {
       const { client } = world.env;
-      const sessionId = world.session.id;
-      const hook = (event: string, payload: Record<string, unknown> = {}) =>
-        client.request('hooks.event', {
-          agent: 'claude',
-          event,
-          payload: { session_id: 'agent-1', cwd: world.session.cwd, ...payload },
-          ancestors: [],
-          configDir: null,
-          sessionEnv: sessionId,
-          at: Date.now(),
-        });
       await hook('SessionStart');
       await hook('UserPromptSubmit', { prompt: 'Review the export.' });
       await report();

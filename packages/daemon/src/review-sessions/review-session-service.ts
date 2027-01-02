@@ -987,8 +987,11 @@ export class ReviewSessionService {
         prompt = 'question';
     } else if (session && session.state !== 'starting' && !isFollowed(review)) {
       if (session.state === 'ended' || session.needsReopen) handoff = 'restart';
-      else if (session.state === 'idle' && this.store.getReport(sessionId))
-        handoff = agentRuns ? 'submit' : 'restart';
+      else if (session.state === 'idle') {
+        if (this.store.getReport(sessionId)) handoff = agentRuns ? 'submit' : 'restart';
+        else if (!this.sessions.hasPendingPrompt(sessionId))
+          handoff = agentRuns ? 'briefing' : 'restart';
+      }
     }
     return {
       agentRuns,

@@ -142,7 +142,7 @@ const isEnd = (phase: Phase) =>
 /** An active editor or a draft that could go out in the next review counts as writing. */
 export type ReviewMoment = Moment & {
   writing: 'editing' | 'draft' | null;
-  handoff?: 'submit' | 'restart';
+  handoff?: 'briefing' | 'submit' | 'restart';
   prompt?: 'question' | 'permission';
 };
 
@@ -651,6 +651,7 @@ function reviewPhases(
       current.note =
         comments === 1 ? 'Read the new comment in Reviews.' : 'Read the new comments in Reviews.';
     else if (handoff === 'restart') current.note = 'Restart the agent to review the pull request.';
+    else if (handoff === 'briefing') current.note = 'Ask the agent to finish the review briefing.';
     else if (manual || handoff === 'submit')
       current.note = review.isOwn
         ? 'Finish your self-review in Changes.'

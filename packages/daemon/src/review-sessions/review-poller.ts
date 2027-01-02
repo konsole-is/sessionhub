@@ -14,7 +14,13 @@ import { approvalsAfter } from './approval.ts';
 import type { AutomaticReviewer } from './automatic-review.ts';
 import { marksAfterRead, resolvedThreadsAfter, withReopened } from './concerns.ts';
 import { withFoundUpdates } from './author-update.ts';
-import { afterReview, isOwnAutoreview, reviewsByClosure, type Following } from './following.ts';
+import {
+  afterReview,
+  discussion,
+  isOwnAutoreview,
+  reviewsByClosure,
+  type Following,
+} from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
 import { withRoundPoints } from './points.ts';
@@ -807,7 +813,7 @@ export class ReviewPoller {
           else delete patch.following.atClosure;
         }
       }
-      if (Object.keys(patch).length > 0) this.store.updateReview(sessionId, patch);
+      if (Object.keys(patch).length > 0) this.saveRead(current, patch);
       this.reviews.closeRounds(sessionId);
       const tied = this.reviews.tieDiscussionsNow(sessionId);
       if (Object.keys(patch).length === 0 && !tied) return openBase;
@@ -820,6 +826,24 @@ export class ReviewPoller {
     if (open && head && head !== snapshot.head)
       await this.repin(snapshot, head, baseTip, detail.baseRefName, detail.threads, start);
     else if (nextBase) await this.retarget(snapshot, nextBase, detail.baseRefName, start);
+  }
+
+  private saveRead(current: ReviewRecord, patch: Partial<ReviewRecord>): void {
+    const { sessionId } = current;
+    if (patch.hostData || patch.hostThreads) {
+      const before = new Map(discussion(current).map(({ id, body }) => [id, body]));
+      const next = { ...current, ...patch };
+      const edited = new Set<string>();
+      for (const { id, author, body } of discussion(next)) {
+        if (author.login !== next.hostData.viewer && before.has(id) && before.get(id) !== body)
+          edited.add(id);
+      }
+      if (edited.size) {
+        const { seenComments } = this.store.review(sessionId)!;
+        patch.seenComments = seenComments.filter((id) => !edited.has(id));
+      }
+    }
+    this.store.updateReview(sessionId, patch);
   }
 
   private submissionVisible(
@@ -956,7 +980,7 @@ export class ReviewPoller {
         threads,
         current.hostData.viewer,
       );
-      this.store.updateReview(sessionId, {
+      this.saveRead(current, {
         head,
         base,
         hostData: {

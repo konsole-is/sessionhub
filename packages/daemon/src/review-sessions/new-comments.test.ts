@@ -122,6 +122,25 @@ describe('new comments', manyGitCommands, () => {
     expect(alerts).toHaveLength(1);
   });
 
+  it('shows edits made after the owner answered an earlier comment', async () => {
+    const early = comment('early', author);
+    const answer = comment('mine', 'owner');
+    const question = comment('question', author);
+    const reply = comment('reply', 'owner');
+    const read = () => poll([early, answer], [thread('T_1', 'R_1', [question, reply])]);
+    expect(await poll([early], [thread('T_1', 'R_1', [question])])).toEqual(['early', 'question']);
+    expect(alerts).toHaveLength(1);
+    expect(await read()).toEqual([]);
+    early.body = 'What about the fallback?';
+    early.lastEditedAt = comment('edit', author).createdAt;
+    question.body = 'Can we also export this?';
+    question.lastEditedAt = comment('edit2', author).createdAt;
+    expect(await read()).toEqual(['early', 'question']);
+    await seen('early', 'question');
+    expect(await read()).toEqual([]);
+    expect(alerts).toHaveLength(1);
+  });
+
   it('keeps an answer new while the reply of the owner is a draft on the host', async () => {
     const [q, a] = [comment('q', 'owner'), comment('a', author)];
     const draft = { ...comment('draft', 'owner'), state: 'PENDING' as const };
