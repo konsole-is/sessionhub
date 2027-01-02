@@ -507,6 +507,31 @@ describe('a notice about a project', () => {
     expect(read.mock.calls[1]).toEqual([{ projectIds: ['p1'], recoverReviews: true }]);
   });
 
+  it.each(['during', 'after'])(
+    'retries recovery with an empty inbox on a project change %s a failed read',
+    async (when) => {
+      const inbox = new Inbox(fileOf(), () => {});
+      const item = decision('002');
+      const read = vi
+        .fn(async ({ recoverReviews }: ParamsOf<'projects.waiting'>) =>
+          recoverReviews
+            ? [{ projectId: 'p1', waiting: [item], returnedReviews: [about(item)] }]
+            : [],
+        )
+        .mockRejectedValueOnce(new Error('Disconnected'));
+      const sync = inbox.createProjectSync(read);
+      sync(true);
+      if (when === 'after') {
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(read).toHaveBeenCalledTimes(1);
+      }
+      sync();
+      await expect.poll(() => inbox.list()).toMatchObject([{ read: false, source: { item } }]);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenLastCalledWith({ projectIds: [], recoverReviews: true });
+    },
+  );
+
   it('asks the daemon nothing while no notice of a project is unread', async () => {
     const inbox = new Inbox(fileOf(), () => {});
     inbox.receive(alert);

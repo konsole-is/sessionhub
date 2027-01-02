@@ -315,13 +315,17 @@ export class Inbox {
     read: (params: ParamsOf<'projects.waiting'>) => Promise<ResultOf<'projects.waiting'>>,
   ) {
     let recoveryPending = false;
-    const sync = readLatest(() => {
+    const sync = readLatest(async () => {
       const recoverReviews = recoveryPending;
       recoveryPending = false;
-      return this.syncProjects(
-        (projectIds) => read({ projectIds, recoverReviews }),
-        recoverReviews,
-      );
+      try {
+        await this.syncProjects(
+          (projectIds) => read({ projectIds, recoverReviews }),
+          recoverReviews,
+        );
+      } catch {
+        recoveryPending ||= recoverReviews;
+      }
     });
     return (reconnected = false) => {
       recoveryPending ||= reconnected;
