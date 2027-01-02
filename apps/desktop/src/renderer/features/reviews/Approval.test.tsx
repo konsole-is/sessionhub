@@ -7,7 +7,7 @@ import {
   type Feature,
   type ReviewView as View,
 } from '@sessionhub/protocol';
-import { keys } from '../../api/queries.ts';
+import { invalidateTopic, keys } from '../../api/queries.ts';
 import { when } from '../../components/format.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -79,6 +79,25 @@ describe('the approval of a review', () => {
     );
     expect(await rowOf('Approval')).toHaveTextContent(text);
   });
+
+  it.each([
+    ['approved', 'confirming', 'Waiting for GitHub to confirm approval'],
+    ['agent', 'decision', 'Waits for your decision'],
+  ] as const)(
+    'updates the approval row when %s changes to %s during the first read',
+    async (before, after, text) => {
+      const old = Promise.withResolvers<View>();
+      const current = reviewView({ host, approval: approval({ waitsOn: after }) });
+      const { client } = show(current, {
+        'reviews.get': vi.fn().mockReturnValueOnce(old.promise).mockReturnValue(current),
+      });
+      act(() => invalidateTopic(client, 'reviews', current.sessionId));
+      await act(async () =>
+        old.resolve(reviewView({ host, approval: approval({ waitsOn: before }) })),
+      );
+      expect(await rowOf('Approval')).toHaveTextContent(text);
+    },
+  );
 
   it('says how many concerns are left', async () => {
     const thread = (id: string) => hostThread({ id, reviewId: 'PRR_1' });

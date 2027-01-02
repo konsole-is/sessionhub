@@ -623,7 +623,10 @@ export function invalidateTopic(
   if (topic === 'overview' || (topic === 'sessions' && !sessionId))
     cancelFirstReads(client, sessionId ? keys.overview(sessionId) : ['overview']);
   if (topic === 'projects') cancelFirstReads(client, keys.projects);
+  if (topic === 'reviews')
+    cancelFirstReads(client, sessionId ? keys.review(sessionId) : ['reviews']);
   if (topic === 'sessions') {
+    cancelFirstReads(client, keys.sessions);
     void client.invalidateQueries({ queryKey: keys.sessions });
     void client.invalidateQueries({ queryKey: keys.restart });
     if (sessionId) return;
