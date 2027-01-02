@@ -9,7 +9,7 @@ import {
 } from '@sessionhub/protocol';
 import type { PullRequestSnapshot } from '../hosts/code-host.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvalWait, type Moment } from './approval.ts';
+import { approvalWait, pendingSubmission, type Moment } from './approval.ts';
 import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
 import { concernsOf, concernThreads } from './concerns.ts';
 import {
@@ -42,19 +42,6 @@ function confirmedApproval(review: ReviewRecord, head = review.head) {
   );
 }
 
-function pendingSubmission(review: ReviewRecord) {
-  const { submitted, approvedDiff } = review.following;
-  if (!submitted || review.hostData.sentReviews.some(({ id }) => id === submitted.id)) return null;
-  if (submitted.event !== 'approve') return submitted.event;
-  if ((submitted.head ?? review.reviewedHead) !== review.head) return null;
-  if (
-    approvedDiff?.reviewId === submitted.id &&
-    (approvedDiff.base !== review.base || approvedDiff.baseRefName !== review.baseRefName)
-  )
-    return null;
-  return submitted.event;
-}
-
 function submissionStatus(review: ReviewRecord, moment: Moment) {
   const submitted = pendingSubmission(review);
   const wait = approvalWait(review, moment);
@@ -71,7 +58,13 @@ export function approvalStatus(review: ReviewRecord, moment: ReviewMoment) {
     return 'confirming';
   if (wait === 'approved' && feedbackAfterApproval(review, moment)) {
     const turn = reviewTurn(review, moment, { wait: 'author', pending: null });
-    return turn === 'agent' || turn === 'stopped' ? turn : 'author';
+    if (turn === 'agent' || turn === 'stopped') return turn;
+    if (review.pendingReview) return 'pending';
+    if (moment.writing || moment.unsent.suggestions) return 'unfinished';
+    const calls = attentionOf(review, moment);
+    if (calls.some(({ advice }) => advice?.outcome === 'review_again')) return 'review_again';
+    if (moment.prompt || calls.length > 0) return 'decision';
+    return 'author';
   }
   return wait;
 }

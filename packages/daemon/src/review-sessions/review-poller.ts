@@ -445,7 +445,7 @@ export class ReviewPoller {
     const observed = observedTarget(closure ?? snapshot.hostData.openTarget, baseRefName, tip, at);
     const newest = newestReview(snapshot, listed);
     const reviewed = commit(newest?.commitOid);
-    const newReview = reviewed !== null && hasNewReview(snapshot, read, viewer, listed);
+    const newReview = reviewed !== null && hasNewReview(snapshot, read, viewer, listed, this.store);
     // After a merge, the base branch holds the pull request, so its tip gives no merge base.
     const reviewTip = newReview && detail.state !== 'merged' ? tip : null;
     const checkApproval =
@@ -603,7 +603,10 @@ export class ReviewPoller {
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;
       const isNew =
-        readIsNewer && newReview && !waits && hasNewReview(current, read, viewer, listed);
+        readIsNewer &&
+        newReview &&
+        !waits &&
+        hasNewReview(current, read, viewer, listed, this.store);
       if (isNew && reviewed !== current.reviewedHead) patch.reviewedHead = reviewed;
       if (isNew && fetched)
         await this.reviews
@@ -692,7 +695,7 @@ export class ReviewPoller {
             base: verifiedBase,
             baseRefName,
           };
-      } else if (readIsNewer && coversOnlyReply(current, read)) {
+      } else if (readIsNewer && coversOnlyReply(current, read, this.store)) {
         patch.coveredReview = null;
         patch.reviewedHead = null;
         patch.reviewedBase = null;
@@ -705,8 +708,8 @@ export class ReviewPoller {
         readIsNewer &&
         covered &&
         current.following.emptyReviewId !== covered &&
-        knownDiffReview(current) &&
-        !sentReviews.some(({ id }) => id === covered)
+        !sentReviews.some(({ id }) => id === covered) &&
+        knownDiffReview(current, this.store)
       ) {
         patch.following = {
           ...(patch.following ?? this.followingOf(sessionId)),
@@ -797,9 +800,7 @@ export class ReviewPoller {
     if (submitted.event !== 'comment' || !read.viewerReviewIds.includes(submitted.id)) return false;
     if (read.emptyViewerReviewIds?.includes(submitted.id)) return true;
     // GitHub can list the review ID before it returns the threads that the review started.
-    return !this.store
-      .reviewComments(sessionId)
-      .some(({ hostReviewId, replyTo }) => hostReviewId === submitted.id && replyTo === null);
+    return !hasInlineComment(this.store, sessionId, submitted.id);
   }
 
   /** What the store has now: the agent and a notification can change it during a turn. */
@@ -1020,16 +1021,26 @@ function coveredBy({ coveredReview, hostData }: ReviewRecord, viewer: string | n
   return before !== null && viewer !== null && before !== viewer ? null : coveredReview;
 }
 
-function knownDiffReview({ coveredReview, following, hostData }: ReviewRecord): boolean {
+function hasInlineComment(store: Store, sessionId: string, reviewId: string): boolean {
+  return store
+    .reviewComments(sessionId)
+    .some(({ hostReviewId, replyTo }) => hostReviewId === reviewId && replyTo === null);
+}
+
+function knownDiffReview(
+  { sessionId, coveredReview, following, hostData }: ReviewRecord,
+  store: Store,
+): boolean {
   return (
     following.submitted?.id === coveredReview ||
     following.emptyReviewId === coveredReview ||
-    hostData.sentReviews.some(({ id }) => id === coveredReview)
+    hostData.sentReviews.some(({ id }) => id === coveredReview) ||
+    (coveredReview !== null && hasInlineComment(store, sessionId, coveredReview))
   );
 }
 
 /** Older sessions counted replies. An ID missing from both lists may still be pending. */
-function coversOnlyReply(review: ReviewRecord, read: PullRequestSnapshot): boolean {
+function coversOnlyReply(review: ReviewRecord, read: PullRequestSnapshot, store: Store): boolean {
   const { coveredReview } = review;
   const { viewerReviews } = read.detail;
   return (
@@ -1037,7 +1048,7 @@ function coversOnlyReply(review: ReviewRecord, read: PullRequestSnapshot): boole
     viewerReviews !== undefined &&
     read.viewerReviewIds.includes(coveredReview) &&
     !viewerReviews.some(({ id }) => id === coveredReview) &&
-    !knownDiffReview(review)
+    !knownDiffReview(review, store)
   );
 }
 
@@ -1067,11 +1078,12 @@ function hasNewReview(
   read: PullRequestSnapshot,
   viewer: string | null,
   listed: HostReview[],
+  store: Store,
 ): boolean {
   const newest = newestReview(review, listed);
   if (!newest) return false;
   const covered = coveredBy(review, viewer);
-  if (covered === null || coversOnlyReply(review, read)) return true;
+  if (covered === null || coversOnlyReply(review, read, store)) return true;
   const order = read.viewerReviewIds;
   const previous = order.indexOf(covered);
   const latest = order.indexOf(newest.id);

@@ -288,6 +288,37 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each([
+    ['approve', 'main', 1],
+    ['approve', 'develop', 2],
+    ['request_changes', 'main', 2],
+  ] as const)(
+    'checks the pending %s against the target %s before approving automatically',
+    async (event, baseRefName, count) => {
+      const { client, daemon, host, repo } = world.env;
+      const sessionId = world.session.id;
+      const reviews = { nodes: world.ownReviews() };
+      await poll([], { reviews });
+      await client.request('reviews.submit', {
+        sessionId,
+        event,
+        body: event === 'approve' ? '' : 'Keep empty rows.',
+        head: repo.head,
+        approveWhenSettled: true,
+      });
+      const comments = { totalCount: 1, nodes: [comment('a', world.author, 'Can you check?')] };
+      await poll([], { reviews, baseRefName, comments });
+      await assess({ outcome: 'approve', reason: 'Empty rows are present.' });
+      await daemon.reviewApprover.run(sessionId);
+      expect(host.submitted).toHaveLength(count);
+      expect(host.submitted.at(-1)?.event).toBe('approve');
+      if (count === 1) expect((await world.view()).approval?.waitsOn).toBe('confirming');
+      await poll([], { reviews: { nodes: world.ownReviews() }, baseRefName, comments });
+      expect(host.submitted).toHaveLength(count);
+      expect((await world.view()).approval?.waitsOn).toBe('approved');
+    },
+  );
+
   it.each(['branch', 'merge base'])(
     'stops waiting for an old manual approval when only the %s changes',
     async (change) => {
@@ -384,6 +415,39 @@ describe('the phases of a review session', manyGitCommands, () => {
         following: { reviewedBaseRef: null, ownReviews: [reply.id] },
       });
       expect((await phases())[0]![1]).not.toBe('done');
+    },
+  );
+
+  it.each([false, true])(
+    'keeps a legacy inline review while its thread is missing (earlier review: %s)',
+    async (earlier) => {
+      const { client, daemon } = world.env;
+      const sessionId = world.session.id;
+      const previous = earlier ? world.ownReviews() : [];
+      const head = world.push({ 'added.txt': 'one\n' });
+      await poll([], { headRefOid: head, reviews: { nodes: previous } });
+      await client.request('reviews.addDraft', {
+        sessionId,
+        path: 'changed.txt',
+        fromLine: null,
+        toLine: 2,
+        body: 'Keep empty rows.',
+        origin: 'you',
+        head,
+      });
+      const { reviewId } = await client.request('reviews.submit', {
+        sessionId,
+        event: 'comment',
+        body: '',
+        head,
+      });
+      const { following } = world.record();
+      delete following.submitted;
+      delete following.emptyReviewId;
+      daemon.store.updateReview(sessionId, { following });
+      const reviews = { nodes: [...previous, world.ownReviews().at(-1)!] };
+      await poll([], { headRefOid: head, reviews });
+      expect(world.record()).toMatchObject({ coveredReview: reviewId, reviewedHead: head });
     },
   );
 
@@ -665,9 +729,13 @@ describe('the phases of a review session', manyGitCommands, () => {
       await assess({ outcome, reason: 'The retry needs a decision.' });
       expect((await world.view()).advice).toBeNull();
       expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+      expect((await world.view()).approval?.waitsOn).toBe('author');
       world.setFollowing({ headAt: 0 });
       await poll([], patch);
       expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+      expect((await world.view()).approval?.waitsOn).toBe(
+        outcome === 'ask_owner' ? 'decision' : 'review_again',
+      );
     },
   );
 
@@ -1065,7 +1133,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
   });
 
-  it('waits for a promised fix after approval even without an open thread', async () => {
+  it('waits for a promised fix after approval unless the owner has a review to finish', async () => {
     await report();
     const approval = world.ownReview(
       'R_2',
@@ -1076,9 +1144,19 @@ describe('the phases of a review session', manyGitCommands, () => {
     const reviews = { nodes: [...world.ownReviews(), approval] };
     await poll([], { reviews });
     const promise = comment('fix', world.author, 'One more fix is coming.');
-    await poll([], { reviews, comments: { totalCount: 1, nodes: [promise] } });
+    const snapshot = { reviews, comments: { totalCount: 1, nodes: [promise] } };
+    await poll([], snapshot);
     await assess({ outcome: 'wait', reason: 'The author is preparing one more fix.' });
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    expect((await world.view()).approval?.waitsOn).toBe('author');
+    const pending = await poll([], { ...snapshot, ownPending: { totalCount: 1 } });
+    expect(pending.approval?.waitsOn).toBe('pending');
+    await poll([], { ...snapshot, ownPending: { totalCount: 0 } });
+    const overall = (body: string) =>
+      world.env.client.request('reviews.setOverall', { sessionId: world.session.id, body });
+    await overall('One more question.');
+    expect((await world.view()).approval?.waitsOn).toBe('unfinished');
+    await overall('');
     expect((await world.view()).approval?.waitsOn).toBe('author');
   });
 
@@ -1399,6 +1477,9 @@ describe('the phases of a review session', manyGitCommands, () => {
       await handOver(outcome);
       expect(await phases()).toContainEqual(
         outcome === 'wait' ? ['Wait for the author', 'doing'] : ['Review changes', 'waiting'],
+      );
+      expect((await world.view()).approval?.waitsOn).toBe(
+        outcome === 'wait' ? 'author' : 'decision',
       );
     },
   );

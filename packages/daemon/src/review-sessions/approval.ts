@@ -43,6 +43,19 @@ export interface Moment {
 
 export const permissionOf = ({ permission }: Following): ReviewPermission => permission ?? 'ask';
 
+export function pendingSubmission(review: ReviewRecord) {
+  const { submitted, approvedDiff } = review.following;
+  if (!submitted || review.hostData.sentReviews.some(({ id }) => id === submitted.id)) return null;
+  if (submitted.event !== 'approve') return submitted.event;
+  if ((submitted.head ?? review.reviewedHead) !== review.head) return null;
+  if (
+    approvedDiff?.reviewId === submitted.id &&
+    (approvedDiff.base !== review.base || approvedDiff.baseRefName !== review.baseRefName)
+  )
+    return null;
+  return submitted.event;
+}
+
 /** What the permission of the owner waits for before sessionhub writes to the host, or null. */
 export function permissionWait({
   following,

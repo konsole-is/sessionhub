@@ -1,6 +1,6 @@
 import { withAutoreviewLabel, type HostReviewThread } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvalWait, MAX_TRIES, permissionWait } from './approval.ts';
+import { approvalWait, MAX_TRIES, pendingSubmission, permissionWait } from './approval.ts';
 import { answered, AutomaticReviewer, withoutOpen, type Outgoing } from './automatic-review.ts';
 import { concernsOf } from './concerns.ts';
 import { isAbout, isAutoreview, isReplySent, resolvedByReviewer } from './following.ts';
@@ -23,6 +23,7 @@ export class ReviewApprover extends AutomaticReviewer {
 
   protected due(review: ReviewRecord): Outgoing | null {
     const { reviews } = this.deps;
+    if (pendingSubmission(review) === 'approve') return null;
     if (approvalWait(review, reviews.momentOf(review.sessionId)) !== null) return null;
     if (reviews.owesRound(review)) return null;
     const { reason, at: assessedAt } = review.following.assessment!;
