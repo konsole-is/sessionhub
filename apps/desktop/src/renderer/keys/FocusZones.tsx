@@ -115,8 +115,9 @@ export function ignoreFocusKey(event: KeyboardEvent) {
 
 function navigates(event: KeyboardEvent, moving = false) {
   if (nonNavigation.has(event)) return false;
-  if (event.defaultPrevented) return true;
   const { key, target } = event;
+  if (event.defaultPrevented && (moving || event.ctrlKey || event.altKey || event.metaKey))
+    return true;
   if (moving && (event.eventPhase !== Event.NONE || key === 'Tab' || key.startsWith('Arrow')))
     return true;
   if (target instanceof HTMLButtonElement) return key === 'Enter' || key === ' ';
