@@ -20,6 +20,7 @@ interface Run {
   activeTurn?: string;
   questions: PendingQuestion[];
   queue: PendingQuestion[];
+  notifiedGroups: Set<string>;
   sent: Set<string>;
   skipped: Set<string>;
   deferred: { index: number; count: number; at: number; skip: boolean }[];
@@ -98,6 +99,7 @@ export class CodexPrompts {
         reader: new CodexQuestions(file, thread, event.at),
         questions: [],
         queue: [],
+        notifiedGroups: new Set(),
         sent: new Set(),
         skipped: new Set(),
         deferred: [],
@@ -241,7 +243,6 @@ export class CodexPrompts {
     const previous = run.questions;
     const pending = run.reader.visible;
     if (!previous.length && !pending.length) return;
-    const known = new Set(previous.map((q) => q.groupId));
     const questions: PendingQuestion[] = [];
     for (const q of pending) {
       const id = run.prefix + q.id;
@@ -294,8 +295,8 @@ export class CodexPrompts {
     if (isDeepStrictEqual(previous, questions)) return;
     this.options.changed(session.id);
     for (const q of questions) {
-      if (known.has(q.groupId)) continue;
-      known.add(q.groupId);
+      if (run.notifiedGroups.has(q.groupId)) continue;
+      run.notifiedGroups.add(q.groupId);
       this.options.alert({
         sessionId: session.id,
         title: session.title + ' has a question',

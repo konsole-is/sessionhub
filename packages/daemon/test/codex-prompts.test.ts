@@ -1368,4 +1368,30 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(await choose(replacement.id)).toBe(true);
     expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '2');
   });
+
+  it('alerts once per group even when a poll sees an empty transcript before replay', async () => {
+    const { ask, file, alerts, shown } = await setup();
+    const timestamp = new Date().toISOString();
+    const replay = () => ask('a', [question, question], 't', timestamp);
+    replay();
+    daemon.sessions.codexPrompts.poll();
+    const original = shown().pendingQuestions!;
+    expect(original).toHaveLength(2);
+    const first = original[0]!.groupId;
+    await vi.waitFor(() => expect(alerts).toHaveLength(1), waitTimeout);
+
+    writeFileSync(file, '');
+    daemon.sessions.codexPrompts.poll();
+    replay();
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toEqual(original);
+
+    ask('b');
+    daemon.sessions.codexPrompts.poll();
+    const second = shown().pendingQuestions![2]!.groupId;
+    expect(second).not.toBe(first);
+    const groups = () => alerts.map((alert) => alert.questionGroupId);
+    await vi.waitFor(() => expect(groups()).toContain(second), waitTimeout);
+    expect(groups()).toEqual([first, second]);
+  });
 });
