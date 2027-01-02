@@ -23,6 +23,7 @@ import {
 import { applyChange, type AppliedPlanChange, type ProjectState } from './project-events.ts';
 import { focusedChanges } from './design-impact.ts';
 import {
+  affectedStepIds,
   editedStepIds,
   emptyLinks,
   invalid,
@@ -456,11 +457,10 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
 function decisionMode(view: ProjectView, decision: ProjectDecision) {
   const { sessionId, proposal } = decision;
   if (!sessionId || !view.autopilot?.enabled) return 'manual';
-  for (const edit of proposal.plan) {
-    if (!('stepId' in edit)) continue;
-    const holder = view.steps.find((step) => step.id === edit.stepId)?.sessionId;
+  for (const id of affectedStepIds(decision.before.phases, proposal)) {
+    const holder = view.steps.find((step) => step.id === id)?.sessionId;
     if (
-      view.starting?.includes(edit.stepId) ||
+      view.starting?.includes(id) ||
       (holder && holder !== sessionId && view.sessionIds.includes(holder))
     )
       return 'manual';

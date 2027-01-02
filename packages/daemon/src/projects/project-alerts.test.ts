@@ -190,6 +190,22 @@ describe('project alerts', () => {
       expect(alerts).toHaveLength(1);
     });
 
+    it.each(['direct', 'phase'])(
+      'leaves %s links on another session’s step for the owner',
+      (scope) => {
+        mode('autonomous');
+        const links = { sectionIds: [sectionId], decisionIds: [], files: [] };
+        const reason = 'Parser must follow the API.';
+        const change = proposal('Link parser to API');
+        change.sections = [];
+        if (scope === 'direct') change.links = [{ stepId, links, reason }];
+        else change.phases = [{ id: 'parse', title: 'Parsing', stepIds: [stepId], links, reason }];
+        const decision = service.review(projectId, { kind: 'propose', proposal: change }, 'a')!;
+        expect(decision.status).toBe('pending');
+        expect(waiting()).toEqual([{ kind: 'decision', decisionId: decision.id, revision: 1 }]);
+      },
+    );
+
     const verdict = (decisionId: string, revision = 1) => ({
       kind: 'reject' as const,
       decisionId,

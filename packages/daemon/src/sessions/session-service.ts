@@ -330,8 +330,10 @@ function programName(path: string): string {
 
 const shellProgram = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
 
-function reusesConversation(command: string) {
-  return profileCommands(command)?.some(({ program, args }) => {
+function mayReuseConversation(command: string) {
+  const commands = profileCommands(command);
+  if (!commands?.length) return true;
+  return commands.some(({ program, args }) => {
     if (program === 'codex') return args.some((arg) => arg === 'resume' || arg === 'fork');
     if (program === 'claude')
       return args.some((arg) =>
@@ -1213,12 +1215,12 @@ export class SessionService {
     const promptArguments = prompt ? promptArgs(agentConfig.prompt) : '';
     if (
       internal.decisionReview &&
-      reusesConversation(
+      mayReuseConversation(
         addAgentArguments(agentConfig.command, modelArguments + promptArguments, this.shellName()),
       )
     )
       throw new RpcError(
-        'Decision reviews need a fresh conversation. Remove any resume, continue or fork options from the agent profile.',
+        'Decision reviews need a fresh conversation. Use a direct agent command without resume, continue or fork options.',
         'invalid',
       );
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');

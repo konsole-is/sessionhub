@@ -70,7 +70,7 @@ Open **Autopilot settings** in the project plan. Under **Project decisions**, ch
 - **Delegated** starts a separate agent to review each proposal and explain its verdict. The reviewer waits for an available session slot. A Sessionhub agent with turn hooks can pause for the verdict, let the reviewer use its slot and resume afterward. If the agents waiting for verdicts occupy every slot and cannot resume automatically, the decisions return to you. You can decide first. If the review fails or takes over ten minutes after it starts, the proposal returns to you.
 - **Fully autonomous** accepts the proposing agent’s choice immediately. No second agent reviews it.
 
-The mode applies to new proposals, corrections and revisions from project sessions while autopilot runs. A mode change never approves older proposals. If you pause autopilot or leave Delegated, you take over pending reviews. Restarting autopilot leaves those reviews with you. Changes to a step that another session holds still need your approval.
+The mode applies to new proposals, corrections and revisions from project sessions while autopilot runs. A mode change never approves older proposals. If you pause autopilot or leave Delegated, you take over pending reviews. Restarting autopilot leaves those reviews with you. Changes to a step that another session holds still need your approval, including changes to its design links.
 
 Open **Decisions** to see who decided and why. **Agent reviewing** marks a review in progress. The count on the tab and the bell include only proposals that need you.
 
