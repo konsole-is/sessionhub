@@ -92,8 +92,9 @@ export function lastUnreadFeedback(review: ReviewIdentity, unread = unreadCommen
   }
   for (const { id, kind, at } of unread) {
     const source = kind === 'review' ? sentReviews : comments;
-    const edited = source.find((entry) => entry.id === id)?.editedAt;
-    latest = Math.max(latest, edited ?? at);
+    const entry = source.find((entry) => entry.id === id);
+    if (entry && 'state' in entry && entry.state === 'approved' && !entry.editedAt) continue;
+    latest = Math.max(latest, entry?.editedAt ?? at);
   }
   return latest;
 }

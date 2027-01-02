@@ -171,9 +171,14 @@ describe('what a review shows once nothing is left for the owner', manyGitComman
 
   it('keeps what the owner asks in the approving review open, and shows the approval', async () => {
     const nit = comment('nit', 'owner', 'Rename it some day.');
-    const { concerns } = await poll([thread('T_2', [nit])], approvedOnGitHub(nit.createdAt));
+    const suggestion = {
+      ...thread('T_2', [nit]),
+      reviewOf: { nodes: [{ pullRequestReview: { id: 'R_2' } }] },
+    };
+    const { concerns, approval } = await poll([suggestion], approvedOnGitHub(nit.createdAt));
     idle();
     expect(concerns).toMatchObject([{ group: 'waiting' }]);
+    expect(approval?.waitsOn).toBe('approved');
     expect(await shown()).toMatchObject({ state: 'idle', turn: 'approved' });
   });
 

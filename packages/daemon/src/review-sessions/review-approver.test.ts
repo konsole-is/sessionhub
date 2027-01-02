@@ -3,7 +3,7 @@ import type { ReviewPermission } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { followedReview } from '../../test/followed-review.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
-import { NOT_FOLLOWED } from './following.ts';
+import { approvalCounts, NOT_FOLLOWED } from './following.ts';
 
 describe('an approval by sessionhub', manyGitCommands, () => {
   const world = followedReview();
@@ -97,17 +97,22 @@ describe('an approval by sessionhub', manyGitCommands, () => {
   });
 
   it.each([
-    ['no longer counts when the host wants one of the last push', true, 'agent'],
-    ['still counts when only another reviewer is missing', false, 'approved'],
-    ['no longer counts when the host does not show its rules', null, 'agent'],
-  ])('of an earlier commit %s', async (_, lastPush, waitsOn) => {
+    ['no longer counts when the host wants one of the last push', true, false],
+    ['still counts when only another reviewer is missing', false, true],
+    ['no longer counts when the host does not show its rules', null, false],
+  ] as const)('of an earlier commit %s', async (_, lastPush, counts) => {
     await assess(approve);
     await settle();
     const head = push({ 'added.txt': 'new\nmore\n' });
     const rule = { requiredApprovingReviewCount: 2, requireLastPushApproval: lastPush };
     const baseRef = { branchProtectionRule: lastPush === null ? null : rule, rules: { nodes: [] } };
     await poll([], { headRefOid: head, reviewDecision: 'REVIEW_REQUIRED', baseRef });
-    expect((await view()).approval!.waitsOn).toBe(waitsOn);
+    expect(approvalCounts(record())).toBe(counts);
+    expect((await view()).approval!.waitsOn).toBe('agent');
+    setFollowing({ headAt: 0 });
+    await assess(approve);
+    await settle();
+    expect(approvals()).toEqual(counts ? [world.env.repo.head] : [world.env.repo.head, head]);
   });
 
   it('does not go out after a push that the agent did not see', async () => {

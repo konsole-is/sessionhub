@@ -162,10 +162,17 @@ export function heardAtReview(review: ReviewRecord): Heard {
   const { hostData, hostThreads, following } = review;
   const { comments, reviews, sentReviews, reviewRequest } = hostData;
   const at = lastReviewAt(review);
+  const last = sentReviews.findLast(({ submittedAt }) => submittedAt === at);
+  const knownAt = (time: number, login: string) =>
+    time < at || (time === at && (last?.state !== 'approved' || login === hostData.viewer));
   const known = (all: HostComment[]) =>
     all
-      .filter((comment) => shownAt(comment) <= at)
-      .map((each) => ((each.editedAt ?? 0) > at ? { ...each, editedAt: null } : each));
+      .filter((comment) => knownAt(shownAt(comment), comment.author.login))
+      .map((each) =>
+        each.editedAt && !knownAt(each.editedAt, each.author.login)
+          ? { ...each, editedAt: null }
+          : each,
+      );
   const then = heardOf({
     ...review,
     hostThreads: hostThreads.map((thread) => ({
@@ -176,8 +183,8 @@ export function heardAtReview(review: ReviewRecord): Heard {
     hostData: {
       ...hostData,
       comments: known(comments),
-      reviews: reviews.filter(
-        ({ submittedAt, editedAt }) => Math.max(submittedAt, editedAt ?? 0) <= at,
+      reviews: reviews.filter(({ submittedAt, editedAt, author }) =>
+        knownAt(Math.max(submittedAt, editedAt ?? 0), author.login),
       ),
       textlessVerdicts: hostData.textlessVerdicts?.filter(
         ({ submittedAt }) => submittedAt !== undefined && submittedAt <= at,
@@ -185,7 +192,6 @@ export function heardAtReview(review: ReviewRecord): Heard {
       sentReviews: sentReviews.filter(({ submittedAt }) => submittedAt <= at),
     },
   });
-  const last = sentReviews.find(({ submittedAt }) => submittedAt === at);
   return {
     ...now,
     head: review.reviewedHead ?? now.head,

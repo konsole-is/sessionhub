@@ -912,32 +912,59 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(step().state).toBe('waiting');
   });
 
+  it.each(['thread', 'pull request'])(
+    'checks an author reply on the %s first seen in the same second as approval',
+    async (where) => {
+      await report();
+      const question = asked();
+      const reply = comment('reply', world.author, 'Can you check this again?');
+      const approval = world.ownReview('R_2', 'APPROVED', world.env.repo.head, reply.createdAt);
+      const inline = where === 'thread';
+      await poll(inline ? [thread('T_1', [question, reply])] : [], {
+        reviews: { nodes: [...world.ownReviews(), approval] },
+        ...(!inline && { comments: { totalCount: 1, nodes: [reply] } }),
+      });
+      expect(await phases()).toContainEqual(['Review changes', 'doing']);
+      expect(await turn()).toBe('agent');
+      expect((await world.view()).approval?.waitsOn).toBe('agent');
+      expect(world.sends().at(-1)).toContain(reply.body);
+      await assess({
+        concerns: inline ? [decide('T_1')] : [],
+        outcome: 'approve',
+        reason: 'The export includes every row.',
+      });
+      expect(await turn()).toBe('approved');
+      expect((await world.view()).approval?.waitsOn).toBe('approved');
+    },
+  );
+
   it('shows approval even if the approving review includes an open suggestion', async () => {
     await report();
     const nit = comment('nit', 'owner', 'Consider renaming this later.');
     const approval = world.ownReview('R_2', 'APPROVED', world.env.repo.head, nit.createdAt);
-    const { concerns } = await poll([thread('T_2', [nit])], {
+    const suggestion = {
+      ...thread('T_2', [nit]),
+      reviewOf: { nodes: [{ pullRequestReview: { id: approval.id } }] },
+    };
+    const { concerns } = await poll([suggestion], {
       reviews: { nodes: [...world.ownReviews(), approval] },
     });
     expect(concerns).toMatchObject([{ group: 'waiting' }]);
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
     const bot = { ...comment('check', 'ci'), author: { login: 'ci', __typename: 'Bot' } };
-    await poll([thread('T_2', [nit, bot])], {
+    const withBot = { ...suggestion, comments: { nodes: [nit, bot] } };
+    await poll([withBot], {
       reviews: { nodes: [...world.ownReviews(), approval] },
     });
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
     const request = asked();
     const followUp = world.ownReview('R_3', 'COMMENTED', world.env.repo.head, request.createdAt);
     const reviews = { nodes: [...world.ownReviews(), approval, followUp] };
-    const suggestion = {
-      ...thread('T_2', [nit, bot]),
-      reviewOf: { nodes: [{ pullRequestReview: { id: approval.id } }] },
-    };
     const question = {
       ...thread('T_3', [request]),
       reviewOf: { nodes: [{ pullRequestReview: { id: followUp.id } }] },
     };
-    await poll([suggestion, question], { reviews });
+    await poll([withBot, question], { reviews });
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
     await world.env.client.request('reviews.settle', {
       sessionId: world.session.id,
@@ -978,6 +1005,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     await poll([], { reviews });
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
     await poll([], { reviews, ownPending: { totalCount: 1 } });
+    expect((await world.view()).approval?.waitsOn).toBe('pending');
     expect((await status()).phases[2]).toMatchObject({
       title: 'Review changes',
       state: 'waiting',
@@ -1024,6 +1052,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await turn()).toBe('approved');
     await client.request('reviews.setOverall', { sessionId, body: 'Keep empty rows.' });
     expect(await turn()).toBeUndefined();
+    expect((await world.view()).approval?.waitsOn).toBe('unfinished');
     expect(await phases()).toContainEqual(['Review changes', 'waiting']);
     const snapshot = {
       reviews,
@@ -1032,6 +1061,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     };
     await poll([], snapshot);
     expect(await turn()).toBe('agent');
+    expect((await world.view()).approval?.waitsOn).toBe('agent');
     expect(await phases()).toContainEqual(['Review changes', 'doing']);
     world.setFollowing({ headAt: 0 });
     await poll([], snapshot);
@@ -1045,8 +1075,10 @@ describe('the phases of a review session', manyGitCommands, () => {
       note: 'Submit or discard your draft in Changes.',
     });
     expect(await turn()).toBeUndefined();
+    expect((await world.view()).approval?.waitsOn).toBe('unfinished');
     await client.request('reviews.setOverall', { sessionId, body: '' });
     expect(await turn()).toBe('approved');
+    expect((await world.view()).approval?.waitsOn).toBe('approved');
     expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
   });
 
@@ -3026,7 +3058,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each(['before', 'after'])(
+  it.each(['before', 'after', 'at the same time as'])(
     'compares a late-listed approval with a deleted question asked %s that approval',
     async (when) => {
       const { daemon, repo } = world.env;
@@ -3047,7 +3079,7 @@ describe('the phases of a review session', manyGitCommands, () => {
         'R_1',
         'APPROVED',
         repo.head,
-        time(when === 'before' ? -1000 : -3000),
+        time(when === 'before' ? -1000 : when === 'after' ? -3000 : -2000),
       );
       world.answer([], { ...closed, reviews: { nodes: [approval] } });
       await daemon.reviewPoller.read(world.session.id);
@@ -3056,6 +3088,36 @@ describe('the phases of a review session', manyGitCommands, () => {
         ([title, state]) => title === 'Approve the pull request' && state === 'done',
       );
       expect(done).toBe(when === 'before');
+    },
+  );
+
+  it.each(['author comment', 'owner comment', 'inline reply', 'separate thread', 'approval text'])(
+    'checks unread feedback with the same timestamp as approval at closure (%s)',
+    async (kind) => {
+      const { daemon, client, repo } = world.env;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: world.session.id,
+      });
+      const question = asked();
+      const owner = kind === 'owner comment' || kind === 'separate thread';
+      const reply = comment('reply', owner ? 'owner' : world.author);
+      const approval = world.ownReview('R_2', 'APPROVED', repo.head, reply.createdAt);
+      const included = kind === 'approval text';
+      if (included) approval.body = 'Looks good.';
+      const threads = kind === 'inline reply' ? [thread('T_1', [question, reply])] : [];
+      if (kind === 'separate thread') threads.push(thread('T_2', [reply]));
+      const comments = kind.endsWith('comment') ? [reply] : [];
+      await poll(threads, {
+        state: 'CLOSED',
+        closedAt: comment('end', 'owner').createdAt,
+        reviews: { nodes: [...world.ownReviews(), approval] },
+        comments: { totalCount: comments.length, nodes: comments },
+      });
+      await status();
+      const step = daemon.projects.get(project.id).steps.at(-1)!;
+      expect(step.state).toBe(included ? 'done' : 'waiting');
     },
   );
 

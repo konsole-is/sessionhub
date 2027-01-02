@@ -61,15 +61,16 @@ export function approvalStatus(review: ReviewRecord, moment: ReviewMoment) {
   if (needsTargetCheck(review)) return 'verifying';
   if (submitted === 'approve' || (wait === 'approved' && !confirmedApproval(review)))
     return 'confirming';
-  if (wait === 'approved' && feedbackAfterApproval(review, moment)) {
-    const turn = reviewTurn(review, moment, { wait: 'author', pending: null });
+  if (moment.prompt) return 'decision';
+  if (review.pendingReview) return 'pending';
+  if (wait === 'approved') {
+    const turn = reviewTurn(review, moment, { wait, pending: submitted });
     if (turn === 'agent' || turn === 'stopped') return turn;
-    if (review.pendingReview) return 'pending';
     if (moment.writing || moment.unsent.suggestions) return 'unfinished';
     const calls = attentionOf(review, moment);
     if (calls.some(({ advice }) => advice?.outcome === 'review_again')) return 'review_again';
-    if (moment.prompt || calls.length > 0) return 'decision';
-    return 'author';
+    if (calls.length > 0) return 'decision';
+    if (feedbackAfterApproval(review, moment)) return 'author';
   }
   return wait;
 }
@@ -101,6 +102,7 @@ export function reviewTurn(
 ): ReviewTurn | undefined {
   if (moment.prompt) return undefined;
   if (review.endedAt === null && needsTargetCheck(review)) return 'verifying';
+  if (review.pendingReview) return undefined;
   const followed = isFollowed(review);
   // An open concern or an earlier approval can hide a change that the agent still has to check.
   if (
@@ -111,14 +113,7 @@ export function reviewTurn(
       reviewEvents(review.following.heard, review).length > 0)
   )
     return moment.agentRuns ? 'agent' : 'stopped';
-  if (
-    review.pendingReview ||
-    moment.writing ||
-    pending === 'approve' ||
-    wait === 'own' ||
-    wait === null
-  )
-    return undefined;
+  if (moment.writing || pending === 'approve' || wait === 'own' || wait === null) return undefined;
   if (wait === 'approved') return confirmedApproval(review) ? 'approved' : undefined;
   return followed ? 'author' : undefined;
 }
@@ -435,7 +430,7 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
   if (latest) {
     const { sentReviews } = review.hostData;
     const unread = unreadComments(review);
-    if (lastUnreadFeedback(review, unread) > latest.submittedAt) return true;
+    if (lastUnreadFeedback(review, unread) >= latest.submittedAt) return true;
     const later = sentReviews.slice(sentReviews.indexOf(latest) + 1);
     if (unread.some(({ id, kind }) => kind === 'review' && later.some((sent) => sent.id === id)))
       return true;
@@ -488,9 +483,14 @@ function blockingConcerns(review: ReviewRecord, moment?: Moment) {
     const thread = review.hostThreads.find((thread) => thread.id === id)!;
     if (later.some((sent) => sent.id === thread.reviewId)) return true;
     if (!allWideBefore(matchedAnswers(review, thread), review, at)) return true;
-    return published(thread).some(
-      (comment) => !comment.author.bot && Math.max(shownAt(comment), comment.editedAt ?? 0) > at,
-    );
+    return published(thread).some((comment, index) => {
+      if (comment.author.bot) return false;
+      const reviewId = comment.reviewId ?? (index === 0 ? thread.reviewId : null);
+      const posted = shownAt(comment);
+      return (
+        posted > at || (comment.editedAt ?? 0) >= at || (posted === at && reviewId !== approval.id)
+      );
+    });
   });
 }
 
@@ -519,7 +519,7 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
   if (
     following.atClosure?.at === closedAt &&
     (following.atClosure.unknownReview ||
-      (following.atClosure.unreadAt ?? 0) > approved.submittedAt)
+      (following.atClosure.unreadAt ?? 0) >= approved.submittedAt)
   )
     return false;
   const checked =
