@@ -1952,6 +1952,42 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it('rechecks a request when its reviewer approves but another request remains open', async () => {
+    const { daemon, repo } = world.env;
+    daemon.store.updateReview(world.session.id, { isOwn: true, author: 'owner' });
+    await report();
+    await finishSelfReview(await poll([], { reviews: { nodes: [] }, reviewDecision: null }));
+    let at = Date.now() - 10_000;
+    const verdict = (id: string, login: string, state: string) => ({
+      ...world.ownReview(id, state, repo.head, new Date((at += 1000)).toISOString()),
+      viewerDidAuthor: false,
+      author: { login, __typename: 'User' },
+    });
+    const nodes = [
+      verdict('R_0', 'sam', 'APPROVED'),
+      verdict('R_1', 'sam', 'CHANGES_REQUESTED'),
+      verdict('R_2', 'pat', 'CHANGES_REQUESTED'),
+    ];
+    const update = () => poll([], { reviews: { nodes }, reviewDecision: 'CHANGES_REQUESTED' });
+    await update();
+    await assess({ outcome: 'wait', reason: 'Address Sam’s request.' });
+    const sent = world.sends().length;
+    nodes.push(verdict('R_3', 'lee', 'APPROVED'));
+    await update();
+    expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+    expect(world.sends()).toHaveLength(sent);
+
+    nodes.push(verdict('R_4', 'sam', 'APPROVED'));
+    await update();
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    expect(world.sends().at(-1)).toContain('review R_1 later approved');
+    expect(world.sends().at(-1)).not.toContain('no longer requires changes');
+    await assess({ outcome: 'wait', reason: 'Address Pat’s request.' });
+    await update();
+    expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+    expect(world.sends()).toHaveLength(sent + 1);
+  });
+
   it.each(['current', 'legacy', 'later approval'])(
     'reassesses an edited change request and its withdrawal on a finished self-review (%s)',
     async (snapshot) => {

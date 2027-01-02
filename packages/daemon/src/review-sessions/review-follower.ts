@@ -889,6 +889,8 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
       return 'Another reviewer requested changes on your pull request. Check the review on GitHub.';
     case 'change_request_dismissed':
       return `GitHub dismissed the change request in review ${event.reviewId}. Check which fixes are still needed.`;
+    case 'change_request_superseded':
+      return `The reviewer who requested changes in review ${event.reviewId} later approved the pull request. Check which fixes are still needed.`;
     case 'changes_cleared':
       return 'GitHub no longer requires changes. Check whether the pull request still needs a fix.';
     case 'request':

@@ -605,6 +605,6 @@ export function toSnapshot(
           (state === 'APPROVED' || state === 'CHANGES_REQUESTED' || state === 'DISMISSED'),
       )
       .map(toReview)
-      .map(({ id, state, submittedAt }) => ({ id, state, submittedAt })),
+      .map(({ id, state, author, submittedAt }) => ({ id, state, author, submittedAt })),
   };
 }

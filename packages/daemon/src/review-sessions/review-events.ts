@@ -63,6 +63,7 @@ export type FollowEvent =
   | { kind: 'dismissed'; reviewId: string }
   | { kind: 'changes_requested' }
   | { kind: 'change_request_dismissed'; reviewId: string }
+  | { kind: 'change_request_superseded'; reviewId: string }
   | { kind: 'changes_cleared' }
   | { kind: 'request'; by: string | null };
 
@@ -84,12 +85,19 @@ function settledByOwner(review: ReviewRecord): string | null {
 }
 
 function changeRequestsOf({ reviews, textlessVerdicts, changesRequested }: ReviewHostData) {
-  const requests = reviews.filter(({ state }) => state === 'changes_requested');
-  const ids = requests.map(({ id }) => id);
-  for (const { id, state } of textlessVerdicts ?? [])
-    if (state === 'changes_requested') ids.push(id);
+  const verdicts = [...reviews, ...(textlessVerdicts ?? [])];
+  const approvedAt = new Map<string, number>();
+  for (const { state, author, submittedAt } of verdicts) {
+    if (state !== 'approved' || !submittedAt || !author || author.login === 'ghost') continue;
+    approvedAt.set(author.login, Math.max(approvedAt.get(author.login) ?? 0, submittedAt));
+  }
+  const active = ({ state, author, submittedAt }: (typeof verdicts)[number]) => {
+    const approval = author && approvedAt.get(author.login);
+    return state === 'changes_requested' && (!approval || !submittedAt || approval <= submittedAt);
+  };
+  const requests = reviews.filter(active);
   return {
-    ids,
+    ids: verdicts.filter(active).map(({ id }) => id),
     versions: Object.fromEntries(requests.map((request) => [request.id, commentKey(request)])),
     requested: changesRequested,
   };
@@ -255,9 +263,12 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
       events.push({ kind: 'changes_cleared' });
     if (requests.requested || requests.ids.length) {
       const { reviews, textlessVerdicts } = review.hostData;
-      for (const { id, state } of [...reviews, ...(textlessVerdicts ?? [])])
-        if (state === 'dismissed' && prior?.ids.includes(id))
-          events.push({ kind: 'change_request_dismissed', reviewId: id });
+      for (const { id, state } of [...reviews, ...(textlessVerdicts ?? [])]) {
+        if (!prior?.ids.includes(id)) continue;
+        if (state === 'dismissed') events.push({ kind: 'change_request_dismissed', reviewId: id });
+        if (state === 'changes_requested' && !requests.ids.includes(id))
+          events.push({ kind: 'change_request_superseded', reviewId: id });
+      }
     }
   }
   if (before.externalComments && now.externalComments) {
