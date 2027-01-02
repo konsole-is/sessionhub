@@ -120,13 +120,16 @@ describe('worktrees of archived sessions', () => {
       return { path, branch, baseCommit: gitIn(repo, 'rev-parse', 'main'), baseRef: 'main' };
     };
 
-    const pullRequestWorktree = async (state: 'MERGED' | 'OPEN' | 'CLOSED' = 'MERGED') => {
+    const pullRequestWorktree = async (
+      state: 'MERGED' | 'OPEN' | 'CLOSED' = 'MERGED',
+      rename = true,
+    ) => {
       gitIn(repo, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
       const created = { ...sessionWorktree('export'), mainCheckout: repo };
       const { id } = await daemon.sessions.create({ cwd: created.path });
       daemon.store.updateSession(id, { createdWorktree: created });
-      const branch = 'feat/export';
-      gitIn(created.path, 'branch', '-m', branch);
+      const branch = rename ? 'feat/export' : created.branch;
+      if (rename) gitIn(created.path, 'branch', '-m', branch);
       writeFileSync(join(created.path, '.gitignore'), 'node_modules/\n.env\ndist/*.js\n');
       mkdirSync(join(created.path, 'dist'));
       writeFileSync(join(created.path, 'dist', '.gitkeep'), '');
@@ -138,7 +141,7 @@ describe('worktrees of archived sessions', () => {
       daemon.store.setPullRequest(
         artifact.id,
         'Export',
-        prRead({ state, headRefOid: head }).status,
+        prRead({ state, headRefOid: head, headRefName: branch }).status,
       );
       return { id, branch, head, url, path: created.path };
     };
@@ -153,6 +156,70 @@ describe('worktrees of archived sessions', () => {
       expect(gitIn(repo, 'rev-parse', branch)).toBe(head);
       expect(daemon.store.getSession(id)?.createdWorktree).toBeNull();
       expect(activity(id)).toContainEqual(expect.stringContaining('Removed the merged worktree'));
+    });
+
+    it('keeps the original session branch if its pull request merged without a rename', async () => {
+      const { id, path, branch, head } = await pullRequestWorktree('MERGED', false);
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(path)).toBe(false);
+      expect(gitIn(repo, 'rev-parse', branch)).toBe(head);
+    });
+
+    it('requires the worktree and main checkout to agree about origin', async () => {
+      const { id, path } = await pullRequestWorktree();
+      gitIn(repo, 'remote', 'remove', 'origin');
+      gitIn(repo, 'config', 'extensions.worktreeConfig', 'true');
+      gitIn(
+        repo,
+        'config',
+        '--worktree',
+        'remote.origin.url',
+        'https://github.com/acme/widgets.git',
+      );
+      gitIn(
+        path,
+        'config',
+        '--worktree',
+        'remote.origin.url',
+        'https://github.com/fork/widgets.git',
+      );
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(path)).toBe(true);
+      expect((await client.request('worktrees.checkArchived', { sessionId: id })).eligible).toBe(
+        false,
+      );
+    });
+
+    it('holds shutdown until Git finishes a confirmed removal', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const draft = join(path, 'draft');
+      writeFileSync(draft, 'local');
+      await daemon.sessions.archive(id, 'archive');
+      unlinkSync(draft);
+      const selection = await client.request('worktrees.checkArchived', { sessionId: id });
+      expect(selection.eligible).toBe(true);
+      const removing = gate();
+      const finish = gate();
+      const run = gitCommands.tryGit;
+      const git = vi.spyOn(gitCommands, 'tryGit').mockImplementation(async (dir, args, env) => {
+        if (args[0] === 'worktree' && args[1] === 'remove' && args[2] === path) {
+          removing.release();
+          await finish.held;
+        }
+        return run(dir, args, env);
+      });
+      const request = client.request('worktrees.removeArchived', { selection });
+      try {
+        await expectBlocked(request, removing.held);
+        daemon.sessions.beginStop();
+        await expectBlocked(daemon.sessions.settleStops(), removing.held);
+      } finally {
+        finish.release();
+        git.mockRestore();
+        await request;
+      }
+      expect((await request).removed).toBe(true);
+      expect(daemon.store.getSession(id)?.createdWorktree).toBeNull();
     });
 
     it('recognizes the original main checkout with a separate Git directory', async () => {

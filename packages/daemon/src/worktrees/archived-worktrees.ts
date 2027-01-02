@@ -13,7 +13,7 @@ import {
   tryGit,
   withoutRepoFilters,
 } from '../git/git.ts';
-import { itemKey, slugOf } from '../hosts/code-host.ts';
+import { itemKey, slugOf, type RepoRef } from '../hosts/code-host.ts';
 import { matchFetchUrl, parsePullRequestUrl } from '../hosts/links.ts';
 import { changesChanged, overviewChanged, worktreesChanged } from '../notifier.ts';
 import type { ReviewService } from '../review/review-service.ts';
@@ -56,6 +56,12 @@ async function localWork(path: string, env: NodeJS.ProcessEnv) {
   if (status) return 'There are uncommitted files.';
   const unknown = (await ignoredFiles(path)).find((file) => !generated.test(file));
   return unknown ? `Review ignored files such as ${unknown}.` : null;
+}
+
+async function sharedOrigin(main: string, path: string) {
+  const [mainUrl, worktreeUrl] = await Promise.all([remoteUrl(main), remoteUrl(path)]);
+  const repo = mainUrl && matchFetchUrl(mainUrl);
+  return repo && worktreeUrl && isDeepStrictEqual(repo, matchFetchUrl(worktreeUrl)) ? repo : null;
 }
 
 async function sharesSeparateGitDir(main: string, path: string) {
@@ -151,7 +157,7 @@ export class ArchivedWorktrees {
   private async merged(
     row: ArchivedWorktree,
     tracked: Artifact[],
-    origin: string | null,
+    repo: RepoRef | null,
     refresh: boolean,
   ) {
     const artifact = tracked[0];
@@ -171,7 +177,6 @@ export class ArchivedWorktrees {
       })
     )
       return 'No unique pull request matches this branch.';
-    const repo = origin && matchFetchUrl(origin);
     if (!repo || repo.host !== ref.host || repo.slug !== slugOf(ref))
       return 'The pull request does not match the repository.';
     let pr = artifact.pr;
@@ -217,19 +222,20 @@ export class ArchivedWorktrees {
     const admin = folderIdentity(gitDir);
     if (!folder || !admin || !checkout.unchanged(sessionId)) return changed;
     row.identity = folder + '/' + admin;
+    const tracked = this.tracked(sessionId, branch);
     const unused =
+      !tracked.length &&
       branch === created.branch &&
       branch.startsWith(SESSION_BRANCH_PREFIX) &&
       head === created.baseCommit;
-    const tracked = this.tracked(sessionId, branch);
     const upstream = async () =>
       (await git(path, ['for-each-ref', '--format=%(upstream)', 'refs/heads/' + branch])).trim();
-    let origin: string | null = null;
+    let origin: RepoRef | null = null;
     if (unused) {
-      if (action === 'archive' || (await upstream()) || tracked.length)
-        return 'This branch has an upstream or pull request.';
+      if (action === 'archive') return changed;
+      if (await upstream()) return 'This branch has an upstream.';
     } else {
-      origin = await remoteUrl(main);
+      origin = await sharedOrigin(main, path);
       const reason = await this.merged(row, tracked, origin, action !== 'archive');
       if (reason) return reason;
     }
@@ -261,7 +267,7 @@ export class ArchivedWorktrees {
     if (await inUse()) return busy;
     if (
       !isDeepStrictEqual(current, tree) ||
-      (unused ? !!(await upstream()) : origin !== (await remoteUrl(main)))
+      (unused ? !!(await upstream()) : !isDeepStrictEqual(origin, await sharedOrigin(main, path)))
     )
       return changed;
     if (!available() || gemini.inUse()) return busy;

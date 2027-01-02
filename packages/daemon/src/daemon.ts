@@ -1326,9 +1326,10 @@ export class Daemon {
       },
       'worktrees.list': ({ sessionId }) => this.worktrees.list(this.sessions.get(sessionId)),
       'worktrees.archived': () => this.archivedWorktrees.list(),
-      'worktrees.checkArchived': ({ sessionId }) => this.archivedWorktrees.check(sessionId, 'scan'),
+      'worktrees.checkArchived': ({ sessionId }) =>
+        this.sessions.trackStop(() => this.archivedWorktrees.check(sessionId, 'scan')),
       'worktrees.removeArchived': ({ selection }) =>
-        this.archivedWorktrees.check(selection.sessionId, selection),
+        this.sessions.trackStop(() => this.archivedWorktrees.check(selection.sessionId, selection)),
       'worktrees.openInEditor': async ({ sessionId, path }) => (
         await this.sessions.withFolderInUse(path, () =>
           this.worktrees.openInEditor(this.sessions.get(sessionId), path),

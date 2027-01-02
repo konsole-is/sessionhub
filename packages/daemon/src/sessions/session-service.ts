@@ -1728,7 +1728,8 @@ export class SessionService {
     return this.trackStop(() => this.inTurn(sessionId, work));
   }
 
-  private async trackStop<T>(work: () => Promise<T>): Promise<T> {
+  /** Shutdown waits for accepted stops and removals before closing the session store. */
+  async trackStop<T>(work: () => Promise<T>): Promise<T> {
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
     const stop = work();
     this.stops.add(stop);
@@ -2426,6 +2427,7 @@ export class SessionService {
 
   canCleanArchivedWorktree(id: string) {
     return (
+      !this.stopping &&
       !this.startsClosed &&
       !this.store.value(pendingLaunchKey(id)) &&
       this.store.getSession(id)?.state === 'archived'
@@ -2494,7 +2496,10 @@ export class SessionService {
       created.mainCheckout &&
       this.cleanMergedWorktree &&
       !reservedBefore &&
-      (await tryGit(folder, ['symbolic-ref', '-q', 'HEAD'])) !== 'refs/heads/' + created.branch
+      ((await tryGit(folder, ['symbolic-ref', '-q', 'HEAD'])) !== 'refs/heads/' + created.branch ||
+        this.store
+          .artifactsOf([sessionId])
+          .some((item) => item.kind === 'pr' && item.pr?.headRefName === created.branch))
     ) {
       await this.cleanMergedWorktree(sessionId);
       return;
