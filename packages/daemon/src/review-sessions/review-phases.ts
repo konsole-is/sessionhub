@@ -333,6 +333,22 @@ export function reviewProgress(
   return { turn, calls, phases };
 }
 
+function missingThreadFeedback(
+  discussion: ReviewRecord,
+  other: ReviewRecord,
+  key: (comment: HostComment) => string,
+) {
+  const known = new Set(other.hostThreads.flatMap(published).map(key));
+  const missing = discussion.hostThreads.flatMap((thread) =>
+    published(thread)
+      .filter((entry) => !entry.author.bot && !known.has(key(entry)))
+      .map((entry) => ({ id: thread.id, at: Math.max(shownAt(entry), entry.editedAt ?? 0) })),
+  );
+  if (!missing.length) return [];
+  const blocking = new Set(blockingConcerns(discussion).map(({ id }) => id));
+  return missing.filter(({ id }) => blocking.has(id));
+}
+
 /** Keep the blockers at closure even if someone later settles a concern or deletes a reply. */
 export function feedbackAtClosure(
   current: ReviewRecord,
@@ -356,28 +372,42 @@ export function feedbackAtClosure(
       sentReviews: [...sent.values()].sort((a, b) => a.submittedAt - b.submittedAt),
     };
   }
+  const first = current.following.atClosure?.at !== at;
+  if (first && !next.isOwn && current.hostData.comments !== hostData.comments) {
+    const listed = new Set(hostData.comments.map(({ id }) => id));
+    const missing = current.hostData.comments.filter(({ id }) => !listed.has(id));
+    if (missing.length) hostData = { ...hostData, comments: [...hostData.comments, ...missing] };
+  }
   const discussion = discussionAtClosure({ ...next, hostData }, current);
   let saved = discussion.following.atClosure;
   if (next.isOwn) return saved;
-  const unreadAt = lastUnreadFeedback(discussion);
+  // GitHub gives no deletion time. A later poll can also be the first to list the approval.
+  const deleted =
+    first && current.hostThreads !== next.hostThreads
+      ? missingThreadFeedback(
+          discussionAtClosure({ ...current, endedAt: next.endedAt, hostData: discussion.hostData }),
+          discussion,
+          ({ id }) => id,
+        )
+      : [];
+  const unreadAt = Math.max(lastUnreadFeedback(discussion), ...deleted.map(({ at }) => at));
   if (unreadAt > (saved?.unreadAt ?? 0)) saved = { at, originals: {}, ...saved, unreadAt };
   const latest = discussion.hostData.sentReviews.findLast(({ state }) => state === 'approved');
   if (latest && saved?.concerns?.approvalId !== latest.id) {
-    const blocking = blockingConcerns(discussion).map(({ id }) => id);
-    saved = { at, originals: {}, ...saved, concerns: { approvalId: latest.id, blocking } };
+    const blocking = new Set(blockingConcerns(discussion).map(({ id }) => id));
+    for (const { id } of deleted) blocking.add(id);
+    saved = {
+      at,
+      originals: {},
+      ...saved,
+      concerns: { approvalId: latest.id, blocking: [...blocking] },
+    };
   } else if (latest && saved?.concerns && current.hostThreads !== next.hostThreads) {
     const before = discussionAtClosure(current);
-    const known = new Set(before.hostThreads.flatMap(published).map(commentKey));
-    const delayed = new Set<string>();
-    for (const thread of discussion.hostThreads) {
-      if (published(thread).some((entry) => !entry.author.bot && !known.has(commentKey(entry))))
-        delayed.add(thread.id);
-    }
-    if (!delayed.size) return saved;
+    const delayed = missingThreadFeedback(discussion, before, commentKey);
+    if (!delayed.length) return saved;
     const blocking = new Set(saved.concerns.blocking);
-    for (const { id, kind } of blockingConcerns(discussion)) {
-      if (kind === 'thread' && delayed.has(id)) blocking.add(id);
-    }
+    for (const { id } of delayed) blocking.add(id);
     if (blocking.size !== saved.concerns.blocking.length)
       saved = { ...saved, concerns: { approvalId: latest.id, blocking: [...blocking] } };
   }

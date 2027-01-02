@@ -3062,6 +3062,71 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each([
+    ['reply', 'after closure', 'waiting'],
+    ['reply', 'after merge', 'waiting'],
+    ['reply', 'with a delayed approval', 'waiting'],
+    ['thread', 'after closure', 'waiting'],
+    ['PR comment', 'after closure', 'waiting'],
+    ['reply', 'while open', 'done'],
+    ['reply', 'after settlement', 'done'],
+    ['reply', 'after another approval', 'done'],
+  ] as const)(
+    'checks a missing %s before the first closed poll (%s)',
+    async (missing, when, expected) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const question = asked();
+      const approved = (id: string) =>
+        world.ownReview(id, 'APPROVED', repo.head, comment(id, 'owner').createdAt);
+      const reviews = { nodes: [...world.ownReviews(), approved('R_2')] };
+      const initial = thread('T_1', [question]);
+      await poll([initial], { reviews });
+      const reply = comment('reply', world.author, 'Can you check this again?');
+      if (missing === 'PR comment')
+        await poll([initial], { reviews, comments: { totalCount: 1, nodes: [reply] } });
+      else await poll([thread('T_1', [question, reply])], { reviews });
+      expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+
+      const remaining = missing === 'thread' ? [] : [initial];
+      if (when === 'while open') await poll(remaining, { reviews });
+      if (when === 'after settlement')
+        await client.request('reviews.settle', { sessionId, id: 'T_1', settled: true });
+      if (when === 'after another approval') reviews.nodes.push(approved('R_3'));
+      const state = when === 'after merge' ? 'MERGED' : 'CLOSED';
+      const closed = {
+        ...closePullRequest(state),
+        reviews,
+        closedAt: comment('end', 'owner').createdAt,
+      };
+      const view = await poll(remaining, {
+        ...closed,
+        ...(when === 'with a delayed approval' && { reviews: { nodes: world.ownReviews() } }),
+      });
+      expect(view.host!.comments).toEqual([]);
+      expect(view.hostThreads.flatMap((t) => t.comments.map((c) => c.id))).not.toContain(reply.id);
+      await status();
+      expect(step().state).toBe(expected);
+      world.answer(remaining, closed);
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(step().state).toBe(expected);
+      if (state === 'MERGED') return;
+      world.answer(remaining, { state: 'OPEN', reviews, closedAt: null });
+      await daemon.reviewPoller.read(sessionId);
+      world.answer(remaining, { ...closed, closedAt: comment('again', 'owner').createdAt });
+      await daemon.reviewPoller.read(sessionId);
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('done');
+    },
+  );
+
   it.each(['delete reply', 'settle locally'])(
     'keeps the blocking inline concern at closure despite a later action (%s)',
     async (action) => {
