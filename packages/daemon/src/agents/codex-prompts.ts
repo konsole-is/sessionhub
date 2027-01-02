@@ -10,6 +10,13 @@ import type { SessionRecord } from '../store/store.ts';
 import { codexFocus, codexMenu, foldedQuestionCount, menuDrawnAfter } from './codex-menu.ts';
 import { CodexQuestions } from './codex-questions.ts';
 
+export interface HeldKeys {
+  keys: string[];
+  cancelled?: boolean;
+  controls?: string;
+  pasting?: boolean;
+}
+
 interface Run {
   terminal: string;
   generation: number;
@@ -29,7 +36,7 @@ interface Run {
   choiceAfterOutput?: number;
   opening: boolean;
   waitingForPrompt?: boolean;
-  heldInput?: { held: string[]; controls: string; pasting: boolean };
+  heldInput?: HeldKeys;
   navigating?: boolean;
   ownerQuestion?: string;
   selection?: { id: string | number; index: number; movedAtOutput?: number };
@@ -47,6 +54,7 @@ interface Options {
 }
 
 const SKIP = '\x1d';
+const INTERRUPT = '\x03';
 const NEXT = '\x1b[1;2D';
 const PREVIOUS = '\x1b[1;2C';
 
@@ -352,42 +360,47 @@ export class CodexPrompts {
     return !!focus && focus !== 'prompt';
   }
 
-  holdInput(id: string, held: string[], data: string) {
+  holdInput(id: string, held: HeldKeys, data: string) {
     const run = this.active(id)?.run;
-    if (!run || (!data.includes(SKIP) && !data.includes('\x1b'))) {
-      held.push(data);
-      return;
+    if (!run || (!data.includes(SKIP) && !data.includes('\x1b') && !data.includes(INTERRUPT))) {
+      held.keys.push(data);
+      return '';
     }
-    if (run.heldInput?.held !== held) run.heldInput = { held, controls: '', pasting: false };
-    const input = run.heldInput;
+    run.heldInput = held;
     const pending =
-      input.controls ||
+      held.controls ||
       this.options.host.liveScreen(run.terminal) === 'redrawing' ||
-      (input.pasting && this.menuVisible(run));
+      (held.pasting && this.menuVisible(run));
     let draft = '';
-    for (const { key, paste, pasting } of terminalKeys(data, input.pasting)) {
-      input.pasting = pasting;
-      if (pending && !paste && (key === SKIP || key === NEXT || key === PREVIOUS))
-        input.controls += key;
+    let write = '';
+    for (const { key, paste, pasting } of terminalKeys(data, held.pasting)) {
+      held.pasting = pasting;
+      if (!paste && key === INTERRUPT) {
+        run.input++;
+        held.cancelled = true;
+        held.controls = '';
+        write += key;
+      } else if (pending && !paste && (key === SKIP || key === NEXT || key === PREVIOUS))
+        held.controls = (held.controls ?? '') + key;
       else draft += key;
     }
-    held.push(draft);
+    if (draft) held.keys.push(draft);
+    return write;
   }
 
-  sendHeldControls(id: string, held?: string[]) {
-    if (!held?.length) return;
+  sendHeldControls(id: string, held?: HeldKeys) {
+    if (!held?.controls) return;
     const run = this.active(id)?.run;
-    const input = run?.heldInput;
-    if (!run || !input?.controls || input.held !== held || !this.menuVisible(run)) return;
-    const { controls } = input;
-    input.controls = '';
+    if (!run || run.heldInput !== held || !this.menuVisible(run)) return;
+    const { controls } = held;
+    held.controls = '';
     const { write } = this.ownerInput(id, controls, held);
     if (write) this.options.host.write(run.terminal, write);
   }
 
-  clearHeldInput(id: string, held?: string[]) {
+  clearHeldInput(id: string, held?: HeldKeys) {
     const run = this.runs.get(id);
-    if (run && run.heldInput?.held === held) delete run.heldInput;
+    if (run && run.heldInput === held) delete run.heldInput;
   }
 
   blocksInput(id: string, source: 'owner' | 'automation' = 'automation') {
@@ -431,7 +444,7 @@ export class CodexPrompts {
   }
 
   /** Only main prompt input belongs in the draft. Hold it while a queued message awaits Enter. */
-  ownerInput(id: string, data: string, held?: string[]) {
+  ownerInput(id: string, data: string, held?: HeldKeys) {
     const active = this.active(id);
     if (!active) return { write: data, draft: data };
     const { run, session } = active;
@@ -457,10 +470,11 @@ export class CodexPrompts {
     let draft = '';
     let offset = 0;
     for (const { key, paste, pasting } of terminalKeys(data, run.pasting)) {
-      if (!this.ownerKey(run, session, screen, displayed, key, paste)) {
+      if (held && !paste && key === INTERRUPT) held.cancelled = true;
+      else if (!this.ownerKey(run, session, screen, displayed, key, paste)) {
         if (held) {
-          this.holdInput(id, held, data.slice(offset));
-          return { write: data.slice(0, offset), draft };
+          const immediate = this.holdInput(id, held, data.slice(offset));
+          return { write: data.slice(0, offset) + immediate, draft };
         }
         draft += key;
       }

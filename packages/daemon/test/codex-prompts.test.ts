@@ -1241,7 +1241,7 @@ describe('pending Codex questions', manyGitCommands, () => {
       );
       daemon.sessions.ownerTypes(terminal.id, '\x1b[200~draft');
       screen.mockReturnValue(visible);
-      daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      daemon.sessions.ownerTypes(terminal.id, '\x1d\x03');
       screen.mockReturnValue('redrawing');
       daemon.sessions.ownerTypes(terminal.id, '\x1b[201~' + key + 'private');
       expect(inputs()).toEqual(['queued comment']);
@@ -1253,9 +1253,47 @@ describe('pending Codex questions', manyGitCommands, () => {
       daemon.sessions.codexPrompts.poll();
       expect(await sent).toBe(true);
       await vi.waitFor(
-        () => expect(inputs().slice(2).join('')).toBe('\r\x1b[200~draft\x1d\x1b[201~private'),
+        () => expect(inputs().slice(2).join('')).toBe('\r\x1b[200~draft\x1d\x03\x1b[201~private'),
         waitTimeout,
       );
+    },
+  );
+
+  it.each(['redrawing', 'visible'])(
+    'interrupts a %s question and withdraws the queued message before releasing the draft',
+    async (frame) => {
+      const { id, terminal, ask, send } = await setup();
+      daemon.sessions.setInbox(id, null);
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
+      const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      const inputs = () => write.mock.calls.map(([, data]) => data);
+      const submitted = vi.fn();
+      const sent = daemon.sessions.deliverToAgent(id, 'queued comment', {
+        label: { from: 'sessionhub', purpose: 'test' },
+        onSubmitted: submitted,
+      });
+      await vi.waitFor(() => expect(inputs()).toEqual(['queued comment']), waitTimeout);
+      daemon.sessions.ownerTypes(terminal.id, 'private');
+      screen.mockReturnValue(frame === 'visible' ? menu : 'redrawing');
+      ask();
+      daemon.sessions.codexPrompts.poll();
+      daemon.sessions.ownerTypes(terminal.id, frame === 'visible' ? '\x03' : '\x1d\x03 draft');
+      await vi.waitFor(() => expect(inputs()).toEqual(['queued comment', '\x03']), waitTimeout);
+      screen.mockReturnValue(menu);
+      daemon.sessions.codexPrompts.poll();
+      await send('Interrupt');
+      screen.mockReturnValue(null);
+      daemon.sessions.codexPrompts.poll();
+      expect(await sent).toBe(false);
+      expect(submitted).not.toHaveBeenCalled();
+      await vi.waitFor(
+        () =>
+          expect(inputs().join('')).toBe(
+            'queued comment\x03\x15private' + (frame === 'visible' ? '' : ' draft'),
+          ),
+        waitTimeout,
+      );
+      expect(daemon.sessions.takesMessage(id, 'review')).toBe(false);
     },
   );
 

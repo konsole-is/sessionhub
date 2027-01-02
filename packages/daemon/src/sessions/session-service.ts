@@ -125,7 +125,7 @@ import {
   type McpLaunch,
 } from '../agents/mcp-launch.ts';
 import { CodexInbox } from '../agents/codex-inbox.ts';
-import { CodexPrompts } from '../agents/codex-prompts.ts';
+import { CodexPrompts, type HeldKeys } from '../agents/codex-prompts.ts';
 import { codexLaunchArgs } from '../agents/codex-launch.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
@@ -763,7 +763,7 @@ export class SessionService {
   private readonly inboxSubmissions = new Set<Promise<boolean>>();
   private readonly drafts = new DraftTracker();
   /** The keys of the owner that wait until a message is submitted, by terminal id. */
-  private readonly heldKeys = new Map<string, string[]>();
+  private readonly heldKeys = new Map<string, HeldKeys>();
   /** What waits for the draft in each agent terminal, as the activity log names it. */
   private readonly waitsForDraft = new Map<string, Set<string>>();
   /** Wakes each message that waits, when a session changes. */
@@ -3575,9 +3575,12 @@ export class SessionService {
     const session = terminal?.kind === 'agent' ? this.store.getSession(terminal.sessionId) : null;
     const held = this.heldKeys.get(terminalId);
     if (held && !(session && this.dialogOpen(session.id, 'owner'))) {
-      if (session) this.codexPrompts.holdInput(session.id, held, data);
-      else held.push(data);
-      return;
+      if (!session) {
+        held.keys.push(data);
+        return;
+      }
+      data = this.codexPrompts.holdInput(session.id, held, data);
+      if (!data) return;
     }
     const launch = this.launches.get(terminalId);
     if (launch?.firstKeys && !launch.checkedKeys) {
@@ -3687,7 +3690,7 @@ export class SessionService {
     terminalId: string,
     data: string,
     session: SessionRecord | null,
-    held?: string[],
+    held?: HeldKeys,
   ) {
     const { write, draft } = session
       ? this.codexPrompts.ownerInput(session.id, data, held)
@@ -3711,7 +3714,9 @@ export class SessionService {
     canWrite: () => Promise<boolean>,
     changed: () => boolean,
   ): Promise<void> {
-    while (this.heldKeys.get(terminalId)?.length) {
+    for (;;) {
+      const held = this.heldKeys.get(terminalId);
+      if (!held?.keys.length && !held?.controls) break;
       // A fork can close its dialog without sending a session change to wake us.
       if (!(await canWrite()) || changed() || this.gemini.blocksInput(terminalId)) break;
       this.codexPrompts.sendHeldControls(sessionId, this.heldKeys.get(terminalId));
@@ -3719,7 +3724,7 @@ export class SessionService {
         await this.nextChange();
         continue;
       }
-      const data = this.heldKeys.get(terminalId)?.shift();
+      const data = this.heldKeys.get(terminalId)?.keys.shift();
       if (data === undefined) break;
       this.writeOwnerInput(terminalId, data, this.store.getSession(sessionId));
     }
@@ -3779,7 +3784,7 @@ export class SessionService {
     const id = this.agentTerminal(sessionId)?.id;
     if (id === undefined || this.inboxes.has(id) || this.gemini.has(id)) return true;
     // Keys that wait for the Enter of another message can become a draft.
-    if (!this.drafts.has(id) && !this.heldKeys.get(id)?.length) return true;
+    if (!this.drafts.has(id) && !this.heldKeys.get(id)?.keys.length) return true;
     this.noteWait(sessionId, id, purpose);
     return false;
   }
@@ -4549,7 +4554,8 @@ export class SessionService {
         return true;
       }
       // Keys of the owner between the text and the Enter would go out with the message.
-      this.heldKeys.set(id, []);
+      const held: HeldKeys = { keys: [] };
+      this.heldKeys.set(id, held);
       await pause(SUBMIT_DELAY_MS);
       for (;;) {
         if (!(await canType()) || blocked()) {
@@ -4563,7 +4569,7 @@ export class SessionService {
         await this.nextChange(signal?.aborted ? undefined : signal);
       }
       try {
-        const submitNow = !canSubmit || canSubmit();
+        const submitNow = !held.cancelled && (!canSubmit || canSubmit());
         if (submitNow) beforeSubmit?.();
         if (message && changed()) {
           if (submitNow && beforeSubmit) onRejected?.();
