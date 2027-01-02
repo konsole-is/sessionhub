@@ -571,6 +571,41 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
+    it.each([
+      `See the list[^demo].\n\n[^demo]: [Preview](${missing})`,
+      `See the list[^demo].\n\n[^demo]: More details.\n\n    Try ${missing}.`,
+      `See the list[^DEMO].\n\n[^demo]: [Preview](${missing})`,
+      `See the list[^first].\n\n[^first]: See [^second].\n\n[^second]: [Preview](${missing})`,
+    ])('checks previews in a referenced footnote (%s)', async (reply) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each([
+      `See the list[^demo].\n\n[^demo]: [Preview](${saved})\n[^unused]: Try ${missing}.`,
+      `See the list.\n\n[^unused]: See [^second].\n\n[^second]: Try ${missing}.`,
+      `See the list[^demo].\n\n[^demo]:\n    ~~~\n    ${missing}\n    ~~~`,
+      `Example \`[^demo]\`.\n\n[^demo]: Try ${missing}.`,
+    ])('skips unused footnotes and examples in a footnote (%s)', async (reply) => {
+      const { stop } = await preview();
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['a}b', 'a}', '{draft}', 'a}b{c}'])(
+      'matches braces in a bare URL against the saved encoded path %s',
+      async (part) => {
+        const base = 'https://example.org/items/';
+        const { stop } = await preview(base + encodeURIComponent(part));
+        expect(await stop({ last_assistant_message: `Try ${base}${part}.` })).toBeNull();
+      },
+    );
+
+    it('checks the rest of the URL when only the prefix before a brace is saved', async () => {
+      const { stop } = await preview();
+      const reply = `Try ${saved}}draft.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
     it('recognizes saved URLs surrounded by quotes, brackets and table cells', async () => {
       const { stop } = await preview();
       const reply = `Try '${saved}' or [${saved}]. (See ${saved}.)\n\n|Page|URL|\n|---|---|\n|Full|${saved}|`;
@@ -734,6 +769,25 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       const { stop } = await preview(`${saved}&view=full`);
       const reply = `Try <a data-href="${missing}" href="${saved}&amp;view=full">${missing}</a>.`;
       expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['Try ', '', '<div>'])(
+      'keeps a code span in an HTML anchor label across paragraphs after %j',
+      async (prefix) => {
+        const { stop } = await preview();
+        const reply = `${prefix}<a href="${saved}">\n\n\`${missing}\`\n\n</a>`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it.each([
+      `Try <a href="${saved}">the list\n\n${missing}</a>`,
+      `<a href="${saved}">\n\n[Preview](${missing})\n\n</a>`,
+      `<a href="${saved}">\n\nthe list\n\n</a>\n\n\`${missing}\``,
+      `Try <a href="${saved}">the list\n\nmore</a> or \`${missing}\``,
+    ])('checks a separate destination across HTML anchor blocks (%s)', async (reply) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
     });
 
     it('ignores HTML examples, comments and non-web destinations', async () => {

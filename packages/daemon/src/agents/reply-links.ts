@@ -1,4 +1,5 @@
-import MarkdownIt from 'markdown-it';
+import MarkdownIt, { type Token } from 'markdown-it';
+import footnote from 'markdown-it-footnote';
 import { parseFragment } from 'parse5';
 import type { HookEventParams } from '@sessionhub/protocol';
 import type { Store } from '../store/store.ts';
@@ -55,11 +56,10 @@ function* proseLinks(text: string) {
         /^(?:https?:\/\/|www\.)/i.test(text.slice(end + 2))
       )
         break;
-      const open = '([{'.indexOf(char);
-      if (open !== -1) closers.push(')]}'[open]!);
+      const open = '(['.indexOf(char);
+      if (open !== -1) closers.push(')]'[open]!);
       else if (closers.at(-1) === char) closers.pop();
-      else if (char === ')' || char === '}' || (char === ']' && text[match.index - 1] === '['))
-        break;
+      else if (char === ')' || (char === ']' && text[match.index - 1] === '[')) break;
       end++;
     }
     pattern.lastIndex = end;
@@ -85,7 +85,10 @@ function* proseLinks(text: string) {
 const MAX_REPLY_LENGTH = 512_000;
 // JSON can use six bytes per UTF-16 code unit, plus metadata around the reply.
 const MAX_REPLY_RECORD_BYTES = 6 * MAX_REPLY_LENGTH + 64 * 1024;
-const markdown = new MarkdownIt('commonmark', { maxNesting: 64 }).enable('table');
+const markdown = new MarkdownIt('commonmark', { maxNesting: 64 })
+  .enable('table')
+  .use(footnote)
+  .disable(['footnote_inline', 'footnote_ref', 'footnote_tail']);
 
 // The desktop ends a bare URL at ]( or ][ even when Markdown could start a link at [.
 markdown.inline.ruler.before('link', 'bare_url_bracket', (state, silent) => {
@@ -98,6 +101,53 @@ markdown.inline.ruler.before('link', 'bare_url_bracket', (state, silent) => {
   state.pos++;
   return true;
 });
+
+// GFM matches labels without regard to case and omits notes reached only from unused notes.
+markdown.core.ruler.before('inline', 'footnote_labels', ({ env, tokens }) => {
+  if (!env.footnotes) return;
+  const labels = new Set<string>();
+  for (const token of tokens) {
+    if (token.type === 'footnote_reference_open')
+      labels.add(String(token.meta?.label).toLowerCase());
+  }
+  env.footnoteLabels = labels;
+});
+
+markdown.inline.ruler.before('link', 'footnote_call', (state, silent) => {
+  if (!(state.env.footnoteLabels instanceof Set) || !state.src.startsWith('[^', state.pos))
+    return false;
+  const call = /^\[\^([^\s[\]]+)\]/.exec(state.src.slice(state.pos, state.posMax));
+  const label = call?.[1]?.toLowerCase();
+  if (!call || !label || !state.env.footnoteLabels.has(label)) return false;
+  if (!silent) state.push('footnote_ref', '', 0).content = label;
+  state.pos += call[0].length;
+  return true;
+});
+
+function visibleBlocks(blocks: Token[]) {
+  const notes = new Map<string, Token[]>();
+  const body: Token[] = [];
+  const stack = [body];
+  for (const block of blocks) {
+    if (block.type === 'footnote_reference_open') {
+      const label = String(block.meta?.label).toLowerCase();
+      const note: Token[] = [];
+      if (!notes.has(label)) notes.set(label, note);
+      stack.push(note);
+    } else if (block.type === 'footnote_reference_close') stack.pop();
+    else stack.at(-1)!.push(block);
+  }
+  for (const block of body) {
+    for (const token of block.children ?? []) {
+      if (token.type !== 'footnote_ref') continue;
+      const note = notes.get(token.content);
+      if (!note) continue;
+      notes.delete(token.content);
+      for (const child of note) body.push(child);
+    }
+  }
+  return body;
+}
 
 // The desktop keeps character references inside bare URLs only when the scheme is literal.
 markdown.inline.ruler2.push('bare_url_text', ({ src, tokens }) => {
@@ -122,18 +172,28 @@ markdown.inline.ruler2.push('bare_url_text', ({ src, tokens }) => {
   }
 });
 
-function* htmlLinks(html: string) {
-  if (!/<a\s/i.test(html)) return;
-  const nodes = parseFragment(html).childNodes;
+function* htmlLinks(html: string, inAnchor: boolean) {
+  if (!/<\/?a(?:\s|>)/i.test(html)) return inAnchor;
+  const nodes = parseFragment(inAnchor ? '<a>' + html : html, {
+    sourceCodeLocationInfo: true,
+  }).childNodes;
+  let open = false;
+  let lastAnchor = -1;
   while (nodes.length) {
     const node = nodes.pop()!;
     if (!('tagName' in node)) continue;
     if (node.tagName === 'a') {
+      const location = node.sourceCodeLocation;
+      if (location && location.startOffset > lastAnchor) {
+        lastAnchor = location.startOffset;
+        open = !location.endTag;
+      }
       const url = node.attrs.find((attr) => attr.name === 'href')?.value.trim();
       if (url) yield { url };
     }
     for (const child of node.childNodes) nodes.push(child);
   }
+  return open;
 }
 
 function replyBlocks(text: string) {
@@ -169,29 +229,31 @@ function* webLinks(
   let blocks;
   try {
     blocks = replyBlocks(text);
+    if (text.includes('[^')) blocks = visibleBlocks(blocks);
   } catch {
     // A parser failure must not discard the other reminders for this turn.
     return;
   }
   let inTable = false;
+  let inAnchor = false;
   for (const block of blocks) {
     if (block.type === 'table_open') inTable = true;
     if (block.type === 'table_close') inTable = false;
-    if (block.type === 'html_block') yield* htmlLinks(block.content);
+    if (block.type === 'html_block') inAnchor = yield* htmlLinks(block.content, inAnchor);
     let inLabel = false;
     for (const token of block.children ?? []) {
       if (token.type === 'link_open' || token.type === 'image') {
         const url = token.attrGet(token.type === 'image' ? 'src' : 'href');
         if (typeof url === 'string') yield { url };
-        if (token.type === 'link_open') inLabel = true;
-      } else if (token.type === 'html_inline') {
-        if (/^<\/a\s*>$/i.test(token.content)) inLabel = false;
-        for (const link of htmlLinks(token.content)) {
+        if (token.type === 'link_open') {
           inLabel = true;
-          yield link;
+          inAnchor = false;
         }
+      } else if (token.type === 'html_inline') {
+        inAnchor = yield* htmlLinks(token.content, inAnchor);
+        if (/^<\/?a(?:\s|>)/i.test(token.content)) inLabel = inAnchor;
       } else if (token.type === 'link_close') inLabel = false;
-      else if (!inLabel && token.type === 'code_inline' && !/\s/.test(token.content))
+      else if (!inLabel && !inAnchor && token.type === 'code_inline' && !/\s/.test(token.content))
         yield { url: token.content };
       else if (!inLabel && token.type === 'text') {
         // The table rule removes the escape from each pipe left inside a cell.
