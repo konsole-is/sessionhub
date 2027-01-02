@@ -621,14 +621,19 @@ export class ReviewSessionService {
         isHandover &&
         review.isOwn &&
         (review.coveredReview === null || !isSubmittedReview(review.coveredReview, review));
+      const next = {
+        ...following,
+        ...patch,
+        ...(resetOwn ? { reviewedCode: following.code, reviewedBaseRef: null } : {}),
+        permission,
+      };
+      if (review.isOwn && isAutoreview(following) && !isAutoreview(next) && following.heard) {
+        const { externalComments } = heardOf({ ...review, following: next });
+        next.heard = { ...following.heard, externalComments };
+      }
       this.store.updateReview(sessionId, {
         ...(resetOwn ? { reviewedHead: null, reviewedBase: null, coveredReview: null } : {}),
-        following: {
-          ...following,
-          ...patch,
-          ...(resetOwn ? { reviewedCode: following.code, reviewedBaseRef: null } : {}),
-          permission,
-        },
+        following: next,
       });
       this.notifier.changed('reviews', sessionId);
       return null;

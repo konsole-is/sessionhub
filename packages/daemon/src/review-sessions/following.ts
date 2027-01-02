@@ -861,6 +861,7 @@ export function isFollowed(review: ReviewRecord): boolean {
   if (endedAt !== null) return false;
   return (
     reviewedHead !== null ||
+    (review.isOwn && following.assessment !== null) ||
     following.permission === 'without_review' ||
     isAutoreview(following) ||
     following.rounds.length > 0 ||

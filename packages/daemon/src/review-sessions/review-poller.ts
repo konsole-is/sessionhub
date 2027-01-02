@@ -18,7 +18,7 @@ import { afterReview, isOwnAutoreview, reviewsByClosure, type Following } from '
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
 import { withRoundPoints } from './points.ts';
-import { heardOf } from './review-events.ts';
+import { heardOf, reviewEvents } from './review-events.ts';
 import { feedbackAtClosure } from './review-phases.ts';
 import { roundsAfter } from './rounds.ts';
 import type { ReviewFollower } from './review-follower.ts';
@@ -543,9 +543,12 @@ export class ReviewPoller {
         const { baseAtClosure: _closed, openTarget: previous, ...stored } = current.hostData;
         const alreadyChecked =
           previous?.name === baseRefName && previous.mergeBase === current.base;
+        const incoming = { ...review, hostData, hostThreads: detail.threads };
+        const needsDiscussion =
+          open && (!alreadyChecked || reviewEvents(heardOf(review), incoming).length > 0);
         patch.hostData = {
           ...stored,
-          ...(open && !alreadyChecked && { discussionPending: true }),
+          ...(needsDiscussion && { discussionPending: true }),
           ...(headRefOid && { headRefOid }),
           ...target,
         };

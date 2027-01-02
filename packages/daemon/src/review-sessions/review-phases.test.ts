@@ -5228,6 +5228,56 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['reply', 'resolution'])(
+    'reopens an approval when the poll sees new feedback during a %s',
+    async (action) => {
+      const { daemon, host, repo, client } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const snapshot = { reviews: { nodes: [approval] }, reviewDecision: 'APPROVED' };
+      const start = comment('C_1', 'pat');
+      const threads = [thread('T_1', [start])];
+      await poll(threads, snapshot);
+      await status();
+      expect(step().state).toBe('done');
+      const fetch = host.fetchItems.bind(host);
+      const body = 'Thanks for checking.';
+      vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+        const read = await fetch(refs);
+        const threadId = 'T_1';
+        if (action === 'reply')
+          await client.request('reviews.reply', {
+            sessionId,
+            target: { kind: 'thread', threadId },
+            body,
+          });
+        else await client.request('reviews.resolveThread', { sessionId, threadId, resolved: true });
+        return read;
+      });
+      const question = comment('Q', world.author, 'Can you check empty rows?');
+      const update = { ...snapshot, comments: { totalCount: 1, nodes: [question] } };
+      const view = await poll(threads, update);
+      await status();
+      expect(step().state).not.toBe('done');
+      expect(await turn()).not.toBe('approved');
+      expect(view.verifyingTarget).toBeUndefined();
+      const local = view.hostThreads[0]!;
+      if (action === 'reply') expect(local.comments.at(-1)?.body).toBe(body);
+      else expect(local.resolved).toBe(true);
+      const replies = action === 'reply' ? [comment(local.comments.at(-1)!.id, 'owner', body)] : [];
+      await poll([thread('T_1', [start, ...replies], local.resolvedBy)], update);
+      expect(world.sends().at(-1)).toContain(question.body);
+      await status();
+      expect(step().state).not.toBe('done');
+    },
+  );
+
   it('allows submission on the verified new head after a thread resolution during repinning', async () => {
     const { client, repo, host } = world.env;
     const sessionId = world.session.id;
@@ -5684,6 +5734,49 @@ describe('the phases of autoreview', manyGitCommands, () => {
 describe('the phases of an automatic review of your own pull request', manyGitCommands, () => {
   const pr = autoreview({ isOwn: true });
   const { report, phases } = reports(pr.world);
+
+  it.each(['clean', 'with a round'])(
+    'follows new feedback after the owner takes over a finished self-review (%s)',
+    async (history) => {
+      const { world } = pr;
+      const { daemon, client } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const sentRound = history === 'with a round';
+      if (sentRound) {
+        await pr.propose('Handle an empty row.');
+        await pr.assess({ outcome: 'wait', reason: 'Empty rows still fail.' });
+        await pr.push('one\nFIXED\nthree\n');
+      }
+      await pr.comment('IC_1', 'sam', 'Thanks for the export.');
+      await pr.assess({
+        outcome: 'approve',
+        reason: 'Empty rows work.',
+        concerns: sentRound ? [world.decide('T_1')] : [],
+      });
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () =>
+        daemon.projects.get(project.id).steps.find(({ title }) => title === 'Review changes')!;
+      const sent = world.sends().length;
+      await client.request('reviews.setPermission', { sessionId, permission: 'ask' });
+      await pr.read();
+      expect(await phases()).toContainEqual(['Review changes', 'done']);
+      expect(step().state).toBe('done');
+      expect(world.sends()).toHaveLength(sent);
+      const question = 'What about the headings?';
+      await pr.addThread('T_2', 'pat', question);
+      expect(await phases()).toContainEqual(['Review changes', 'doing']);
+      expect(step().state).toBe('doing');
+      expect(world.sends().at(-1)).toContain(question);
+      await pr.assess({ outcome: 'approve', reason: 'The headings are present.' });
+      expect(await phases()).toContainEqual(['Review changes', 'done']);
+      expect(step().state).toBe('done');
+      expect(world.sends()).toHaveLength(sent + 1);
+    },
+  );
 
   it('rechecks a dismissed change request with text while another request remains open', async () => {
     await report();

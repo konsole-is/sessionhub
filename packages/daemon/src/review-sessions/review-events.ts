@@ -20,8 +20,8 @@ import {
   byOthers,
   commentKey,
   hasLost,
+  isAutoreview,
   isOvertaken,
-  isOwnAutoreview,
   isRewritten,
   keyedComment,
   lastReviewAt,
@@ -106,7 +106,7 @@ function changeRequestsOf({ reviews, textlessVerdicts, changesRequested }: Revie
 export function externalComments(review: ReviewRecord) {
   const { viewer, comments, reviews } = review.hostData;
   const feedback: { comment: HostComment | HostReview; thread?: HostReviewThread }[] = [];
-  if (!review.isOwn || isOwnAutoreview(review) || viewer === null) return feedback;
+  if (!review.isOwn || isAutoreview(review.following) || viewer === null) return feedback;
   for (const comment of comments)
     if (!comment.pending && comment.author.login !== viewer && !comment.author.bot)
       feedback.push({ comment });
@@ -114,7 +114,8 @@ export function externalComments(review: ReviewRecord) {
     if (comment.state !== 'dismissed' && !comment.author.bot) feedback.push({ comment });
   for (const thread of review.hostThreads) {
     if (thread.resolved || isConcern(thread, review)) continue;
-    for (const comment of byOthers(thread, review)) feedback.push({ comment, thread });
+    for (const comment of byOthers(thread, review))
+      if (comment.author.login !== viewer) feedback.push({ comment, thread });
   }
   return feedback;
 }
