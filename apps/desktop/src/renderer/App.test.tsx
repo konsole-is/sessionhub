@@ -9,6 +9,7 @@ import { installBridge } from './test/bridge.ts';
 import { change, changeFile, changesView, fileContent, thread, workspace } from './test/changes.ts';
 import {
   pendingChange,
+  pendingQuestion,
   projectDecision,
   projectStep,
   projectView,
@@ -1846,6 +1847,30 @@ describe('App focus zones', () => {
     await user.keyboard('{Escape}');
     expect(screen.getByRole('tab', { name: 'Terminal' })).toHaveAttribute('aria-selected', 'true');
     expect(textarea).toHaveFocus();
+  });
+
+  it('leaves Shift and the horizontal arrows to the Codex question menu in the agent terminal', async () => {
+    const codex = session({
+      agent: 'codex',
+      state: 'working',
+      pendingQuestions: [pendingQuestion({ status: 'terminal', options: [] })],
+    });
+    setup([codex], {
+      ...liveTerminals(1),
+      'overview.get': () => overviewOf({ session: codex }),
+    });
+    const agent = await agentTextarea();
+    act(() => agent.focus());
+    for (const key of ['ArrowLeft', 'ArrowRight']) {
+      expect(fireEvent.keyDown(agent, { key, code: key, shiftKey: true })).toBe(true);
+      expect(agent).toHaveFocus();
+    }
+    const [shell] = await screen.findAllByRole('region', { name: 'Shell' });
+    const input = shell!.querySelector<HTMLElement>('.xterm-helper-textarea')!;
+    act(() => input.focus());
+    expect(fireEvent.keyDown(input, { key: 'ArrowLeft', code: 'ArrowLeft', shiftKey: true })).toBe(
+      false,
+    );
   });
 
   it('lets Escape in a terminal reach the program', async () => {

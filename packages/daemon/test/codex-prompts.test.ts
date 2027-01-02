@@ -238,6 +238,52 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '\x1d');
   });
 
+  it('does not send a digit into Other before the free-text editor appears', async () => {
+    const { terminal, ask, shown, choose } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const q = shown().pendingQuestions![0]!;
+    daemon.sessions.ownerTypes(terminal.id, '3');
+    daemon.sessions.codexPrompts.poll();
+    expect(await choose(q.id)).toBe(false);
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '3');
+    expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+  });
+
+  it.each(['clipped', 'redrawing', 'missing footer'])(
+    'clears the only question skipped while %s',
+    async (state) => {
+      const { terminal, id, ask, shown } = await setup();
+      vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+      vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      ask();
+      daemon.sessions.codexPrompts.poll();
+      const lines = state === 'clipped' ? menu.lines.slice(3) : menu.lines.slice(0, -2);
+      screen.mockReturnValue(state === 'redrawing' ? null : { ...menu, lines });
+      daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      screen.mockReturnValue({ ...collapsed, lines: collapsed.lines.slice(3) });
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions).toBeUndefined();
+      expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
+    },
+  );
+
+  it('keeps draft tracking and saved prompts when an ordinary message quotes the heading', async () => {
+    const { id } = await setup();
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...collapsed,
+      lines: [menu.lines[0]!, 'Just a message', ...collapsed.lines.slice(3)],
+    });
+    expect(daemon.sessions.codexPrompts.ownerInput(id, 'a')).toBe(false);
+    expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
+    vi.mocked(daemon.host.liveScreen).mockReturnValue(menu);
+    expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
+  });
+
   it('refuses a click after the owner already selected in the terminal', async () => {
     const { terminal, ask, shown, choose } = await setup();
     vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');

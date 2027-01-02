@@ -18,6 +18,7 @@ interface Run {
   skipped: Set<string>;
   opening: boolean;
   navigatingFrom?: number | 'prompt';
+  editing?: string;
   input: number;
 }
 
@@ -115,6 +116,14 @@ export class CodexPrompts {
 
   private focus(run: Run, screen = this.options.host.liveScreen(run.terminal)) {
     const focus = codexFocus(screen);
+    if (focus && !run.questions.length) {
+      run.reader.read();
+      if (
+        run.reader.caughtUp &&
+        !run.reader.pending.some((q) => !run.skipped.has(run.prefix + q.id))
+      )
+        return null;
+    }
     if (run.navigatingFrom !== undefined) {
       if (
         !focus ||
@@ -132,6 +141,7 @@ export class CodexPrompts {
     const focus = this.focus(run, screen);
     if (!focus || focus === 'unknown') return null;
     const menu = codexMenu(screen, run.questions);
+    if (menu && run.editing && run.questions[menu.index]?.id === run.editing) return null;
     if (focus !== 'prompt' && (focus.count !== run.questions.length || menu?.index !== focus.index))
       return null;
     return menu;
@@ -195,7 +205,22 @@ export class CodexPrompts {
     const run = this.runs.get(id);
     if (!run) return false;
     run.input++;
-    const focus = this.focus(run);
+    const screen = this.options.host.liveScreen(run.terminal);
+    const focus = this.focus(run, screen);
+    if (data === '\x1d' && focus !== 'prompt' && (focus || !screen)) {
+      const session = this.options.session(id);
+      if (!session) return true;
+      run.reader.read();
+      this.update(session, run);
+      const position = typeof focus === 'object' && focus ? focus : { index: 0, count: 1 };
+      const question = run.questions[position.index];
+      // Skip removes a question locally. Codex writes no reply to the transcript.
+      if (question && run.questions.length === position.count) {
+        run.skipped.add(question.id);
+        this.update(session, run);
+      }
+      return true;
+    }
     if (!focus) return false;
     if (focus === 'unknown') return true;
     if (data === '\x1b[1;2D' || data === '\x1b[1;2C') {
@@ -206,14 +231,9 @@ export class CodexPrompts {
     }
     if (focus === 'prompt') return false;
     const session = this.options.session(id);
-    if (session && data === '\x1d') {
-      run.reader.read();
-      this.update(session, run);
-    }
     const q = run.questions[focus.index];
     if (!q || run.questions.length !== focus.count) return true;
-    // Skip removes a question locally. Codex writes no reply to the transcript.
-    if (data === '\x1d') run.skipped.add(q.id);
+    if (data === String(q.options.length + 1) && q.options.length) run.editing = q.id;
     else if (
       this.menu(run) &&
       (data === '\r' || (/^[1-9]$/.test(data) && Number(data) <= q.options.length))
