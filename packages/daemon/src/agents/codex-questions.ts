@@ -58,8 +58,8 @@ export class CodexQuestions {
     return this.current;
   }
 
-  /** Reads a bounded part of the transcript. Call again to follow appends or retry a failed read. */
-  read(): void {
+  /** Retry for new data or errors. onGroup sees pending IDs before replies in the same block. */
+  read(onGroup?: () => void): void {
     const wasCurrent = this.current;
     this.current = false;
     try {
@@ -85,7 +85,7 @@ export class CodexQuestions {
       if (!block) return;
       const after = statSync(this.file, { bigint: true });
       if (after.dev !== stat.dev || after.ino !== stat.ino || after.size < stat.size) return;
-      this.advance(block.start, block.bytes);
+      this.advance(block.start, block.bytes, onGroup);
       this.current =
         this.searchEnd === undefined && this.offset === Number(after.size) && !this.skipping;
     } catch {
@@ -119,7 +119,7 @@ export class CodexQuestions {
     return { start, bytes: part.bytes.subarray(this.suffix.length) };
   }
 
-  private advance(start: number, bytes: Buffer): void {
+  private advance(start: number, bytes: Buffer, onGroup?: () => void): void {
     let first = 0;
     // On resume, find the launch boundary from the end before publishing any questions.
     if (this.searchEnd !== undefined && start > 0) {
@@ -133,7 +133,11 @@ export class CodexQuestions {
     this.searchEnd = undefined;
     let newline: number;
     while ((newline = bytes.indexOf(10, first)) >= 0) {
-      if (!this.skipping) this.consume(bytes.subarray(first, newline));
+      if (!this.skipping) {
+        const before = this.open.size;
+        this.consume(bytes.subarray(first, newline));
+        if (this.open.size > before) onGroup?.();
+      }
       this.skipping = false;
       first = newline + 1;
     }

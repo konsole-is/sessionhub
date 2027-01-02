@@ -21,7 +21,7 @@ interface Run {
   queue: PendingQuestion[];
   sent: Set<string>;
   skipped: Set<string>;
-  deferredSkips: { index: number; count: number; at: number; output: number }[];
+  deferred: { index: number; count: number; at: number; skip: boolean }[];
   nextPosition?: { index: number; count: number; output: number };
   closedAtOutput?: number;
   opening: boolean;
@@ -40,6 +40,17 @@ interface Options {
   available(id: string, terminal: string): boolean;
   changed(id: string): void;
   alert(alert: SessionAlert): void;
+}
+
+function selectsChoice(screen: LiveScreen | null, data: string) {
+  if (!screen) return false;
+  const row = screen.inverse.findLast((i) => screen.lines[i]?.startsWith('  › '));
+  if (row === undefined) return false;
+  const selected = screen.lines[row]?.match(/^ {2}› (\d+)\. /)?.[1];
+  const number = data === '\r' || data === KITTY_ENTER ? selected : data;
+  if (!number || !/^[1-9]$/.test(number)) return false;
+  const other = screen.lines.findLast((line) => /^ {2}(› | {2})\d+\. Other$/.test(line));
+  return !!other && Number(number) < Number.parseInt(other.slice(4), 10);
 }
 
 /** Questions belong to the live Codex terminal, independently of whether a turn has stopped. */
@@ -84,7 +95,7 @@ export class CodexPrompts {
         queue: [],
         sent: new Set(),
         skipped: new Set(),
-        deferredSkips: [],
+        deferred: [],
         editing: new Set(),
         drafts: new DraftTracker(),
         opening: false,
@@ -103,7 +114,7 @@ export class CodexPrompts {
     if (!run || !this.current(session, run)) return;
     run.reader.read();
     run.reader.interrupt(turn);
-    run.deferredSkips = [];
+    run.deferred = [];
     delete run.nextPosition;
     run.input++;
     this.update(session, run);
@@ -133,7 +144,7 @@ export class CodexPrompts {
         if (session && run.questions.length) this.options.changed(id);
         continue;
       }
-      run.reader.read();
+      this.read(run);
       this.update(session, run);
       if (run.waitingForPrompt && !this.blocksInput(id)) {
         delete run.waitingForPrompt;
@@ -173,13 +184,36 @@ export class CodexPrompts {
 
   private menu(run: Run) {
     const screen = this.options.host.liveScreen(run.terminal);
-    if (screen === 'redrawing' || run.deferredSkips.length) return null;
+    if (screen === 'redrawing' || run.deferred.length) return null;
     const focus = this.focus(run, screen);
     if (!focus || focus === 'unknown') return null;
     const menu = codexMenu(screen, run.queue);
     if (menu && run.editing.has(run.queue[menu.index]!.id)) return null;
     if (focus !== 'prompt' && menu?.index !== focus.index) return null;
     return menu;
+  }
+
+  private read(run: Run) {
+    if (!run.deferred.length) return run.reader.read();
+    const match = () => {
+      const queue = run.reader.pending.filter((q) => {
+        const id = run.prefix + q.id;
+        return !run.sent.has(id) && !run.skipped.has(id);
+      });
+      while (run.deferred.length) {
+        const { count, index, at, skip } = run.deferred[0]!;
+        if (queue.some((q, i) => i < count && q.at > at)) {
+          run.deferred.shift();
+          continue;
+        }
+        if (queue.length < count) break;
+        run.deferred.shift();
+        const [question] = queue.splice(index, 1);
+        if (question) (skip ? run.skipped : run.sent).add(run.prefix + question.id);
+      }
+    };
+    match();
+    run.reader.read(match);
   }
 
   private update(session: Session, run: Run) {
@@ -203,21 +237,6 @@ export class CodexPrompts {
     }
     // Codex advances the menu before the transcript confirms the answer.
     run.queue = questions.filter((q) => q.status !== 'sending');
-    while (run.deferredSkips.length && run.reader.caughtUp) {
-      const { count, index, at } = run.deferredSkips[0]!;
-      if (run.queue.some((q, i) => i < count && q.at > at)) {
-        run.deferredSkips.shift();
-        continue;
-      }
-      if (run.queue.length < count) break;
-      run.deferredSkips.shift();
-      this.advance(run, index);
-      const [skipped] = run.queue.splice(index, 1);
-      if (skipped) {
-        run.skipped.add(skipped.id);
-        questions.splice(questions.indexOf(skipped), 1);
-      }
-    }
     run.questions = questions;
     for (const q of previous) {
       if (run.queue.some((next) => next.id === q.id)) continue;
@@ -265,7 +284,8 @@ export class CodexPrompts {
     if (source === 'owner') {
       if (run.closedAtOutput === this.options.host.outputEnd(run.terminal)) return false;
       if (run.navigating && !run.ownerQuestion) return false;
-      const menu = screen !== 'redrawing' && codexFocus(screen);
+      if (screen === 'redrawing') return !!run.ownerQuestion || !!run.nextPosition;
+      const menu = codexFocus(screen);
       return !!menu && menu !== 'prompt';
     }
     const focus = screen === 'redrawing' ? 'unknown' : this.focus(run, screen);
@@ -316,19 +336,22 @@ export class CodexPrompts {
       data === '\x1b[1;2D' ||
       (position && typeof position === 'object' && position.count !== run.queue.length)
     ) {
-      run.reader.read();
+      this.read(run);
       this.update(session, run);
     }
     let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
     if (!run.navigating && position && typeof position === 'object') {
       if (position.index < 0 || position.index >= position.count) return true;
-      if (data === '\x1d' && (position.index >= run.queue.length || run.deferredSkips.length)) {
-        const previous = run.deferredSkips.at(-1);
-        const sameFrame = previous?.output === output;
-        const count = sameFrame ? previous.count - 1 : position.count;
-        const index = sameFrame ? Math.min(previous.index, count - 1) : position.index;
-        if (count > 0) run.deferredSkips.push({ index, count, at: Date.now(), output });
-        if (count === 1) run.closedAtOutput = output;
+      if (
+        (position.index >= run.queue.length || run.deferred.length) &&
+        (data === '\x1d' || selectsChoice(screen, data))
+      ) {
+        const { index, count } = position;
+        run.deferred.push({ index, count, at: Date.now(), skip: data === '\x1d' });
+        if (count === 1) {
+          delete run.nextPosition;
+          run.closedAtOutput = output;
+        } else this.moveTo(run, undefined, Math.min(index, count - 2), count - 1);
         return true;
       }
       focus = { index: position.index, count: Math.max(position.count, run.queue.length) };
@@ -370,7 +393,7 @@ export class CodexPrompts {
       return true;
     }
     if (focus === 'prompt') return false;
-    if (run.deferredSkips.length) return true;
+    if (run.deferred.length) return true;
     const q = run.queue[focus.index];
     if (!q) return true;
     let submitted = false;
@@ -427,7 +450,7 @@ export class CodexPrompts {
           !this.options.available(id, terminal)
         )
           return false;
-        run.reader.read();
+        this.read(run);
         const pending = run.reader.pending.filter((q) => !run.skipped.has(run.prefix + q.id));
         if (
           !run.reader.caughtUp ||

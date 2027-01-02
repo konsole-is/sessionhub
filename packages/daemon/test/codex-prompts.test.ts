@@ -917,9 +917,13 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(shown().pendingQuestions).toBeUndefined();
   });
 
-  it.each(['skip', 'fold', 'answer'])(
-    'keeps draft text separate from a waiting message after %s',
-    async (action) => {
+  it.each(
+    ['skip', 'fold', 'answer'].flatMap((action) =>
+      ['visible', 'redrawing'].map((frame) => ({ action, frame })),
+    ),
+  )(
+    'keeps draft text separate from a waiting message after $action while $frame',
+    async ({ action, frame }) => {
       const { id, terminal, ask, reply } = await setup();
       daemon.sessions.setInbox(id, null);
       const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
@@ -937,7 +941,9 @@ describe('pending Codex questions', manyGitCommands, () => {
         waitTimeout,
       );
       const key = action === 'skip' ? '\x1d' : action === 'fold' ? '\x1b[1;2C' : '2';
+      if (frame === 'redrawing') screen.mockReturnValue('redrawing');
       daemon.sessions.ownerTypes(terminal.id, key);
+      expect(write).toHaveBeenLastCalledWith(terminal.id, key);
       daemon.sessions.ownerTypes(terminal.id, 'private draft');
       if (action === 'answer') reply();
       screen.mockReturnValue(action === 'fold' ? collapsed : null);
@@ -950,6 +956,31 @@ describe('pending Codex questions', manyGitCommands, () => {
         '\r',
         'private draft',
       ]);
+    },
+  );
+
+  it.each(['before skip', 'after skip', 'with reply'])(
+    'matches a choice made before the first transcript record arrives (%s)',
+    async (timing) => {
+      const { id, terminal, ask, reply, shown } = await setup();
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+        ...menu,
+        lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+      });
+      vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      const timestamp = new Date().toISOString();
+      const batch = () => ask('a', [question, question], 't', timestamp);
+      daemon.sessions.ownerTypes(terminal.id, '1');
+      if (timing !== 'after skip') batch();
+      if (timing === 'with reply') reply();
+      screen.mockReturnValue(menu);
+      daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      if (timing === 'after skip') batch();
+      if (timing !== 'with reply') reply();
+      screen.mockReturnValue(null);
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions).toBeUndefined();
+      expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
     },
   );
 });
