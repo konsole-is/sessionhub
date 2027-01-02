@@ -3394,7 +3394,9 @@ export class SessionService {
       return !!this.geminiDeliveryStatus(session.id);
     const command = this.launchOf(session.id)?.command ?? this.agentConfig(session.agent)?.command;
     if (!command) return true;
-    return !profileCommands(command)?.some(({ program, args }) => {
+    const commands = profileCommands(command);
+    if (!commands?.length) return false;
+    return !commands.some(({ program, args }) => {
       const options = claudeArguments(program, args);
       if (!options) return false;
       for (const arg of options) {

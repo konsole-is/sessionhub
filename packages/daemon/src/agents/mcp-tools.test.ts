@@ -3894,6 +3894,7 @@ describe('project design across sessions', () => {
     ['Claude print mode', 'delegated', false, true, 'claude -p "Check the plan"'],
     ['a Claude profile', 'delegated', false, true, 'env FOO=1 claude --model opus --print'],
     ['one-shot Claude via npx', 'delegated', false, true, 'npx @anthropic-ai/claude-code -p'],
+    ['Claude after eval', 'delegated', false, true, 'eval "$(mise activate bash)" && claude -p'],
   ] as const)(
     'rejects a delegated wait for %s',
     async (_cause, decisionMode, outside, hooksSeen, command?: string) => {
