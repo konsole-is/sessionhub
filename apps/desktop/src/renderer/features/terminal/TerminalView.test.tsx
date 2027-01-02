@@ -19,7 +19,7 @@ import { keys } from '../../api/queries.ts';
 import { Dialog } from '../../components/Dialog.tsx';
 import { FocusZonesProvider, useZoneRegistry } from '../../keys/FocusZones.tsx';
 import { installBridge } from '../../test/bridge.ts';
-import { session } from '../../test/fixtures.ts';
+import { pendingQuestion, session } from '../../test/fixtures.ts';
 import { artifact } from '../../stories/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { reviewView } from '../../test/reviews.ts';
@@ -737,6 +737,70 @@ describe('TerminalView sizes', () => {
 describe('TerminalView side column', () => {
   const phasesRegion = () => screen.findByRole('region', { name: 'Phases' });
   const sideTab = (name: RegExp) => screen.findByRole('tab', { name });
+
+  it('shows a new question without moving focus and follows its live menu state', async () => {
+    const { client, request } = setup(0, undefined, twoPhases);
+    await phasesRegion();
+    const agent = visibleTextarea(agentRegion());
+    act(() => agent.focus());
+    const update = (status: 'ready' | 'terminal' | 'sending') =>
+      act(() => {
+        client.setQueryData(keys.overview('s1'), {
+          ...withPhases(twoPhases)['overview.get'](),
+          session: session({ state: 'working', pendingQuestions: [pendingQuestion({ status })] }),
+        });
+      });
+    update('terminal');
+    expect(await screen.findByText('Which servers?')).toBeVisible();
+    expect(agent).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Shared' })).toBeNull();
+    update('ready');
+    expect(await screen.findByRole('button', { name: 'Shared' })).toBeVisible();
+    update('sending');
+    expect(await screen.findByText(/waiting.*confirm/i)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Shared' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: 'Answer in terminal' }));
+    expect(agent).toHaveFocus();
+    expect(request).not.toHaveBeenCalledWith('terminals.write', expect.anything());
+  });
+
+  it('opens the agent terminal from Overview for a free-text answer without sending input', async () => {
+    const current = session({
+      agent: 'codex',
+      state: 'working',
+      pendingQuestions: [pendingQuestion({ options: [], status: 'terminal' })],
+    });
+    const { request } = installBridge({
+      'overview.get': () => ({ ...withPhases([])['overview.get'](), session: current }),
+      'terminals.list': () => [terminal({}), shell(1)],
+      'terminals.attach': () => ({ buffer: '', end: 0 }),
+      'terminals.detach': () => null,
+      'terminals.resize': () => null,
+    });
+    function Workspace() {
+      const [overview, setOverview] = useState(true);
+      return (
+        <TerminalView
+          session={current}
+          connectionEpoch={1}
+          placement={[]}
+          onPlacement={vi.fn()}
+          side={null}
+          onSide={vi.fn()}
+          onOpenThreads={vi.fn()}
+          autoFocusAgent={false}
+          {...(overview && {
+            overviewPanel: { onShowSession: vi.fn(), onShowTerminal: () => setOverview(false) },
+          })}
+        />
+      );
+    }
+    renderWithQueries(<Workspace />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Answer in terminal' }));
+    expect(visibleTextarea(agentRegion())).toHaveFocus();
+    expect(request).not.toHaveBeenCalledWith('terminals.write', expect.anything());
+    expect(request).not.toHaveBeenCalledWith('sessions.choose', expect.anything());
+  });
 
   it('shows the phases, and no tab for shells, when the session has phases and no shells', async () => {
     setup(0, undefined, twoPhases);

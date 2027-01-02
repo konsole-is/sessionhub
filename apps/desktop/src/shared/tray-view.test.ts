@@ -15,6 +15,25 @@ const session = (over: Partial<Session>): Session =>
 const done = { at: 1, clearedAt: null } as Session['done'];
 
 describe('trayView', () => {
+  it('counts a session with questions once for attention and keeps its working count', () => {
+    const question = {
+      id: 'q1',
+      groupId: 'g',
+      title: 'Ready?',
+      options: [],
+      at: 1,
+      status: 'terminal' as const,
+    };
+    const pendingQuestions = [question, { ...question, id: 'q2' }];
+    const view = trayView([
+      session({ id: 'busy' }),
+      session({ id: 'asking', pendingQuestions }),
+      session({ state: 'needs_you', pendingQuestions }),
+    ]);
+    expect(view.summary).toBe('2 need you, 2 working');
+    expect(view.rows.map(({ id }) => id).slice(0, 2)).toContain('asking');
+  });
+
   it('puts the sessions that need the user first, then by state', () => {
     const view = trayView([
       session({ id: 'idle', state: 'idle' }),

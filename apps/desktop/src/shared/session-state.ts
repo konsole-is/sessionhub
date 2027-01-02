@@ -7,14 +7,27 @@ export function isLive(session: Pick<Session, 'state'>): boolean {
   return session.state !== 'ended' && session.state !== 'archived';
 }
 
+/** A session can ask a question while its agent keeps working. */
+export function hasPrompt(session: Pick<Session, 'state' | 'pendingQuestions'>): boolean {
+  return session.state === 'needs_you' || !!session.pendingQuestions?.length;
+}
+
+/** The dot signals an open question even when the status line still says Working. */
+export function dotState(session: Pick<Session, 'state' | 'pendingQuestions'>) {
+  return hasPrompt(session) ? 'needs_you' : session.state;
+}
+
 /**
  * True for a session whose agent said with end_turn that the work is done, and for a review
  * whose pull request merged or closed, while the session is idle or ended. A session that works
  * again, or that waits for the owner, shows its state.
  */
-export function isDone(session: Pick<Session, 'state' | 'done' | 'review'>): boolean {
+export function isDone(
+  session: Pick<Session, 'state' | 'done' | 'review' | 'pendingQuestions'>,
+): boolean {
   return (
     Boolean(session.done || session.review?.ended) &&
+    !session.pendingQuestions?.length &&
     (session.state === 'idle' || session.state === 'ended')
   );
 }

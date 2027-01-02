@@ -176,7 +176,9 @@ export function SessionView({
     minimized &&
     tab === 'terminal' &&
     overview &&
-    (overview.artifactRequest || requestsFor(overview.session, items).length > 0);
+    (overview.artifactRequest ||
+      !!overview.session.pendingQuestions?.length ||
+      requestsFor(overview.session, items).length > 0);
   const tabRow = useRef<HTMLDivElement>(null);
   // The tab row sits above the main column of the workspace, beside the side panel, and over
   // the whole width on the other tabs. It moves as one element, so its state and focus stay.

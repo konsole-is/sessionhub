@@ -1,5 +1,5 @@
 import type { Session, SessionState } from '@sessionhub/protocol';
-import { awaitsClear, isDone, isLive } from './session-state.ts';
+import { awaitsClear, dotState, hasPrompt, isDone, isLive } from './session-state.ts';
 
 /** What the tray icon and its menu show. */
 export interface TrayView {
@@ -24,16 +24,21 @@ export function trayView(sessions: Session[] | null): TrayView {
   if (!sessions) return { waiting: 0, working: 0, summary: 'Connecting…', rows: [], more: 0 };
   const active = sessions
     .filter((session) => isLive(session) && (session.review || !awaitsClear(session)))
-    .sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state));
-  const waiting = active.filter(({ state }) => state === 'needs_you').length;
+    .sort((a, b) => order.indexOf(dotState(a)) - order.indexOf(dotState(b)));
+  const waiting = active.filter(hasPrompt).length;
   const working = active.filter(({ state }) => state === 'working' || state === 'starting').length;
   const parts = [
     waiting > 0 && `${waiting} need${waiting === 1 ? 's' : ''} you`,
     working > 0 && `${working} working`,
   ].filter(Boolean);
   const rows = active.slice(0, MAX_ROWS).map((session) => {
-    const { id, title, state, review } = session;
-    return { id, title, state, ...(isDone(session) && review?.ended && { ended: review.ended }) };
+    const { id, title, review } = session;
+    return {
+      id,
+      title,
+      state: dotState(session),
+      ...(isDone(session) && review?.ended && { ended: review.ended }),
+    };
   });
   return {
     waiting,

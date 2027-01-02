@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Project, Session } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
-import { session } from '../../test/fixtures.ts';
+import { pendingQuestion, session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import type { Start } from '../launcher/starts.ts';
 import { groupSessions } from './grouping.ts';
@@ -323,6 +323,16 @@ describe('Sidebar project menu', () => {
 
 describe('Sidebar projects', () => {
   afterEach(() => localStorage.clear());
+
+  it('shows a question beside the working state and counts it for the project', () => {
+    installBridge();
+    show([{ ...projectSessions[0]!, pendingQuestions: [pendingQuestion()] }], vi.fn(), {
+      projects: [exportProject],
+    });
+    expect(screen.getByText('Working · 1 question · sessionhub')).toBeVisible();
+    expect(screen.getByRole('img', { name: 'Needs you' })).toBeVisible();
+    expect(screen.getByText('1 session · 1 needs you')).toBeVisible();
+  });
 
   it('lists a project session under its project with its repository, and only there', () => {
     installBridge();

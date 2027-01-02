@@ -1,11 +1,25 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { installBridge } from '../../test/bridge.ts';
-import { session } from '../../test/fixtures.ts';
+import { pendingQuestion, session } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { Panel } from './Panel.tsx';
 
 describe('Panel', () => {
+  it('counts a working session with two questions once', async () => {
+    installBridge({
+      'sessions.list': () => [
+        session({
+          state: 'working',
+          pendingQuestions: [pendingQuestion(), pendingQuestion({ id: 'item:1' })],
+        }),
+      ],
+    });
+    renderWithQueries(<Panel />);
+    expect(await screen.findByText('Working · 2 questions')).toBeVisible();
+    expect(screen.getByText('1 need you')).toBeVisible();
+  });
+
   it('lists a grandchild and counts it when it needs the owner', async () => {
     installBridge({
       'sessions.list': () => [

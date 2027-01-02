@@ -4,7 +4,7 @@ import { bridge } from '../../api/bridge.ts';
 import { useSessions } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
-import { isDone, isLive, statusText } from '../../components/sessionState.ts';
+import { dotState, hasPrompt, isDone, isLive, statusText } from '../../components/sessionState.ts';
 import { awaitsClear, groupSessions } from '../sidebar/grouping.ts';
 import { Notifications } from '../alerts/Notifications.tsx';
 import styles from './Panel.module.css';
@@ -28,7 +28,7 @@ export function Panel() {
       ...grouped.reviews.done.filter(isLive),
     ];
   }, [sessions]);
-  const waiting = active.filter((session) => session.state === 'needs_you').length;
+  const waiting = active.filter(hasPrompt).length;
 
   return (
     <div data-section="floating-panel" className={styles.panel}>
@@ -64,7 +64,7 @@ export function Panel() {
         {active.map((session) => (
           <li key={session.id}>
             <button type="button" onClick={() => void bridge().showSession(session.id)}>
-              <StateDot state={session.state} done={isDone(session)} />
+              <StateDot state={dotState(session)} done={isDone(session)} />
               <span className={styles.text}>
                 <span className={styles.title}>{session.title}</span>
                 <span className={styles.meta}>{statusText(session)}</span>

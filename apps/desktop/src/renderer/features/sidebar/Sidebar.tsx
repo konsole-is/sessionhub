@@ -11,7 +11,13 @@ import { Icon } from '../../components/Icon.tsx';
 import { StateDot } from '../../components/StateDot.tsx';
 import { isLive } from '../../../shared/session-state.ts';
 import { menuStep } from '../../components/menuKeys.ts';
-import { isDone, needsYou, statusText } from '../../components/sessionState.ts';
+import {
+  dotState,
+  hasPrompt,
+  isDone,
+  needsYou,
+  statusText,
+} from '../../components/sessionState.ts';
 import { InstallNotice } from '../install/InstallNotice.tsx';
 import { VersionNotice } from '../install/VersionNotice.tsx';
 import type { Start } from '../launcher/starts.ts';
@@ -123,7 +129,7 @@ function SessionLink({
       onClick={onSelect}
       onFocus={(event) => onFocus(event.currentTarget)}
     >
-      <StateDot state={session.state} done={isDone(session)} />
+      <StateDot state={dotState(session)} done={isDone(session)} />
       <span className={styles.text}>
         <span className={styles.title}>{title(session)}</span>
         <span className={styles.meta}>{meta(session, inProject)}</span>
@@ -142,7 +148,7 @@ function projectMeta(group: ProjectGroup, starts: Start[]): { text: string; wait
     ...group.done,
   ].filter(isLive);
   const count = live.length + starts.filter((start) => start.error === null).length;
-  const waiting = live.filter((session) => session.state === 'needs_you').length;
+  const waiting = live.filter(hasPrompt).length;
   const parts = [count === 0 ? 'No sessions' : count === 1 ? '1 session' : `${count} sessions`];
   if (waiting > 0) parts.push(waiting === 1 ? '1 needs you' : `${waiting} need you`);
   return { text: parts.join(' · '), waiting: waiting > 0 };

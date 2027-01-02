@@ -323,6 +323,12 @@ export function TerminalView({
   const notice = useRef<HTMLDivElement>(null);
   useFocusZone(agent && !session.outside ? null : { kind: 'agent' }, notice);
   const agentPane = useRef<TerminalHandle>(null);
+  const focusOnReturn = useRef(false);
+  useEffect(() => {
+    if (overviewPanel || !focusOnReturn.current) return;
+    focusOnReturn.current = false;
+    agentPane.current?.focus();
+  }, [overviewPanel]);
   const [lastJump, setLastJump] = useState<Jump | null>(null);
   const agentBar = useRef<HTMLElement>(null);
   useFocusZone({ kind: 'agentBar' }, agentBar);
@@ -347,9 +353,11 @@ export function TerminalView({
   const current = overview.data?.session;
   const seen = choice?.prompts;
   const requests = useAgentRequests(overview.data, gitItems, seen);
+  const hasQuestions = !!(requests.length || current?.pendingQuestions?.length);
   const prompts = useMemo(() => {
     if (!current) return seen;
     const times = new Map<string, number>();
+    for (const { id, at } of current.pendingQuestions ?? []) times.set('question:' + id, at);
     const kind = current.attentionKind;
     for (const { id, at, review } of requests) {
       if (kind == null || kind === 'question' || review || id === 'review') times.set(id, at);
@@ -384,7 +392,7 @@ export function TerminalView({
   // One tab can show the whole request, and no prompt waits beside it.
   const onlyArtifacts =
     requestedIds.length > 0 &&
-    requests.length === 0 &&
+    !hasQuestions &&
     !prompts?.size &&
     (requestedIds.every((id) => gitIds.has(id)) ||
       requestedIds.every((id) => artifacts.some((a) => a.id === id)));
@@ -844,6 +852,10 @@ export function TerminalView({
               sessionId={session.id}
               onResult={overviewPanel.onResult}
               onShowSession={overviewPanel.onShowSession}
+              onAnswerInTerminal={() => {
+                focusOnReturn.current = true;
+                overviewPanel.onShowTerminal();
+              }}
               onShowArtifact={showArtifact}
               {...(onOpenGit ? { onOpenGit } : {})}
               {...(onOpenFile ? { onOpenFile } : {})}
@@ -868,18 +880,19 @@ export function TerminalView({
           {marked && <SidePreview side={marked} />}
           <SideColumn
             key="panel"
-            hasQuestions={requests.length > 0}
+            hasQuestions={hasQuestions}
             agentRequest={
               !overviewPanel &&
               overview.data &&
               !onlyArtifacts &&
-              (requests.length > 0 || artifactRequest) ? (
+              (hasQuestions || artifactRequest) ? (
                 <AgentRequest
                   overview={overview.data}
                   requests={requests}
                   gitItems={gitItems}
                   onOpenGit={onOpenGit}
                   onOpenFile={onOpenFile}
+                  onAnswerInTerminal={() => agentPane.current?.focus()}
                 />
               ) : null
             }

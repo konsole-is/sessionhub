@@ -25,6 +25,7 @@ interface OverviewProps {
   requests?: ReturnType<typeof useAgentRequests>;
   onResult?: ((loaded: boolean) => void) | undefined;
   onShowSession: (sessionId: string) => void;
+  onAnswerInTerminal?: () => void;
   onShowArtifact?: (id: number) => void;
   onOpenGit?: OpenGit;
   /** Opens a file in the Changes tab at a line. */
@@ -97,6 +98,7 @@ export function Overview({
   requests,
   onResult,
   onShowSession,
+  onAnswerInTerminal,
   onShowArtifact,
   onOpenGit,
   onOpenFile,
@@ -148,6 +150,7 @@ export function Overview({
         gitItems={git?.items}
         onOpenGit={onOpenGit}
         onOpenFile={onOpenFile}
+        onAnswerInTerminal={onAnswerInTerminal}
       />
       {overview.pendingDelivery && (
         <Delivery

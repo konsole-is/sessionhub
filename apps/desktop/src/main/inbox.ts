@@ -14,7 +14,7 @@ import type { Alert } from './alerts.ts';
 export function noticeSource(alert: Alert): NoticeSource {
   if ('projectId' in alert)
     return { kind: 'project', projectId: alert.projectId, item: alert.item };
-  const { sessionId, tab, prompt, advice } = alert;
+  const { sessionId, tab, prompt, questionGroupId, advice } = alert;
   if (alert.review) return { kind: 'review', sessionId, ...alert.review };
   return 'entry' in alert
     ? {
@@ -29,6 +29,7 @@ export function noticeSource(alert: Alert): NoticeSource {
         sessionId,
         ...(tab ? { tab } : {}),
         ...(prompt ? { prompt } : {}),
+        ...(questionGroupId !== undefined ? { questionGroupId } : {}),
         ...(advice ? { advice } : {}),
       };
 }
@@ -82,6 +83,7 @@ function validSource(source: NoticeSource | undefined): boolean {
   if (typeof source?.sessionId !== 'string') return false;
   return (
     (source.kind === 'session' &&
+      (source.questionGroupId === undefined || typeof source.questionGroupId === 'string') &&
       (source.tab === undefined || source.tab === 'reviews' || source.tab === 'changes')) ||
     (source.kind === 'review' &&
       Array.isArray(source.comments) &&
@@ -207,22 +209,21 @@ export class Inbox {
     this.save(this.items.map((n) => (chosen.has(n.id) ? { ...n, read } : n)));
   }
 
-  /**
-   * Marks the prompts of agents as read once their session no longer needs the owner, such as
-   * after an answer in the terminal.
-   */
-  async syncPrompts(read: () => Promise<Array<Pick<Session, 'id' | 'state'>>>) {
+  /** A question group stays unread until its last question clears or the owner reads it. */
+  async syncPrompts(
+    read: () => Promise<Array<Pick<Session, 'id' | 'state' | 'pendingQuestions'>>>,
+  ) {
     const before = new Set(
       this.items.flatMap((notice) => (!notice.read && isPrompt(notice) ? notice.id : [])),
     );
     if (!before.size) return;
-    const waiting = new Set(
-      (await read()).flatMap(({ id, state }) => (state === 'needs_you' ? id : [])),
-    );
-    const over = this.items.filter(
-      ({ id, source, read: isRead }) =>
-        !isRead && source.kind === 'session' && before.has(id) && !waiting.has(source.sessionId),
-    );
+    const sessions = new Map((await read()).map((session) => [session.id, session]));
+    const over = this.items.filter(({ id, source, read }) => {
+      if (read || source.kind !== 'session' || !before.has(id)) return false;
+      const session = sessions.get(source.sessionId);
+      if (source.questionGroupId === undefined) return session?.state !== 'needs_you';
+      return !session?.pendingQuestions?.some((q) => q.groupId === source.questionGroupId);
+    });
     if (over.length)
       this.mark(
         over.map(({ id }) => id),
