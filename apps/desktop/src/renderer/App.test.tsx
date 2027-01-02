@@ -2267,6 +2267,17 @@ describe('App focus zones', () => {
     expect(zoneRing()[0]).toContainElement(document.activeElement as HTMLElement);
   });
 
+  it('keeps the zone ring hidden when the window regains focus', async () => {
+    setup(twoSessions, liveTerminals());
+    const agent = await agentTextarea();
+    await userEvent.setup().keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(zoneRing()).toHaveLength(1);
+    fireEvent.blur(window);
+    act(() => agent.focus());
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+  });
+
   it('marks only the zone that the keyboard moves focus to', async () => {
     setup(twoSessions, liveTerminals(1));
     const agent = await agentTextarea();

@@ -177,7 +177,7 @@ export function useZoneRegistry(): ZoneRegistry {
     const onKeyDown = () => {
       keyboard = true;
     };
-    const onPointerDown = () => {
+    const hideRing = () => {
       keyboard = false;
       mark(null);
     };
@@ -195,15 +195,17 @@ export function useZoneRegistry(): ZoneRegistry {
       mark(find(event.relatedTarget as Element | null));
     };
     window.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('pointerdown', hideRing, true);
+    window.addEventListener('blur', hideRing);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('pointerdown', hideRing, true);
+      window.removeEventListener('blur', hideRing);
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
-      mark(null);
+      hideRing();
     };
   }, [registry]);
 
