@@ -6,7 +6,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'reac
 import { bridge, request } from '../../api/bridge.ts';
 import { afterDialogs, dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import type { Zone } from '../../keys/focus-map.ts';
-import { useFocusZone } from '../../keys/FocusZones.tsx';
+import { ignoreFocusKey, useFocusZone } from '../../keys/FocusZones.tsx';
 import { hasLinkKey, LINK_KEY, platform } from '../../platform.ts';
 import { isInOpenPopup, isTextField } from '../../shortcuts.ts';
 import { token } from '../../styles/tokens.ts';
@@ -467,6 +467,7 @@ export function TerminalPane({
     };
     element.addEventListener('paste', onPaste, true);
     const userInput = (event: KeyboardEvent | WheelEvent) => {
+      if (event instanceof KeyboardEvent) ignoreFocusKey(event);
       stopJump();
       // At the top xterm cannot move, so another attempt emits no scroll event.
       if (!pages.current || term.buffer.active.viewportY || term.modes.mouseTrackingMode !== 'none')

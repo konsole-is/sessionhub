@@ -50,6 +50,7 @@ import {
   FocusZonesProvider,
   claimMove,
   focusMainScrollerWhenReady,
+  ignoreFocusKey,
   useFocusZone,
   useZoneRegistry,
   type ZoneRegistry,
@@ -685,6 +686,7 @@ export function App({
         appShortcut({ ...input, shiftKey: binding.shift }, shortcutMap) === 'switchPanel';
       // The key never reaches the terminal, its repeats while it is held included.
       if (!backwards && isTalkKey(input, shortcutMap)) {
+        ignoreFocusKey(event);
         event.preventDefault();
         event.stopPropagation();
         if (view !== 'session' || !selected) return;

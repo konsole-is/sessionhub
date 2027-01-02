@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, type RefObject } from 'react';
 import { Icon } from '../../components/Icon.tsx';
+import { ignoreFocusKey } from '../../keys/FocusZones.tsx';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { MicButton } from './MicButton.tsx';
 import { isTalkKey } from './push-to-talk.ts';
@@ -39,6 +40,7 @@ function DraftControls({
     if (!input) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!isTalkKey(event, map)) return;
+      ignoreFocusKey(event);
       event.preventDefault();
       event.stopPropagation();
       if (!disabled) talk({ kind: 'keydown', repeat: event.repeat }, insert);
@@ -58,6 +60,7 @@ function DraftControls({
     const composer = field.current?.closest<HTMLElement>('[data-composer]');
     const escape = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.isComposing) {
+        ignoreFocusKey(event);
         event.preventDefault();
         event.stopPropagation();
         cancel(insert);
