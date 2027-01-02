@@ -17,6 +17,7 @@ interface Run {
   sent: Set<string>;
   skipped: Set<string>;
   opening: boolean;
+  waitingForPrompt?: boolean;
   navigating?: boolean;
   ownerQuestion?: string;
   editing?: string;
@@ -118,6 +119,10 @@ export class CodexPrompts {
       }
       run.reader.read();
       this.update(session, run);
+      if (run.waitingForPrompt && !this.blocksInput(id)) {
+        delete run.waitingForPrompt;
+        this.options.changed(id);
+      }
     }
   }
 
@@ -201,9 +206,10 @@ export class CodexPrompts {
   blocksInput(id: string) {
     const run = this.runs.get(id);
     if (!run) return false;
-    if (run.opening) return true;
     const focus = this.focus(run);
-    return focus !== 'prompt' && (!!focus || !!run.questions.length);
+    const blocked = run.opening || (focus !== 'prompt' && (!!focus || !!run.questions.length));
+    if (blocked) run.waitingForPrompt = true;
+    return blocked;
   }
 
   /** True when the owner typed into the question menu rather than the main input box. */
@@ -211,6 +217,11 @@ export class CodexPrompts {
     const run = this.runs.get(id);
     if (!run) return false;
     run.input++;
+    const session = this.options.session(id);
+    if (data === '\x1d' && session) {
+      run.reader.read();
+      this.update(session, run);
+    }
     const screen = this.options.host.liveScreen(run.terminal);
     let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
     // The terminal takes keys in order, even when it has not drawn the new selection yet.
@@ -219,11 +230,7 @@ export class CodexPrompts {
       const index = run.questions.findIndex((q) => q.id === run.ownerQuestion);
       if (index >= 0) focus = { index, count: run.questions.length };
     }
-    if (data === '\x1d' && focus !== 'prompt' && (focus || !screen)) {
-      const session = this.options.session(id);
-      if (!session) return true;
-      run.reader.read();
-      this.update(session, run);
+    if (data === '\x1d' && session && focus !== 'prompt' && (focus || !screen)) {
       const position = typeof focus === 'object' && focus ? focus : { index: 0, count: 1 };
       const question = run.questions[position.index];
       // Skip removes a question locally. Codex writes no reply to the transcript.
@@ -254,7 +261,6 @@ export class CodexPrompts {
       return true;
     }
     if (focus === 'prompt') return false;
-    const session = this.options.session(id);
     const q = run.questions[focus.index];
     if (!q || run.questions.length !== focus.count) return true;
     if (q.options.length && (data === '\r' || /^[1-9]$/.test(data))) {

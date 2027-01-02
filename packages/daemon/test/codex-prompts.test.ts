@@ -354,6 +354,56 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
   });
 
+  it('matches a skip when Codex has added a question since the last poll', async () => {
+    const { terminal, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    ask('b', [{ title: 'Next?' }]);
+    screen.mockReturnValue({
+      ...menu,
+      lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+    });
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['Next?']);
+  });
+
+  it('releases waiting input when the owner folds a free-text question', async () => {
+    const { id, terminal, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...menu,
+      lines: [...menu.lines.slice(0, 4), '  › ', menu.lines.at(-1)!],
+      inverse: [],
+    });
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [{ title: 'Pick one' }]);
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.setInbox(id, null);
+    const blocked = vi.spyOn(daemon.sessions.codexPrompts, 'blocksInput');
+    const controller = new AbortController();
+    const sent = daemon.sessions.deliverToAgent(id, 'queued comment', {
+      label: { from: 'sessionhub', purpose: 'test' },
+      signal: controller.signal,
+    });
+    try {
+      await vi.waitFor(() => expect(blocked.mock.calls.length).toBeGreaterThan(1), waitTimeout);
+      expect(write).not.toHaveBeenCalled();
+      daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2C');
+      screen.mockReturnValue(collapsed);
+      daemon.sessions.codexPrompts.poll();
+      await vi.waitFor(
+        () => expect(write.mock.calls.some(([, s]) => s.includes('queued comment'))).toBe(true),
+        waitTimeout,
+      );
+      expect(await sent).toBe(true);
+      expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+    } finally {
+      controller.abort();
+    }
+  });
+
   it('retains the active question of a batch for a skip during redraw', async () => {
     const { terminal, ask, shown } = await setup();
     vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
