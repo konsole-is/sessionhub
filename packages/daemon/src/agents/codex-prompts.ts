@@ -25,7 +25,7 @@ interface Run {
   waitingForPrompt?: boolean;
   navigating?: boolean;
   ownerQuestion?: string;
-  otherSelected?: string;
+  selection?: { id: string; index: number; movedAtOutput?: number };
   editing: Set<string>;
   drafts: DraftTracker;
   input: number;
@@ -148,12 +148,16 @@ export class CodexPrompts {
     delete run.navigating;
     if (active) run.ownerQuestion = active;
     else delete run.ownerQuestion;
-    if (question && screen) {
+    if (
+      question &&
+      screen &&
+      (run.selection?.id !== question.id ||
+        run.selection.movedAtOutput !== this.options.host.outputEnd(run.terminal))
+    ) {
       const selected = screen.inverse.findLast((i) => screen.lines[i]?.startsWith('  › '));
       if (selected !== undefined) {
-        if (screen.lines[selected] === '  › ' + (question.options.length + 1) + '. Other')
-          run.otherSelected = question.id;
-        else delete run.otherSelected;
+        const label = screen.lines[selected]?.match(/^ {2}› (\d+)\. /);
+        if (label) run.selection = { id: question.id, index: Number(label[1]) - 1 };
       }
     }
     return focus;
@@ -199,6 +203,7 @@ export class CodexPrompts {
       }
       if (run.queue.length < count) break;
       run.deferredSkips.shift();
+      this.advance(run, index);
       const [skipped] = run.queue.splice(index, 1);
       if (skipped) {
         run.skipped.add(skipped.id);
@@ -287,28 +292,22 @@ export class CodexPrompts {
       run.reader.read();
       this.update(session, run);
     }
-    if (
-      !run.navigating &&
-      position &&
-      typeof position === 'object' &&
-      position.count !== run.queue.length
-    ) {
-      if (
-        data === '\x1d' &&
-        position.index >= 0 &&
-        position.index < position.count &&
-        position.count > run.queue.length
-      ) {
+    let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
+    if (!run.navigating && position && typeof position === 'object') {
+      if (position.index < 0 || position.index >= position.count) return true;
+      if (position.count > run.queue.length) {
+        if (data !== '\x1d') return true;
         const previous = run.deferredSkips.at(-1);
         const sameFrame = previous?.output === output;
         const count = sameFrame ? previous.count - 1 : position.count;
         const index = sameFrame ? Math.min(previous.index, count - 1) : position.index;
         if (count > 0) run.deferredSkips.push({ index, count, at: Date.now(), output });
         if (count === 1) run.closedAtOutput = output;
+        return true;
       }
-      return true;
+      if (position.count < run.queue.length)
+        focus = { index: position.index, count: run.queue.length };
     }
-    let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
     // The terminal takes keys in order, even when it has not drawn the new selection yet.
     if (run.navigating && !run.ownerQuestion) focus = 'prompt';
     if ((!screen || focus === 'unknown') && run.ownerQuestion) {
@@ -326,6 +325,7 @@ export class CodexPrompts {
       }
       return true;
     }
+    if (!focus && !screen && run.queue.length && data === '\x1b[1;2D') focus = 'prompt';
     if (!focus) return !screen && !!run.questions.length && run.opening;
     if (focus === 'unknown') return true;
     if (data === '\x1b[1;2D' || data === '\x1b[1;2C') {
@@ -347,11 +347,16 @@ export class CodexPrompts {
     let submitted = false;
     if (!q.options.length || run.editing.has(q.id)) {
       submitted = run.drafts.typed(q.id, data);
+    } else if (data === '\x1b[A' || data === '\x1b[B') {
+      const current = run.selection?.id === q.id ? run.selection.index : 0;
+      const count = q.options.length + 1;
+      const index = (current + (data === '\x1b[A' ? -1 : 1) + count) % count;
+      run.selection = { id: q.id, index, movedAtOutput: output };
     } else if (/^[1-9]$/.test(data)) {
       submitted = Number(data) <= q.options.length;
       if (Number(data) === q.options.length + 1) run.editing.add(q.id);
     } else if (data === '\r' || data === KITTY_ENTER) {
-      submitted = run.otherSelected !== q.id;
+      submitted = run.selection?.id !== q.id || run.selection.index !== q.options.length;
       if (!submitted) run.editing.add(q.id);
     }
     if (submitted) {

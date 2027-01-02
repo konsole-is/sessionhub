@@ -752,19 +752,85 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(daemon.sessions.takesMessage(id, 'review')).toBe(false);
   });
 
-  it('applies consecutive skips to a batch before its record and next frame arrive', async () => {
+  it.each(['between', 'after'])(
+    'matches consecutive skips when the record arrives %s those keys',
+    async (when) => {
+      const { terminal, ask, shown } = await setup();
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+        ...menu,
+        lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+      });
+      vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      const timestamp = new Date().toISOString();
+      daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      if (when === 'between') ask('a', [question, question], 't', timestamp);
+      daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      screen.mockReturnValue(null);
+      if (when === 'after') ask('a', [question, question], 't', timestamp);
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions).toBeUndefined();
+    },
+  );
+
+  it('skips the visible question if another record arrives ahead of the redraw', async () => {
+    const { terminal, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const first = shown().pendingQuestions![0]!.id;
+    ask('b');
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toHaveLength(1);
+    expect(shown().pendingQuestions![0]?.id).not.toBe(first);
+  });
+
+  it('keeps focus on Other when Down and Enter arrive before the next frame', async () => {
     const { terminal, ask, shown } = await setup();
     const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
       ...menu,
-      lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+      lines: [
+        menu.lines[0]!,
+        '  1 of 2',
+        '  Pick one',
+        '',
+        '    1. A',
+        '  › 2. B',
+        '    3. Other',
+        menu.lines.at(-1)!,
+      ],
+      inverse: [5],
     });
-    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
-    const timestamp = new Date().toISOString();
-    daemon.sessions.ownerTypes(terminal.id, '\x1d');
-    daemon.sessions.ownerTypes(terminal.id, '\x1d');
-    screen.mockReturnValue(null);
-    ask('a', [question, question], 't', timestamp);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [question, { title: 'What next?' }]);
     daemon.sessions.codexPrompts.poll();
-    expect(shown().pendingQuestions).toBeUndefined();
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[B');
+    daemon.sessions.ownerTypes(terminal.id, '\r');
+    await vi.waitFor(() => expect(write).toHaveBeenCalledWith(terminal.id, '\r'), waitTimeout);
+    screen.mockReturnValue({
+      ...menu,
+      lines: [menu.lines[0]!, '  1 of 2', '  Pick one', '', '  › ', menu.lines.at(-1)!],
+      inverse: [],
+    });
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    await vi.waitFor(() => expect(write).toHaveBeenCalledWith(terminal.id, '\x1d'), waitTimeout);
+    expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['What next?']);
+  });
+
+  it('keeps rapid keyboard answers out of the draft while the folded queue redraws', async () => {
+    const { id, terminal, ask, reply } = await setup();
+    daemon.sessions.setInbox(id, null);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(collapsed);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    screen.mockReturnValue('redrawing');
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2D');
+    daemon.sessions.ownerTypes(terminal.id, '1');
+    reply();
+    screen.mockReturnValue(null);
+    daemon.sessions.codexPrompts.poll();
+    expect(daemon.sessions.takesMessage(id, 'review')).toBe(true);
   });
 });
