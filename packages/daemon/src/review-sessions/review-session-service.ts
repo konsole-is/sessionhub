@@ -971,6 +971,7 @@ export class ReviewSessionService {
     const review = this.reviewOf(sessionId);
     const drafts = this.store.reviewComments(sessionId).filter(({ state }) => state === 'draft');
     const overall = !!review.overall?.body && !review.overall.proposed;
+    const hasDraft = overall || drafts.some(({ outdated }) => !outdated);
     const editing = this.isWriting(sessionId);
     const agentRuns = this.sessions.agentRunning(sessionId);
     const session = this.store.getSession(sessionId);
@@ -990,8 +991,7 @@ export class ReviewSessionService {
       ...(handoff && { handoff }),
       ...(prompt && { prompt }),
       now: Date.now(),
-      writing:
-        review.pendingReview || editing || overall || drafts.some(({ outdated }) => !outdated),
+      writing: editing ? 'editing' : hasDraft ? 'draft' : null,
       unsent: {
         // The text can be an edit of a comment that counts already.
         comments: Math.max(drafts.length + Number(overall), editing ? 1 : 0),

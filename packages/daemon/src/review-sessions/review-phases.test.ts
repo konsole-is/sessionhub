@@ -865,6 +865,67 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await turn()).toBe('approved');
   });
 
+  it('hands a saved inline draft to the owner when editing stops', async () => {
+    const { client, repo } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    await poll([], { reviews: { nodes: [] } });
+    const editor = { sessionId, editor: 'inline' };
+    await client.request('reviews.setWriting', { ...editor, writing: true });
+    await client.request('reviews.addDraft', {
+      sessionId,
+      path: 'changed.txt',
+      fromLine: null,
+      toLine: 2,
+      body: 'Keep empty rows.',
+      origin: 'you',
+      head: repo.head,
+    });
+    expect(await phases()).toContainEqual(['Review the pull request', 'doing']);
+    await client.request('reviews.setWriting', { ...editor, writing: false });
+    expect((await status()).phases[0]).toMatchObject({
+      title: 'Review the pull request',
+      state: 'waiting',
+      note: 'Submit or discard your draft in Changes.',
+    });
+  });
+
+  it('checks a push before handing a saved draft back to the owner', async () => {
+    const { client, repo } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+    const reviews = { nodes: [approval] };
+    await poll([], { reviews });
+    expect(await turn()).toBe('approved');
+    await client.request('reviews.setOverall', { sessionId, body: 'Keep empty rows.' });
+    expect(await turn()).toBeUndefined();
+    expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+    const snapshot = {
+      reviews,
+      reviewDecision: 'APPROVED',
+      headRefOid: world.push({ 'added.txt': 'one\n' }),
+    };
+    await poll([], snapshot);
+    expect(await turn()).toBe('agent');
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    world.setFollowing({ headAt: 0 });
+    await poll([], snapshot);
+    expect(world.sends()).toHaveLength(1);
+    await assess({ outcome: 'approve', reason: 'The new file looks good.' });
+    await poll([], snapshot);
+    expect(world.sends()).toHaveLength(1);
+    expect((await status()).phases[2]).toMatchObject({
+      title: 'Review changes',
+      state: 'waiting',
+      note: 'Submit or discard your draft in Changes.',
+    });
+    expect(await turn()).toBeUndefined();
+    await client.request('reviews.setOverall', { sessionId, body: '' });
+    expect(await turn()).toBe('approved');
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+  });
+
   it('shows a confirmed approval despite a leftover outdated draft', async () => {
     const { client, repo, daemon } = world.env;
     const sessionId = world.session.id;

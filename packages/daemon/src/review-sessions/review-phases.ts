@@ -110,7 +110,8 @@ export function reviewTurn(
       reviewEvents(review.following.heard, review).length > 0)
   )
     return moment.agentRuns ? 'agent' : 'stopped';
-  if (review.pendingReview || pending === 'approve' || wait === 'own') return undefined;
+  if (review.pendingReview || moment.writing || pending === 'approve' || wait === 'own')
+    return undefined;
   if (wait === 'approved') return confirmedApproval(review) ? 'approved' : undefined;
   return followed ? 'author' : undefined;
 }
@@ -134,7 +135,7 @@ const isEnd = (phase: Phase) =>
 
 /** An active editor or a draft that could go out in the next review counts as writing. */
 export type ReviewMoment = Moment & {
-  writing: boolean;
+  writing: 'editing' | 'draft' | null;
   handoff?: 'submit' | 'restart';
   prompt?: 'question' | 'permission';
 };
@@ -548,11 +549,11 @@ function reviewPhases(
   const needsOwner = actions.length > 0 || moment.unsent.suggestions > 0;
   const phases = [first, author, changes, approve];
   const { writing } = moment;
-  const ready = !needsOwner && !writing && (wait === 'approved' || wait === null);
+  const ready = !needsOwner && (wait === 'approved' || wait === null);
   const approving = pending
-    ? pending === 'approve' && !writing && !needsOwner
+    ? pending === 'approve' && !needsOwner
     : ready || advice?.outcome === 'approve';
-  if (!review.isOwn && !checking && !review.pendingReview && approving) {
+  if (!review.isOwn && !checking && !review.pendingReview && !writing && approving) {
     if (pending === 'approve') approve.state = 'doing';
     else if (wait === 'approved') approve.state = confirmedApproval(review) ? 'done' : 'doing';
     else approve.state = wait === null ? 'doing' : 'waiting';
@@ -582,6 +583,9 @@ function reviewPhases(
   } else if (review.pendingReview) {
     current.state = 'waiting';
     current.note = 'Submit or discard your pending review on GitHub.';
+  } else if (writing === 'draft' && !checking) {
+    current.state = 'waiting';
+    current.note = 'Submit or discard your draft in Changes.';
   } else if (needsOwner || turn === 'stopped' || handoff || (manual && !checking && !writing)) {
     current.state = 'waiting';
     if (advice) current.note = ADVICE_TEXT[advice.outcome];
