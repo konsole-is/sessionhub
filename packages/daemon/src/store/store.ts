@@ -2739,6 +2739,11 @@ export class Store {
     }));
   }
 
+  unheldProjectStepIds(sessionId: string, ids: Set<string>): Set<string> {
+    const held = this.db.prepare('SELECT 1 FROM project_steps WHERE id = ? AND session_id = ?');
+    return new Set([...ids].filter((id) => !held.get(id, sessionId)));
+  }
+
   /** The steps of the project that go together, oldest first. */
   projectRecommendations(projectId: string): StepRecommendation[] {
     const row = this.db.prepare('SELECT recommended FROM projects WHERE id = ?').get(projectId);

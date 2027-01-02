@@ -73,6 +73,21 @@ describe('linkPhases', () => {
     expect(step('Parser')).toMatchObject({ sessionId: 'a', state: 'doing' });
   });
 
+  it('keeps an archived session from changing or taking steps while still a project member', () => {
+    const held = addStep('Parser', 'a');
+    const free = addStep('Tests', null);
+    link('a', [{ title: 'Parse', state: 'done', stepId: held, links: [pr] }]);
+    store.updateSession('a', { state: 'archived' });
+    const before = projects.get(projectId).steps;
+    const result = link('a', [
+      { title: 'Parse', state: 'doing', stepId: held },
+      { title: 'Test', state: 'doing', stepId: free },
+    ]);
+    expect(projects.get(projectId).steps).toEqual(before);
+    expect(result.phases.map(({ stepId }) => stepId)).toEqual([held, undefined]);
+    expect(result.refused).toEqual([expect.stringContaining(free)]);
+  });
+
   it("refuses a link to another session's step and leaves the step as it was", () => {
     const stepId = addStep('Export command', 'b');
     const before = step('Export command');

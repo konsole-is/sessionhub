@@ -707,7 +707,7 @@ export class ReviewPoller {
         covered &&
         current.following.emptyReviewId !== covered &&
         !sentReviews.some(({ id }) => id === covered) &&
-        knownDiffReview(current, this.store)
+        knownDiffReview(current, read, this.store)
       ) {
         patch.following = {
           ...(patch.following ?? this.followingOf(sessionId)),
@@ -1027,12 +1027,14 @@ function hasInlineComment(store: Store, sessionId: string, reviewId: string): bo
 
 function knownDiffReview(
   { sessionId, coveredReview, following, hostData }: ReviewRecord,
+  read: PullRequestSnapshot,
   store: Store,
 ): boolean {
   return (
     following.submitted?.id === coveredReview ||
     following.emptyReviewId === coveredReview ||
     hostData.sentReviews.some(({ id }) => id === coveredReview) ||
+    read.clearedReviews?.some(({ id }) => id === coveredReview) ||
     (coveredReview !== null && hasInlineComment(store, sessionId, coveredReview))
   );
 }
@@ -1046,7 +1048,7 @@ function coversOnlyReply(review: ReviewRecord, read: PullRequestSnapshot, store:
     viewerReviews !== undefined &&
     read.viewerReviewIds.includes(coveredReview) &&
     !viewerReviews.some(({ id }) => id === coveredReview) &&
-    !knownDiffReview(review, store)
+    !knownDiffReview(review, read, store)
   );
 }
 

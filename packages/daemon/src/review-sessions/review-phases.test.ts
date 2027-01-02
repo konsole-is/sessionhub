@@ -451,6 +451,39 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each([false, true])(
+    'keeps a legacy overall review after its body was cleared (earlier review: %s)',
+    async (earlier) => {
+      const { daemon } = world.env;
+      const head = world.push({ 'added.txt': 'one\n' });
+      const previous = earlier ? world.ownReviews() : [];
+      const review = world.ownReview('R_2', 'COMMENTED', head, new Date().toISOString());
+      await poll([], {
+        headRefOid: head,
+        reviews: { nodes: [...previous, { ...review, body: 'Keep empty rows.' }] },
+      });
+      const { sessionId, reviewedBase, hostData } = world.record();
+      expect(world.record()).toMatchObject({ coveredReview: review.id, reviewedHead: head });
+      daemon.store.updateReview(sessionId, {
+        hostData: {
+          ...hostData,
+          sentReviews: hostData.sentReviews.filter(({ id }) => id !== review.id),
+        },
+      });
+      for (const lastEditedAt of [new Date().toISOString(), null]) {
+        await poll([], {
+          headRefOid: head,
+          reviews: { nodes: [...previous, { ...review, lastEditedAt }] },
+        });
+        expect(world.record()).toMatchObject({
+          coveredReview: review.id,
+          reviewedHead: head,
+          reviewedBase,
+        });
+      }
+    },
+  );
+
   it('restores the earlier reviewed commit when a legacy reply covered a newer push', async () => {
     const threads = [thread('T_1', [comment('c', 'lee')])];
     const reviews = world.ownReviews();
@@ -1621,6 +1654,28 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await steps()).every(({ state }) => state === 'done')).toBe(true);
     await poll([], { reviews, ...closePullRequest('MERGED') });
     expect((await status()).phases.flatMap(({ stepId }) => stepId ?? [])).toEqual(before);
+  });
+
+  it('keeps only the steps still assigned to an archived review', async () => {
+    const { client, daemon } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    await poll([]);
+    await status();
+    const { id: projectId } = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: sessionId,
+    });
+    const steps = () => daemon.projects.get(projectId).steps;
+    const linked = () =>
+      daemon.store.getStatus(sessionId)!.phases.flatMap(({ stepId }) => stepId ?? []);
+    expect(steps().map(({ state }) => state)).toEqual(['done', 'doing', 'next', 'next']);
+    expect(linked()).toEqual(steps().map(({ id }) => id));
+    await client.request('sessions.archive', { sessionId, running: 'archive' });
+    expect(steps().map((step) => step.sessionId)).toEqual([sessionId, null, null, null]);
+    expect(linked()).toEqual([steps()[0]!.id]);
+    await client.request('projects.delete', { projectId });
+    expect(linked()).toEqual([]);
   });
 
   it('drops all step links from a closed review when its project is deleted', async () => {

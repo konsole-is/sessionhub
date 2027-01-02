@@ -949,13 +949,9 @@ export class ReviewSessionService {
       .flatMap((step) => step.links ?? [])
       .flatMap((link) => (link.kind === 'artifact' ? link.artifactId : []));
     omitSourceLinks(phases, this.store.fileArtifactPaths(artifactIds));
-    const unheld = linkedStepIds(phases);
-    if (unheld.size === 0) return phases;
-    const projectId = this.store.projectOfSession(sessionId);
-    if (projectId) {
-      for (const step of this.store.projectSteps(projectId))
-        if (step.sessionId === sessionId) unheld.delete(step.id);
-    }
+    const ids = linkedStepIds(phases);
+    if (ids.size === 0) return phases;
+    const unheld = this.store.unheldProjectStepIds(sessionId, ids);
     return unheld.size === 0 ? phases : withoutStepLinks(phases, unheld);
   }
 

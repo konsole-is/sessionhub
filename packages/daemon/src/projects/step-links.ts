@@ -12,12 +12,12 @@ import type { ProjectService } from './project-service.ts';
 const OUTSIDE = 'This session is not in a project, so sessionhub left out each step_id.';
 
 /**
- * Links the phases and items of a status report to the steps of the session's project. A
- * step of this session is kept. A free step, or one of an archived session, is taken with an
- * `assign` change. Each refused id leaves the report and gets one line in `refused`. The
- * optional `build` callback can restore earlier links when it receives the corrected report.
- * Linked steps follow their phases in state and links. A step that loses its last link
- * keeps its session and state.
+ * Links report phases and items to project steps. An archived session keeps only its own
+ * links and cannot update steps. Active sessions keep their steps and can take free steps
+ * or those of archived sessions with an `assign` change. Each refused id leaves the report
+ * and gets one line in `refused`. The optional `build` can restore earlier links in the
+ * corrected report. Linked steps follow their phases in state and links. A step that loses
+ * its last link keeps its session and state.
  */
 export function linkPhases(
   projects: ProjectService,
@@ -29,6 +29,13 @@ export function linkPhases(
   const phases = build ? build(reported) : reported;
   const ids = linkedStepIds(phases);
   if (ids.size === 0) return { phases, refused: [] };
+  if (session.state === 'archived') {
+    const dropped = store.unheldProjectStepIds(session.id, ids);
+    return {
+      phases: withoutStepLinks(phases, dropped),
+      refused: [...dropped].map((id) => `An archived session cannot take step ${id}.`),
+    };
+  }
   const projectId = projects.projectOf(session.id);
   if (projectId === null) return { phases: withoutStepLinks(phases, ids), refused: [OUTSIDE] };
 
