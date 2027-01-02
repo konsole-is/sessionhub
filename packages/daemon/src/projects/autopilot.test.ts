@@ -146,6 +146,10 @@ describe('project autopilot', () => {
     { command: 'codex -- "Check the parser."' },
     { command: 'codex resume --last' },
     { command: 'codex fork 123' },
+    { command: 'codex -p fork resume --last' },
+    { command: 'codex exec --json resume --last' },
+    { command: 'claude --name resume --continue' },
+    { command: 'claude -cp' },
     { command: `bash -lc 'exec codex "$@"' -- fork --last` },
     { command: 'eval "$(mise activate bash)" && codex fork --last' },
     { command: 'claude --continue' },
@@ -167,6 +171,28 @@ describe('project autopilot', () => {
       ),
     ).rejects.toThrow(/remove the task|fresh conversation/i);
   });
+
+  it.each([
+    'claude --name resume',
+    'codex -p fork',
+    'codex --profile resume --search',
+    'npx -y @anthropic-ai/claude-code --name fork',
+    'npx -y @openai/codex -p resume',
+  ])(
+    'starts a fresh reviewer when an option value looks like a subcommand in %s',
+    async (command) => {
+      const { host, sessions, profile } = context;
+      profile.command = command;
+      vi.spyOn(host, 'spawn').mockImplementation(() => {});
+      vi.spyOn(host, 'waitForOutput').mockResolvedValue(undefined);
+      vi.spyOn(host, 'isAlive').mockReturnValue(true);
+      const write = vi.spyOn(host, 'write');
+      await sessions.create({ cwd: tmpdir(), prompt: 'Review decision 001.' }, 'owner', {
+        decisionReview: { current: () => true, onFailure: () => {} },
+      });
+      expect(write).toHaveBeenCalledWith(expect.any(String), expect.stringContaining(command));
+    },
+  );
 
   it.each([
     'claude -- "--print"',

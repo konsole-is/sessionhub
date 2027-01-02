@@ -220,26 +220,50 @@ const claudeSubcommands = new Set([
   'upgrade',
 ]);
 
-function codexTakesValue(option: string) {
-  return (
-    !codexSwitches.has(option) &&
-    !option.includes('=') &&
-    (option.startsWith('--') || option.length <= 2)
-  );
+const codexValueOptions = new Set([
+  '-C',
+  '--cd',
+  '-a',
+  '--ask-for-approval',
+  '-c',
+  '--config',
+  '-i',
+  '--image',
+  '-m',
+  '--model',
+  '-p',
+  '--profile',
+  '-s',
+  '--sandbox',
+  '--add-dir',
+  '--disable',
+  '--enable',
+  '--env',
+  '--local-provider',
+  '--remote',
+  '--remote-auth-token-env',
+]);
+
+/** Flags and positional arguments before `--`, excluding the values of known options. */
+export function* agentArguments(agent: 'claude' | 'codex', args: string[]) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--') break;
+    yield arg;
+    if (agent === 'claude') {
+      if (claudeHyphenValues.has(arg)) i++;
+      else if (claudeVariadicOptions.has(arg))
+        while (i + 1 < args.length && !args[i + 1]!.startsWith('-')) i++;
+    } else if (codexValueOptions.has(arg) && !args[i + 1]?.startsWith('-')) i++;
+  }
 }
 
 /** Whether the agent exits after the task. Pass only the arguments after the program name. */
 export function isOneShotAgent(agent: 'claude' | 'codex', args: string[]): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i]!;
-    if (arg === '--') break;
+  for (const arg of agentArguments(agent, args)) {
     if (agent === 'claude') {
       if (arg === '--print' || /^-c*p/.test(arg)) return true;
-      if (claudeHyphenValues.has(arg)) i++;
-    } else {
-      if (!arg.startsWith('-')) return arg === 'exec' || arg === 'e' || arg === 'review';
-      if (codexTakesValue(arg) && args[i + 1] !== '--') i++;
-    }
+    } else if (!arg.startsWith('-')) return arg === 'exec' || arg === 'e' || arg === 'review';
   }
   return false;
 }
@@ -295,7 +319,8 @@ function promptArgument(command: string, shell: string, start: number, agent: 'c
       }
       if (!word.includes('=')) {
         if (agent === 'codex') {
-          if (codexTakesValue(word) && next !== '--') i++;
+          const attached = word.length > 2 && !word.startsWith('--');
+          if (!attached && next !== '--') i++;
         } else if (claudeHyphenValues.has(word) || !next?.startsWith('-')) i++;
       }
       if (spans[i]?.maySplit) splitAt ??= positional.length;

@@ -25,6 +25,7 @@ import type {
   SessionState,
 } from '@sessionhub/protocol';
 import {
+  agentArguments,
   agentInstructionsText,
   agentPrompt,
   addAgentArguments,
@@ -347,17 +348,21 @@ function mayReuseConversation(command: string) {
   const commands = profileCommands(command);
   if (!commands?.length) return true;
   return commands.some(({ program, args }) => {
-    const claude = profileAgent(program, args)?.agent === 'claude';
-    return args.some(
-      (arg) =>
-        /\$\{?[@*0-9]/.test(arg) ||
+    if (args.some((arg) => /\$\{?[@*0-9]/.test(arg))) return true;
+    const launch = profileAgent(program, args);
+    const options = launch ? agentArguments(launch.agent, launch.args) : args;
+    for (const arg of options) {
+      if (
         arg === 'resume' ||
         arg === 'fork' ||
         /^(?:--continue|--resume|--fork-session|--session-id|--from-pr|--conversation)(?:=|$)/.test(
           arg,
         ) ||
-        (claude && /^-[cr](?:=|$)/.test(arg)),
-    );
+        (launch?.agent === 'claude' && /^-p*[cr]/.test(arg))
+      )
+        return true;
+    }
+    return false;
   });
 }
 
