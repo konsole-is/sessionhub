@@ -45,29 +45,32 @@ async function setup() {
   const file = join(home, 'rollout.jsonl');
   writeFileSync(file, '');
   daemon.store.updateSession(id, { agent: 'codex', usesCodex: true, agentSessionId: 'thread' });
-  const send = (event: string) =>
+  const send = (event: string, turn = 't') =>
     client.request(
       'hooks.event',
       hookEvent(
         event,
-        { session_id: 'thread', transcript_path: file, turn_id: 't' },
+        { session_id: 'thread', transcript_path: file, turn_id: turn },
         { agent: 'codex', sessionEnv: id },
       ),
     );
   await send('UserPromptSubmit');
   const alerts: SessionAlert[] = [];
   client.on('session.alert', (alert) => alerts.push(alert));
-  const append = (item: unknown) =>
+  const append = (item: unknown, turn = 't') =>
     appendFileSync(
       file,
       JSON.stringify({
         type: 'event_msg',
         timestamp: new Date().toISOString(),
-        payload: { type: 'item_completed', thread_id: 'thread', turn_id: 't', item },
+        payload: { type: 'item_completed', thread_id: 'thread', turn_id: turn, item },
       }) + '\n',
     );
-  const ask = (call = 'a', questions: { title: string; options?: string[] }[] = [question]) =>
-    append({ type: 'AgentMessage', id: call, delivery: 'async', questions });
+  const ask = (
+    call = 'a',
+    questions: { title: string; options?: string[] }[] = [question],
+    turn = 't',
+  ) => append({ type: 'AgentMessage', id: call, delivery: 'async', questions }, turn);
   const reply = () =>
     append({
       type: 'UserMessage',
@@ -108,6 +111,19 @@ describe('pending Codex questions', manyGitCommands, () => {
     await send('Interrupt');
     expect(shown().pendingQuestions).toBeUndefined();
     expect(alerts).toHaveLength(2);
+  });
+
+  it('retires just the interrupted questions when a later turn is already working', async () => {
+    const { ask, send, shown } = await setup();
+    ask();
+    await send('UserPromptSubmit', 'second');
+    ask('b', [question], 'second');
+    daemon.sessions.codexPrompts.poll();
+    const [, second] = shown().pendingQuestions!;
+    expect(second).toBeDefined();
+    await send('Interrupt', 't');
+    expect(shown().pendingQuestions).toEqual([second]);
+    expect(shown().state).toBe('working');
   });
 
   it.each(['owner', 'reply', 'ambiguous', 'permission', 'changed', 'confirmed'])(
@@ -301,6 +317,41 @@ describe('pending Codex questions', manyGitCommands, () => {
     daemon.sessions.ownerTypes(terminal.id, '1');
     expect(await choose(q.id)).toBe(false);
     expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '1');
+  });
+
+  it('skips the new question when the owner advances and skips before the next frame', async () => {
+    const { terminal, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...menu,
+      lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+    });
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [question, question]);
+    daemon.sessions.codexPrompts.poll();
+    const [first] = shown().pendingQuestions!;
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2D');
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    screen.mockReturnValue(menu);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toEqual([{ ...first, status: 'ready' }]);
+  });
+
+  it('applies two successive skips to both questions before the next frame', async () => {
+    const { terminal, id, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...menu,
+      lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+    });
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [question, question]);
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    screen.mockReturnValue(null);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+    expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
   });
 
   it('retains the active question of a batch for a skip during redraw', async () => {

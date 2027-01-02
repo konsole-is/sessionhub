@@ -470,6 +470,7 @@ export class Daemon {
       autopilot: this.autopilot,
     });
     this.claude = new ClaudeAdapter({
+      lateCodexInterrupt: (session, turn) => this.sessions.codexPrompts.interrupt(session, turn),
       turns: this.turns,
       store: this.store,
       notifier: this.notifier,

@@ -143,6 +143,7 @@ export interface ClaudeAdapterOptions {
   notifier: Notifier;
   savedCopiesDir: string;
   isCodex?: (agent: string) => boolean;
+  lateCodexInterrupt?: (session: SessionRecord, turn: string) => void;
   isGemini?: (session: SessionRecord) => boolean;
   shutdown?: (
     sessionId: string,
@@ -268,6 +269,7 @@ export class ClaudeAdapter {
   private turnUpdated = false;
   private recovering = false;
   private readonly isCodex: (agent: string) => boolean;
+  private readonly lateCodexInterrupt: ClaudeAdapterOptions['lateCodexInterrupt'];
   private readonly isGemini: ClaudeAdapterOptions['isGemini'];
   private readonly shutdown: ClaudeAdapterOptions['shutdown'];
   private readonly codexTurns = new Map<string, string>();
@@ -292,6 +294,7 @@ export class ClaudeAdapter {
 
   constructor(options: ClaudeAdapterOptions) {
     this.isCodex = options.isCodex ?? ((agent) => agent === 'codex');
+    this.lateCodexInterrupt = options.lateCodexInterrupt;
     this.isGemini = options.isGemini;
     this.shutdown = options.shutdown;
     this.store = options.store;
@@ -469,10 +472,18 @@ export class ClaudeAdapter {
       if (event.event === 'SessionEnd') delete recorded.restart;
       if (event.event !== 'UserPromptSubmit' || !this.live(session)) return null;
     }
+    let interruptedTurn: string | undefined;
     if (codex) {
-      if (this.stale || session.state === 'archived') return null;
+      if (session.state === 'archived') return null;
       const active = this.recovering ? saved?.codexTurnId : this.codexTurns.get(session.id);
-      if (active && payload.turn_id && payload.turn_id !== active && !turnBoundary) return null;
+      if (
+        this.stale ||
+        (active && payload.turn_id && payload.turn_id !== active && !turnBoundary)
+      ) {
+        if (event.event !== 'Interrupt' || session.outside || recovering) return null;
+        if (typeof payload.turn_id !== 'string' || !payload.turn_id) return null;
+        interruptedTurn = payload.turn_id;
+      }
       if (!session.outside) {
         if (!closing && !this.agentProcessRunning(session.id) && !spooled) return null;
         if (
@@ -495,6 +506,10 @@ export class ClaudeAdapter {
     const attaching = restart && event.event === 'UserPromptSubmit';
     const accepted =
       session.outside || attaching || this.fromRecordedAgent(session, event, payload, spooled);
+    if (interruptedTurn) {
+      if (accepted && !fromPreviousDaemon) this.lateCodexInterrupt?.(session, interruptedTurn);
+      return null;
+    }
     if (!session.outside) this.noteHookClaude(session.id, event);
     if (!accepted) return null;
     if (!this.stale && !question) this.noteCall(session.id, event.event, payload);

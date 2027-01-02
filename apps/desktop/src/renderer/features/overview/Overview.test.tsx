@@ -528,6 +528,28 @@ describe('Overview', () => {
     expect(screen.queryByRole('region', { name: 'Needs you' })).toBeNull();
   });
 
+  it('keeps the report of an idle turn visible alongside a pending question', async () => {
+    installBridge({
+      'overview.get': () =>
+        overview({
+          session: session({
+            state: 'idle',
+            done: {
+              delivered: [],
+              leftOut: [],
+              summary: 'All changes ready.',
+              at: 1,
+              clearedAt: null,
+            },
+            pendingQuestions: [pendingQuestion()],
+          }),
+        }),
+    });
+    show();
+    expect(await screen.findByText('Which servers?')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Done' })).toHaveTextContent('All changes ready.');
+  });
+
   it('shows the Done card with what was delivered, what was left out, and the summary', async () => {
     installBridge({
       'overview.get': () =>

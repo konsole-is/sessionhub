@@ -17,7 +17,7 @@ interface Run {
   sent: Set<string>;
   skipped: Set<string>;
   opening: boolean;
-  navigatingFrom?: number | 'prompt';
+  navigating?: boolean;
   ownerQuestion?: string;
   editing?: string;
   input: number;
@@ -79,11 +79,17 @@ export class CodexPrompts {
     }
     if (event.event === 'Interrupt') {
       const turn = event.payload.turn_id;
-      run.reader.read();
-      run.reader.interrupt(typeof turn === 'string' ? turn : undefined);
-      run.input++;
-      this.update(session, run);
+      this.interrupt(session, typeof turn === 'string' ? turn : undefined);
     }
+  }
+
+  interrupt(session: Session, turn?: string) {
+    const run = this.runs.get(session.id);
+    if (!run || !this.current(session, run)) return;
+    run.reader.read();
+    run.reader.interrupt(turn);
+    run.input++;
+    this.update(session, run);
   }
 
   private current(session: Session, run: Run) {
@@ -117,20 +123,13 @@ export class CodexPrompts {
 
   private focus(run: Run, screen = this.options.host.liveScreen(run.terminal)) {
     const focus = codexFocus(screen);
-    if (run.navigatingFrom !== undefined) {
-      if (
-        !focus ||
-        focus === 'unknown' ||
-        run.navigatingFrom === (focus === 'prompt' ? focus : focus.index)
-      )
-        return 'unknown';
-      delete run.navigatingFrom;
-    }
-    if (focus === 'prompt' || (screen && !focus)) delete run.ownerQuestion;
-    else if (focus && focus !== 'unknown' && focus.count === run.questions.length) {
-      const question = run.questions[focus.index];
-      if (question) run.ownerQuestion = question.id;
-    }
+    if (!focus || focus === 'unknown') return run.navigating ? 'unknown' : focus;
+    if (focus !== 'prompt' && focus.count !== run.questions.length) return 'unknown';
+    const active = focus === 'prompt' ? undefined : run.questions[focus.index]?.id;
+    if (run.navigating && active !== run.ownerQuestion) return 'unknown';
+    delete run.navigating;
+    if (active) run.ownerQuestion = active;
+    else delete run.ownerQuestion;
     return focus;
   }
 
@@ -166,9 +165,13 @@ export class CodexPrompts {
     }
     run.questions = questions;
     if (!questions.length) {
-      delete run.navigatingFrom;
+      delete run.navigating;
       delete run.ownerQuestion;
     } else if (run.reader.caughtUp) {
+      if (run.ownerQuestion && !questions.some((q) => q.id === run.ownerQuestion)) {
+        delete run.navigating;
+        delete run.ownerQuestion;
+      }
       const menu = this.menu(run);
       const q = menu && questions[menu.index];
       if (
@@ -209,8 +212,9 @@ export class CodexPrompts {
     if (!run) return false;
     run.input++;
     const screen = this.options.host.liveScreen(run.terminal);
-    let focus = this.focus(run, screen);
-    // During redraw, only the owner's keystrokes can use the last visible question.
+    let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
+    // The terminal takes keys in order, even when it has not drawn the new selection yet.
+    if (run.navigating && !run.ownerQuestion) focus = 'prompt';
     if ((!screen || focus === 'unknown') && run.ownerQuestion) {
       const index = run.questions.findIndex((q) => q.id === run.ownerQuestion);
       if (index >= 0) focus = { index, count: run.questions.length };
@@ -225,6 +229,11 @@ export class CodexPrompts {
       // Skip removes a question locally. Codex writes no reply to the transcript.
       if (question && run.questions.length === position.count) {
         run.skipped.add(question.id);
+        const next = run.questions[position.index + 1] ?? run.questions[position.index - 1];
+        if (next) {
+          run.ownerQuestion = next.id;
+          run.navigating = true;
+        }
         this.update(session, run);
       }
       return true;
@@ -232,9 +241,16 @@ export class CodexPrompts {
     if (!focus) return !screen && !!run.questions.length && run.opening;
     if (focus === 'unknown') return true;
     if (data === '\x1b[1;2D' || data === '\x1b[1;2C') {
-      if (focus === 'prompt') {
-        if (data === '\x1b[1;2D') run.navigatingFrom = 'prompt';
-      } else if (data === '\x1b[1;2C' || focus.count > 1) run.navigatingFrom = focus.index;
+      if (data === '\x1b[1;2C') {
+        delete run.ownerQuestion;
+        run.navigating = true;
+      } else {
+        const next = run.questions[focus === 'prompt' ? 0 : (focus.index + 1) % focus.count];
+        if (next) {
+          run.ownerQuestion = next.id;
+          run.navigating = true;
+        }
+      }
       return true;
     }
     if (focus === 'prompt') return false;

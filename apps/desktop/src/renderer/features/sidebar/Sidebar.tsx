@@ -129,7 +129,7 @@ function SessionLink({
       onClick={onSelect}
       onFocus={(event) => onFocus(event.currentTarget)}
     >
-      <StateDot state={dotState(session)} done={isDone(session)} />
+      <StateDot state={dotState(session)} done={isDone(session) && !hasPrompt(session)} />
       <span className={styles.text}>
         <span className={styles.title}>{title(session)}</span>
         <span className={styles.meta}>{meta(session, inProject)}</span>

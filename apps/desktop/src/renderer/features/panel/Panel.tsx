@@ -64,7 +64,7 @@ export function Panel() {
         {active.map((session) => (
           <li key={session.id}>
             <button type="button" onClick={() => void bridge().showSession(session.id)}>
-              <StateDot state={dotState(session)} done={isDone(session)} />
+              <StateDot state={dotState(session)} done={isDone(session) && !hasPrompt(session)} />
               <span className={styles.text}>
                 <span className={styles.title}>{session.title}</span>
                 <span className={styles.meta}>{statusText(session)}</span>

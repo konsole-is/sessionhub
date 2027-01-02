@@ -22,12 +22,9 @@ export function dotState(session: Pick<Session, 'state' | 'pendingQuestions'>) {
  * whose pull request merged or closed, while the session is idle or ended. A session that works
  * again, or that waits for the owner, shows its state.
  */
-export function isDone(
-  session: Pick<Session, 'state' | 'done' | 'review' | 'pendingQuestions'>,
-): boolean {
+export function isDone(session: Pick<Session, 'state' | 'done' | 'review'>): boolean {
   return (
     Boolean(session.done || session.review?.ended) &&
-    !session.pendingQuestions?.length &&
     (session.state === 'idle' || session.state === 'ended')
   );
 }
@@ -37,6 +34,6 @@ export function isDone(
  * pull request ended is one while it is open, also without a report.
  */
 export function awaitsClear(session: Session): boolean {
-  if (!isDone(session)) return false;
+  if (hasPrompt(session) || !isDone(session)) return false;
   return session.done?.clearedAt === null || (!!session.review?.ended && isLive(session));
 }
