@@ -4823,6 +4823,33 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it('counts a manual approval when the first poll sees a fast-forward merge', async () => {
+    const { daemon, repo, client } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: sessionId,
+    });
+    const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+    const { git, origin, head, mergeBase } = repo;
+    git(origin, 'update-ref', 'refs/heads/main', mergeBase);
+    world.answer([], { baseRefOid: mergeBase, reviews: { nodes: [] } });
+    await daemon.reviewSessions.submit({ sessionId, event: 'approve', body: '', head });
+    await status();
+    expect(step().state).not.toBe('done');
+    git(origin, 'update-ref', 'refs/heads/main', head);
+    await poll([], {
+      reviews: { nodes: world.ownReviews().slice(1) },
+      state: 'MERGED',
+      closedAt: new Date().toISOString(),
+      baseRefOid: head,
+      mergeCommit: { oid: head },
+    });
+    expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+    expect(step().state).toBe('done');
+  });
+
   it.each(['immediate', 'delayed', 'unverified', 'retargeted', 'pushed'])(
     'checks a multi-commit fast-forward against the verified target before merge (%s)',
     async (scenario) => {

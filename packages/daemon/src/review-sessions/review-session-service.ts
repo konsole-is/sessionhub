@@ -2336,7 +2336,7 @@ export class ReviewSessionService {
     if (discussion && text)
       this.store.updateThread(discussion.id, { about: { kind: 'hostReview', id: reviewId } });
     // A turn of the agent can open or close the request while the host takes the review.
-    const { suggestions, following } = this.reviewOf(sessionId);
+    const { suggestions, following, hostData } = this.reviewOf(sessionId);
     const ownReviews = [...new Set([...(following.ownReviews ?? []), reviewId])];
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
@@ -2344,6 +2344,13 @@ export class ReviewSessionService {
         reviewedHead: review.head,
         reviewedBase: review.base,
         coveredReview: reviewId,
+      }),
+      ...(event === 'approve' && {
+        hostData: {
+          ...hostData,
+          headRefOid: head,
+          openTarget: { name: review.baseRefName, mergeBase: review.base },
+        },
       }),
       following: {
         ...(repliesOnly
