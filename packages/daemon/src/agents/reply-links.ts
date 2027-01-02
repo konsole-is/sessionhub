@@ -71,11 +71,13 @@ function* webLinks(text: string) {
   }
   let fence: string | undefined;
   for (const [line] of text.matchAll(/[^\r\n]+/g)) {
-    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence) {
-      if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
-    } else if (marker) fence = marker;
-    else yield* proseLinks(line);
+      const marker = line.trim();
+      if (marker.startsWith(fence) && /^(`+|~+)$/.test(marker)) fence = undefined;
+      continue;
+    }
+    fence = /^ {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})/.exec(line)?.[1];
+    if (!fence) yield* proseLinks(line);
   }
 }
 

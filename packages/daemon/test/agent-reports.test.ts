@@ -605,6 +605,12 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
+    it('finds a preview after a long code block in a list', async () => {
+      const { stop } = await preview();
+      const reply = `- ~~~text\n${'  report\n'.repeat(4000)}  ~~~\n\n[Preview](${missing})`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
     it.each(['>', '- ', '1. '])(
       'keeps the end_turn reminder alongside a deeply nested link (%s)',
       async (marker) => {

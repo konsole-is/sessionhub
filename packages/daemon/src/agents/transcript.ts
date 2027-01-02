@@ -228,6 +228,8 @@ function invalidatesReply(entry: RawEntry, agent: string): boolean {
  * Lists the text messages of the user and the agent in a transcript (JSON
  * lines), in the order of the file, without entries marked `isMeta`, except the messages that
  * another process sent to the session. Only the end of the file is read.
+ * With `reply`, tool calls and malformed JSON records can exclude earlier messages.
+ * The caller still checks the last message's role and time against the current turn.
  */
 export function transcriptEntries(
   file: string,
