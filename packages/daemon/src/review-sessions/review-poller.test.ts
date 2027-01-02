@@ -288,13 +288,71 @@ describe('the review poller', manyGitCommands, () => {
       expect([...view.changedSinceReview!].sort()).toEqual(['fresh.txt', 'more.txt']);
     });
 
+    it('gives the agent the reviewed head, merge base and branch when asking for proposals', async () => {
+      const { head, base } = await get();
+      answer(head, { baseRefName: 'develop', ...ownReviews() });
+      await env.daemon.reviewPoller.poll();
+      await env.client.request('reviews.propose', { sessionId: session.id });
+      const message = sends().find((text) => text.includes('propose_review_comments'));
+      expect(message).toContain(`head ${head}`);
+      expect(message).toContain(`base ${base}`);
+      expect(message).toContain('base_branch develop');
+    });
+
+    it('refuses a late verdict for the old branch when both commits stay the same', async () => {
+      const { head, base, pullRequest } = await get();
+      const sessionId = session.id;
+      const propose = (base_branch: string, body: string) =>
+        env.daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'propose_review_comments', {
+          head,
+          base,
+          base_branch,
+          review: { body, verdict: 'approve' },
+        });
+      answer(head, { baseRefName: 'develop', ...ownReviews() });
+      await env.daemon.reviewPoller.poll();
+      await propose('develop', 'Ready for develop.');
+      await expect(propose(pullRequest.baseRefName, 'Ready for main.')).rejects.toMatchObject({
+        code: 'outdated',
+      });
+      expect((await get()).proposedReview).toMatchObject({
+        body: 'Ready for develop.',
+        head,
+        base,
+        baseRefName: 'develop',
+      });
+    });
+
+    it('refuses a verdict if the target changes while the proposal waits to be saved', async () => {
+      const { head, base, pullRequest } = await get();
+      const { reviewSessions, reviewPoller, mcp } = env.daemon;
+      const save = reviewSessions.storeProposals.bind(reviewSessions);
+      vi.spyOn(reviewSessions, 'storeProposals').mockImplementationOnce(async (...args) => {
+        answer(head, { baseRefName: 'develop', ...ownReviews() });
+        await reviewPoller.poll();
+        return save(...args);
+      });
+      await expect(
+        mcp.call({ sessionEnv: session.id, parentPid: 0 }, 'propose_review_comments', {
+          head,
+          base,
+          base_branch: pullRequest.baseRefName,
+          review: { body: 'Ready for main.', verdict: 'approve' },
+        }),
+      ).rejects.toMatchObject({ code: 'outdated' });
+      expect(env.daemon.store.review(session.id)!.proposedReview).toBeNull();
+    });
+
     it.each(['current', 'legacy'])(
       'keeps the draft but drops verdicts from the previous target when both commits stay the same (%s)',
       async (version) => {
-        const { head, base } = await get();
+        const { head, base, pullRequest } = await get();
         const sessionId = session.id;
-        const propose = (body: string) =>
+        const propose = (body: string, base_branch = pullRequest.baseRefName) =>
           env.daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'propose_review_comments', {
+            head,
+            base,
+            base_branch,
             comments: [],
             review: { body, verdict: 'request_changes' },
           });
@@ -339,7 +397,7 @@ describe('the review poller', manyGitCommands, () => {
           body: 'Check the export again.',
           event: null,
         });
-        await propose('Review the new branch.');
+        await propose('Review the new branch.', 'develop');
         expect((await get()).proposedReview).toMatchObject({
           body: 'Review the new branch.',
           event: 'request_changes',

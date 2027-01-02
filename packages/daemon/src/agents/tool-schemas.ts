@@ -449,6 +449,21 @@ export const toolSchemas = {
       ),
   }),
   propose_review_comments: z.object({
+    head: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('The head commit you reviewed. Required with review or points.'),
+    base: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('The merge base you reviewed. Required with review or points.'),
+    base_branch: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('The target branch you reviewed. Required with review or points.'),
     comments: z
       .array(
         z.object({

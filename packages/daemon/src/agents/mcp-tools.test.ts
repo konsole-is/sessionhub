@@ -2908,10 +2908,54 @@ describe('propose_review_comments', () => {
     }
   });
 
+  it('requires the reviewed head, merge base and branch for a verdict', async () => {
+    const { store, repo, tools, cleanup } = reviewSetup();
+    try {
+      const target = { head: repo.head, base: repo.mergeBase, base_branch: 'main' };
+      const review = { body: 'Ready to merge.', verdict: 'approve' };
+      for (const field of ['head', 'base', 'base_branch']) {
+        await expect(
+          tools.call(caller, 'propose_review_comments', { ...target, [field]: undefined, review }),
+        ).rejects.toMatchObject({ code: 'invalid' });
+        await expect(
+          tools.call(caller, 'propose_review_comments', {
+            ...target,
+            [field]: 'a'.repeat(40),
+            review,
+          }),
+        ).rejects.toMatchObject({ code: 'outdated' });
+      }
+      expect(store.review('r')!.proposedReview).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
+  it('keeps a valid line comment when it refuses a verdict for another branch', async () => {
+    const { store, repo, tools, cleanup } = reviewSetup();
+    try {
+      const answer = await tools.call(caller, 'propose_review_comments', {
+        head: repo.head,
+        base: repo.mergeBase,
+        base_branch: 'release',
+        comments: [{ path: 'changed.txt', line: 2, body: 'Why upper case?' }],
+        review: { body: 'Ready for release.', verdict: 'approve' },
+      });
+      expect(answer).toContain('Recorded 1 proposals.');
+      expect(answer).toContain('verdict were not recorded');
+      expect(store.reviewComments('r')).toMatchObject([{ body: 'Why upper case?' }]);
+      expect(store.review('r')!.proposedReview).toBeNull();
+    } finally {
+      cleanup();
+    }
+  });
+
   it('stores the overall comment and verdict, alone or with comments, in place of the earlier one', async () => {
     const { store, repo, tools, cleanup } = reviewSetup();
     try {
+      const target = { head: repo.head, base: repo.mergeBase, base_branch: 'main' };
       const reply = await tools.call(caller, 'propose_review_comments', {
+        ...target,
         review: { body: 'Two concerns about restores.', verdict: 'request_changes' },
       });
       expect(reply).toBe('Recorded 0 proposals.\nRecorded the overall comment and verdict.');
@@ -2919,8 +2963,11 @@ describe('propose_review_comments', () => {
         body: 'Two concerns about restores.',
         event: 'request_changes',
         head: repo.head,
+        base: repo.mergeBase,
+        baseRefName: 'main',
       });
       await tools.call(caller, 'propose_review_comments', {
+        ...target,
         comments: [{ path: 'changed.txt', line: 2, body: 'Fine.' }],
         review: { body: 'One concern left.', verdict: 'comment' },
       });
@@ -2935,10 +2982,13 @@ describe('propose_review_comments', () => {
   });
 
   it("proposes Comment for the owner's own pull request, which GitHub takes no other verdict on", async () => {
-    const { store, tools, cleanup } = reviewSetup();
+    const { store, repo, tools, cleanup } = reviewSetup();
     try {
       store.updateReview('r', { isOwn: true });
       const reply = await tools.call(caller, 'propose_review_comments', {
+        head: repo.head,
+        base: repo.mergeBase,
+        base_branch: 'main',
         review: { body: 'Looks good.', verdict: 'approve' },
       });
       expect(reply).toContain('GitHub takes only a Comment');

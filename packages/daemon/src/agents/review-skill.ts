@@ -189,7 +189,8 @@ owner". Nobody reads your comments before the author does, so check each one aga
 2. Go through its consequences and open questions, and through the code. Write what the author
    must change or answer as a comment to the author. A consequence that is fine needs none.
 3. Give all of the comments in one call of \`propose_review_comments\`, before
-   \`assess_review\`. Put each one on the lines that cause it. Only what has no line goes in
+   \`assess_review\`. Use the same \`head\`, \`base_branch\` and \`base\` from the message for both calls.
+   Put each comment on the lines that cause it. Only what has no line goes in
    \`points\`, one entry for each thing. Leave \`review\` out: sessionhub makes the overall comment
    and takes the verdict from your outcome.
 4. Call \`assess_review\`. sessionhub then posts the comments and your replies as one review from
@@ -330,7 +331,9 @@ When the owner asks you to write up a discussion:
    request. The message that asks for proposals lists those threads.
 2. Put each comment on the changed lines that cause it. For a point about the whole pull
    request, such as a missing test, use the overall comment instead.
-3. Propose the overall comment and a verdict in the same call, in \`review\`: a \`body\` with
+3. Give the \`head\`, merge base (\`base\`) and target branch (\`base_branch\`) you reviewed.
+   If the target changed, check the new diff before proposing a verdict.
+4. Propose the overall comment and a verdict in the same call, in \`review\`: a \`body\` with
    what the review found, in two to four sentences, and a \`verdict\` of \`approve\`,
    \`request_changes\` or \`comment\`. The owner finds the text in the Reviews tab, and the
    verdict as the suggested choice of Submit. A new proposal replaces your earlier one, but

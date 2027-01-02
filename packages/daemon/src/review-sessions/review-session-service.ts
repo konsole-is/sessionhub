@@ -1950,10 +1950,10 @@ export class ReviewSessionService {
    * Returns false if delivery cannot be confirmed.
    */
   async propose(sessionId: string): Promise<ResultOf<'reviews.propose'>> {
-    const review = this.reviewOf(sessionId);
     await this.sessions.refreshAgents();
+    const review = this.reviewOf(sessionId);
     const message = reviewProposeMessage(
-      pullRequestOf(review),
+      review,
       review.hostThreads,
       this.store.reviewComments(sessionId),
     );

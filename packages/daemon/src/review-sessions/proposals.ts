@@ -22,6 +22,9 @@ export interface ProposedOverall {
 
 /** What propose_review_comments takes. */
 export interface Proposals {
+  head?: string | undefined;
+  base?: string | undefined;
+  base_branch?: string | undefined;
   comments: ProposedComment[];
   review?: ProposedOverall | undefined;
   /** In place of `review`, each thing without a line that an agent that runs the review asks for. */
@@ -41,12 +44,11 @@ const listOf = (points: string[]) =>
     : points.map((point) => `- ${point.trim().replaceAll('\n', '\n  ')}`).join('\n');
 
 /**
- * Stores with `record`, as proposals of the agent, the comments of `proposals` that it does not
- * refuse, and the overall comment and verdict in place of the earlier ones. `record` answers
- * whether it kept the overall comment. Without `record`, it stores them at once, the overall
- * comment only at the pinned diff. Answers with the count and with one line for each comment that
- * it refused. Rejects with `invalid` for a session without a review, for a call with neither
- * comments nor an overall comment, and for a worktree whose HEAD is no pinned head of the review.
+ * Stores accepted proposals directly or through `record`, which returns whether it replaced the
+ * overall verdict. A verdict needs the reviewed head, merge base and branch. If it is outdated,
+ * the tool reports any line comments it saved or rejects with `outdated` if it saved none.
+ * Returns a count and each refusal. Rejects with `invalid` outside a review session, for missing
+ * inputs or when the worktree is not at a pinned head.
  */
 export async function proposeComments(
   store: Store,
@@ -110,21 +112,28 @@ export async function proposeComments(
       writtenAt: commit,
     });
   });
-  const verdict =
-    overall && review.isOwn && overall.verdict !== 'comment'
-      ? ('comment' as const)
-      : overall?.verdict;
-  const proposed: ProposedReview | null =
-    overall && verdict
-      ? {
-          body: overall.body,
-          event: verdict,
-          at: Date.now(),
-          head: commit,
-          base: review.base,
-          baseRefName: review.baseRefName,
-        }
-      : null;
+  let proposed: ProposedReview | null = null;
+  if (overall) {
+    const { head, base, base_branch: baseRefName } = proposals;
+    if (!head || !base || !baseRefName)
+      throw new RpcError(
+        `With review or points, give the head, base and base_branch you reviewed. Check the current diff first (head ${review.head}, base ${review.base}, base_branch ${review.baseRefName}).`,
+        'invalid',
+      );
+    if (head !== commit)
+      throw new RpcError(
+        `Your worktree is at ${commit}. Check out and review ${review.head} before proposing a verdict.`,
+        'outdated',
+      );
+    proposed = {
+      head,
+      base,
+      baseRefName,
+      body: overall.body,
+      event: review.isOwn ? 'comment' : overall.verdict,
+      at: Date.now(),
+    };
+  }
   let kept: boolean;
   if (record) {
     kept =
@@ -138,6 +147,14 @@ export async function proposeComments(
     if (kept) store.updateReview(session.id, { proposedReview: proposed });
     if (rows.length > 0 || proposed) notifier.changed('reviews', session.id);
   }
+  if (proposed && !kept && rows.length === 0) {
+    const current = store.review(session.id);
+    if (!current) throw new RpcError('The review session is gone.', 'outdated');
+    throw new RpcError(
+      `The pull request changed. Review head ${current.head} against base_branch ${current.baseRefName} from merge base ${current.base} before proposing a verdict.`,
+      'outdated',
+    );
+  }
   return [
     `Recorded ${rows.length} proposals.`,
     ...(goesOut ? ['They go out after you call assess_review.'] : []),
@@ -150,7 +167,7 @@ export async function proposeComments(
           'The overall comment and verdict were not recorded: the diff of the pull request changed. Review the new diff, then propose the overall comment again.',
         ]
       : []),
-    ...(overall && kept && verdict !== overall.verdict
+    ...(overall && kept && proposed?.event !== overall.verdict
       ? [
           'The owner wrote this pull request, so GitHub takes only a Comment: the verdict is Comment.',
         ]

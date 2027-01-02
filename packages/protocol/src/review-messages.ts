@@ -111,7 +111,7 @@ export const asksForProposals = (text: string): boolean => holdsRequest(text, PR
  * `hostThreads` and each of `comments` that waits, that the owner accepted or that they rejected.
  */
 export function reviewProposeMessage(
-  pr: ReviewPullRequest,
+  pr: ReviewPullRequest & { head: string; base: string },
   hostThreads: HostReviewThread[],
   comments: ReviewComment[] = [],
 ): string {
@@ -122,6 +122,8 @@ export function reviewProposeMessage(
     `${reference(pr)} ${PROPOSE_REQUEST}`,
     'propose_review_comments: bugs, risks and unclear code that the author should change.',
     'Leave out what is only a matter of taste.',
+    `Review head ${pr.head} against base_branch ${pr.baseRefName} from merge base ${pr.base}.`,
+    'Pass these three values with your verdict.',
   ];
   if (open.length > 0)
     lines.push(
@@ -399,7 +401,8 @@ function roundLines(
       : 'Go through all of its changes, and through the consequences and the open questions of your briefing.',
     'Write each thing that the author must change or answer as a comment to the author, and give',
     'all of them in one call of propose_review_comments: on the lines that it is about, or in',
-    'points when it has none. Do not repeat what an open thread says.',
+    'points when it has none. Use the same head, base_branch and base as for assess_review.',
+    'Do not repeat what an open thread says.',
     ...(unsent.length > 0
       ? [
           'These comments did not go out. Propose again the ones that still hold:',

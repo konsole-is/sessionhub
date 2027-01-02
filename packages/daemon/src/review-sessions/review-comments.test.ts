@@ -305,7 +305,7 @@ describe('drafts and comment actions', manyGitCommands, () => {
       writtenAt: env.repo.head,
     });
     const requested = async () => (await view()).suggestions;
-    const request = async () => reviewProposeMessage((await view()).pullRequest, []);
+    const request = () => reviewProposeMessage(env.daemon.store.review(session.id)!, []);
 
     beforeEach(async () => {
       await env.client.request('reviews.propose', { sessionId: session.id });
@@ -329,7 +329,7 @@ describe('drafts and comment actions', manyGitCommands, () => {
       });
       const sent = reviews.propose(session.id);
       await started.promise;
-      reviews.promptStarted(session.id, await request());
+      reviews.promptStarted(session.id, request());
       await reviews.storeProposals(session.id, [row()]);
       reviews.turnEnded(session.id, false);
       const completed = await requested();
@@ -369,14 +369,14 @@ describe('drafts and comment actions', manyGitCommands, () => {
       env.daemon.reviewSessions.turnEnded(session.id, false);
       await hook('UserPromptSubmit', { prompt: 'How does the export work?' });
       expect(await requested()).toMatchObject({ state: 'done', found: 0 });
-      await hook('UserPromptSubmit', { prompt: await request() });
+      await hook('UserPromptSubmit', { prompt: request() });
       expect(await requested()).toMatchObject({ state: 'asked', found: 0 });
     });
 
     it('opens again when the owner interrupted the turn that it waited behind', async () => {
       await hook('Interrupt');
       expect(await requested()).toBeNull();
-      await hook('UserPromptSubmit', { prompt: await request() });
+      await hook('UserPromptSubmit', { prompt: request() });
       expect(await requested()).toMatchObject({ state: 'asked', found: 0 });
     });
 
