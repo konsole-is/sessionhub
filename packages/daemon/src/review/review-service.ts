@@ -694,10 +694,12 @@ export class ReviewService {
       const row = rows.get(member.key);
       if (row?.kind === 'pr' && member.linkedOnly) continue;
       const kind = row?.kind ?? (member.ref.kind === 'pr' ? 'pr' : 'issue');
-      const entries = entriesOf.get(member.key) ?? [];
-      const registered =
-        entries.find((entry) => entry.sessionId === sessionId) ??
-        entries.find((entry) => tree.has(entry.sessionId));
+      const entries = (entriesOf.get(member.key) ?? []).filter((entry) =>
+        tree.has(entry.sessionId),
+      );
+      const matching = entries.filter((entry) => entry.url === member.url);
+      const candidates = matching.length ? matching : entries;
+      const registered = candidates.find((entry) => entry.sessionId === sessionId) ?? candidates[0];
       const { waiting, withAgent } = archived
         ? { waiting: [], withAgent: [] }
         : this.openEntries(member, row, stored);

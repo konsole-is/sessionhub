@@ -67,6 +67,13 @@ describe('ReviewService items', () => {
     ]);
   });
 
+  it('keeps the main pull request title when the parent links to its files', () => {
+    const { store, reviews } = setup(false);
+    store.addArtifact('child', { kind: 'pr', title: 'Fix login', url: PR });
+    store.addArtifact('parent', { kind: 'pr', title: 'Review files', url: PR + '/files' });
+    expect(reviews.gitView('parent').items).toMatchObject([{ url: PR, title: 'Fix login' }]);
+  });
+
   it('lists the items of a session and of its child sessions, with their full state', async () => {
     const { store, reviews } = setup();
     store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
