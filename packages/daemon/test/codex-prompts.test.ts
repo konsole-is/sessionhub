@@ -89,7 +89,7 @@ async function setup() {
   const shown = () => daemon.overview(id).session;
   const choose = (questionId: string) =>
     client.request('sessions.choose', { sessionId: id, questionId, option: 1 });
-  return { id, terminal, send, ask, reply, alerts, shown, choose };
+  return { id, terminal, file, send, ask, reply, alerts, shown, choose };
 }
 
 describe('pending Codex questions', manyGitCommands, () => {
@@ -440,6 +440,74 @@ describe('pending Codex questions', manyGitCommands, () => {
       expect(shown().pendingQuestions?.[0]?.status).toBe('ready');
     },
   );
+
+  it('skips the visible second question while its transcript line is still incomplete', async () => {
+    const { terminal, file, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const first = shown().pendingQuestions![0]!.id;
+    appendFileSync(
+      file,
+      JSON.stringify({
+        type: 'event_msg',
+        timestamp: new Date().toISOString(),
+        payload: {
+          type: 'item_completed',
+          thread_id: 'thread',
+          turn_id: 't',
+          item: { type: 'AgentMessage', id: 'b', delivery: 'async', questions: [question] },
+        },
+      }),
+    );
+    screen.mockReturnValue({
+      ...menu,
+      lines: menu.lines.map((s, i) => (i === 1 ? '  2 of 2' : s)),
+    });
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    appendFileSync(file, '\n');
+    screen.mockReturnValue(menu);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions?.map((q) => q.id)).toEqual([first]);
+  });
+
+  it('remembers a skip before the first question reaches the transcript', async () => {
+    const { terminal, ask, shown, alerts } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    screen.mockReturnValue(null);
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+    expect(alerts).toHaveLength(0);
+  });
+
+  it('blocks automated input during the first redraw before the transcript arrives', async () => {
+    const { id } = await setup();
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue('redrawing');
+    expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(true);
+  });
+
+  it('treats a digit typed as the queue opens as a terminal answer', async () => {
+    const { id, ask, shown, choose, reply } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(collapsed);
+    const owner = vi.fn();
+    vi.spyOn(daemon.host, 'write').mockImplementation((_, data) => {
+      if (data === '\x1b[1;2D') owner(daemon.sessions.codexPrompts.ownerInput(id, '1'));
+    });
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    expect(await choose(shown().pendingQuestions![0]!.id)).toBe(false);
+    expect(owner).toHaveBeenCalledWith(true);
+    reply();
+    ask('b');
+    screen.mockReturnValue(menu);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions?.[0]?.status).toBe('ready');
+  });
 
   it('sends one digit only to the matching live menu and waits for confirmation', async () => {
     const { terminal, ask, shown, choose, reply } = await setup();

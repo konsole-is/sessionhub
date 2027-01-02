@@ -317,9 +317,9 @@ export class Scrollback {
     return { ...snapshot(prefix), sizes };
   }
 
-  /** The current alternate screen only. Returns null while output is still being parsed. */
-  liveScreen(): LiveScreen | null {
-    return this.pending || this.modes.incomplete ? null : this.current.liveScreen();
+  /** Only a fully parsed alternate screen is safe for a menu choice. */
+  liveScreen(): LiveScreen | 'redrawing' | null {
+    return this.pending || this.modes.incomplete ? 'redrawing' : this.current.liveScreen();
   }
 
   text(): string {
@@ -596,9 +596,10 @@ class TerminalScreen {
     } else this.terminal.parser.registerOscHandler(8, () => true);
   }
 
-  liveScreen(): LiveScreen | null {
+  liveScreen(): LiveScreen | 'redrawing' | null {
     const buffer = this.terminal.buffer.active;
-    if (buffer.type !== 'alternate' || this.terminal.modes.synchronizedOutputMode) return null;
+    if (this.terminal.modes.synchronizedOutputMode) return 'redrawing';
+    if (buffer.type !== 'alternate') return null;
     const { cursorX, cursorY } = buffer;
     const lines: string[] = [];
     const inverse: number[] = [];

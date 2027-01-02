@@ -1118,6 +1118,11 @@ export function App({
                     onFocusHandled={clearFocus}
                     gitTarget={gitTarget?.sessionId === pageSession.id ? gitTarget : null}
                     reviewTarget={reviewTarget?.sessionId === pageSession.id ? reviewTarget : null}
+                    questionGroupId={
+                      openedNotice?.source.kind === 'session'
+                        ? openedNotice.source.questionGroupId
+                        : undefined
+                    }
                     onOverviewResult={
                       openedNotice?.source.kind === 'session' && !openedNotice.source.tab
                         ? (loaded) => {

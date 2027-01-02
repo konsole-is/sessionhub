@@ -76,6 +76,7 @@ interface SessionViewProps {
   /** An entry for the Reviews tab to open. */
   reviewTarget?: ReviewTarget | null;
   onOverviewResult?: ((loaded: boolean) => void) | undefined;
+  questionGroupId?: string | undefined;
   onShowSession: (sessionId: string) => void;
   onOpenProject?: (projectId: string) => void;
   /** Opens the Changes tab at the review threads of `prUrl`, or at one of them. */
@@ -118,6 +119,7 @@ export function SessionView({
   gitTarget = null,
   reviewTarget = null,
   onOverviewResult,
+  questionGroupId,
   onShowSession,
   onOpenProject,
   onOpenThreads,
@@ -305,6 +307,7 @@ export function SessionView({
                     onShowSession,
                     onShowTerminal: () => onTab('terminal'),
                     onResult: onOverviewResult,
+                    questionGroupId,
                   },
                 }
               : {})}

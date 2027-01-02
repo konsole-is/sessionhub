@@ -47,7 +47,7 @@ describe('Codex question menu', () => {
     const history = new Scrollback();
     history.append('\x1b[?1049h' + [queue, '', ...choices].join('\r\n') + '\x1b[?2026h');
     await history.latest();
-    expect(history.liveScreen()).toBeNull();
+    expect(history.liveScreen()).toBe('redrawing');
     history.append('\x1b[?2026l');
     await history.latest();
     expect(codexMenu(history.liveScreen(), [question])).toEqual({ index: 0, selected: 0 });

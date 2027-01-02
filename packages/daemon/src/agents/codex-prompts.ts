@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { HookEventParams, PendingQuestion, Session, SessionAlert } from '@sessionhub/protocol';
+import type { LiveScreen } from '../pty/scrollback.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import { codexFocus, codexMenu } from './codex-menu.ts';
 import { CodexQuestions } from './codex-questions.ts';
@@ -16,6 +17,7 @@ interface Run {
   questions: PendingQuestion[];
   sent: Set<string>;
   skipped: Set<string>;
+  deferredSkips: { index: number; count: number }[];
   opening: boolean;
   waitingForPrompt?: boolean;
   navigating?: boolean;
@@ -73,6 +75,7 @@ export class CodexPrompts {
         questions: [],
         sent: new Set(),
         skipped: new Set(),
+        deferredSkips: [],
         opening: false,
         input: 0,
       };
@@ -89,6 +92,7 @@ export class CodexPrompts {
     if (!run || !this.current(session, run)) return;
     run.reader.read();
     run.reader.interrupt(turn);
+    run.deferredSkips = [];
     run.input++;
     this.update(session, run);
   }
@@ -126,7 +130,7 @@ export class CodexPrompts {
     }
   }
 
-  private focus(run: Run, screen = this.options.host.liveScreen(run.terminal)) {
+  private focus(run: Run, screen: LiveScreen | null) {
     const focus = codexFocus(screen);
     if (!focus || focus === 'unknown') return run.navigating ? 'unknown' : focus;
     if (focus !== 'prompt' && focus.count !== run.questions.length) return 'unknown';
@@ -140,6 +144,7 @@ export class CodexPrompts {
 
   private menu(run: Run) {
     const screen = this.options.host.liveScreen(run.terminal);
+    if (screen === 'redrawing' || run.deferredSkips.length) return null;
     const focus = this.focus(run, screen);
     if (!focus || focus === 'unknown') return null;
     const menu = codexMenu(screen, run.questions);
@@ -167,6 +172,13 @@ export class CodexPrompts {
         at: q.at,
         status: run.sent.has(id) ? 'sending' : 'terminal',
       });
+    }
+    while (run.deferredSkips.length && run.reader.caughtUp) {
+      const { count, index } = run.deferredSkips[0]!;
+      if (questions.length < count) break;
+      run.deferredSkips.shift();
+      const [skipped] = questions.splice(index, 1);
+      if (skipped) run.skipped.add(skipped.id);
     }
     run.questions = questions;
     if (!questions.length) {
@@ -206,7 +218,8 @@ export class CodexPrompts {
   blocksInput(id: string) {
     const run = this.runs.get(id);
     if (!run) return false;
-    const focus = this.focus(run);
+    const screen = this.options.host.liveScreen(run.terminal);
+    const focus = screen === 'redrawing' ? 'unknown' : this.focus(run, screen);
     const blocked = run.opening || (focus !== 'prompt' && (!!focus || !!run.questions.length));
     if (blocked) run.waitingForPrompt = true;
     return blocked;
@@ -222,7 +235,21 @@ export class CodexPrompts {
       run.reader.read();
       this.update(session, run);
     }
-    const screen = this.options.host.liveScreen(run.terminal);
+    const live = this.options.host.liveScreen(run.terminal);
+    const screen = live === 'redrawing' ? null : live;
+    if (data === '\x1d' && !run.navigating) {
+      const position = codexFocus(screen);
+      if (
+        position &&
+        typeof position === 'object' &&
+        position.index >= 0 &&
+        position.index < position.count &&
+        position.count > run.questions.length
+      ) {
+        run.deferredSkips.push(position);
+        return true;
+      }
+    }
     let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
     // The terminal takes keys in order, even when it has not drawn the new selection yet.
     if (run.navigating && !run.ownerQuestion) focus = 'prompt';
@@ -319,7 +346,11 @@ export class CodexPrompts {
         }
         if (run.questions[menu.index]?.id !== questionId) return false;
         if (menu.selected === null) {
-          if (!opened) host.write(terminal, '\x1b[1;2D');
+          if (!opened) {
+            run.ownerQuestion = questionId;
+            run.navigating = true;
+            host.write(terminal, '\x1b[1;2D');
+          }
           opened = true;
           continue;
         }

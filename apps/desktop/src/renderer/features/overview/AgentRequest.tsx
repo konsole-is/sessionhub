@@ -188,7 +188,7 @@ function Question({
       setSubmitted(true);
     });
   return (
-    <div role="group" aria-label={question.title}>
+    <div role="group" aria-label={question.title} data-question-group={question.groupId}>
       <div className={styles.requestLabel}>
         <Icon name="comment" size={15} />
         Question

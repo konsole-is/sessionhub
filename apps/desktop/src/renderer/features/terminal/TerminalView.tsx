@@ -294,6 +294,7 @@ export function TerminalView({
     onShowSession: (id: string) => void;
     onShowTerminal: () => void;
     onResult?: ((loaded: boolean) => void) | undefined;
+    questionGroupId?: string | undefined;
   };
   /** Whether the prompt bar under the agent terminal is open. */
   promptsOpen?: boolean;
@@ -851,6 +852,7 @@ export function TerminalView({
               requests={requests}
               sessionId={session.id}
               onResult={overviewPanel.onResult}
+              questionGroupId={overviewPanel.questionGroupId}
               onShowSession={overviewPanel.onShowSession}
               onAnswerInTerminal={() => {
                 focusOnReturn.current = true;

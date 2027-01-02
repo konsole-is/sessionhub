@@ -29,10 +29,10 @@ export function codexFocus(screen: LiveScreen | null) {
 
 /** A null selection means the owner can open the queue, but cannot select a number yet. */
 export function codexMenu(
-  screen: LiveScreen | null,
+  screen: LiveScreen | 'redrawing' | null,
   questions: readonly Question[],
 ): { index: number; selected: number | null } | null {
-  if (!screen || !questions.length) return null;
+  if (!screen || screen === 'redrawing' || !questions.length) return null;
   const { lines, cursorX, cursorY, inverse } = screen;
   const queue = lines.findLastIndex((line) => line.trim() === '• Queued follow-up inputs');
   if (queue < 0) return null;

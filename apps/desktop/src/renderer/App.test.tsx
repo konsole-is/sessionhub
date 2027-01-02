@@ -2852,6 +2852,27 @@ describe('App alerts', () => {
     await waitFor(() => expect(prompt.scrollIntoView).toHaveBeenCalled());
   });
 
+  it('scrolls to the question group that raised the alert', async () => {
+    const working = session({
+      id: 's1',
+      agent: 'codex',
+      state: 'working',
+      pendingQuestions: [
+        pendingQuestion(),
+        pendingQuestion({ id: 'b', groupId: 'second', title: 'What next?' }),
+      ],
+    });
+    const { alerts } = setup([working], { 'overview.get': () => overviewOf({ session: working }) });
+    const source = { kind: 'session' as const, sessionId: 's1', questionGroupId: 'second' };
+    await screen.findByRole('heading', { name: 'Add retries' });
+    act(() => alerts.open(source, 'first-open'));
+    const card = await screen.findByRole('group', { name: 'What next?' });
+    card.scrollIntoView = vi.fn();
+    act(() => alerts.open(source, 'second-open'));
+    await waitFor(() => expect(alerts.mark).toHaveBeenCalledWith(['second-open'], true));
+    expect(card.scrollIntoView).toHaveBeenCalled();
+  });
+
   it('leaves a session alert unread when the overview fails to load', async () => {
     const pending = Promise.withResolvers<Overview>();
     const { alerts } = setup([session({ id: 's1' })], {
