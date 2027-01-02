@@ -267,6 +267,7 @@ export interface Following {
   /** The last unconfirmed review from the app, excluding submissions of replies alone. */
   submitted?: { id: string; event: ReviewEvent; head?: string };
   deferredApproval?: { id: string; baseRefName: string; tip: string | null };
+  approvalThreads?: { reviewId: string; known: string[] };
   approvedDiff?: {
     reviewId: string;
     head: string;

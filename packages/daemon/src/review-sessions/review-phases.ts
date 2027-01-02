@@ -53,7 +53,8 @@ function submissionStatus(review: ReviewRecord, moment: Moment) {
   let wait = approvalWait(review, moment);
   if (wait === 'approved' && pending && pending !== 'approve') wait = 'author';
   const confirmed = wait === 'approved' && confirmedApproval(review);
-  const comments = confirmed && !pending ? commentsForOwner(review, moment).length : 0;
+  const comments =
+    (confirmed || wait === 'decision') && !pending ? commentsForOwner(review, moment).length : 0;
   return { pending, wait, confirmed, comments };
 }
 

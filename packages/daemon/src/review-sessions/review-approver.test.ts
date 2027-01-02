@@ -125,43 +125,68 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     expect((await view()).approval!.waitsOn).toBe('agent');
   });
 
-  it('waits for feedback found during a thread resolution between refresh and approval', async () => {
-    const { daemon, host, client } = world.env;
-    const start = comment('C_1', 'pat');
-    const threads = [thread('T_1', [start])];
-    await poll(threads);
-    const question = comment('Q', world.author, 'Can you check empty rows?');
-    const comments = { totalCount: 1, nodes: [question] };
-    const refresh = daemon.reviewPoller.refresh.bind(daemon.reviewPoller);
-    vi.spyOn(daemon.reviewPoller, 'refresh').mockImplementationOnce(async (sessionId) => {
-      const tip = await refresh(sessionId);
-      const fetch = host.fetchItems.bind(host);
-      vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
-        const read = await fetch(refs);
-        await client.request('reviews.resolveThread', {
-          sessionId,
-          threadId: 'T_1',
-          resolved: true,
+  it.each(['author comment', 'author thread', 'owner review'])(
+    'waits for an %s found during a thread resolution between refresh and approval',
+    async (kind) => {
+      const { daemon, host, client } = world.env;
+      const start = comment('C_1', 'pat');
+      const threads = [thread('T_1', [start])];
+      await poll(threads);
+      const question = comment('Q', world.author, 'Can you check empty rows?');
+      const inline = kind === 'owner review';
+      const review = ownReview('R_2', 'COMMENTED', world.env.repo.head, question.createdAt);
+      const next = {
+        ...thread('T_2', [inline ? asked() : question]),
+        reviewOf: { nodes: inline ? [{ pullRequestReview: { id: review.id } }] : [] },
+      };
+      const feedback = kind === 'author comment' ? [] : [next];
+      const snapshot = {
+        ...(kind === 'author comment' && { comments: { totalCount: 1, nodes: [question] } }),
+        ...(inline && { reviews: { nodes: [...ownReviews(), review] } }),
+      };
+      const refresh = daemon.reviewPoller.refresh.bind(daemon.reviewPoller);
+      vi.spyOn(daemon.reviewPoller, 'refresh').mockImplementationOnce(async (sessionId) => {
+        const tip = await refresh(sessionId);
+        const fetch = host.fetchItems.bind(host);
+        vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+          const read = await fetch(refs);
+          await client.request('reviews.resolveThread', {
+            sessionId,
+            threadId: 'T_1',
+            resolved: true,
+          });
+          return read;
         });
-        return read;
+        await poll([...threads, ...feedback], snapshot);
+        return tip;
       });
-      await poll(threads, { comments });
-      return tip;
-    });
-    await assess(approve);
-    await settle();
-    expect(record().hostData.discussionPending).toBe(true);
-    expect((await view()).approval?.waitsOn).toBe('discussion');
-    expect(approvals()).toEqual([]);
-    await poll([thread('T_1', [start], 'owner')], { comments });
-    await settle();
-    expect(record().hostData.discussionPending).toBeUndefined();
-    expect(sends().at(-1)).toContain(question.body);
-    expect(approvals()).toEqual([]);
-    await assess(approve);
-    await settle();
-    expect(approvals()).toEqual([world.env.repo.head]);
-  });
+      await assess(approve);
+      await settle();
+      expect(record().hostData.discussionPending).toBe(true);
+      expect((await view()).approval?.waitsOn).toBe('discussion');
+      expect(approvals()).toEqual([]);
+      await poll([thread('T_1', [start], 'owner'), ...feedback], snapshot);
+      await settle();
+      expect(record().hostData.discussionPending).toBeUndefined();
+      expect(approvals()).toEqual([]);
+      if (inline) {
+        expect((await view()).concerns).toContainEqual(expect.objectContaining({ id: 'T_2' }));
+        return;
+      }
+      if (kind === 'author thread') {
+        expect((await view()).newComments).toContain(question.id);
+        await client.request('reviews.markSeen', {
+          sessionId: world.session.id,
+          ids: [question.id],
+        });
+      } else {
+        expect(sends().at(-1)).toContain(question.body);
+        await assess(approve);
+      }
+      await settle();
+      expect(approvals()).toEqual([world.env.repo.head]);
+    },
+  );
 
   it('does not go out when the base branch changed right before it', async () => {
     const { reviewable } = world.env.host;

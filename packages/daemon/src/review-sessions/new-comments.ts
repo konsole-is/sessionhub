@@ -7,7 +7,7 @@ import type {
 } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvedAt, commentKey, shownAt, writtenByOwner } from './following.ts';
+import { commentKey, ownApproval, shownAt, writtenByOwner } from './following.ts';
 
 /** A comment of someone else on the pull request that the owner did not see yet. */
 export interface NewComment {
@@ -16,6 +16,7 @@ export interface NewComment {
   body: string;
   at: number;
   key: string;
+  opensAuthorThread?: true;
   /** The entry of the Reviews tab that shows it. */
   entry: ReviewEntry;
   /** What its author did, such as "commented". */
@@ -28,6 +29,14 @@ export interface NewComment {
 export const endOf = ({ endedAt, hostData }: ReviewRecord): number | null =>
   // `endedAt` is when sessionhub noticed, and a comment can come between the two.
   endedAt === null ? null : (hostData.closedAt ?? endedAt);
+
+export function authorThreadKeys({ author, hostThreads }: ReviewRecord) {
+  return hostThreads.flatMap(({ comments: [first] }) =>
+    first && !first.pending && !first.author.bot && first.author.login === author
+      ? [commentKey(first)]
+      : [],
+  );
+}
 
 /** The entry of the Reviews tab that shows `thread`. */
 export function entryOfThread(
@@ -51,8 +60,9 @@ export function newComments(review: ReviewRecord): NewComment[] {
   // Without the login, the comments of the owner look like those of someone else.
   if (viewer === null) return [];
   const seen = new Set(review.seenComments);
-  const { updates } = review.following;
-  const over = Math.max(approvedAt(review) ?? 0, endOf(review) ?? 0);
+  const { updates, approvalThreads } = review.following;
+  const approval = ownApproval(review);
+  const ended = endOf(review) ?? 0;
   const ownAt = Math.max(
     0,
     ...comments
@@ -67,20 +77,27 @@ export function newComments(review: ReviewRecord): NewComment[] {
   const add = (
     comment: HostComment | HostReview,
     place: Pick<NewComment, 'entry' | 'did'>,
-    toOwner = false,
+    thread?: HostReviewThread,
   ) => {
     const { login, bot } = comment.author;
     if (login === viewer || bot || seen.has(comment.id)) return;
     const at = feedbackAt(comment);
-    if (publishedAt(comment) < review.newSince || at <= over) return;
+    if (publishedAt(comment) < review.newSince || at <= ended) return;
+    const opensAuthorThread = login === review.author && thread?.comments[0]?.id === comment.id;
+    const key = commentKey(comment);
+    if (approval && at <= approval.submittedAt) {
+      if (at < approval.submittedAt || !opensAuthorThread) return;
+      if (approvalThreads?.reviewId === approval.id && approvalThreads.known.includes(key)) return;
+    }
     found.push({
       id: comment.id,
       author: login,
       body: comment.body,
       at,
-      key: commentKey(comment),
+      key,
+      ...(opensAuthorThread && { opensAuthorThread }),
       ...place,
-      notifies: toOwner || login === review.author,
+      notifies: thread?.comments[0]?.author.login === viewer || login === review.author,
     });
   };
   for (const comment of comments)
@@ -96,7 +113,7 @@ export function newComments(review: ReviewRecord): NewComment[] {
     const shown = thread.comments.filter(({ pending }) => !pending).sort((a, b) => at(a) - at(b));
     const answered = shown.findLastIndex(({ id }) => own.has(id) && !seen.has(id));
     for (const comment of shown.slice(answered + 1))
-      add(comment, { entry, did: `${owners ? 'answered' : 'wrote'} on ${thread.path}` }, owners);
+      add(comment, { entry, did: `${owners ? 'answered' : 'wrote'} on ${thread.path}` }, thread);
   }
   return found.sort((a, b) => a.at - b.at);
 }

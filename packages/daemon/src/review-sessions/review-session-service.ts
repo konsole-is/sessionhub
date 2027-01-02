@@ -70,7 +70,7 @@ import {
   type ReviewRecord,
   type Store,
 } from '../store/store.ts';
-import { endOf, newComments } from './new-comments.ts';
+import { authorThreadKeys, endOf, newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
 import { afterSubmit, permissionOf } from './approval.ts';
 import { adviceOf, adviceText, attentionOf, commentsForOwner } from './attention.ts';
@@ -2363,6 +2363,7 @@ export class ReviewSessionService {
             })),
         ...(!repliesOnly && { submitted: { id: reviewId, event, head } }),
         ...(event === 'approve' && {
+          approvalThreads: { reviewId, known: authorThreadKeys(review) },
           approvedDiff: { reviewId, head, base: review.base, baseRefName: review.baseRefName },
         }),
         ownReviews,

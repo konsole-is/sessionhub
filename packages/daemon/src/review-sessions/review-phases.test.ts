@@ -906,6 +906,46 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['with approval', 'after approval', 'before confirmation'])(
+    'reopens for a new author thread tied with approval and first seen %s',
+    async (when) => {
+      const { client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const known = comment('known', world.author);
+      const question = { ...comment('new', world.author), createdAt: known.createdAt };
+      const earlier = thread('earlier', [known]);
+      const threads = [earlier, thread('later', [question])];
+      const empty = { reviews: { nodes: [] } };
+      await poll([earlier], empty);
+      let id = 'approved';
+      if (when === 'before confirmation') {
+        const sent = await client.request('reviews.submit', {
+          sessionId,
+          head: repo.head,
+          event: 'approve',
+          body: '',
+        });
+        id = sent.reviewId!;
+        await poll(threads, empty);
+      }
+      const approval = world.ownReview(id, 'APPROVED', repo.head, known.createdAt);
+      const snapshot = { reviews: { nodes: [approval] } };
+      if (when === 'after approval') {
+        await poll([earlier], snapshot);
+        expect(await turn()).toBe('approved');
+      }
+      const view = await poll(threads, snapshot);
+      expect(view.newComments).toEqual([question.id]);
+      expect(view.approval?.waitsOn).toBe('decision');
+      expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+      await client.request('reviews.markSeen', { sessionId, ids: [question.id] });
+      await poll(threads, snapshot);
+      expect(await turn()).toBe('approved');
+      expect((await world.view()).newComments).toEqual([]);
+    },
+  );
+
   it('marks only the edited comment unread when a push arrives with the edit', async () => {
     const first = comment('first', world.author);
     const second = comment('second', world.author);

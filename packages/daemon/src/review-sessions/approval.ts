@@ -16,6 +16,7 @@ import {
   type AutomaticReview,
   type Following,
 } from './following.ts';
+import { newComments } from './new-comments.ts';
 import { reviewEvents } from './review-events.ts';
 
 /** How often sessionhub tries a write on its own that the host refuses. */
@@ -121,7 +122,10 @@ export function approvalWait(
   if (review.pendingReview) return 'pending';
   if (refused?.assessedAt === assessment.at && refused.tries >= MAX_TRIES) return 'failed';
   // An approval without a review also starts to follow the pull request.
-  return permissionWait(review);
+  const permission = permissionWait(review);
+  if (!permission && newComments(review).some((comment) => comment.opensAuthorThread))
+    return 'decision';
+  return permission;
 }
 
 /** The permission after a Submit whose choice to approve later is `approves`, or missing. */

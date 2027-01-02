@@ -18,9 +18,11 @@ import {
   afterReview,
   discussion,
   isOwnAutoreview,
+  ownApproval,
   reviewsByClosure,
   type Following,
 } from './following.ts';
+import { authorThreadKeys } from './new-comments.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
 import { withRoundPoints } from './points.ts';
@@ -580,8 +582,14 @@ export class ReviewPoller {
         const alreadyChecked =
           previous?.name === baseRefName && previous.mergeBase === current.base;
         const incoming = { ...review, hostData, hostThreads: detail.threads };
+        const knownThreads = new Set(authorThreadKeys(review));
+        const knownReviews = new Set(review.hostData.sentReviews.map(({ id }) => id));
         const needsDiscussion =
-          open && (!alreadyChecked || reviewEvents(heardOf(review), incoming).length > 0);
+          open &&
+          (!alreadyChecked ||
+            sentReviews.some(({ id }) => !knownReviews.has(id)) ||
+            authorThreadKeys(incoming).some((key) => !knownThreads.has(key)) ||
+            reviewEvents(heardOf(review), incoming).length > 0);
         patch.hostData = {
           ...stored,
           ...(needsDiscussion && { discussionPending: true }),
@@ -833,6 +841,17 @@ export class ReviewPoller {
     if (patch.hostData || patch.hostThreads) {
       const before = new Map(discussion(current).map(({ id, body }) => [id, body]));
       const next = { ...current, ...patch };
+      const approval = ownApproval(next);
+      if (
+        approval &&
+        approval.id !== next.following.approvalThreads?.reviewId &&
+        approval.id !== ownApproval(current)?.id
+      ) {
+        patch.following = {
+          ...(patch.following ?? this.followingOf(sessionId)),
+          approvalThreads: { reviewId: approval.id, known: authorThreadKeys(current) },
+        };
+      }
       const edited = new Set<string>();
       for (const { id, author, body } of discussion(next)) {
         if (author.login !== next.hostData.viewer && before.has(id) && before.get(id) !== body)
