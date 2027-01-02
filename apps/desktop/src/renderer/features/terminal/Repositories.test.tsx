@@ -51,7 +51,7 @@ describe('Repositories', () => {
       ownerSessionId: 's2',
       sessionIds: ['s2'],
       url: registeredUrl + '#issuecomment-456',
-      registeredUrl,
+      registration: { url: registeredUrl, title: 'Fix login' },
       pullRequestStatus: pullRequest({
         reviewDecision: 'changes_requested',
         checks: { total: 1, passed: 0, failed: 1, running: 0, failing: ['lint'] },
@@ -71,7 +71,7 @@ describe('Repositories', () => {
     const files = url + '/files';
     const open = vi.fn();
     const user = show({
-      items: [prItem(5, { url, registeredUrl: files })],
+      items: [prItem(5, { url, registration: { url: files, title: 'Review target' } })],
       sessionId: 's1',
       artifacts: [artifact({ id: 8, kind: 'pr', url: files, title: 'Review target' })],
       open,
@@ -89,11 +89,14 @@ describe('Repositories', () => {
       ownerSessionId: 's2',
       sessionIds: ['s2'],
       url: registeredUrl + '#issuecomment-456',
-      registeredUrl,
+      registration: { url: registeredUrl, title: 'Fix login' },
+      fetchedAt: null,
+      issue: null,
+      title: '',
     });
     const open = vi.fn();
     const user = show({ items: [child], sessionId: 's1', open });
-    const link = screen.getByRole('link', { name: /Issue #12/ });
+    const link = screen.getByRole('link', { name: /Issue #12, Fix login/ });
     expect(link).toHaveAttribute('href', registeredUrl);
     await user.click(link);
     expect(open).toHaveBeenCalledWith(child.url);
@@ -117,7 +120,7 @@ describe('Repositories', () => {
     const child = prItem(5, {
       ownerSessionId: 's2',
       sessionIds: ['s2'],
-      registeredUrl: 'https://github.com/acme/widgets/pull/5/files',
+      registration: { url: 'https://github.com/acme/widgets/pull/5/files', title: 'Files' },
     });
     const open = vi.fn();
     const user = show({ items: [child], sessionId: 's1', open });
@@ -125,6 +128,24 @@ describe('Repositories', () => {
     expect(link).toHaveAttribute('href', child.url);
     await user.click(link);
     expect(open).toHaveBeenCalledWith(child.url);
+  });
+
+  it('labels only the files link with its registered title before the first read', () => {
+    const url = 'https://github.com/acme/widgets/pull/5';
+    const files = url + '/files';
+    const item = prItem(5, {
+      title: '',
+      fetchedAt: null,
+      pullRequest: null,
+      registration: { url: files, title: 'Review files' },
+    });
+    show({
+      items: [item],
+      sessionId: 's1',
+      artifacts: [artifact({ id: 8, kind: 'pr', url: files, title: 'Review files' })],
+    });
+    expect(screen.getByRole('link', { name: /Review files/ })).toHaveAttribute('href', files);
+    expect(screen.getByRole('link', { name: /github.com/ })).toHaveAttribute('href', url);
   });
 
   it('opens the repositories with open work and closes the others', async () => {

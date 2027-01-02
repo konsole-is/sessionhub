@@ -63,7 +63,7 @@ describe('ReviewService items', () => {
     });
     store.addArtifact('child', { kind: 'issue', title: 'Fix login', url: ISSUE });
     expect(reviews.gitView('parent').items).toMatchObject([
-      { title: 'Fix login', registeredUrl: ISSUE },
+      { title: '', registration: { url: ISSUE, title: 'Fix login' } },
     ]);
   });
 
@@ -71,7 +71,18 @@ describe('ReviewService items', () => {
     const { store, reviews } = setup(false);
     store.addArtifact('child', { kind: 'pr', title: 'Fix login', url: PR });
     store.addArtifact('parent', { kind: 'pr', title: 'Review files', url: PR + '/files' });
-    expect(reviews.gitView('parent').items).toMatchObject([{ url: PR, title: 'Fix login' }]);
+    expect(reviews.gitView('parent').items).toMatchObject([
+      { url: PR, registration: { url: PR, title: 'Fix login' } },
+    ]);
+  });
+
+  it('keeps a files label separate from a main URL registered in another session', () => {
+    const { store, reviews } = setup(false);
+    store.addArtifact('other', { kind: 'pr', title: 'Fix login', url: PR });
+    store.addArtifact('parent', { kind: 'pr', title: 'Review files', url: PR + '/files' });
+    expect(reviews.gitView('parent').items).toMatchObject([
+      { url: PR, title: '', registration: { url: PR + '/files', title: 'Review files' } },
+    ]);
   });
 
   it('lists the items of a session and of its child sessions, with their full state', async () => {

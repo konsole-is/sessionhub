@@ -77,7 +77,9 @@ export function repositoryItems(
       canonical || byUrl.has(original) ? original : (localLinks.get(identity) ?? original);
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
-    const registeredUrl = sessionId !== null && !canonical ? item.registeredUrl : undefined;
+    const registration = sessionId !== null ? item.registration : undefined;
+    const url = artifact?.url ?? (canonical ? item.url : (registration?.url ?? item.url));
+    const label = registration && linkKey(registration.url) === linkKey(url) && registration.title;
     const cached =
       records.find((record) => record.pr)?.pr ??
       (sessionId !== null ? item.pullRequestStatus : null);
@@ -86,8 +88,8 @@ export function repositoryItems(
     return {
       key,
       gitKey: original,
-      url: artifact?.url ?? registeredUrl ?? item.url,
-      title: (key !== original && artifact?.title) || item.title || artifact?.title || item.url,
+      url,
+      title: (key !== original && artifact?.title) || item.title || artifact?.title || label || url,
       kind: item.kind,
       number: item.number,
       state: item.pullRequest || item.issue ? itemState(item) : (cached?.state ?? 'unknown'),
