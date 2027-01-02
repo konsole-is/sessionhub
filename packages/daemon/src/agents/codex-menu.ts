@@ -12,6 +12,24 @@ export function foldedQuestionCount(lines: string[], queue = queueRow(lines)) {
   return Number(lines[queue + 1]?.trim().match(/^\? (\d+) questions?$/)?.[1] ?? 0);
 }
 
+export function menuDrawnAfter(screen: LiveScreen | 'redrawing' | null, output: number) {
+  if (!screen || screen === 'redrawing') return false;
+  const { lines, printed } = screen;
+  const queue = queueRow(lines);
+  const fresh = (row: number) => (printed[row] ?? 0) > output;
+  if (foldedQuestionCount(lines, queue)) return fresh(queue + 1);
+  const footer = lines.findLastIndex((line) => line.includes('^] skip'));
+  if (queue < 0 || footer <= queue)
+    return (
+      !!codexFocus(screen) &&
+      screen.inverse.some((row) => row > queue && lines[row]?.startsWith('  › ') && fresh(row))
+    );
+  for (let row = queue + 1; row < footer; row++) {
+    if (fresh(row) && lines[row]?.trim()) return true;
+  }
+  return false;
+}
+
 /** A clipped menu still takes keystrokes, even when it cannot identify a choice. */
 export function codexFocus(screen: LiveScreen | null) {
   if (!screen) return null;

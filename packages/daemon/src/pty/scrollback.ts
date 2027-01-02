@@ -26,6 +26,8 @@ export interface LiveScreen {
   cursorX: number;
   cursorY: number;
   inverse: number[];
+  /** End offset of the last write that printed nonblank text on each row. */
+  printed: readonly number[];
 }
 
 interface Block {
@@ -576,6 +578,8 @@ function scrollRegion({ _buffer }: ScreenBuffer, rows: number) {
 
 class TerminalScreen {
   private readonly terminal: xterm.Terminal;
+  private readonly printed: number[] = [];
+  private readonly printedRows = new Set<number>();
   private readonly pages?: HistoryPages;
   private readonly replies?: ScreenReplies;
 
@@ -593,7 +597,27 @@ class TerminalScreen {
     if (pages) {
       boundLinkMarkers(this.terminal);
       this.replies = new ScreenReplies(this.terminal);
+      this.trackPrintedRows();
     } else this.terminal.parser.registerOscHandler(8, () => true);
+  }
+
+  private trackPrintedRows() {
+    // xterm refreshes the cursor row even for a bell or a title change.
+    const { _inputHandler } = (
+      this.terminal as unknown as {
+        _core: { _inputHandler: { print(data: Uint32Array, start: number, end: number): void } };
+      }
+    )._core;
+    const print = _inputHandler.print.bind(_inputHandler);
+    _inputHandler.print = (data, start, end) => {
+      const buffer = this.terminal.buffer.active;
+      if (buffer.type !== 'alternate') return print(data, start, end);
+      const first = buffer.cursorY;
+      print(data, start, end);
+      while (start < end && data[start] === 0x20) start++;
+      if (start === end) return;
+      for (let row = first; row <= buffer.cursorY; row++) this.printedRows.add(row);
+    };
   }
 
   liveScreen(): LiveScreen | 'redrawing' | null {
@@ -610,7 +634,7 @@ class TerminalScreen {
       const first = text.search(/\S/);
       if (first >= 0 && line?.getCell(first)?.isInverse()) inverse.push(row);
     }
-    return { lines, cursorX, cursorY, inverse };
+    return { lines, cursorX, cursorY, inverse, printed: this.printed.slice(0, lines.length) };
   }
 
   private serializeRows(width: number, count?: number, alternate = false): string {
@@ -721,7 +745,11 @@ class TerminalScreen {
 
   write(data: string, done: () => void, end?: number): void {
     this.terminal.write(data, () => {
-      if (end !== undefined) this.replies?.finishWrite(end);
+      if (end !== undefined) {
+        for (const row of this.printedRows) this.printed[row] = end;
+        this.printedRows.clear();
+        this.replies?.finishWrite(end);
+      }
       done();
     });
   }

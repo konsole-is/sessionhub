@@ -7,7 +7,7 @@ import type { TerminalHost } from '../pty/terminal-host.ts';
 import { takesInput } from '../review/takes-input.ts';
 import { DraftTracker, KITTY_ENTER, terminalKeys } from '../sessions/draft-tracker.ts';
 import type { SessionRecord } from '../store/store.ts';
-import { codexFocus, codexMenu, foldedQuestionCount } from './codex-menu.ts';
+import { codexFocus, codexMenu, foldedQuestionCount, menuDrawnAfter } from './codex-menu.ts';
 import { CodexQuestions } from './codex-questions.ts';
 
 interface Run {
@@ -188,12 +188,19 @@ export class CodexPrompts {
     }
   }
 
+  private consumed(run: Run, screen: LiveScreen | 'redrawing' | null) {
+    if (run.closedAtOutput === undefined) return false;
+    if (!menuDrawnAfter(screen, run.closedAtOutput)) return true;
+    delete run.closedAtOutput;
+    return false;
+  }
+
   private focus(run: Run, screen: LiveScreen | null) {
     const focus = codexFocus(screen);
     if (!focus || focus === 'unknown') return run.navigating ? 'unknown' : focus;
-    if (run.closedAtOutput === this.options.host.outputEnd(run.terminal)) return 'unknown';
+    if (this.consumed(run, screen)) return 'unknown';
     if (run.nextPosition) {
-      if (run.nextPosition.output === this.options.host.outputEnd(run.terminal)) return 'unknown';
+      if (!menuDrawnAfter(screen, run.nextPosition.output)) return 'unknown';
       delete run.nextPosition;
     }
     if (focus !== 'prompt' && focus.count !== run.queue.length) return 'unknown';
@@ -207,7 +214,8 @@ export class CodexPrompts {
       question &&
       screen &&
       (run.selection?.id !== question.id ||
-        run.selection.movedAtOutput !== this.options.host.outputEnd(run.terminal))
+        run.selection.movedAtOutput === undefined ||
+        menuDrawnAfter(screen, run.selection.movedAtOutput))
     ) {
       const selected = screen.inverse.findLast((i) => screen.lines[i]?.startsWith('  › '));
       if (selected !== undefined) {
@@ -335,8 +343,8 @@ export class CodexPrompts {
   }
 
   private menuVisible(run: Run) {
-    if (run.closedAtOutput === this.options.host.outputEnd(run.terminal)) return false;
     const screen = this.options.host.liveScreen(run.terminal);
+    if (this.consumed(run, screen)) return false;
     const focus = screen !== 'redrawing' && codexFocus(screen);
     return !!focus && focus !== 'prompt';
   }
@@ -385,7 +393,7 @@ export class CodexPrompts {
     const screen = this.options.host.liveScreen(run.terminal);
     if (source === 'owner') {
       if (run.heldInput?.pasting || run.heldInput?.controls) return false;
-      if (run.closedAtOutput === this.options.host.outputEnd(run.terminal)) return false;
+      if (this.consumed(run, screen)) return false;
       if (run.navigating && !run.ownerQuestion) return false;
       if (screen === 'redrawing') return !!run.ownerQuestion || !!run.nextPosition;
       const menu = codexFocus(screen);
@@ -429,9 +437,7 @@ export class CodexPrompts {
     const displayed = codexFocus(screen);
     if (
       !takesInput(session, 'now') &&
-      (!displayed ||
-        typeof displayed !== 'object' ||
-        run.closedAtOutput === this.options.host.outputEnd(run.terminal))
+      (!displayed || typeof displayed !== 'object' || this.consumed(run, screen))
     )
       return { write: data, draft: '' };
     if (
@@ -472,7 +478,7 @@ export class CodexPrompts {
     const next = !paste && data === NEXT;
     const fold = !paste && data === FOLD;
     const output = this.options.host.outputEnd(run.terminal);
-    if (run.closedAtOutput === output) return skip;
+    if (this.consumed(run, screen)) return skip;
     if (
       skip ||
       next ||
@@ -481,10 +487,10 @@ export class CodexPrompts {
     ) {
       this.read(run);
       this.update(session, run);
-      if (run.closedAtOutput === output) return skip;
+      if (this.consumed(run, screen)) return skip;
     }
     const position =
-      run.nextPosition && (!screen || run.nextPosition.output === output)
+      run.nextPosition && !menuDrawnAfter(screen, run.nextPosition.output)
         ? run.nextPosition
         : displayed;
     let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
@@ -495,7 +501,11 @@ export class CodexPrompts {
         if (!skip) {
           const choices = visibleChoices(screen);
           if (paste && choices?.count && !run.editing.has(index)) return true;
-          if (choices?.selected !== undefined && run.selection?.movedAtOutput !== output)
+          if (
+            choices?.selected !== undefined &&
+            (run.selection?.movedAtOutput === undefined ||
+              menuDrawnAfter(screen, run.selection.movedAtOutput))
+          )
             run.selection = { id: index, index: choices.selected };
           if (!this.submitted(run, index, choices?.count ?? 0, data, output)) return true;
         }
