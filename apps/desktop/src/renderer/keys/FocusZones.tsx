@@ -2,23 +2,13 @@ import {
   createContext,
   useContext,
   useEffect,
-  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type RefObject,
 } from 'react';
-import {
-  appShortcut,
-  focusKey,
-  isTerminal,
-  isTextField,
-  needsYouStep,
-  shellTabStep,
-} from '../shortcuts.ts';
 import type { Move, Zone } from './focus-map.ts';
-import type { ShortcutMap } from './shortcuts-map.ts';
 
 interface Entry {
   ref: RefObject<HTMLElement | null>;
@@ -116,26 +106,11 @@ const items = (element: HTMLElement) =>
     (item) => !item.closest('[hidden]'),
   );
 
-const navigationKeys = new Set([
-  'Tab',
-  'Enter',
-  'Escape',
-  ' ',
-  'ArrowLeft',
-  'ArrowRight',
-  'ArrowUp',
-  'ArrowDown',
-  'Home',
-  'End',
-  'PageUp',
-  'PageDown',
-]);
-
 /**
  * When the keyboard moves focus, the registry marks the innermost zone with
  * `data-zone-focused` for the focus ring. A pointer press hides the ring even if focus stays put.
  */
-export function useZoneRegistry(shortcuts?: ShortcutMap): ZoneRegistry {
+export function useZoneRegistry(): ZoneRegistry {
   const entries = useRef(new Map<string, { zone: Zone; entry: Entry }>());
   // The element, because the number of a row changes when a row above it goes away.
   const lastShell = useRef<HTMLElement | null>(null);
@@ -189,28 +164,10 @@ export function useZoneRegistry(shortcuts?: ShortcutMap): ZoneRegistry {
     };
   }, []);
 
-  const isNavigation = useEffectEvent((event: KeyboardEvent) => {
-    if (event.isComposing) return false;
-    const { key, code, ctrlKey, altKey, shiftKey, metaKey } = event;
-    if (key === 'Tab' && ctrlKey) return true;
-    const inTerminal = isTerminal(event.target);
-    const inTextField = isTextField(event.target);
-    if (!inTerminal && !inTextField && navigationKeys.has(key)) return true;
-    if (inTextField && (key === 'Tab' || key === 'Enter' || key === 'Escape')) return true;
-    if (!shortcuts || ((inTerminal || inTextField) && !ctrlKey && !altKey && !shiftKey && !metaKey))
-      return false;
-    const input = { key, code, ctrlKey, altKey, shiftKey, metaKey, inTerminal, inTextField };
-    return !!(
-      appShortcut(input, shortcuts) ||
-      focusKey(input, shortcuts) ||
-      shellTabStep(input, shortcuts) ||
-      needsYouStep(input, shortcuts, false)
-    );
-  });
-
   // The session switcher stops Ctrl+Tab in a window capture listener it adds in useEffect.
   useLayoutEffect(() => {
     let keyboard = false;
+    let pressed: KeyboardEvent | null = null;
     let marked: HTMLElement | null = null;
     const mark = (element: HTMLElement | null) => {
       if (marked === element) return;
@@ -219,14 +176,30 @@ export function useZoneRegistry(shortcuts?: ShortcutMap): ZoneRegistry {
       marked = element;
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!keyboard && isNavigation(event)) keyboard = true;
+      if (keyboard || event.isComposing) return;
+      pressed = event;
+      if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLButtonElement)
+        keyboard = true;
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (!pressed || pressed.code !== event.code) return;
+      // The session switcher consumes the key but opens the session on release of a modifier.
+      if (pressed.defaultPrevented) keyboard = true;
+      pressed = null;
     };
     const hideRing = () => {
+      pressed = null;
       keyboard = false;
       mark(null);
     };
     const find = (target: Element | null) => {
-      if (!keyboard || !target) return null;
+      if (!target) return null;
+      if (
+        pressed &&
+        (pressed.eventPhase !== Event.NONE || pressed.defaultPrevented || pressed.key === 'Tab')
+      )
+        keyboard = true;
+      if (!keyboard) return null;
       const zone = registry.zoneOf(target);
       return zone ? registry.elementOf(zone) : null;
     };
@@ -239,12 +212,14 @@ export function useZoneRegistry(shortcuts?: ShortcutMap): ZoneRegistry {
       mark(find(event.relatedTarget as Element | null));
     };
     window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
     window.addEventListener('pointerdown', hideRing, true);
     window.addEventListener('blur', hideRing);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
       window.removeEventListener('pointerdown', hideRing, true);
       window.removeEventListener('blur', hideRing);
       document.removeEventListener('focusin', onFocusIn);

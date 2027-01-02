@@ -550,7 +550,7 @@ export function App({
   )
     setOpenedNotice(null);
 
-  const zones = useZoneRegistry(shortcutMap);
+  const zones = useZoneRegistry();
   // Finishing a launch must not interrupt someone already navigating the sidebar.
   const [keepSidebarFor, setKeepSidebarFor] = useState<string | null>(null);
   if (keepSidebarFor && (shownId !== keepSidebarFor || tab !== 'terminal')) setKeepSidebarFor(null);

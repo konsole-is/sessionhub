@@ -2243,6 +2243,31 @@ describe('App focus zones', () => {
     expect(zoneRing()).toHaveLength(0);
   });
 
+  it.each(['{Enter}', '[Space]'])('shows the zone ring when %s opens Settings', async (key) => {
+    setup(twoSessions, liveTerminals());
+    await agentTextarea();
+    const gear = screen.getByRole('button', { name: 'Settings' });
+    act(() => gear.focus());
+    await userEvent.setup().keyboard(key);
+    const heading = await screen.findByRole('heading', { name: 'Settings' });
+    expect(heading).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(heading);
+  });
+
+  it('shows the zone ring when the Settings search shortcut moves focus', async () => {
+    setup(twoSessions, liveTerminals());
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    await screen.findByRole('heading', { name: 'Settings' });
+    expect(zoneRing()).toHaveLength(0);
+    await user.keyboard('{Control>}f{/Control}');
+    const search = screen.getByLabelText('Search settings');
+    expect(search).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(search);
+  });
+
   it('shows the zone ring when a custom shortcut moves focus after a click', async () => {
     setup(twoSessions, { ...liveTerminals(), 'config.get': configWithSingleKeys });
     const agent = await agentTextarea();
@@ -2458,12 +2483,17 @@ describe('App session switcher', () => {
       expect(target()).toBeNull();
     });
 
-    it('shows the zone ring when switching backwards after a click', async () => {
-      setup(mixed, liveTerminals());
+    it('shows the zone ring when reversing a custom session switch after a click', async () => {
+      setup(mixed, {
+        ...liveTerminals(),
+        'config.get': () => ({ ...defaultConfig(), shortcuts: { nextNeedsYou: 'Ctrl+Shift+N' } }),
+      });
       await agentTextarea();
       const user = userEvent.setup();
+      await user.keyboard('{Control>}{Shift>}N{/Shift}');
+      expect(target()).toBe('s0');
       await user.click(screen.getByRole('tab', { name: 'Terminal' }));
-      await user.keyboard('{Control>}{Alt>}{Shift>}j{/Shift}{/Alt}{/Control}');
+      await user.keyboard('n{/Control}');
       expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
       const agent = await agentTextarea();
       expect(agent).toHaveFocus();
@@ -6683,7 +6713,7 @@ describe('App: starting a session', () => {
     expect(sidebar.getAllByText('widgets-api')).toHaveLength(1);
   });
 
-  it('keeps the zone ring hidden when a stray key precedes automatic terminal focus', async () => {
+  it('keeps the zone ring hidden when typing before automatic terminal focus', async () => {
     const { refresh, request } = startSetup(async () =>
       session({ id: 's9', title: 'widgets-api' }),
     );
@@ -6692,7 +6722,7 @@ describe('App: starting a session', () => {
     await user.click(await screen.findByRole('option', { name: /widgets-api/ }));
     await refresh();
     await screen.findByText('Session ready');
-    await user.keyboard('x{Shift}');
+    await user.keyboard('git status{Shift}');
     await expectTerminal(request, 2000);
     expect(zoneRing()).toHaveLength(0);
   });
