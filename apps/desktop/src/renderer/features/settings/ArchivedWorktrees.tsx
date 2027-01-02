@@ -54,7 +54,10 @@ export function ArchivedWorktrees() {
         const result = await request('worktrees.checkArchived', {
           sessionId: target.sessionId,
         }).catch((error) => failed(target, error));
-        setRows((previous) => [...(previous ?? []), result]);
+        setRows((previous) => [
+          ...(previous ?? []),
+          { ...result, path: result.path || target.path },
+        ]);
       }
       setProgress(stopped.current ? 'Scan stopped.' : '');
     });

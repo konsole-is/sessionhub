@@ -5,6 +5,7 @@ import {
   readFileSync,
   realpathSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -12,7 +13,7 @@ import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import * as gitCommands from '../src/git/git.ts';
 import * as childProcess from '../src/sessions/child-process.ts';
-import { isHeldOpen } from '../src/worktrees/folders-in-use.ts';
+import * as folderUse from '../src/worktrees/folders-in-use.ts';
 import * as removal from '../src/worktrees/remove-unused.ts';
 import { MARKER_FILE, markerOwnerPath } from '../src/worktrees/hooks.ts';
 import * as sessionWorktrees from '../src/worktrees/session-worktree.ts';
@@ -125,8 +126,10 @@ describe('worktrees of archived sessions', () => {
       daemon.store.updateSession(id, { createdWorktree: created });
       const branch = 'feat/export';
       gitIn(created.path, 'branch', '-m', branch);
-      writeFileSync(join(created.path, '.gitignore'), 'node_modules/\n.env\n');
-      gitIn(created.path, 'add', '.gitignore');
+      writeFileSync(join(created.path, '.gitignore'), 'node_modules/\n.env\ndist/*.js\n');
+      mkdirSync(join(created.path, 'dist'));
+      writeFileSync(join(created.path, 'dist', '.gitkeep'), '');
+      gitIn(created.path, 'add', '.gitignore', 'dist/.gitkeep');
       gitIn(created.path, 'commit', '-qm', 'export');
       const head = gitIn(created.path, 'rev-parse', 'HEAD');
       const url = 'https://github.com/acme/widgets/pull/5';
@@ -143,11 +146,51 @@ describe('worktrees of archived sessions', () => {
       const { id, path, branch, head } = await pullRequestWorktree();
       mkdirSync(join(path, 'node_modules'));
       writeFileSync(join(path, 'node_modules', 'installed'), 'dependency');
+      writeFileSync(join(path, 'dist', 'bundle.js'), 'generated');
       await daemon.sessions.archive(id, 'archive');
       expect(existsSync(path)).toBe(false);
       expect(gitIn(repo, 'rev-parse', branch)).toBe(head);
       expect(daemon.store.getSession(id)?.createdWorktree).toBeNull();
       expect(activity(id)).toContainEqual(expect.stringContaining('Removed the merged worktree'));
+    });
+
+    it('allows the Windows open-folder check to change the directory timestamp', async () => {
+      const { id, path } = await pullRequestWorktree();
+      let stamp = 100;
+      const probe = vi.spyOn(folderUse, 'isHeldOpen').mockImplementation((folder) => {
+        utimesSync(folder, stamp, stamp);
+        stamp++;
+        return false;
+      });
+      try {
+        await daemon.sessions.archive(id, 'archive');
+        expect(probe).toHaveBeenCalledWith(path);
+        expect(existsSync(path)).toBe(false);
+      } finally {
+        probe.mockRestore();
+      }
+    });
+
+    it('explains a busy selection and refreshes activity after cleanup', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const draft = join(path, 'draft');
+      writeFileSync(draft, 'local');
+      await daemon.sessions.archive(id, 'archive');
+      unlinkSync(draft);
+      const selection = await client.request('worktrees.checkArchived', { sessionId: id });
+      expect(selection.eligible).toBe(true);
+      const notify = vi.spyOn(daemon.notifier, 'changed');
+      await daemon.sessions.withFolderInUse(path, async () => {
+        const kept = await client.request('worktrees.removeArchived', { selection });
+        expect(kept).toMatchObject({
+          removed: false,
+          reason: 'A session or program uses this folder.',
+        });
+      });
+      expect(notify).toHaveBeenCalledWith('overview', id);
+      notify.mockClear();
+      expect((await client.request('worktrees.removeArchived', { selection })).removed).toBe(true);
+      expect(notify).toHaveBeenCalledWith('overview', id);
     });
 
     it.each([
@@ -249,9 +292,10 @@ describe('worktrees of archived sessions', () => {
       const row = await client.request('worktrees.checkArchived', { sessionId: id });
       expect(row.eligible).toBe(true);
       read.mockRejectedValue(new Error('offline'));
-      expect((await client.request('worktrees.removeArchived', { selection: row })).removed).toBe(
-        false,
-      );
+      expect(await client.request('worktrees.removeArchived', { selection: row })).toMatchObject({
+        removed: false,
+        reason: 'The host could not confirm a merge.',
+      });
       expect(existsSync(path)).toBe(true);
     });
 
@@ -886,7 +930,7 @@ describe('worktrees of archived sessions', () => {
           expect(registered).not.toHaveBeenCalled();
           expect(existsSync(path)).toBe(false);
           // The fake process scan finds no processes even while Windows holds the folder open.
-          await waitFor(() => !isHeldOpen(created.path));
+          await waitFor(() => !folderUse.isHeldOpen(created.path));
         } finally {
           spy.mockRestore();
           release();

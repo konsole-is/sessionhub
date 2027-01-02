@@ -2,11 +2,12 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ArchivedWorktree, Artifact, CreatedWorktree } from '@sessionhub/protocol';
+import { RpcError } from '@sessionhub/protocol';
 import { folderIdentity, isWithin, realPathOrNull } from '../fs/folders.ts';
-import { git, ignoredFiles, remoteUrl, repoRoot, withoutRepoFilters } from '../git/git.ts';
+import { git, ignoredFiles, remoteUrl, repoRoot, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { itemKey, slugOf } from '../hosts/code-host.ts';
 import { matchFetchUrl, parsePullRequestUrl } from '../hosts/links.ts';
-import { changesChanged, worktreesChanged } from '../notifier.ts';
+import { changesChanged, overviewChanged, worktreesChanged } from '../notifier.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import { isHeldOpen, processFolders, sessionUsesFolder } from './folders-in-use.ts';
 import { linkedWorktrees } from './git-worktrees.ts';
@@ -29,7 +30,7 @@ const changed = 'The worktree changed. Scan again.';
 const busy = 'A session or program uses this folder.';
 type Action = 'scan' | 'archive' | ArchivedWorktree;
 const generated =
-  /(?:^|\/)(?:(?:node_modules|coverage|out|dist|test-results|playwright-report|storybook-static|\.next|__pycache__)\/|[^/]+\.tsbuildinfo)$/;
+  /(?:^|\/)(?:(?:node_modules|coverage|out|dist|test-results|playwright-report|storybook-static|\.next|__pycache__)\/|[^/]+\.tsbuildinfo$)/;
 
 async function localWork(path: string, env: NodeJS.ProcessEnv) {
   const index = await git(path, ['ls-files', '-v', '--stage', '-z'], undefined, env);
@@ -104,8 +105,11 @@ export class ArchivedWorktrees {
     try {
       using _hold = typeof action === 'object' ? sessions.holdForRemoval(path) : null;
       row.reason = await this.inspect(created, row, action);
-    } catch {
-      row.reason = 'Sessionhub could not verify or remove this worktree.';
+    } catch (error) {
+      row.reason =
+        error instanceof RpcError && error.code === 'worktree_in_use'
+          ? busy
+          : 'Sessionhub could not verify this worktree.';
     }
     if (action !== 'scan') {
       if (row.removed) {
@@ -120,6 +124,7 @@ export class ArchivedWorktrees {
           ? `Removed the ${kind} worktree ${path} and kept its branch ${row.branch}`
           : `Kept the worktree ${path}. ${row.reason}`,
       );
+      overviewChanged(notifier, store, sessionId);
     }
     return row;
   }
@@ -148,7 +153,8 @@ export class ArchivedWorktrees {
     if (refresh && (pr.state === 'open' || pr.state === 'draft')) {
       const { config, hosts } = this.options;
       const host = config().hosts.github.enabled && hosts?.get(ref);
-      const fresh = host && (await host.pullRequestStates([ref])).get(itemKey(ref));
+      const fresh =
+        host && (await host.pullRequestStates([ref]).catch(() => null))?.get(itemKey(ref));
       if (!fresh || fresh.headRefName !== row.branch) return 'The host could not confirm a merge.';
       pr = { ...pr, ...fresh };
     }
@@ -235,22 +241,23 @@ export class ArchivedWorktrees {
       (unused ? !!(await upstream()) : origin !== (await remoteUrl(main)))
     )
       return changed;
-    if ((await inUse()) || !available() || gemini.inUse() || isHeldOpen(path)) return busy;
+    if ((await inUse()) || !available() || gemini.inUse()) return busy;
     if (
       !isDeepStrictEqual(created, store.getSession(sessionId)?.createdWorktree) ||
       !isDeepStrictEqual(tracked, this.tracked(sessionId, branch)) ||
       !files() ||
       !directories() ||
       !checkout.unchanged(sessionId) ||
-      gitBusy(gitDir) ||
-      (gemini.stillIdle && !gemini.stillIdle())
+      gitBusy(gitDir)
     )
       return changed;
+    if (isHeldOpen(path) || (gemini.stillIdle && !gemini.stillIdle())) return busy;
     if (action === 'scan') {
       row.eligible = true;
       return unused ? 'Unused worktree.' : 'Merged pull request.';
     }
-    await git(main, ['worktree', 'remove', path], undefined, env);
+    if ((await tryGit(main, ['worktree', 'remove', path], env)) === null)
+      return 'Git could not remove this worktree. Check the folder before trying again.';
     row.removed = true;
     return 'Removed';
   }

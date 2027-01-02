@@ -54,6 +54,24 @@ it('scans on demand and confirms only the selected eligible folders', async () =
   expect(remove).toHaveBeenCalledExactlyOnceWith({ selection: row('one') });
 });
 
+it('keeps the path visible when another window removes a worktree during the scan', async () => {
+  const user = userEvent.setup();
+  installBridge({
+    'worktrees.archived': () => [row('gone')],
+    'worktrees.checkArchived': () => ({
+      ...row('gone'),
+      path: '',
+      eligible: false,
+      reason: 'The worktree changed. Scan again.',
+    }),
+  });
+  renderWithQueries(<ArchivedWorktrees />);
+  await user.click(screen.getByRole('button', { name: 'Scan archived sessions' }));
+  expect(await screen.findByText('The worktree changed. Scan again.')).toBeInTheDocument();
+  expect(screen.getByText('/repo-gone')).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: '/repo-gone' })).toBeDisabled();
+});
+
 it('shows skipped and failed removals and continues through the selection', async () => {
   const user = userEvent.setup();
   installBridge({
