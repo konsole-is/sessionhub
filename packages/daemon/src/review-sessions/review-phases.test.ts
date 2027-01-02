@@ -1265,12 +1265,13 @@ describe('the phases of a review session', manyGitCommands, () => {
       ...thread('T_2', [request]),
       reviewOf: { nodes: [{ pullRequestReview: { id: followUp.id } }] },
     };
-    const { concerns, host } = await poll([discussion], {
+    const { approval, concerns, host } = await poll([discussion], {
       reviews: { nodes: [...world.ownReviews(), followUp] },
     });
     expect(host!.sentReviews.at(-1)?.id).toBe(followUp.id);
     expect(concerns).toMatchObject([{ group: 'waiting' }]);
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    expect(approval?.waitsOn).toBe('author');
   });
 
   it.each(['added', 'restored', 'deleted'])(
@@ -3388,7 +3389,28 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await status()).phases[2]!.note).toBe('Restart the agent to check the changes.');
   });
 
-  it.each(['first', 'follow-up'])(
+  it.each(['idle', 'waiting'] as const)(
+    'shows target verification before approval advice when the session is %s',
+    async (state) => {
+      const { client, daemon } = world.env;
+      const sessionId = world.session.id;
+      const shown = async () =>
+        (await client.request('sessions.list', {})).find(({ id }) => id === sessionId)!;
+      await report();
+      await poll([]);
+      await assess({ outcome: 'approve', reason: 'The export is correct.' });
+      daemon.store.updateSession(sessionId, { state });
+      expect(await shown()).toMatchObject({ state: 'needs_you', attention: 'Ready to approve' });
+
+      await poll([], { baseRefName: 'develop', baseRefOid: null });
+      expect(await shown()).toMatchObject({ state, review: { turn: 'verifying' } });
+      expect((await status()).phases[2]?.note).toBe('Waiting to verify the pull request target.');
+      await poll([]);
+      expect(await shown()).toMatchObject({ state: 'needs_you', attention: 'Ready to approve' });
+    },
+  );
+
+  it.each(['first', 'follow-up', 'verifying'])(
     'updates the %s review phase when tool questions and permission prompts open and clear',
     async (round) => {
       const { client } = world.env;
@@ -3412,6 +3434,10 @@ describe('the phases of a review session', manyGitCommands, () => {
         await client.request('config.set', { config });
         await poll([]);
         await poll([], { headRefOid: world.push({ 'added.txt': 'one\n' }) });
+      }
+      if (round === 'verifying') {
+        await poll([], { baseRefOid: null });
+        expect(await turn()).toBe('verifying');
       }
       const title = round === 'first' ? 'Review the pull request' : 'Review changes';
       const phase = async () => (await status()).phases.find((entry) => entry.title === title);
@@ -3443,6 +3469,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       await hook('PostToolUse', permission);
       expect((await phase())?.state).toBe('doing');
       if (round === 'follow-up') expect(await turn()).toBe('agent');
+      if (round === 'verifying') expect(await turn()).toBe('verifying');
     },
   );
 

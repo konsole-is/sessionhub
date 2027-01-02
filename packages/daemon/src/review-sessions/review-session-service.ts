@@ -1013,7 +1013,7 @@ export class ReviewSessionService {
   /** What a review session waits for from the owner, in words, or null when nothing waits. */
   private waitingFor(
     review: ReviewRecord,
-    at = this.momentOf(review.sessionId),
+    at: ReviewMoment,
     calls = attentionOf(review, at),
   ): string | null {
     const comments = commentsForOwner(review, at).length;
@@ -1073,16 +1073,12 @@ export class ReviewSessionService {
   }
 
   /**
-   * The sessions as the apps show them: a review session that waits or is idle needs the owner
-   * while suggestions wait for a decision, or a new comment that notifies is not seen. What the
-   * agent waited for ends with the pull request, and its wait also with an approval. The stored
-   * state does not change.
+   * Idle and waiting sessions show “Needs you” for review advice, pending suggestions or unread
+   * comments that notify the owner, unless the target still needs verification. Approval ends
+   * the agent's wait. Closing the pull request ends its wait and earlier questions.
+   * The stored state does not change.
    */
   asShown<T extends Session>(sessions: T[]): T[] {
-    const withTurn = (session: T): T => {
-      const turn = this.turnOf(session.id);
-      return turn ? { ...session, review: { ...session.review!, turn } } : session;
-    };
     return sessions.map((stored) => {
       if (!stored.review || stored.needsReopen) return stored;
       const session = this.isOver(stored)
@@ -1095,9 +1091,15 @@ export class ReviewSessionService {
             waitingSince: null,
           }
         : stored;
-      if (session.state !== 'waiting' && session.state !== 'idle') return withTurn(session);
-      const attention = this.waitingFor(this.reviewOf(session.id));
-      if (attention === null) return withTurn(session);
+      const review = this.store.review(session.id);
+      if (!review) return session;
+      const moment = this.momentOf(session.id);
+      const turn = reviewTurn(review, moment);
+      const shown = turn ? { ...session, review: { ...stored.review, turn } } : session;
+      if (session.state !== 'waiting' && session.state !== 'idle') return shown;
+      if (turn === 'verifying') return shown;
+      const attention = this.waitingFor(review, moment);
+      if (attention === null) return shown;
       return {
         ...session,
         state: 'needs_you',
