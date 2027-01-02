@@ -844,6 +844,10 @@ export class Store {
     ).map(toTerminal);
   }
 
+  agentTerminal(sessionId: string): TerminalRecord | null {
+    return this.terminalsOf(sessionId).find((terminal) => terminal.kind === 'agent') ?? null;
+  }
+
   getTerminal(id: string): TerminalRecord | null {
     const row = this.db.prepare('SELECT * FROM terminals WHERE id = ?').get(id) as Row | undefined;
     return row ? toTerminal(row) : null;

@@ -12,13 +12,13 @@ import {
   startSession,
   useDaemon,
 } from './daemon-suite.ts';
-import { fakeCodexAgent, waitFor, waitForAgentOutput } from './review-daemon.ts';
+import { fakeClaude, fakeCodexAgent, waitFor, waitForAgentOutput } from './review-daemon.ts';
 
 describe('decision approval', manyGitCommands, () => {
   useDaemon();
 
-  async function propose() {
-    const command = fakeCodexAgent(home);
+  async function propose(agent: 'codex' | 'claude' = 'codex') {
+    const command = agent === 'claude' ? fakeClaude(home) : fakeCodexAgent(home);
     await setConfig({ agents: { fake: { command, resume: command + ' --resume {id}' } } });
     const { session } = await startSession();
     const { id: projectId } = await client.request('projects.create', { name: 'Export' });
@@ -26,11 +26,7 @@ describe('decision approval', manyGitCommands, () => {
     const hook = (event: string, payload = {}) =>
       client.request(
         'hooks.event',
-        hookEvent(
-          event,
-          { session_id: 'main', ...payload },
-          { sessionEnv: session.id, agent: 'codex' },
-        ),
+        hookEvent(event, { session_id: 'main', ...payload }, { sessionEnv: session.id, agent }),
       );
     const call = async (tool: string, args: object) =>
       (
@@ -40,8 +36,10 @@ describe('decision approval', manyGitCommands, () => {
           args,
         })
       ).text;
-    await hook('SessionStart');
-    await hook('UserPromptSubmit', { prompt: 'Export' });
+    if (agent === 'codex') {
+      await hook('SessionStart');
+      await hook('UserPromptSubmit', { prompt: 'Export' });
+    }
 
     await call('publish_project', {
       request_id: 'first',
@@ -60,6 +58,19 @@ describe('decision approval', manyGitCommands, () => {
       }),
     );
 
+    const proposeOther = async () =>
+      JSON.parse(
+        await call('propose_decision', {
+          title: 'Quote fields',
+          reason: 'Protect spaces',
+          alternatives: 'Escape',
+          consequences: 'Longer files',
+          global: true,
+          sections: [
+            { section_id: 'quoting', base_revision: 0, title: 'Quoting', body: 'Always quote' },
+          ],
+        }),
+      ).decision_id;
     const accept = (decisionId = decision_id) =>
       client.request('projects.review', {
         projectId,
@@ -87,8 +98,66 @@ describe('decision approval', manyGitCommands, () => {
         summary: { after: 'Export JSON' },
       });
     };
-    return { projectId, current, hook, call, ask, stop, accept, received };
+    return { projectId, current, hook, call, ask, stop, accept, received, proposeOther };
   }
+
+  it.each(['before first hook', 'after restart', 'after spooled Stop'])(
+    'delivers a decision linked before Claude reports its conversation (%s)',
+    async (when) => {
+      const { projectId, current, ask, hook, stop, accept, received, proposeOther } =
+        await propose('claude');
+      try {
+        daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+        expect(current().agentSessionId).toBeNull();
+        const other = await proposeOther();
+        await ask();
+        await accept(other);
+        if (when === 'before first hook') {
+          await accept();
+          await stop();
+        } else {
+          const event = hookEvent('Stop', { session_id: 'main' }, { sessionEnv: current().id });
+          if (when === 'after restart') await stop();
+          await restartDaemon(() => {
+            if (when === 'after spooled Stop')
+              writeFileSync(paths.spool, JSON.stringify(event) + '\n');
+          });
+          await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(current().id));
+          await hook('SessionStart');
+          expect(current().attentionKind).toBe('question');
+          await accept();
+        }
+        expect(current().attention).toBeNull();
+        await received();
+        expect(daemon.projects.updates.unread(current().id)).toHaveLength(1);
+      } finally {
+        await client.request('projects.delete', { projectId });
+      }
+    },
+  );
+
+  it.each(['before', 'after'])(
+    'does not bind a decision to a new Claude launch when approved %s replacement',
+    async (when) => {
+      const { projectId, current, ask, hook, accept } = await propose('claude');
+      try {
+        daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+        const { id } = current();
+        const original = daemon.sessions.agentTerminal(id)!.id;
+        await ask();
+        if (when === 'before') await accept();
+        await restartDaemon();
+        await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(id));
+        expect(daemon.sessions.agentTerminal(id)!.id).not.toBe(original);
+        await hook('SessionStart', { session_id: 'replacement' });
+        expect(current().agentSessionId).toBe('replacement');
+        if (when === 'after') await accept();
+        expect(daemon.projects.updates.isAnswer(id, projectId)).toBe(false);
+      } finally {
+        await client.request('projects.delete', { projectId });
+      }
+    },
+  );
 
   it.each(['before Stop', 'after Stop', 'with autopilot'])(
     'delivers the accepted change to Codex when approval answers its question %s',
@@ -148,20 +217,9 @@ describe('decision approval', manyGitCommands, () => {
   it.each(['live', 'restarted'])(
     'keeps the question for a different decision and sends the answer first (%s)',
     async (mode) => {
-      const { projectId, call, ask, stop, current, accept, received } = await propose();
+      const { projectId, proposeOther, ask, stop, current, accept, received } = await propose();
       try {
-        const other = JSON.parse(
-          await call('propose_decision', {
-            title: 'Quote fields',
-            reason: 'Protect spaces',
-            alternatives: 'Escape',
-            consequences: 'Longer files',
-            global: true,
-            sections: [
-              { section_id: 'quoting', base_revision: 0, title: 'Quoting', body: 'Always quote' },
-            ],
-          }),
-        );
+        const other = await proposeOther();
         await ask();
         await stop();
         const send = vi.fn(async (_text: string) => true).mockResolvedValueOnce(false);
@@ -170,7 +228,7 @@ describe('decision approval', manyGitCommands, () => {
           await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(current().id));
           daemon.sessions.setInbox(current().id, { open: async () => ({ send, close: () => {} }) });
         }
-        await accept(other.decision_id);
+        await accept(other);
         expect(current()).toMatchObject({
           state: 'needs_you',
           attention: 'Approve the new format?',

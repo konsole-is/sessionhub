@@ -43,12 +43,23 @@ export class ProjectUpdates {
   }
   /** Keep an undelivered answer with its change, even if another turn starts first. */
   markAnswer(sessionId: string, projectId: string, changeId: string) {
+    const conversation = this.store.getSession(sessionId)?.agentSessionId;
+    const terminalId = conversation ? undefined : this.store.agentTerminal(sessionId)?.id;
+    if (!conversation && !terminalId) return;
+    this.store.db
+      .prepare(
+        `UPDATE project_updates SET body=json_set(body, '$.answerFor', json(?))
+         WHERE session_id=? AND project_id=? AND seq=?`,
+      )
+      .run(JSON.stringify(conversation ?? { terminalId }), sessionId, projectId, changeId);
+  }
+  bindAnswers(sessionId: string, terminalId: string, conversationId: string) {
     this.store.db
       .prepare(
         `UPDATE project_updates SET body=json_set(body, '$.answerFor', ?)
-         WHERE session_id=? AND project_id=? AND seq=?`,
+         WHERE session_id=? AND delivered=0 AND json_extract(body, '$.answerFor.terminalId')=?`,
       )
-      .run(this.store.getSession(sessionId)?.agentSessionId ?? '', sessionId, projectId, changeId);
+      .run(conversationId, sessionId, terminalId);
   }
   /** Answers for this conversation take precedence over older notices. */
   next(sessionId: string): FocusedChange | undefined {
@@ -57,7 +68,7 @@ export class ProjectUpdates {
         `SELECT body FROM project_updates WHERE session_id=? AND delivered=0
          ORDER BY coalesce(json_extract(body, '$.answerFor')=?, 0) DESC, seq LIMIT 1`,
       )
-      .get(sessionId, this.store.getSession(sessionId)?.agentSessionId ?? '');
+      .get(sessionId, this.store.getSession(sessionId)?.agentSessionId ?? null);
     return row && readChange(row.body);
   }
   /** Without a claimed change ID, checks the next notice due for the session. */
@@ -69,7 +80,7 @@ export class ProjectUpdates {
         `SELECT 1 FROM project_updates WHERE session_id=? AND project_id=? AND seq=?
          AND acknowledged=0 AND json_extract(body, '$.answerFor')=?`,
       )
-      .get(sessionId, projectId, id, this.store.getSession(sessionId)?.agentSessionId ?? '');
+      .get(sessionId, projectId, id, this.store.getSession(sessionId)?.agentSessionId ?? null);
   }
   setDelivered(sessionId: string, changeId: string, delivered: boolean) {
     this.store.db

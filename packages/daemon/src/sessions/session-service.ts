@@ -3190,7 +3190,7 @@ export class SessionService {
   }
 
   agentTerminal(sessionId: string): TerminalRecord | null {
-    return this.store.terminalsOf(sessionId).find((terminal) => terminal.kind === 'agent') ?? null;
+    return this.store.agentTerminal(sessionId);
   }
 
   /**

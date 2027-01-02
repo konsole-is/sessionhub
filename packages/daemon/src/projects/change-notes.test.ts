@@ -245,6 +245,7 @@ describe('change notes', () => {
     it('keeps the answer when autopilot fills the last slot before submission', async () => {
       decide('accept');
       const answerId = projects.updates.next('b')!.changeId;
+      store.updateSession('b', { agentSessionId: 'original' });
       projects.updates.markAnswer('b', projectId, answerId);
       vi.setSystemTime(minutes(1));
       setState('b', { state: 'idle' });

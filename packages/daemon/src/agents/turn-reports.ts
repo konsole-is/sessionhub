@@ -3,6 +3,7 @@ import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import type { ProjectDecision } from '@sessionhub/protocol';
 import { filesCommittedSince, headCommit, uncommittedFiles, withGitSignal } from '../git/git.ts';
+import { ProjectUpdates } from '../projects/project-updates.ts';
 import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { PROJECT_UPDATE_TOOLS } from './project-skill.ts';
@@ -93,6 +94,7 @@ export interface TurnEnd {
   waitingFor: 'answer' | 'nothing' | 'external' | 'done';
   question: string | null;
   decisionConversationId?: string;
+  decisionTerminalId?: string;
   decisionQuestion?: { projectId: string; decisionId: string };
   waitingOn: string | null;
   /** The held step whose prerequisites alone delay this turn. */
@@ -319,15 +321,39 @@ export class TurnReports {
     return true;
   }
 
+  private matchesDecisionWait(end: TurnEnd, session: SessionRecord | null) {
+    if (!session || session.projectId !== end.decisionQuestion?.projectId) return false;
+    if (end.decisionConversationId) return end.decisionConversationId === session.agentSessionId;
+    return (
+      !session.agentSessionId &&
+      !!end.decisionTerminalId &&
+      end.decisionTerminalId === this.options.store?.agentTerminal(session.id)?.id
+    );
+  }
+
   /** The current turn's report, or null. Approval changes a linked wait to "nothing". */
   turnEnd(sessionId: string): TurnEnd | null {
     const end = this.ends.get(sessionId);
     if (
-      end?.decisionConversationId &&
-      end.decisionConversationId !== this.options.store?.getSession(sessionId)?.agentSessionId
+      end?.decisionQuestion &&
+      !this.matchesDecisionWait(end, this.options.store?.getSession(sessionId) ?? null)
     )
       return null;
     return end ?? null;
+  }
+
+  /** Bind the launch's waits and approvals with its first hook. Apply the result after commit. */
+  bindDecisionConversation(sessionId: string, conversationId: string) {
+    const { store } = this.options;
+    const terminalId = store?.agentTerminal(sessionId)?.id;
+    if (!store || !terminalId) return;
+    new ProjectUpdates(store).bindAnswers(sessionId, terminalId, conversationId);
+    const end = this.ends.get(sessionId);
+    if (end?.decisionTerminalId !== terminalId) return;
+    const bound = { ...end, decisionConversationId: conversationId };
+    delete bound.decisionTerminalId;
+    store.setValue(decisionWaitKey(sessionId), JSON.stringify(bound));
+    return () => this.ends.set(sessionId, bound);
   }
 
   restoreDecisionWait(session: SessionRecord): void {
@@ -336,8 +362,7 @@ export class TurnReports {
     if (!saved) return;
     const end: TurnEnd = JSON.parse(saved);
     if (
-      end.decisionConversationId === session.agentSessionId &&
-      session.projectId === end.decisionQuestion?.projectId &&
+      this.matchesDecisionWait(end, session) &&
       session.state !== 'ended' &&
       session.state !== 'archived'
     )
@@ -438,7 +463,9 @@ export class TurnReports {
         ...(session?.projectId && decisionId && waitingFor === 'answer'
           ? {
               decisionQuestion: { projectId: session.projectId, decisionId },
-              decisionConversationId: session.agentSessionId ?? undefined,
+              ...(session.agentSessionId
+                ? { decisionConversationId: session.agentSessionId }
+                : { decisionTerminalId: this.options.store?.agentTerminal(sessionId)?.id }),
             }
           : {}),
         question: typeof said.question === 'string' ? said.question.trim() : null,
@@ -451,7 +478,7 @@ export class TurnReports {
             ? said.options.map((option) => String(option).trim())
             : null,
       };
-      if (end.decisionConversationId)
+      if (end.decisionConversationId || end.decisionTerminalId)
         this.options.store?.setValue(decisionWaitKey(sessionId), JSON.stringify(end));
       this.ends.set(sessionId, end);
     }
