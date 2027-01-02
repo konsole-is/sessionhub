@@ -5,7 +5,13 @@ import { useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { adviceTitle, isUnsent, linesText, reviewTargetKey } from './review.ts';
+import {
+  adviceTitle,
+  isUnsent,
+  linesText,
+  reviewTargetKey,
+  verifyingTargetHint,
+} from './review.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { StaleReview } from './StaleReview.tsx';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
@@ -96,7 +102,7 @@ export function Advice({
   const { sessionId, head, base, pullRequest } = view;
   const canApprove = (outcome === 'approve' || outcome === 'ask_owner') && !pullRequest.isOwn;
   const title = adviceTitle(outcome, pullRequest.isOwn);
-  const blocked = action.busy || held || stale;
+  const blocked = action.busy || held || stale || !!view.verifyingTarget;
   return (
     <section className={styles.advice} aria-label={title} data-part>
       <b>{title}</b>
@@ -136,7 +142,13 @@ export function Advice({
               Approve
             </Button>
             <span id={targetId} className={`${styles.dim} ${styles.wrap}`}>
-              Target branch <code>{pullRequest.baseRefName}</code>
+              {view.verifyingTarget ? (
+                verifyingTargetHint
+              ) : (
+                <>
+                  Target branch <code>{pullRequest.baseRefName}</code>
+                </>
+              )}
             </span>
           </div>
         )

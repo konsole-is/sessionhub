@@ -5,9 +5,12 @@ import type { ReviewRecord } from '../store/store.ts';
 import {
   authorComments,
   commentKey,
+  discussionAtClosure,
+  editsAtClosure,
   isOwnAutoreview,
   isSentReply,
   isSubmittedReview,
+  shownAt,
   type Following,
   type Point,
   type ReviewIdentity,
@@ -78,6 +81,41 @@ export function unreadComments(review: ReviewIdentity) {
   return ownerComments(review).filter(
     ({ id, key }) => read[id] !== key && !matched.has(id) && !byAgent.has(id),
   );
+}
+
+/** When the author or owner last left unassessed feedback on the whole pull request. */
+export function lastUnreadFeedback(review: ReviewIdentity, unread = unreadComments(review)) {
+  const { sentReviews, comments } = review.hostData;
+  let latest = 0;
+  for (const entry of authorComments(review)) {
+    if (review.following.handled.includes(commentKey(entry))) continue;
+    const at = 'submittedAt' in entry ? entry.submittedAt : shownAt(entry);
+    latest = Math.max(latest, at, entry.editedAt ?? 0);
+  }
+  for (const { id, kind, at } of unread) {
+    const source = kind === 'review' ? sentReviews : comments;
+    const edited = source.find((entry) => entry.id === id)?.editedAt;
+    latest = Math.max(latest, edited ?? at);
+  }
+  return latest;
+}
+
+/** Unread feedback stays with this closure even if someone later deletes the question. */
+export function feedbackAtClosure(
+  current: ReviewRecord,
+  next: ReviewRecord,
+): Following['atClosure'] {
+  const at = next.hostData.closedAt ?? next.endedAt;
+  if (at === null) return;
+  const saved = editsAtClosure(current, next);
+  if (next.isOwn) return saved;
+  const discussion = discussionAtClosure({
+    ...next,
+    following: { ...next.following, atClosure: saved },
+  });
+  const unreadAt = lastUnreadFeedback(discussion);
+  if (unreadAt <= (saved?.unreadAt ?? 0)) return saved;
+  return { at, originals: {}, ...saved, unreadAt };
 }
 
 /**

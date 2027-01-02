@@ -542,6 +542,7 @@ export class ReviewSessionService {
       head: review.head,
       base: review.base,
       reviewedHead: review.reviewedHead,
+      ...(review.endedAt === null && needsTargetCheck(review) && { verifyingTarget: true }),
       ...(this.canFinishSelfReview(review) && {
         canFinishSelfReview: true,
         selfReviewFeedback: selfReviewFeedback(review),

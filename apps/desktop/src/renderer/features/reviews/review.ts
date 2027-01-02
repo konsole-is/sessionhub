@@ -17,6 +17,9 @@ import {
 } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
 
+export const verifyingTargetHint =
+  'While Sessionhub verifies the pull request target, you can only send replies to existing threads.';
+
 /** The comments that the next Submit sends. */
 export const sendable = (view: ReviewView) =>
   view.comments.filter((comment) => comment.state === 'draft' && !comment.outdated);

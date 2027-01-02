@@ -2172,7 +2172,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     ['CLOSED', 'author'],
     ['MERGED', 'author'],
   ])(
-    'blocks approval for an unassessed request on the whole PR when it is %s (%s)',
+    'keeps approval blocked after deleting a request on the whole PR when it is %s (%s)',
     async (state, by) => {
       const { client, daemon, repo } = world.env;
       const sessionId = world.session.id;
@@ -2198,8 +2198,55 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(step().state).toBe('waiting');
       world.answer([], closed);
       await daemon.reviewPoller.read(sessionId);
+      expect((await world.view()).host!.comments).toEqual([]);
+      await daemon.reviewPoller.read(sessionId);
+      expect((await phases()).flat()).not.toContain('Approve the pull request');
+      expect(step().state).toBe('waiting');
+      if (state === 'MERGED') return;
+
+      world.answer([], { state: 'OPEN', reviews, closedAt: null });
+      await daemon.reviewPoller.read(sessionId);
+      await assess({ outcome: 'approve', reason: 'No unanswered requests remain.' });
+      world.answer([], {
+        ...closed,
+        closedAt: new Date(Date.parse(closed.closedAt) + 1000).toISOString(),
+      });
+      await daemon.reviewPoller.read(sessionId);
       expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
       expect(step().state).toBe('done');
+    },
+  );
+
+  it.each(['before', 'after'])(
+    'compares a late-listed approval with a deleted question asked %s that approval',
+    async (when) => {
+      const { daemon, repo } = world.env;
+      await report();
+      const now = Date.now();
+      const time = (ms: number) => new Date(now + ms).toISOString();
+      const question = {
+        ...comment('c', world.author, 'Can we ship this?'),
+        createdAt: time(-2000),
+      };
+      const closed = { state: 'CLOSED', closedAt: time(0) };
+      await poll([], {
+        ...closed,
+        reviews: { nodes: [] },
+        comments: { totalCount: 1, nodes: [question] },
+      });
+      const approval = world.ownReview(
+        'R_1',
+        'APPROVED',
+        repo.head,
+        time(when === 'before' ? -1000 : -3000),
+      );
+      world.answer([], { ...closed, reviews: { nodes: [approval] } });
+      await daemon.reviewPoller.read(world.session.id);
+      expect((await world.view()).host!.comments).toEqual([]);
+      const done = (await phases()).some(
+        ([title, state]) => title === 'Approve the pull request' && state === 'done',
+      );
+      expect(done).toBe(when === 'before');
     },
   );
 
@@ -3718,6 +3765,19 @@ describe('the phases of a review session', manyGitCommands, () => {
     await daemon.reviewPoller.read(world.session.id);
     expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
   });
+
+  it.each([true, false])(
+    'reports target verification even before the first review (own PR %s)',
+    async (own) => {
+      if (own)
+        world.env.daemon.store.updateReview(world.session.id, { isOwn: true, author: 'owner' });
+      const reviews = { nodes: [] };
+      const checking = await poll([], { reviews, baseRefOid: null });
+      expect(checking.verifyingTarget).toBe(true);
+      const verified = await poll([], { reviews, baseRefOid: world.env.repo.baseTip });
+      expect(verified.verifyingTarget).toBeUndefined();
+    },
+  );
 
   it.each(['same', 'moved'])(
     'keeps the fallback diff unverified until the host supplies the %s base',

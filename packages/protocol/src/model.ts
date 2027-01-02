@@ -1368,6 +1368,8 @@ export interface ReviewView {
    * review. Replies alone do not count.
    */
   reviewedHead: string | null;
+  /** While the daemon verifies the target, only replies to existing threads can go out. */
+  verifyingTarget?: true;
   /** The owner can finish this review without sending anything to the host. */
   canFinishSelfReview?: true;
   /** Return this with Finish self-review so new feedback requires another look. */

@@ -62,6 +62,50 @@ describe('SubmitBar', () => {
     );
   });
 
+  it('allows only replies while verifying the target with the menu open', async () => {
+    const reply = reviewComment({ replyTo: 'PRRT_1' });
+    const view = reviewView({ comments: [reply] });
+    const { user, request, read } = show(view);
+    const menu = within(await openMenu(user));
+    read({ ...view, verifyingTarget: true });
+    for (const name of [/^Approve/, /^Request changes/]) {
+      const option = menu.getByRole('menuitem', { name });
+      expect(option).toHaveAttribute('aria-disabled', 'true');
+      expect(option).toHaveAccessibleDescription(/verif.*target/i);
+      await user.click(option);
+    }
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    await user.click(menu.getByRole('menuitem', { name: /^Comment/ }));
+    expect(request).toHaveBeenCalledWith(
+      'reviews.submit',
+      expect.objectContaining({
+        event: 'comment',
+        comments: [{ id: reply.id, body: reply.body }],
+      }),
+    );
+  });
+
+  it.each(['overall', 'line'])(
+    'blocks a reply mixed with a new %s comment while verifying a self-review target',
+    async (kind) => {
+      const reply = reviewComment({ replyTo: 'PRRT_1' });
+      const view = reviewView({
+        pullRequest: reviewPullRequest({ isOwn: true }),
+        verifyingTarget: true,
+        overall: kind === 'overall' ? overall : null,
+        comments: kind === 'line' ? [reply, reviewComment({ id: 2 })] : [reply],
+      });
+      const { request, user, read } = show(view);
+      const option = within(await openMenu(user)).getByRole('menuitem', { name: /^Comment/ });
+      expect(option).toHaveAttribute('aria-disabled', 'true');
+      expect(option).toHaveAccessibleDescription(/verif.*target/i);
+      await user.click(option);
+      expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+      read({ ...view, verifyingTarget: undefined });
+      expect(option).not.toHaveAttribute('aria-disabled', 'true');
+    },
+  );
+
   it('opens a menu that has the look of the dialogs', async () => {
     const { user } = show(reviewView({ overall }));
     expect((await openMenu(user)).closest('[data-section]')).toHaveAttribute(

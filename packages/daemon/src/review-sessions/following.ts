@@ -254,8 +254,12 @@ export interface SentUpdate {
 
 /** What sessionhub keeps to follow a pull request after the owner's review. */
 export interface Following {
-  /** Versions of comments and review bodies that the host replaced after closure. */
-  atClosure?: { at: number; originals: Record<string, { body: string; editedAt?: number | null }> };
+  /** Feedback at closure can still block approval after the host edits or removes it. */
+  atClosure?: {
+    at: number;
+    unreadAt?: number;
+    originals: Record<string, { body: string; editedAt?: number | null }>;
+  };
   /** The last unconfirmed review from the app, excluding submissions of replies alone. */
   submitted?: { id: string; event: ReviewEvent; head?: string };
   approvedDiff?: {
@@ -434,11 +438,11 @@ export function editsAtClosure(
       .filter((entry) => (entry.editedAt ?? 0) > at)
       .map(({ id }) => id),
   );
-  if (!edited.size) return;
+  if (!edited.size) return prior;
   let additions: NonNullable<Following['atClosure']> | undefined;
   for (const { id, body, editedAt } of discussion(current)) {
     if (!edited.has(id) || prior?.originals[id] || (editedAt ?? 0) > at) continue;
-    additions ??= { at, originals: { ...prior?.originals } };
+    additions ??= { ...prior, at, originals: { ...prior?.originals } };
     additions.originals[id] = { body, editedAt };
   }
   return additions ?? prior;

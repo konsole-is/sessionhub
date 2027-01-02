@@ -21,6 +21,7 @@ import {
   sendable,
   suggestedOverall,
   undecided,
+  verifyingTargetHint,
 } from './review.ts';
 import { StaleReview } from './StaleReview.tsx';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
@@ -80,6 +81,7 @@ export function SubmitBar({
   const [sent, setSent] = useState<'nothing' | 'replies' | 'comments'>('nothing');
   const [finished, setFinished] = useState<string | null>(null);
   const menuId = useId();
+  const verificationId = useId();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -123,6 +125,7 @@ export function SubmitBar({
   const blocked = submit.busy || unsaved || held || stale;
   const comments = sendable(view);
   const replies = comments.filter((comment) => comment.replyTo !== null).length;
+  const repliesOnly = replies > 0 && replies === comments.length && !overall?.body.trim();
   const waiting = undecided(view).length;
   const dropped = droppedCount(view);
   const parts = [
@@ -403,6 +406,11 @@ export function SubmitBar({
                 )}
               </div>
             )}
+            {view.verifyingTarget && (
+              <div id={verificationId} className={`${styles.choices} ${styles.warn}`}>
+                {verifyingTargetHint}
+              </div>
+            )}
             <div
               ref={menu}
               id={menuId}
@@ -416,7 +424,8 @@ export function SubmitBar({
                   // GitHub takes an approval without text, but no other empty review.
                   const empty = event !== 'approve' && parts.length === 0;
                   // The review can change while the menu is open.
-                  const off = blocked || ended || empty;
+                  const waits = view.verifyingTarget && !(event === 'comment' && repliesOnly);
+                  const off = blocked || ended || empty || waits;
                   return (
                     <button
                       key={event}
@@ -424,13 +433,14 @@ export function SubmitBar({
                       role="menuitem"
                       tabIndex={-1}
                       aria-disabled={off || undefined}
+                      aria-describedby={waits ? verificationId : undefined}
                       onClick={() => !off && send(event)}
                     >
                       <span className={styles.verdict}>
                         {label}
                         {suggested === event && <Badge tone="accent">Suggested</Badge>}
                       </span>
-                      <span className={styles.hint}>{empty ? emptyHint : hint}</span>
+                      {!waits && <span className={styles.hint}>{empty ? emptyHint : hint}</span>}
                     </button>
                   );
                 })}

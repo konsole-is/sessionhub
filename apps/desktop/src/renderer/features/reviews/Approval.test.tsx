@@ -295,6 +295,20 @@ describe('the advice', () => {
     at: 1,
   });
 
+  it('disables the approval shortcut while verifying the target', async () => {
+    const view = reviewView({ host, advice: advice('approve'), verifyingTarget: true });
+    const { request, user, client } = show(view);
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    expect(approve).toHaveAttribute('aria-disabled', 'true');
+    expect(approve).toHaveAccessibleDescription(/verif.*target/i);
+    await user.click(approve);
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    act(() => {
+      client.setQueryData(keys.review(view.sessionId), { ...view, verifyingTarget: undefined });
+    });
+    await waitFor(() => expect(approve).not.toHaveAttribute('aria-disabled', 'true'));
+  });
+
   it.each(['approve', 'ask_owner'] as const)(
     'with the outcome %s lets the owner approve, with nothing else in the review',
     async (outcome) => {

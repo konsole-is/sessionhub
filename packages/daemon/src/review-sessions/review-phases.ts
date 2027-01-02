@@ -14,8 +14,6 @@ import { concernsOf, concernThreads } from './concerns.ts';
 import {
   allWideBefore,
   approvalCounts,
-  authorComments,
-  commentKey,
   discussionAtClosure,
   isFollowed,
   matchedAnswers,
@@ -23,7 +21,7 @@ import {
   published,
   shownAt,
 } from './following.ts';
-import { unreadComments } from './points.ts';
+import { lastUnreadFeedback, unreadComments } from './points.ts';
 import { reviewEvents } from './review-events.ts';
 
 function confirmedApproval(review: ReviewRecord, head = review.head) {
@@ -330,26 +328,11 @@ function feedbackAfterApproval(review: ReviewRecord, moment: Moment): boolean {
   const { assessment } = review.following;
   const latest = review.hostData.sentReviews.findLast(({ state }) => state === 'approved');
   if (latest) {
-    const { sentReviews, comments } = review.hostData;
-    if (
-      authorComments(review).some((entry) => {
-        const at = 'submittedAt' in entry ? entry.submittedAt : shownAt(entry);
-        return (
-          Math.max(at, entry.editedAt ?? 0) > latest.submittedAt &&
-          !review.following.handled.includes(commentKey(entry))
-        );
-      })
-    )
-      return true;
+    const { sentReviews } = review.hostData;
+    const unread = unreadComments(review);
+    if (lastUnreadFeedback(review, unread) > latest.submittedAt) return true;
     const later = sentReviews.slice(sentReviews.indexOf(latest) + 1);
-    if (
-      unreadComments(review).some(({ id, at, kind }) => {
-        if (kind === 'review' && later.some((sent) => sent.id === id)) return true;
-        const source = kind === 'review' ? sentReviews : comments;
-        const edited = source.find((entry) => entry.id === id)?.editedAt;
-        return (edited ?? at) > latest.submittedAt;
-      })
-    )
+    if (unread.some(({ id, kind }) => kind === 'review' && later.some((sent) => sent.id === id)))
       return true;
   }
   if (
@@ -409,14 +392,19 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
     return false;
   const { assessment, approvedDiff } = following;
   const { mergeBase: base, name: branch } = baseAtClosure;
-  const approved = hostData.sentReviews.findLast(({ state }) => state === 'approved');
+  const approved = hostData.sentReviews.findLast(({ state }) => state === 'approved')!;
+  if (
+    following.atClosure?.at === closedAt &&
+    (following.atClosure.unreadAt ?? 0) > approved.submittedAt
+  )
+    return false;
   const checked =
     (assessment?.head === head &&
       assessment.base === base &&
       assessment.baseRefName === branch &&
       assessment.outcome === 'approve') ||
     (approvedDiff?.head === head &&
-      approvedDiff.reviewId === approved?.id &&
+      approvedDiff.reviewId === approved.id &&
       approvedDiff.base === base &&
       approvedDiff.baseRefName === branch);
   return checked && !feedbackAfterApproval(review, moment);

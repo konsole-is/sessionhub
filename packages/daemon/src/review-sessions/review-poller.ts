@@ -14,16 +14,10 @@ import { approvalsAfter } from './approval.ts';
 import type { AutomaticReviewer } from './automatic-review.ts';
 import { marksAfterRead, resolvedThreadsAfter, withReopened } from './concerns.ts';
 import { withFoundUpdates } from './author-update.ts';
-import {
-  afterReview,
-  editsAtClosure,
-  isOwnAutoreview,
-  reviewsByClosure,
-  type Following,
-} from './following.ts';
+import { afterReview, isOwnAutoreview, reviewsByClosure, type Following } from './following.ts';
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
-import { withRoundPoints } from './points.ts';
+import { feedbackAtClosure, withRoundPoints } from './points.ts';
 import { roundsAfter } from './rounds.ts';
 import type { ReviewFollower } from './review-follower.ts';
 import { REVIEW_FETCH_TIMEOUT_MS, type ReviewSessionService } from './review-session-service.ts';
@@ -695,9 +689,7 @@ export class ReviewPoller {
         delete patch.following.submitted;
       }
       if (readIsNewer && (!open || current.following.atClosure)) {
-        const atClosure = open
-          ? undefined
-          : editsAtClosure(current, { hostData, hostThreads: threads });
+        const atClosure = open ? undefined : feedbackAtClosure(current, { ...current, ...patch });
         if (atClosure !== current.following.atClosure) {
           patch.following = { ...(patch.following ?? this.followingOf(sessionId)) };
           if (atClosure) patch.following.atClosure = atClosure;
