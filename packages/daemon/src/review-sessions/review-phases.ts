@@ -42,10 +42,15 @@ function confirmedApproval(review: ReviewRecord, head = review.head) {
 }
 
 function pendingSubmission(review: ReviewRecord) {
-  const { submitted } = review.following;
+  const { submitted, approvedDiff } = review.following;
   if (!submitted || review.hostData.sentReviews.some(({ id }) => id === submitted.id)) return null;
   if (submitted.event !== 'approve') return submitted.event;
   if ((submitted.head ?? review.reviewedHead) !== review.head) return null;
+  if (
+    approvedDiff?.reviewId === submitted.id &&
+    (approvedDiff.base !== review.base || approvedDiff.baseRefName !== review.baseRefName)
+  )
+    return null;
   return submitted.event;
 }
 

@@ -287,6 +287,33 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['branch', 'merge base'])(
+    'stops waiting for an old manual approval when only the %s changes',
+    async (change) => {
+      const { client, repo } = world.env;
+      await report();
+      const headRefOid = world.push({ 'extra.txt': 'extra\n' });
+      const snapshot = { headRefOid, reviews: { nodes: world.ownReviews() } };
+      await poll([], snapshot);
+      await client.request('reviews.submit', {
+        sessionId: world.session.id,
+        event: 'approve',
+        body: '',
+        head: headRefOid,
+      });
+      await poll([], snapshot);
+      expect((await world.view()).approval?.waitsOn).toBe('confirming');
+
+      const target = change === 'branch' ? { baseRefName: 'develop' } : { baseRefOid: repo.head };
+      await poll([], { ...snapshot, ...target });
+      expect(await turn()).toBe('agent');
+      expect((await world.view()).approval?.waitsOn).toBe('agent');
+      await assess({ outcome: 'approve', reason: 'The change works on the new target.' });
+      expect((await world.view()).approval?.waitsOn).toBe('permission');
+      expect(await phases()).toContainEqual(['Approve the pull request', 'waiting']);
+    },
+  );
+
   async function sendReply() {
     const { client } = world.env;
     const sessionId = world.session.id;
