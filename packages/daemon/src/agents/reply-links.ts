@@ -15,40 +15,59 @@ function replyText(stop: HookEventParams, store: Store, sessionId: string, start
 // In "(https://example.org/page(v2))." only the outer pair belongs to the sentence.
 function proseUrl(value: string) {
   const closers: string[] = [];
+  let end = value.length;
   for (let i = 0; i < value.length; i++) {
     const char = value[i]!;
     const open = '([{'.indexOf(char);
     if (open !== -1) closers.push(')]}'[open]!);
-    else if (')]}'.includes(char) && closers.pop() !== char) return value.slice(0, i);
+    else if (')]}'.includes(char) && closers.pop() !== char) {
+      end = i;
+      break;
+    }
   }
-  let end = value.length;
   while (end && ".,;:!?'".includes(value[end - 1]!)) end--;
   return value.slice(0, end);
 }
 
-function webLinks(text: string) {
-  const links = new Set<string>();
+function* proseLinks(text: string) {
+  for (const [url] of text.matchAll(/\bhttps?:\/\/[^\s<>"`|“”‘’]+/gi)) yield proseUrl(url);
+}
+
+function* markdownLinks(text: string) {
   const definitions = new Map<string, string>();
   const references = new Set<string>();
-  function add(value: string) {
-    if (!/^https?:\/\//i.test(value)) return;
-    const url = URL.parse(value);
-    if (url) links.add(url.href);
-  }
-  function visit(node: ReturnType<typeof fromMarkdown>['children'][number]) {
-    if (node.type === 'link' || node.type === 'image') add(node.url);
+  const nodes = fromMarkdown(text).children;
+  for (const node of nodes) {
+    if (node.type === 'link' || node.type === 'image') yield node.url;
     else if (node.type === 'definition') {
       if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
     } else if (node.type === 'linkReference' || node.type === 'imageReference')
       references.add(node.identifier);
-    else if (node.type === 'inlineCode' && !/\s/.test(node.value)) add(node.value);
-    else if (node.type === 'text') {
-      for (const [url] of node.value.matchAll(/\bhttps?:\/\/[^\s<>"`|“”‘’]+/gi)) add(proseUrl(url));
-    } else if ('children' in node) node.children.forEach(visit);
+    else if (node.type === 'inlineCode' && !/\s/.test(node.value)) yield node.value;
+    else if (node.type === 'text') yield* proseLinks(node.value);
+    else if ('children' in node) for (const child of node.children) nodes.push(child);
   }
-  fromMarkdown(text).children.forEach(visit);
-  for (const id of references) add(definitions.get(id) ?? '');
-  return links;
+  for (const id of references) yield definitions.get(id) ?? '';
+}
+
+function* webLinks(text: string) {
+  // Markdown parsing runs on the daemon thread, within the Stop hook's deadline.
+  if (text.length <= 32_768) {
+    try {
+      yield* markdownLinks(text);
+      return;
+    } catch {
+      // A parser failure must not discard the other reminders for this turn.
+    }
+  }
+  let fence: string | undefined;
+  for (const [line] of text.matchAll(/[^\r\n]+/g)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence) {
+      if (marker?.startsWith(fence) && line.trim() === marker) fence = undefined;
+    } else if (marker) fence = marker;
+    else yield* proseLinks(line);
+  }
 }
 
 /** Whether the final reply links to a result the agent cannot yet show with show_artifacts. */
@@ -59,13 +78,16 @@ export function hasMissingArtifact(
   stop: HookEventParams,
 ): boolean {
   const text = replyText(stop, store, sessionId, startedAt);
-  // Markdown parsing runs on the daemon thread, within the Stop hook's deadline.
-  if (!text || text.length > 32_768 || !/https?:\/\//i.test(text)) return false;
-  const missing = webLinks(text);
-  if (!missing.size) return false;
+  if (!text || !/https?:\/\//i.test(text)) return false;
   const below = store.descendantsOf(sessionId).map((child) => child.id);
+  const listed = new Set<string>();
   for (const { url } of store.artifactsOf([sessionId, ...below])) {
-    if (url) missing.delete(URL.parse(url)?.href ?? url);
+    if (url) listed.add(URL.parse(url)?.href ?? url);
   }
-  return missing.size > 0;
+  for (const link of webLinks(text)) {
+    if (!/^https?:\/\//i.test(link)) continue;
+    const url = URL.parse(link);
+    if (url && !listed.has(url.href)) return true;
+  }
+  return false;
 }

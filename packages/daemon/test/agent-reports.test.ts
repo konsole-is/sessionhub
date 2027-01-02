@@ -572,8 +572,31 @@ describe('hooks and reports of agents', manyGitCommands, () => {
 
     it('recognizes saved URLs surrounded by quotes, brackets and table cells', async () => {
       const { stop } = await preview();
-      const reply = `Try '${saved}' or [${saved}].\n\n|Page|URL|\n|---|---|\n|Full|${saved}|`;
+      const reply = `Try '${saved}' or [${saved}]. (See ${saved}.)\n\n|Page|URL|\n|---|---|\n|Full|${saved}|`;
       expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('still finds a preview next to a long report', async () => {
+      const { stop } = await preview();
+      const reply = `[Preview](${missing})\n\n~~~\n${'report\n'.repeat(6000)}~~~`;
+      const answer = await stop({ last_assistant_message: reply });
+      expect(answer?.stdout).toContain('add_artifact');
+    });
+
+    it('skips links inside the code block of a long reply', async () => {
+      const { stop } = await preview();
+      const reply = `~~~text\n${'report\n'.repeat(6000)}${missing}\n~~~\n[Preview](${saved})`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('keeps the end_turn reminder alongside a link inside deeply nested quotes', async () => {
+      const { session } = await startSession();
+      const env = { sessionEnv: session.id };
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Try it' }, env));
+      const reply = { last_assistant_message: '>'.repeat(8000) + missing };
+      const answer = await client.request('hooks.event', hookEvent('Stop', reply, env));
+      expect(answer?.stdout).toContain('end_turn');
+      expect(answer?.stdout).toContain('add_artifact');
     });
 
     it('respects the setting that turns off reporting reminders', async () => {
