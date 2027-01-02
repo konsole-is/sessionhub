@@ -113,6 +113,11 @@ export function ignoreFocusKey(event: KeyboardEvent) {
   nonNavigation.add(event);
 }
 
+function activatesControl({ key, target }: KeyboardEvent) {
+  if (target instanceof HTMLButtonElement) return key === 'Enter' || key === ' ';
+  return key === 'Enter' && target instanceof HTMLInputElement && !!target.form;
+}
+
 /**
  * When the keyboard moves focus, the registry marks the innermost zone with
  * `data-zone-focused` for the focus ring. A pointer press hides the ring even if focus stays put.
@@ -174,6 +179,7 @@ export function useZoneRegistry(): ZoneRegistry {
   // The session switcher stops Ctrl+Tab in a window capture listener it adds in useEffect.
   useLayoutEffect(() => {
     let keyboard = false;
+    let pending = false;
     let pressed: KeyboardEvent | null = null;
     let marked: HTMLElement | null = null;
     const mark = (element: HTMLElement | null) => {
@@ -182,36 +188,35 @@ export function useZoneRegistry(): ZoneRegistry {
       element?.setAttribute('data-zone-focused', '');
       marked = element;
     };
-    const finishKey = () => {
-      // The session switcher consumes the key but opens the session on release of a modifier.
-      if (pressed?.defaultPrevented && !nonNavigation.has(pressed)) keyboard = true;
-      pressed = null;
-    };
     const onKeyDown = (event: KeyboardEvent) => {
-      finishKey();
-      if (keyboard || event.isComposing) return;
-      pressed = event;
-      const { key, target } = event;
-      if (
-        ((key === 'Enter' || key === ' ') && target instanceof HTMLButtonElement) ||
-        (key === 'Enter' && target instanceof HTMLInputElement && target.form)
-      )
-        keyboard = true;
+      if (keyboard || ['Control', 'Alt', 'Meta', 'Shift'].includes(event.key)) return;
+      pending = false;
+      pressed = event.isComposing ? null : event;
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (pressed?.code === event.code) finishKey();
+      if (!pressed || pressed.code !== event.code) return;
+      // The session switcher consumes the key but opens the session on release of a modifier.
+      pending =
+        !nonNavigation.has(pressed) && (pressed.defaultPrevented || activatesControl(pressed));
+      pressed = null;
     };
     const hideRing = () => {
       pressed = null;
+      pending = false;
       keyboard = false;
       mark(null);
     };
     const find = (target: Element | null) => {
       if (!target) return null;
       if (
-        pressed &&
-        !nonNavigation.has(pressed) &&
-        (pressed.eventPhase !== Event.NONE || pressed.defaultPrevented || pressed.key === 'Tab')
+        pending ||
+        (pressed &&
+          !nonNavigation.has(pressed) &&
+          (pressed.eventPhase !== Event.NONE ||
+            pressed.defaultPrevented ||
+            activatesControl(pressed) ||
+            pressed.key === 'Tab' ||
+            pressed.key.startsWith('Arrow')))
       )
         keyboard = true;
       if (!keyboard) return null;

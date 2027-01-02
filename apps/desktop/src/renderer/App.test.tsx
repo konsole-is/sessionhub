@@ -2256,35 +2256,60 @@ describe('App focus zones', () => {
     expect(zoneRing()[0]).toContainElement(heading);
   });
 
-  it('keeps the zone ring hidden after zooming and typing exit in a shell', async () => {
-    let open = true;
-    const { client } = setup(
-      [session({ state: 'idle' })],
-      {
-        ...liveTerminals(),
-        'config.get': defaultConfig,
-        'terminals.list': () => [
-          terminal({ id: 'agent' }),
-          ...(open ? [terminal({ id: 'sh1', kind: 'shell', title: 'shell' })] : []),
-        ],
-      },
-      <>
-        <ZoomKeys />
-        <App />
-      </>,
-    );
-    const shell = await screen.findByRole('region', { name: 'Shell' });
-    const input = shell.querySelector<HTMLElement>('.xterm-helper-textarea')!;
-    input.addEventListener('keydown', (event) => event.preventDefault());
+  it('shows the zone ring when an arrow moves between native radio buttons', async () => {
+    setup([], { 'config.get': defaultConfig }, <App openAt={{ settings: 'themes' }} />);
     const user = userEvent.setup();
-    await user.click(input);
-    await user.keyboard('{Control>}={/Control}exit{Enter}');
-    open = false;
-    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
-    await waitFor(() => expect(input).not.toBeInTheDocument());
-    expect(await agentTextarea()).toHaveFocus();
-    expect(zoneRing()).toHaveLength(0);
+    await user.click(await screen.findByRole('button', { name: 'Customize Midnight' }));
+    const widths = within(screen.getByRole('radiogroup', { name: 'Border width' }));
+    await user.click(widths.getByRole('radio', { name: '1 px' }));
+    await user.keyboard('{ArrowRight}');
+    const next = widths.getByRole('radio', { name: '2 px' });
+    expect(next).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(next);
   });
+
+  it.each(['zoom', 'dictation', 'custom zoom'])(
+    'keeps the zone ring hidden after %s and shell exit',
+    async (action) => {
+      let open = true;
+      const { client } = setup(
+        [session({ state: 'idle' })],
+        {
+          ...liveTerminals(),
+          'config.get': () => ({
+            ...defaultConfig(),
+            shortcuts: action === 'custom zoom' ? { zoomIn: 'Ctrl+Enter' } : {},
+          }),
+          'terminals.list': () => [
+            terminal({ id: 'agent' }),
+            ...(open ? [terminal({ id: 'sh1', kind: 'shell', title: 'shell' })] : []),
+          ],
+        },
+        <>
+          <ZoomKeys />
+          <App />
+        </>,
+      );
+      const shell = await screen.findByRole('region', { name: 'Shell' });
+      const input = shell.querySelector<HTMLElement>('.xterm-helper-textarea')!;
+      input.addEventListener('keydown', (event) => event.preventDefault());
+      const user = userEvent.setup();
+      if (action === 'custom zoom') {
+        act(() => within(shell).getByRole('button', { name: 'Close shell' }).focus());
+        await user.keyboard('{Control>}{Enter}{/Control}');
+      } else {
+        await user.click(input);
+        await user.keyboard(action === 'zoom' ? '{Control>}={/Control}' : '{Alt>}v{/Alt}');
+        await user.keyboard('exit{Enter}');
+      }
+      open = false;
+      await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+      await waitFor(() => expect(input).not.toBeInTheDocument());
+      expect(await agentTextarea()).toHaveFocus();
+      expect(zoneRing()).toHaveLength(0);
+    },
+  );
 
   it('shows the zone ring when Enter submits a project rename and focus returns', async () => {
     setup([session({ projectId: 'p1' })], {
