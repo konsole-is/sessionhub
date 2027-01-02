@@ -883,10 +883,13 @@ describe('pending Codex questions', manyGitCommands, () => {
 
   it('keeps an open question when an approval takes the next key during redraw', async () => {
     const { id, terminal, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
     const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
     vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
     ask();
     daemon.sessions.codexPrompts.poll();
+    const original = shown().pendingQuestions![0]!;
+    expect(original.status).toBe('ready');
     daemon.store.updateSession(id, {
       state: 'needs_you',
       attentionKind: 'permission',
@@ -894,10 +897,12 @@ describe('pending Codex questions', manyGitCommands, () => {
     });
     screen.mockReturnValue('redrawing');
     daemon.sessions.ownerTypes(terminal.id, '1');
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toEqual([{ ...original, status: 'terminal' }]);
     daemon.store.updateSession(id, { state: 'working', attentionKind: null, attention: null });
     screen.mockReturnValue(menu);
     daemon.sessions.codexPrompts.poll();
-    expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+    expect(shown().pendingQuestions).toEqual([original]);
     daemon.sessions.ownerTypes(terminal.id, '\x1d');
     expect(shown().pendingQuestions).toBeUndefined();
   });
@@ -1110,21 +1115,24 @@ describe('pending Codex questions', manyGitCommands, () => {
 
   it('keeps pasted keys and terminal reports intact before a real choice', async () => {
     const { terminal, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
     vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
     const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
     ask();
     daemon.sessions.codexPrompts.poll();
+    const original = shown().pendingQuestions![0]!;
+    expect(original.status).toBe('ready');
     const first = '\x1b[200~1\x1d\r';
     const last = '\x1d\x1b[201~\x1b[1;2R\x1b]11;rgb:1/2/3\x07\x1b[M 12';
     daemon.sessions.ownerTypes(terminal.id, first);
     daemon.sessions.ownerTypes(terminal.id, '\x1d');
     daemon.sessions.ownerTypes(terminal.id, last);
     await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(3), waitTimeout);
-    expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+    expect(shown().pendingQuestions).toEqual([original]);
     const choice = '\x1b[?1;2c\x1b[B\x1b[13u';
     daemon.sessions.ownerTypes(terminal.id, choice);
     await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(4), waitTimeout);
-    expect(shown().pendingQuestions?.[0]?.status).toBe('sending');
+    expect(shown().pendingQuestions).toEqual([{ ...original, status: 'sending' }]);
     expect(write.mock.calls.map(([, data]) => data)).toEqual([first, '\x1d', last, choice]);
   });
 
