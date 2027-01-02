@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempDisposableSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { ArchivedWorktree, Artifact, CreatedWorktree } from '@sessionhub/protocol';
@@ -39,7 +40,7 @@ type Action = 'scan' | 'archive' | ArchivedWorktree;
 const generated =
   /(?:^|\/)(?:(?:node_modules|coverage|out|dist|test-results|playwright-report|storybook-static|\.next|__pycache__)\/|[^/]+\.tsbuildinfo$)/;
 
-async function localWork(path: string, env: NodeJS.ProcessEnv) {
+async function localWork(path: string, head: string, env: NodeJS.ProcessEnv) {
   const index = await git(path, ['ls-files', '-v', '--stage', '-z'], undefined, env);
   if (
     index
@@ -47,13 +48,18 @@ async function localWork(path: string, env: NodeJS.ProcessEnv) {
       .some((file) => file && (!file.startsWith('H ') || file.startsWith('H 160000 ')))
   )
     return 'The index has a submodule, a conflict or files that Git can skip.';
-  const status = await git(
+  const status = ['status', '--porcelain', '--untracked-files=all', '--ignore-submodules=dirty'];
+  if (await git(path, status, undefined, env)) return 'There are uncommitted files.';
+  // Git can miss same-size edits with preserved timestamps. A fresh index has no cached file stats.
+  using scratch = mkdtempDisposableSync(join(tmpdir(), 'sessionhub-index-'));
+  const fresh = { ...env, GIT_INDEX_FILE: join(scratch.path, 'index') };
+  await git(
     path,
-    ['status', '--porcelain', '--untracked-files=all', '--ignore-submodules=dirty'],
+    ['-c', 'core.splitIndex=false', 'read-tree', '--no-sparse-checkout', head],
     undefined,
-    env,
+    fresh,
   );
-  if (status) return 'There are uncommitted files.';
+  if (await git(path, status, undefined, fresh)) return 'There are uncommitted files.';
   const unknown = (await ignoredFiles(path)).find((file) => !generated.test(file));
   return unknown ? `Review ignored files such as ${unknown}.` : null;
 }
@@ -261,7 +267,7 @@ export class ArchivedWorktrees {
     const directories = await captureWorktreeDirectories(path, env);
     if (!directories) return 'Another checkout may be inside this folder.';
     const files = await captureTrackedFiles(path);
-    const local = await localWork(path, env);
+    const local = await localWork(path, head, env);
     if (local) return local;
     const current = (await linkedWorktrees(main))?.worktrees.find((item) => item.path === path);
     if (await inUse()) return busy;

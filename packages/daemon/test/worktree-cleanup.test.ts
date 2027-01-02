@@ -350,6 +350,26 @@ describe('worktrees of archived sessions', () => {
       );
     });
 
+    it('keeps a same-size edit with the original modification time even when Git trusts it', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const file = join(path, 'restore.go');
+      const stamp = new Date('2020-01-01T00:00:00Z');
+      utimesSync(file, stamp, stamp);
+      gitIn(path, 'update-index', '--refresh');
+      gitIn(path, 'config', 'core.trustctime', 'false');
+      gitIn(path, 'config', 'core.checkStat', 'minimal');
+      const edited = readFileSync(file, 'utf8').replace('package app', 'package lib');
+      writeFileSync(file, edited);
+      utimesSync(file, stamp, stamp);
+
+      await daemon.sessions.archive(id, 'archive');
+
+      expect(readFileSync(file, 'utf8')).toBe(edited);
+      expect((await client.request('worktrees.checkArchived', { sessionId: id })).eligible).toBe(
+        false,
+      );
+    });
+
     it('checks a selected checkout again after a file changes and allows a later retry', async () => {
       const { id, path, branch, url } = await pullRequestWorktree();
       const draft = join(path, 'draft');
