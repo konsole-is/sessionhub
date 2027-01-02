@@ -1526,6 +1526,51 @@ describe('the phases of a review session', manyGitCommands, () => {
     });
   }
 
+  it.each(['refresh', 'save', 'outdated'])(
+    'drains a self-review on shutdown and refuses another finish (%s)',
+    async (stage) => {
+      const { daemon, host } = world.env;
+      daemon.store.updateReview(world.session.id, { isOwn: true, author: 'owner' });
+      const reviews = { nodes: [] };
+      const view = await poll([], { reviews });
+      if (stage === 'outdated') world.answer([], { reviews, ownPending: { totalCount: 1 } });
+      const release = Promise.withResolvers<void>();
+      let held = false;
+      if (stage === 'save') {
+        const save = daemon.reviewSessions.finishSelfReview.bind(daemon.reviewSessions);
+        vi.spyOn(daemon.reviewSessions, 'finishSelfReview').mockImplementationOnce(
+          async (params) => {
+            held = true;
+            await release.promise;
+            return save(params);
+          },
+        );
+      } else {
+        const read = host.fetchItems.bind(host);
+        vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+          held = true;
+          await release.promise;
+          return read(refs);
+        });
+      }
+
+      const finished = finishSelfReview(view).catch((error: unknown) => error);
+      try {
+        await waitFor(() => held);
+        const stopping = daemon.stop();
+        await expect(finishSelfReview(view)).rejects.toMatchObject({ code: 'stopping' });
+        await Promise.race([stopping, new Promise((resolve) => setTimeout(resolve, 150))]);
+        expect(daemon.store.db.isOpen).toBe(true);
+      } finally {
+        release.resolve();
+      }
+      await daemon.stop();
+      if (stage === 'outdated') expect(await finished).toMatchObject({ code: 'outdated' });
+      else expect(await finished).toBeNull();
+      expect(daemon.store.db.isOpen).toBe(false);
+    },
+  );
+
   it.each(['review', 'inline', 'edit', 'verdict'])(
     'requires another look at new external feedback before finishing a self-review (%s)',
     async (change) => {

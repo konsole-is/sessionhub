@@ -217,6 +217,7 @@ export class Daemon {
   private readonly reminderTimeoutMs: number;
   private config: Config;
   private stopping: Promise<void> | null = null;
+  private readonly finishingSelfReviews = new Set<Promise<null>>();
   private startedAt = -Infinity;
   /** The reopen of the sessions that the last stop cut off. */
   private resuming: Promise<void> = Promise.resolve();
@@ -709,6 +710,7 @@ export class Daemon {
         const polling = Promise.all([
           this.autopilot.stop(),
           this.reviewPoller.stop(),
+          Promise.allSettled(this.finishingSelfReviews),
           this.roundSender.stop(),
           this.reviewApprover.stop(),
           this.reviewReminder.stop(),
@@ -1455,9 +1457,14 @@ export class Daemon {
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
       'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
-      'reviews.finishSelfReview': async (params) => {
-        if (!(await this.reviewPoller.refresh(params.sessionId))) throw new ReviewTargetChanged();
-        return this.reviewSessions.finishSelfReview(params);
+      'reviews.finishSelfReview': (params) => {
+        if (this.stopping) throw new RpcError('the daemon is stopping', 'stopping');
+        const finish = this.reviewPoller.refresh(params.sessionId).then((tip) => {
+          if (!tip) throw new ReviewTargetChanged();
+          return this.reviewSessions.finishSelfReview(params);
+        });
+        this.finishingSelfReviews.add(finish);
+        return finish.finally(() => this.finishingSelfReviews.delete(finish));
       },
       'reviews.setPermission': async (params) => {
         const result = await this.reviewSessions.setPermission(params);
