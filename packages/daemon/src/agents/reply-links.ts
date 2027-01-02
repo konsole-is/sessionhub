@@ -1,4 +1,4 @@
-import MarkdownIt, { type Token } from 'markdown-it';
+import MarkdownIt, { type StateInline, type Token } from 'markdown-it';
 import footnote from 'markdown-it-footnote';
 import { parseFragment } from 'parse5';
 import type { HookEventParams } from '@sessionhub/protocol';
@@ -90,13 +90,20 @@ const markdown = new MarkdownIt('commonmark', { maxNesting: 64 })
   .use(footnote)
   .disable(['footnote_inline', 'footnote_ref', 'footnote_tail']);
 
+const bareUrlEnd = new WeakMap<StateInline, number>();
+
 // The desktop ends a bare URL at ]( or ][ even when Markdown could start a link at [.
 markdown.inline.ruler.before('link', 'bare_url_bracket', (state, silent) => {
   if (silent || state.src[state.pos] !== '[') return false;
-  let start = state.pending.length;
-  while (start && state.pending[start - 1] !== '[' && !URL_BREAK.test(state.pending[start - 1]!))
-    start--;
-  if (!PROSE_URL.test(state.pending.slice(start))) return false;
+  if (state.pos >= (bareUrlEnd.get(state) ?? 0)) {
+    let start = state.pending.length;
+    while (start && state.pending[start - 1] !== '[' && !URL_BREAK.test(state.pending[start - 1]!))
+      start--;
+    if (!PROSE_URL.test(state.pending.slice(start))) return false;
+    let end = state.pos;
+    while (end < state.posMax && !URL_BREAK.test(state.src[end]!)) end++;
+    bareUrlEnd.set(state, end);
+  }
   state.pending += '[';
   state.pos++;
   return true;
@@ -196,39 +203,57 @@ function* htmlLinks(html: string, inAnchor: boolean) {
   return open;
 }
 
-function replyBlocks(text: string) {
-  const blocks = markdown.parse(text, {});
-  let lines: string[] | undefined;
-  for (const block of blocks) {
-    // At its nesting limit markdown-it leaves the contents of the block out of the token stream.
-    if (
-      block.level === markdown.options.maxNesting - 1 &&
-      block.map &&
-      (block.type === 'blockquote_open' ||
-        block.type === 'list_item_open' ||
-        block.type.endsWith('_list_open'))
-    ) {
-      lines ??= text.split(/\r\n?|\n/);
-      const [start, end] = block.map;
-      const prefix = /^(?:[ \t]*(>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]))+/.exec(lines[start]!);
-      if (!prefix) continue;
-      const outer = prefix[0].slice(0, -prefix[1]!.length);
-      const indent = outer.replace(/[^>\t]/g, ' ');
-      for (let i = start; i < end; i++) {
-        const line = lines[i]!;
-        if (line.startsWith(outer) || line.startsWith(indent)) lines[i] = line.slice(outer.length);
+function shortenContainers(lines: string[], start: number, end: number) {
+  let indent = '';
+  for (let i = start; i < end; i++) {
+    const line = lines[i]!;
+    if (!line.trim()) continue;
+    let shared = 0;
+    while (shared < indent.length && line[shared] === indent[shared]) shared++;
+    indent = indent.slice(0, shared);
+    if (!indent) {
+      const prefix = /^[ \t]*(?:[ \t]{0,3}(>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]))+/.exec(line);
+      if (!prefix || prefix[0].length < markdown.options.maxNesting / 2) continue;
+      indent = prefix[0].slice(0, -prefix[1]!.length).replace(/[^>\t]/g, ' ');
+    }
+    lines[i] = line.slice(indent.length);
+  }
+}
+
+// At its nesting limit markdown-it omits the block and can skip later list items too.
+markdown.core.ruler.after('block', 'nested_reply_blocks', (state) => {
+  let remaining = 8 * MAX_REPLY_LENGTH;
+  while (remaining > 0) {
+    let lines: string[] | undefined;
+    for (const block of state.tokens) {
+      if (
+        block.level === markdown.options.maxNesting - 1 &&
+        block.map &&
+        (block.type === 'blockquote_open' ||
+          block.type === 'list_item_open' ||
+          block.type.endsWith('_list_open'))
+      ) {
+        lines ??= state.src.split('\n');
+        shortenContainers(lines, block.map[0], block.map[1]);
       }
     }
+    if (!lines) return;
+    const shorter = lines.join('\n');
+    if (shorter.length >= state.src.length || shorter.length > remaining) return;
+    remaining -= shorter.length;
+    state.src = shorter;
+    state.env = {};
+    state.tokens = [];
+    markdown.block.parse(shorter, markdown, state.env, state.tokens);
   }
-  return lines ? markdown.parse(lines.join('\n'), {}) : blocks;
-}
+});
 
 function* webLinks(
   text: string,
 ): Generator<{ url: string; punctuated?: string; rendered?: string }> {
   let blocks;
   try {
-    blocks = replyBlocks(text);
+    blocks = markdown.parse(text, {});
     if (text.includes('[^')) blocks = visibleBlocks(blocks);
   } catch {
     // A parser failure must not discard the other reminders for this turn.

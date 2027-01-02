@@ -711,6 +711,33 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       },
     );
 
+    it.each([
+      ['[team]/[draft](v2)', '%5Bteam%5D/%5Bdraft'],
+      ['[team][draft](v2)', '%5Bteam'],
+      ['[team]/[project]/[draft](v2)', '%5Bteam%5D/%5Bproject%5D/%5Bdraft'],
+    ])(
+      'recognizes the typed and rendered paths with multiple brackets in %s',
+      async (path, rendered) => {
+        const base = 'https://example.org/items/';
+        for (const suffix of [path, rendered]) {
+          const { stop } = await preview(base + suffix);
+          expect(await stop({ last_assistant_message: `Try ${base}${path}.` })).toBeNull();
+        }
+      },
+    );
+
+    it('still checks the segment after a saved bracketed prefix', async () => {
+      const { stop } = await preview('https://example.org/items/[team]/');
+      const reply = 'Try https://example.org/items/[team]/[draft](v2).';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('checks a second destination after multiple bracketed segments', async () => {
+      const { stop } = await preview('https://example.org/items/[team]/[draft');
+      const reply = `Try https://example.org/items/[team]/[draft](${missing})`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
     it('still finds a second web link immediately after a bracketed path', async () => {
       const { stop } = await preview('https://example.org/items/%5Bdraft');
       const reply = `Try https://example.org/items/[draft](${missing})`;
@@ -1091,6 +1118,51 @@ describe('hooks and reports of agents', manyGitCommands, () => {
         expect(await stop({ last_assistant_message: reply })).toBeNull();
       },
     );
+
+    it.each(['1. ', '* ', '> '])(
+      'finds a missing link in a different deep container after a list (%j)',
+      async (marker) => {
+        const { stop } = await preview();
+        const reply = `${'- '.repeat(80)}First\n\n${marker.repeat(80)}${missing}`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it('keeps links when nested quotes change spacing or depth', async () => {
+      const { stop } = await preview();
+      const reply = `${'> '.repeat(80)}First\n${'>'.repeat(160)} ${missing}`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('checks a list nested across lines beyond the parser limit', async () => {
+      const { stop } = await preview();
+      const reply = Array.from(
+        { length: 200 },
+        (_, i) => `${'  '.repeat(i)}- ${i === 199 ? missing : 'Next'}`,
+      ).join('\n');
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('keeps a deep reference available after a list with different markers', async () => {
+      const { stop } = await preview();
+      const reply = `${'- '.repeat(80)}First\n\n${'1. '.repeat(80)}[ref]: ${missing}\n\nSee [preview][ref].`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('finds a link back in a parent list item after a deeply nested fence', async () => {
+      const { stop } = await preview();
+      const reply = `${'- '.repeat(80)}~~~\n${'  '.repeat(60)}${missing}`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('keeps deeply nested markers inside fenced and indented code', async () => {
+      const { stop } = await preview();
+      const list = '- '.repeat(80);
+      const indent = '  '.repeat(80);
+      const fence = `${list}~~~\n${indent}${list}~~~\n${indent}${missing}\n${indent}~~~`;
+      const reply = `${fence}\n\n${indent}    ${list}${missing}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
 
     it('checks a deeply nested reference when the reply uses it', async () => {
       const { stop } = await preview();
