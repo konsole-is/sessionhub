@@ -338,7 +338,7 @@ export class CodexPrompts {
     if (run.closedAtOutput === this.options.host.outputEnd(run.terminal)) return false;
     const screen = this.options.host.liveScreen(run.terminal);
     const focus = screen !== 'redrawing' && codexFocus(screen);
-    return !!focus && typeof focus === 'object';
+    return !!focus && focus !== 'prompt';
   }
 
   holdInput(id: string, held: string[], data: string) {

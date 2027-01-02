@@ -1184,9 +1184,23 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['Current?']);
   });
 
-  it.each(['skip', 'fold'])(
-    'sends a buffered %s when the first menu appears and holds the draft through Enter',
-    async (action) => {
+  it.each(
+    ['skip', 'fold'].flatMap((action) => [
+      { action, view: 'complete', screen: menu },
+      {
+        action,
+        view: 'clipped at the top',
+        screen: { ...menu, lines: menu.lines.slice(3), inverse: [1] },
+      },
+      {
+        action,
+        view: 'clipped at the bottom',
+        screen: { ...menu, lines: menu.lines.slice(0, -2) },
+      },
+    ]),
+  )(
+    'sends a buffered $action when the first menu is $view and holds the draft through Enter',
+    async ({ action, screen: visible }) => {
       const { id, terminal, ask, shown } = await setup();
       daemon.sessions.setInbox(id, null);
       const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
@@ -1206,12 +1220,12 @@ describe('pending Codex questions', manyGitCommands, () => {
         waitTimeout,
       );
       daemon.sessions.ownerTypes(terminal.id, '\x1b[200~draft');
-      screen.mockReturnValue(menu);
+      screen.mockReturnValue(visible);
       daemon.sessions.ownerTypes(terminal.id, '\x1d');
       screen.mockReturnValue('redrawing');
       daemon.sessions.ownerTypes(terminal.id, '\x1b[201~' + key + 'private');
       expect(inputs()).toEqual(['queued comment']);
-      screen.mockReturnValue(menu);
+      screen.mockReturnValue(visible);
       daemon.sessions.codexPrompts.poll();
       await vi.waitFor(() => expect(inputs()).toEqual(['queued comment', key]), waitTimeout);
       expect(shown().pendingQuestions?.length ?? 0).toBe(action === 'skip' ? 0 : 1);
