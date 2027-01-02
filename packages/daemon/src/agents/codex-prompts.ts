@@ -28,9 +28,8 @@ interface Run {
   waitingForPrompt?: boolean;
   navigating?: boolean;
   ownerQuestion?: string;
-  selection?: { id: string; index: number; movedAtOutput?: number };
-  editing: Set<string>;
-  drafts: DraftTracker;
+  selection?: { id: string | number; index: number; movedAtOutput?: number };
+  editing: Map<string | number, DraftTracker>;
   input: number;
 }
 
@@ -42,15 +41,14 @@ interface Options {
   alert(alert: SessionAlert): void;
 }
 
-function selectsChoice(screen: LiveScreen | null, data: string) {
-  if (!screen) return false;
+function visibleChoices(screen: LiveScreen | null) {
+  if (!screen) return;
   const row = screen.inverse.findLast((i) => screen.lines[i]?.startsWith('  › '));
-  if (row === undefined) return false;
+  if (row === undefined) return { count: 0 };
   const selected = screen.lines[row]?.match(/^ {2}› (\d+)\. /)?.[1];
-  const number = data === '\r' || data === KITTY_ENTER ? selected : data;
-  if (!number || !/^[1-9]$/.test(number)) return false;
   const other = screen.lines.findLast((line) => /^ {2}(› | {2})\d+\. Other$/.test(line));
-  return !!other && Number(number) < Number.parseInt(other.slice(4), 10);
+  if (selected && other)
+    return { count: Number.parseInt(other.slice(4), 10) - 1, selected: Number(selected) - 1 };
 }
 
 /** Questions belong to the live Codex terminal, independently of whether a turn has stopped. */
@@ -96,8 +94,7 @@ export class CodexPrompts {
         sent: new Set(),
         skipped: new Set(),
         deferred: [],
-        editing: new Set(),
-        drafts: new DraftTracker(),
+        editing: new Map(),
         opening: false,
         input: 0,
       };
@@ -115,6 +112,7 @@ export class CodexPrompts {
     run.reader.read();
     run.reader.interrupt(turn);
     run.deferred = [];
+    for (const key of run.editing.keys()) if (typeof key === 'number') run.editing.delete(key);
     delete run.nextPosition;
     run.input++;
     this.update(session, run);
@@ -240,8 +238,15 @@ export class CodexPrompts {
     run.questions = questions;
     for (const q of previous) {
       if (run.queue.some((next) => next.id === q.id)) continue;
-      run.drafts.forget(q.id);
       run.editing.delete(q.id);
+    }
+    if (!run.deferred.length && run.editing.size) {
+      for (const [index, q] of run.queue.entries()) {
+        const draft = run.editing.get(index);
+        if (!draft) continue;
+        run.editing.set(q.id, draft);
+        run.editing.delete(index);
+      }
     }
     if (run.queue.length) delete run.closedAtOutput;
     if (!run.queue.length) {
@@ -344,9 +349,17 @@ export class CodexPrompts {
       if (position.index < 0 || position.index >= position.count) return true;
       if (
         (position.index >= run.queue.length || run.deferred.length) &&
-        (data === '\x1d' || selectsChoice(screen, data))
+        data !== '\x1b[1;2D' &&
+        data !== '\x1b[1;2C'
       ) {
         const { index, count } = position;
+        if (data !== '\x1d') {
+          const choices = visibleChoices(screen);
+          if (choices?.selected !== undefined && run.selection?.movedAtOutput !== output)
+            run.selection = { id: index, index: choices.selected };
+          if (!this.submitted(run, index, choices?.count ?? 0, data, output)) return true;
+        }
+        run.editing.delete(index);
         run.deferred.push({ index, count, at: Date.now(), skip: data === '\x1d' });
         if (count === 1) {
           delete run.nextPosition;
@@ -396,27 +409,33 @@ export class CodexPrompts {
     if (run.deferred.length) return true;
     const q = run.queue[focus.index];
     if (!q) return true;
-    let submitted = false;
-    if (!q.options.length || run.editing.has(q.id)) {
-      submitted = run.drafts.typed(q.id, data);
-    } else if (data === '\x1b[A' || data === '\x1b[B') {
-      const current = run.selection?.id === q.id ? run.selection.index : 0;
-      const count = q.options.length + 1;
-      const index = (current + (data === '\x1b[A' ? -1 : 1) + count) % count;
-      run.selection = { id: q.id, index, movedAtOutput: output };
-    } else if (/^[1-9]$/.test(data)) {
-      submitted = Number(data) <= q.options.length;
-      if (Number(data) === q.options.length + 1) run.editing.add(q.id);
-    } else if (data === '\r' || data === KITTY_ENTER) {
-      submitted = run.selection?.id !== q.id || run.selection.index !== q.options.length;
-      if (!submitted) run.editing.add(q.id);
-    }
-    if (submitted) {
+    if (this.submitted(run, q.id, q.options.length, data, output)) {
       run.sent.add(q.id);
       this.advance(run, focus.index, focus.count);
     }
     this.update(session, run);
     return true;
+  }
+
+  private submitted(run: Run, id: string | number, options: number, data: string, output: number) {
+    if (!options || run.editing.has(id)) {
+      const draft = run.editing.get(id) ?? new DraftTracker();
+      run.editing.set(id, draft);
+      return draft.typed(run.terminal, data);
+    }
+    if (data === '\x1b[A' || data === '\x1b[B') {
+      const current = run.selection?.id === id ? run.selection.index : 0;
+      const count = options + 1;
+      const index = (current + (data === '\x1b[A' ? -1 : 1) + count) % count;
+      run.selection = { id, index, movedAtOutput: output };
+    } else if (/^[1-9]$/.test(data)) {
+      if (Number(data) === options + 1) run.editing.set(id, new DraftTracker());
+      return Number(data) <= options;
+    } else if (data === '\r' || data === KITTY_ENTER) {
+      if (run.selection?.id !== id || run.selection.index !== options) return true;
+      run.editing.set(id, new DraftTracker());
+    }
+    return false;
   }
 
   /** True means a digit went to the menu. Only the matching transcript reply confirms it. */

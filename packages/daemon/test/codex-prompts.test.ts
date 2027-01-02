@@ -983,4 +983,36 @@ describe('pending Codex questions', manyGitCommands, () => {
       expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
     },
   );
+
+  it.each(['text', 'Other', 'during typing'])(
+    'matches a typed answer and skip when the batch is late (%s)',
+    async (timing) => {
+      const { terminal, ask, reply, shown } = await setup();
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+        ...menu,
+        lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+      });
+      const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      const timestamp = new Date().toISOString();
+      const first = timing === 'Other' ? question : { title: question.title };
+      const batch = () => ask('a', [first, question], 't', timestamp);
+      if (timing === 'Other') daemon.sessions.ownerTypes(terminal.id, '3');
+      screen.mockReturnValue({
+        ...menu,
+        lines: [menu.lines[0]!, '  1 of 2', '  Pick one', '', '  › ', menu.lines.at(-1)!],
+        inverse: [],
+      });
+      daemon.sessions.ownerTypes(terminal.id, 'my answer');
+      if (timing === 'during typing') batch();
+      daemon.sessions.ownerTypes(terminal.id, '\r');
+      await vi.waitFor(() => expect(write).toHaveBeenCalledWith(terminal.id, '\r'), waitTimeout);
+      if (timing !== 'during typing') batch();
+      screen.mockReturnValue(menu);
+      daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      reply();
+      screen.mockReturnValue(null);
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions).toBeUndefined();
+    },
+  );
 });
