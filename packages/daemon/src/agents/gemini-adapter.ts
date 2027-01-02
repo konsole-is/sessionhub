@@ -470,7 +470,7 @@ export class GeminiAdapter {
     const active = parentActive || background;
     const idle = agentState === 'idle' && !active && launch.reconnect !== 'awaitingStatus';
     // A subagent can ask for permission while the answer still waits for an autopilot slot.
-    const savedReport = hasSavedReport(session) || (background && awaitingAnswer());
+    const savedReport = hasSavedReport(session) || awaitingAnswer();
     const submittedAt = launch.pendingSubmissionAt;
     const continuesAfterStop =
       !launch.turn &&
