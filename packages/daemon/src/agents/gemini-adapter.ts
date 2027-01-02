@@ -12,7 +12,6 @@ import { shellQuote } from '@sessionhub/protocol/node';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
-import { ProjectUpdates } from '../projects/project-updates.ts';
 import { json } from '../store/db.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
@@ -402,8 +401,7 @@ export class GeminiAdapter {
     const awaitingAnswer =
       toolConfirmationPending &&
       owner?.state === 'idle' &&
-      owner.projectId &&
-      new ProjectUpdates(this.store).isAnswer(owner.id, owner.projectId);
+      this.sessions.geminiMessages.hasDecisionAnswer(owner);
     const confirmsWork = (client: Launch) =>
       listedWork ||
       (parentActive && workInProgress(client)) ||

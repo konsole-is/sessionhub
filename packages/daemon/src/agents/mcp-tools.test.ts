@@ -3849,7 +3849,12 @@ describe('project design across sessions', () => {
     await expect(
       call('docs', 'end_turn', { waiting_for: 'answer', question: 'Approve?' }),
     ).resolves.toContain('Approve?');
-    store.updateSession('docs', { outside: false });
+    store.updateSession('docs', { outside: false, agent: 'custom', hooksSeen: true });
+    await expect(ask('docs', decision_id)).rejects.toThrow(/Omit decision_id/);
+    await expect(
+      call('docs', 'end_turn', { waiting_for: 'answer', question: 'Approve?' }),
+    ).resolves.toContain('Approve?');
+    store.updateSession('docs', { agent: 'claude' });
     const accepted = projects.review(id, { kind: 'accept', decisionId: decision_id, revision: 1 })!;
     await expect(ask('docs', decision_id)).rejects.toThrow(accepted.outcome!.changeId);
   });

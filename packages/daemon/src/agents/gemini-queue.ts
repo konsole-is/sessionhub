@@ -5,7 +5,7 @@ import { aborted, isDeepStrictEqual } from 'node:util';
 import { RpcError, type Overview } from '@sessionhub/protocol';
 import { sameNews, type PullRequestNews } from '../review/review-service.ts';
 import type { SendOptions, SessionServiceOptions } from '../sessions/session-service.ts';
-import type { PendingComment, Store } from '../store/store.ts';
+import type { PendingComment, SessionRecord, Store } from '../store/store.ts';
 import { entryRevision } from '../review/waiting.ts';
 import { noteDelivery } from '../projects/change-notes.ts';
 import { ProjectUpdates } from '../projects/project-updates.ts';
@@ -341,6 +341,21 @@ export class GeminiQueue {
         this.write(sessionId, current, true);
       });
     return current;
+  }
+
+  /** After the first attempt, the queue holds the answer until Gemini confirms delivery. */
+  hasDecisionAnswer(session: SessionRecord): boolean {
+    const { id, projectId, agentSessionId } = session;
+    if (!projectId) return false;
+    return (
+      new ProjectUpdates(this.store).isAnswer(id, projectId) ||
+      this.read(id).some(
+        (message) =>
+          message.conversationId === agentSessionId &&
+          message.projectNote?.projectId === projectId &&
+          message.projectNote.decisionAnswer,
+      )
+    );
   }
 
   pending(sessionId: string): Overview['pendingDelivery'] {

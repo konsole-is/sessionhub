@@ -314,9 +314,12 @@ export class McpTools {
           'This session started outside sessionhub and cannot receive approval notices. Omit decision_id and ask the owner to reply after approval.',
           'invalid',
         );
-      if (nativeGemini && !this.sessions.supportsGeminiAnswers(session.id))
+      if (
+        !this.sessions.tracksTurns(session.id) ||
+        (nativeGemini && !this.sessions.supportsGeminiAnswers(session.id))
+      )
         throw new RpcError(
-          'This Gemini session cannot receive approval notices. Omit decision_id and ask the owner to reply after approval.',
+          'This agent cannot receive approval notices. Omit decision_id and ask the owner to reply after approval.',
           'invalid',
         );
     }

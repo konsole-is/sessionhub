@@ -5122,6 +5122,14 @@ it.each([
       if (when === 'retry') {
         await waitFor(() => queue.pending(a.id)?.state === 'uncertain');
         await queue.settle();
+        await a.status('a', { tool_confirmation_pending: true });
+        expect(a.session().attentionKind).toBe('permission');
+        await queue.settle();
+        queue.retry(a.id, queue.pending(a.id)!.id);
+        await queue.settle();
+        expect(send).toHaveBeenCalledTimes(1);
+        await a.status('a');
+        await queue.settle();
         queue.retry(a.id, queue.pending(a.id)!.id);
         await queue.settle();
         expect(send).toHaveBeenCalledTimes(2);
