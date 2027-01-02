@@ -64,6 +64,14 @@ Set **Default autopilot prompt** in **Settings** > **Agents** > **Instructions**
 
 If a start fails, fix the problem shown in the plan and choose **Retry failed starts**. After a restart, **Needs you** can warn that an agent hasn't confirmed a turn. Sessionhub holds the slot to avoid sending the same task twice. Check the agent's terminal. Send a prompt yourself only if the agent is running, idle and has no queued work. If the agent has exited, check for unfinished jobs before choosing **Stop** in the session's **More** menu to release the slot.
 
+## Clean up archived worktrees
+
+When you archive a session, Sessionhub automatically removes its eligible worktree if the branch and commit match its merged pull request. The local and remote branches stay. If the session never used its worktree, Archive also removes the original local `session/` branch when possible.
+
+To review older folders, open **Settings > Repositories > Archived worktrees** and choose **Scan archived sessions**. Select eligible folders and choose **Remove selected**. Review the paths before you confirm. Sessionhub checks each folder again and reports the result.
+
+Bulk removal keeps all branches. Removal deletes everything inside [generated directories](docs/architecture.md#session-worktrees), including any personal files you put there. Move those files first. For merged and bulk cleanup, Sessionhub keeps folders with other ignored files such as `.env`, uncommitted changes, nested checkouts or signs of use. Save editor changes before cleanup because Git cannot see unsaved changes.
+
 ## Zoom
 
 To make everything in sessionhub bigger or smaller, open **Settings** > **General** > **Accessibility** and change **Zoom**. It goes from 75% to 200% in steps of 5%. You can also press Ctrl + and Ctrl - from anywhere, and Ctrl 0 to go back to 100%. On macOS, use Command. The terminals follow the zoom, and their font size stays a setting of its own.

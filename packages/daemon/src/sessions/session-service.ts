@@ -77,6 +77,7 @@ import {
   gitEntryAbove,
   isSeparateMainCheckout,
   repository,
+  tryGit,
   unpinCommits,
   withGitSignal,
 } from '../git/git.ts';
@@ -196,6 +197,7 @@ export interface SessionServiceOptions {
   processFolders?: () => Promise<string[]>;
   /** Adds the worktrees that a marker gives to the session to its declared folders. */
   claimWorktrees?: (session: SessionRecord) => Promise<void>;
+  cleanMergedWorktree?: (sessionId: string) => Promise<void>;
   /**
    * Deletes the refs that pin the commits of the review of an archived review session, in
    * order with the other changes of the review. Without it, the archive deletes them at once.
@@ -856,6 +858,7 @@ export class SessionService {
   private readonly reserved = new Map<string, number>();
   private readonly processFolders: typeof processFolders;
   private readonly claimWorktrees: (session: SessionRecord) => Promise<void>;
+  private readonly cleanMergedWorktree: SessionServiceOptions['cleanMergedWorktree'];
   private readonly unpinReviewOf: ((sessionId: string) => Promise<void>) | null;
   private readonly isReviewWaitOver: (session: SessionRecord) => boolean;
   /** True once the daemon stops. The agents that it kills then do not end their sessions. */
@@ -918,6 +921,7 @@ export class SessionService {
     this.forgetFeedback = options.forgetFeedback ?? null;
     this.processFolders = options.processFolders ?? processFolders;
     this.claimWorktrees = options.claimWorktrees ?? (async () => {});
+    this.cleanMergedWorktree = options.cleanMergedWorktree;
     this.unpinReviewOf = options.unpinReview ?? null;
     this.isReviewWaitOver = options.isReviewWaitOver ?? (() => false);
     this.instructionsDir = options.instructionsDir ?? null;
@@ -2420,6 +2424,14 @@ export class SessionService {
     await this.cleanWorktree(sessionId, created, folder, archived, !!sibling);
   }
 
+  canCleanArchivedWorktree(id: string) {
+    return (
+      !this.startsClosed &&
+      !this.store.value(pendingLaunchKey(id)) &&
+      this.store.getSession(id)?.state === 'archived'
+    );
+  }
+
   isWorktreeReserved(folder: string) {
     return (
       [...this.reserved.keys(), ...this.creatingWorktrees.values()].some((dir) =>
@@ -2477,6 +2489,16 @@ export class SessionService {
     // After the removal, no folder of the session leads to its other marked worktrees.
     await this.claimWorktrees(this.get(sessionId));
     if (this.startsClosed) return;
+    if (
+      !cancelled &&
+      created.mainCheckout &&
+      this.cleanMergedWorktree &&
+      !reservedBefore &&
+      (await tryGit(folder, ['symbolic-ref', '-q', 'HEAD'])) !== 'refs/heads/' + created.branch
+    ) {
+      await this.cleanMergedWorktree(sessionId);
+      return;
+    }
     await using gemini = await this.checkGeminiUse(folder, created.mainCheckout);
     let folders = await this.foldersAfterStop(folder);
     if (this.startsClosed) return;

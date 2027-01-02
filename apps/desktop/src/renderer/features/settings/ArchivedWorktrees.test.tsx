@@ -1,0 +1,77 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import type { ArchivedWorktree } from '@sessionhub/protocol';
+import { installBridge } from '../../test/bridge.ts';
+import { renderWithQueries } from '../../test/render.tsx';
+import { ArchivedWorktrees } from './ArchivedWorktrees.tsx';
+
+const row = (sessionId: string): ArchivedWorktree => ({
+  sessionId,
+  path: '/repo-' + sessionId,
+  branch: 'feat/' + sessionId,
+  head: 'a123',
+  identity: sessionId,
+  pullRequest: 'https://github.com/acme/widgets/pull/42',
+  eligible: true,
+  removed: false,
+  reason: 'Merged pull request.',
+});
+
+it('scans on demand and confirms only the selected eligible folders', async () => {
+  const user = userEvent.setup();
+  const scan = vi.fn(() => [row('one'), row('two'), row('busy')]);
+  const remove = vi.fn(({ selection }: { selection: ArchivedWorktree }) => ({
+    ...selection,
+    eligible: false,
+    removed: true,
+    reason: 'Removed',
+  }));
+  installBridge({
+    'worktrees.archived': scan,
+    'worktrees.checkArchived': ({ sessionId }) =>
+      sessionId === 'busy'
+        ? { ...row(sessionId), eligible: false, reason: 'A program uses this folder.' }
+        : row(sessionId),
+    'worktrees.removeArchived': remove,
+  });
+  renderWithQueries(<ArchivedWorktrees />);
+  expect(scan).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Scan archived sessions' }));
+  expect(await screen.findByText('A program uses this folder.')).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: '/repo-busy' })).toBeDisabled();
+  await user.click(screen.getByRole('checkbox', { name: '/repo-one' }));
+  await user.click(screen.getByRole('button', { name: 'Remove selected (1)' }));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText('/repo-one')).toBeInTheDocument();
+  expect(dialog.queryByText('/repo-two')).not.toBeInTheDocument();
+  expect(dialog.getByText(/generated files/)).toHaveTextContent(/branches/);
+  await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(remove).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Remove selected (1)' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+  expect(await screen.findByText('Removed')).toBeInTheDocument();
+  expect(remove).toHaveBeenCalledExactlyOnceWith({ selection: row('one') });
+});
+
+it('shows skipped and failed removals and continues through the selection', async () => {
+  const user = userEvent.setup();
+  installBridge({
+    'worktrees.archived': () => [row('one'), row('two'), row('three')],
+    'worktrees.checkArchived': ({ sessionId }) => row(sessionId),
+    'worktrees.removeArchived': ({ selection }) => {
+      if (selection.sessionId === 'one') throw new Error('Connection lost');
+      return selection.sessionId === 'two'
+        ? { ...selection, eligible: false, reason: 'Worktree changed.' }
+        : { ...selection, removed: true, eligible: false, reason: 'Removed' };
+    },
+  });
+  renderWithQueries(<ArchivedWorktrees />);
+  await user.click(screen.getByRole('button', { name: 'Scan archived sessions' }));
+  await user.click(await screen.findByRole('button', { name: 'Select all eligible' }));
+  await user.click(screen.getByRole('button', { name: 'Remove selected (3)' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+  expect(await screen.findByText('Removed')).toBeInTheDocument();
+  expect(screen.getByText(/Connection lost/)).toBeInTheDocument();
+  expect(screen.getByText('Worktree changed.')).toBeInTheDocument();
+});

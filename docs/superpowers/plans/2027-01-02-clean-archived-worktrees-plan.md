@@ -28,14 +28,14 @@ Use the existing session cleanup reservation, host links, typed worktrees RPCs a
 
 ## Archive and review one worktree
 
-- [ ] In `packages/daemon/test/worktree-cleanup.test.ts`, create a real linked checkout and record a merged PR. Assert `expect(existsSync(path)).toBe(false)` and `expect(branchExists(branch)).toBe(true)`. Add negative cases for the first four review risks.
-- [ ] Run `pnpm exec vitest run worktree-cleanup.test.ts` and see the merged folder remain.
-- [ ] Add `ArchivedWorktree` to `packages/protocol/src/model.ts` and the ownership and Git checks in `packages/daemon/src/worktrees/archived-worktrees.ts`. Connect them to `packages/daemon/src/sessions/session-service.ts` under the cleanup reservation.
-- [ ] Expose archived targets, inspection and removal through `packages/protocol/src/methods.ts`, `packages/daemon/src/daemon.ts` and `apps/desktop/src/main/renderer-methods.ts`. Recheck every confirmed row. Run the daemon tests again and commit when they pass.
+- [x] In `packages/daemon/test/worktree-cleanup.test.ts`, create a real linked checkout and record a merged PR. Assert `expect(existsSync(path)).toBe(false)` and `expect(branchExists(branch)).toBe(true)`. Add negative cases for the first four review risks.
+- [x] Run `pnpm exec vitest run worktree-cleanup.test.ts` and see the merged folder remain.
+- [x] Add `ArchivedWorktree` to `packages/protocol/src/model.ts` and the ownership and Git checks in `packages/daemon/src/worktrees/archived-worktrees.ts`. Connect them to `packages/daemon/src/sessions/session-service.ts` under the cleanup reservation.
+- [x] Expose archived targets, inspection and removal through `packages/protocol/src/methods.ts`, `packages/daemon/src/daemon.ts` and `apps/desktop/src/main/renderer-methods.ts`. Recheck every confirmed row. Run the daemon tests again and commit when they pass.
 
 ## Select folders in Settings
 
-- [ ] In `apps/desktop/src/renderer/features/settings/ArchivedWorktrees.test.tsx`, use the new RPC rows to exercise selection and cancellation. Expect `screen.getByText('Removed')` alongside a reason for a skipped folder.
-- [ ] Run `pnpm exec vitest run ArchivedWorktrees.test.tsx` before building the view.
-- [ ] Add `ArchivedWorktrees()` to `RepositoriesSection.tsx` in the same folder. Show progress, inclusion reasons and a confirmation with paths and the effect on generated files.
-- [ ] Run the settings tests, exercise the assembled flow, then run lint, type checks, tests and build. Commit and review the full change locally.
+- [x] In `apps/desktop/src/renderer/features/settings/ArchivedWorktrees.test.tsx`, use the new RPC rows to exercise selection and cancellation. Expect `screen.getByText('Removed')` alongside a reason for a skipped folder.
+- [x] Run `pnpm exec vitest run ArchivedWorktrees.test.tsx` before building the view.
+- [x] Add `ArchivedWorktrees()` to `RepositoriesSection.tsx` in the same folder. Show progress, inclusion reasons and a confirmation with paths and the effect on generated files.
+- [x] Run the settings tests, exercise the assembled flow, then run lint, type checks, tests and build. Commit and review the full change locally.

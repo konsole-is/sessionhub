@@ -3,7 +3,7 @@ feature: clean-archived-worktrees
 spec: docs/superpowers/specs/2027-01-02-clean-archived-worktrees-design.md
 plan: docs/superpowers/plans/2027-01-02-clean-archived-worktrees-plan.md
 tracking_issue: '#730'
-status: planning
+status: review
 ---
 
 # Clean up archived worktrees
@@ -15,10 +15,12 @@ status: planning
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | Base | Status |
-| --- | --- | --- | --- | --- |
-| #730 | feat/clean-archived-worktrees | ../sessionhub-6ef2d98c | main | in-progress |
+| Issue | Branch                        | Worktree path          | Base | Status      |
+| ----- | ----------------------------- | ---------------------- | ---- | ----------- |
+| #730  | feat/clean-archived-worktrees | ../sessionhub-6ef2d98c | main | in-progress |
 
-## Resume checklist
+## Pending snapshot
 
-Check the branch and status against Git and issue #730. Review locally before opening a PR. Request Copilot reviews until clean and wait for green CI on the latest commit.
+1. Verify the archive and Settings changes locally. Run the local review loop on the full diff against main.
+2. Open one PR for #730 when the local review is clean. Keep the private inventory out of Git.
+3. Request Copilot reviews until clean and wait for green CI on the latest commit. Check the planning files before merging.

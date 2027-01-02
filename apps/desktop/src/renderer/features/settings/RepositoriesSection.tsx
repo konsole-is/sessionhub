@@ -14,6 +14,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { CheckSetting, SelectSetting, TextAreaSetting, TextSetting } from './fields.tsx';
 import type { SectionProps } from './SettingsView.tsx';
 import { SettingsGroup } from './SettingsGroup.tsx';
+import { ArchivedWorktrees } from './ArchivedWorktrees.tsx';
 import styles from './Settings.module.css';
 
 type Worktrees = Config['worktrees'];
@@ -101,6 +102,9 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
           faded={!worktrees.startSessionsInWorktree}
           onSave={(text) => setWorktrees('copyFiles', patternsList(text))}
         />
+      </SettingsGroup>
+      <SettingsGroup id="archived-worktrees">
+        <ArchivedWorktrees />
       </SettingsGroup>
       <SettingsGroup id="each-repository" card={rows.length === 0}>
         {repositories.error && <ErrorText error={repositories.error.message} />}

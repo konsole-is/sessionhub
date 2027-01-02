@@ -46,6 +46,7 @@ export type GroupId =
   | 'review-start'
   | 'review-follow'
   | 'worktrees'
+  | 'archived-worktrees'
   | 'each-repository'
   | 'saved-prompts'
   | 'shortcut-keys';
@@ -282,6 +283,13 @@ export const settingsTabs: readonly SettingsTab[] = [
         id: 'worktrees',
         title: 'New sessions',
         description: 'A worktree gives each session its own branch and folder.',
+      },
+      {
+        id: 'archived-worktrees',
+        title: 'Archived worktrees',
+        description:
+          'Archive removes clean worktrees after a merge. Review older folders before removing them here.',
+        words: ['worktree', 'cleanup', 'remove', 'archive'],
       },
       {
         id: 'each-repository',

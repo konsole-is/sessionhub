@@ -78,6 +78,7 @@ import { ReviewReminder } from './review-sessions/review-reminder.ts';
 import { RoundSender } from './review-sessions/round-sender.ts';
 import { ReviewSessionService } from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
+import { ArchivedWorktrees } from './worktrees/archived-worktrees.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
 import {
   codexStatus,
@@ -193,6 +194,7 @@ export class Daemon {
   private readonly changeNotes: ChangeNotes;
   private readonly autopilot: Autopilot;
   readonly worktrees: WorktreeService;
+  private readonly archivedWorktrees: ArchivedWorktrees;
   readonly mcp: McpTools;
   private readonly hostedMcp = new HostedMcp(
     (token) => this.sessions.mcpSession(token),
@@ -288,6 +290,9 @@ export class Daemon {
       forgetMainCheckout: (sessionId) => this.checkoutWatch.forget(sessionId),
       forgetFeedback: () => this.reviews.sessionArchived(),
       claimWorktrees: (session) => this.worktrees.claim(session),
+      cleanMergedWorktree: async (id) => {
+        await this.archivedWorktrees.check(id, 'archive');
+      },
       unpinReview: (sessionId) => this.reviewSessions.unpin(sessionId),
       isReviewWaitOver: (session) => this.reviewSessions.isOver(session),
       instructionsDir: join(this.paths.stateDir, 'agent-instructions'),
@@ -354,6 +359,14 @@ export class Daemon {
       notifier: this.notifier,
       config: () => this.config,
       send: (alert) => this.server.broadcast('git.alert', alert),
+    });
+    this.archivedWorktrees = new ArchivedWorktrees({
+      store: this.store,
+      notifier: this.notifier,
+      sessions: this.sessions,
+      config,
+      hosts,
+      ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });
     this.worktrees = new WorktreeService({
       store: this.store,
@@ -1313,6 +1326,10 @@ export class Daemon {
         return this.store.activityPage(sessionId, below, filter, before);
       },
       'worktrees.list': ({ sessionId }) => this.worktrees.list(this.sessions.get(sessionId)),
+      'worktrees.archived': () => this.archivedWorktrees.list(),
+      'worktrees.checkArchived': ({ sessionId }) => this.archivedWorktrees.check(sessionId, 'scan'),
+      'worktrees.removeArchived': ({ selection }) =>
+        this.archivedWorktrees.check(selection.sessionId, selection),
       'worktrees.openInEditor': async ({ sessionId, path }) => (
         await this.sessions.withFolderInUse(path, () =>
           this.worktrees.openInEditor(this.sessions.get(sessionId), path),

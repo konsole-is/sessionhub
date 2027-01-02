@@ -1115,3 +1115,28 @@
     padding: var(--space-4) var(--space-3) var(--space-5);
   }
 }
+
+.archivedWorktrees {
+  max-height: min(42vh, 440px);
+  overflow: auto;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.archivedWorktrees li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+
+.archivedWorktrees li + li {
+  border-top: 1px solid var(--surface-hover);
+}
+
+.archivedWorktrees a {
+  color: var(--accent-text);
+}
