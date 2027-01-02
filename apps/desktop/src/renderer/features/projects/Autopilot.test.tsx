@@ -12,6 +12,7 @@ import { installBridge } from '../../test/bridge.ts';
 import { pendingChange, projectStep, projectView, touch } from '../../test/fixtures.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { useStarts } from '../launcher/starts.ts';
+import { Autopilot } from './Autopilot.tsx';
 import { ProjectView } from './ProjectView.tsx';
 
 const settings: ProjectAutopilot = { enabled: false, limit: 2, prompt: null, failures: [] };
@@ -54,6 +55,30 @@ const options = () => screen.findByRole('button', { name: 'Autopilot settings' }
 const dependencies = () => screen.findByRole('button', { name: 'Dependencies for "Docs"' });
 
 describe('Project autopilot', () => {
+  it('keeps the saved mode when paused before the daemon answers the feature check', async () => {
+    const autopilot: ProjectAutopilot = { ...settings, enabled: true, decisionMode: 'autonomous' };
+    const view = projectView({ autopilot });
+    const { request } = installBridge({
+      'config.get': defaultConfig,
+      'projects.setAutopilot': () => view,
+    });
+    window.sessionhub!.daemonInfo = () => new Promise(() => {});
+    renderWithQueries(
+      <Autopilot
+        view={view}
+        settings={autopilot}
+        open={false}
+        onToggle={vi.fn()}
+        showStep={vi.fn()}
+      />,
+    );
+    await userEvent.setup().click(button('Pause autopilot'));
+    expect(request).toHaveBeenCalledWith(
+      'projects.setAutopilot',
+      expect.objectContaining({ enabled: false, decisionMode: 'autonomous' }),
+    );
+  });
+
   it('defaults to Manual and preserves the saved mode when pausing with unsaved edits', async () => {
     const { user, request } = show();
     await user.click(await options());

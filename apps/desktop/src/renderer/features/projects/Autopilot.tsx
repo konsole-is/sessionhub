@@ -43,7 +43,7 @@ export function Autopilot({ view, settings, open, onToggle, showStep }: Autopilo
   const client = useQueryClient();
   const config = useConfig();
   const action = useAction();
-  const canDelegate = useFeature('autopilot-decisions');
+  const canDelegate = useFeature('autopilot-decisions') ?? settings.decisionMode !== undefined;
   const modeHint = useId();
   const savedMode = settings.decisionMode ?? 'manual';
   const limitHint = useId();
