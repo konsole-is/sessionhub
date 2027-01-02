@@ -8,8 +8,12 @@ function replyText(stop: HookEventParams, store: Store, sessionId: string, start
   if (typeof text === 'string') return text;
   const file = store.getSession(sessionId)?.transcriptPath;
   if (!file) return;
-  const last = transcriptEntries(file, undefined, stop.agent, 'reply').at(-1);
-  if (last?.role === 'assistant' && last.at >= startedAt && last.at <= stop.at) return last.text;
+  try {
+    const last = transcriptEntries(file, undefined, stop.agent, 'reply').at(-1);
+    if (last?.role === 'assistant' && last.at >= startedAt && last.at <= stop.at) return last.text;
+  } catch {
+    return;
+  }
 }
 
 function* proseLinks(text: string) {
@@ -38,16 +42,19 @@ function* proseLinks(text: string) {
 function* markdownLinks(text: string) {
   const definitions = new Map<string, string>();
   const references = new Set<string>();
-  const nodes = fromMarkdown(text).children;
-  for (const node of nodes) {
+  const nodes = fromMarkdown(text).children.map((node) => ({ node, inLabel: false }));
+  for (const { node, inLabel } of nodes) {
     if (node.type === 'link' || node.type === 'image') yield node.url;
     else if (node.type === 'definition') {
       if (!definitions.has(node.identifier)) definitions.set(node.identifier, node.url);
     } else if (node.type === 'linkReference' || node.type === 'imageReference')
       references.add(node.identifier);
-    else if (node.type === 'inlineCode' && !/\s/.test(node.value)) yield node.value;
-    else if (node.type === 'text') yield* proseLinks(node.value);
-    else if ('children' in node) for (const child of node.children) nodes.push(child);
+    else if (!inLabel && node.type === 'inlineCode' && !/\s/.test(node.value)) yield node.value;
+    else if (!inLabel && node.type === 'text') yield* proseLinks(node.value);
+    if ('children' in node) {
+      const label = inLabel || node.type === 'link' || node.type === 'linkReference';
+      for (const child of node.children) nodes.push({ node: child, inLabel: label });
+    }
   }
   for (const id of references) yield definitions.get(id) ?? '';
 }

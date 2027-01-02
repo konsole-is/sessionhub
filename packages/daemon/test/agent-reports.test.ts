@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { PROJECT_CHANGED_NOTE, proposalNote, type SessionAlert } from '@sessionhub/protocol';
 import { FIRST_SNAPSHOT_WAIT_MS } from '../src/daemon.ts';
+import * as transcripts from '../src/agents/transcript.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
@@ -589,6 +590,15 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(answer?.stdout).toContain('add_artifact');
     });
 
+    it.each([`![Preview](${missing})`, '![Preview][image]'])(
+      'checks a preview inside a saved link (%s)',
+      async (image) => {
+        const { stop } = await preview();
+        const reply = `[${image}](${saved})\n\n[image]: ${missing}`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
     it('skips links inside the code block of a long reply', async () => {
       const { stop } = await preview();
       const reply = `~~~text\n${'report\n'.repeat(6000)}${missing}\n~~~\n**${saved}**`;
@@ -667,6 +677,24 @@ describe('hooks and reports of agents', manyGitCommands, () => {
         row('user', [{ type: 'tool_result', content: missing }]),
       );
       expect(await stop({ transcript_path: file })).toBeNull();
+    });
+
+    it('still asks for end_turn when the transcript read fails', async () => {
+      const { session } = await startSession();
+      const env = { sessionEnv: session.id };
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Try it' }, env));
+      const read = vi.spyOn(transcripts, 'transcriptEntries').mockImplementationOnce(() => {
+        throw new Error('read failed');
+      });
+      try {
+        const reply = { transcript_path: transcript(row('assistant', missing)) };
+        const answer = await client.request('hooks.event', hookEvent('Stop', reply, env));
+        expect(read).toHaveBeenCalled();
+        expect(answer?.stdout).toContain('end_turn');
+        expect(answer?.stdout).not.toContain('add_artifact');
+      } finally {
+        read.mockRestore();
+      }
     });
   });
 
