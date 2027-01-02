@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef, type ComponentRef } from 'react';
 import { Platform, type View } from 'react-native';
 
+const owners = new WeakMap<HTMLElement, Set<HTMLElement>>();
+const menuItem = '[aria-pressed]';
+
 export function useWebModalFocus(layer: 'drawer' | 'menu' | undefined) {
   const root = useRef<ComponentRef<typeof View>>(null);
   useLayoutEffect(() => {
@@ -18,27 +21,27 @@ export function useWebModalFocus(layer: 'drawer' | 'menu' | undefined) {
       ) {
         observer.observe(branch.parentElement, { childList: true });
         for (const sibling of Array.from(branch.parentElement.children)) {
-          if (
-            sibling === branch ||
-            !(sibling instanceof HTMLElement) ||
-            sibling.hasAttribute('inert')
-          )
-            continue;
-          sibling.setAttribute('inert', '');
+          if (sibling === branch || !(sibling instanceof HTMLElement)) continue;
+          let layers = owners.get(sibling);
+          if (!layers) {
+            if (sibling.hasAttribute('inert')) continue;
+            layers = new Set();
+            owners.set(sibling, layers);
+            sibling.setAttribute('inert', '');
+          }
+          layers.add(overlay);
           behind.add(sibling);
         }
       }
     }
     isolate();
-    const menuItems = () => overlay.querySelectorAll<HTMLElement>('[aria-pressed]');
-    const initial =
-      layer === 'menu'
-        ? menuItems()[0]
-        : overlay.querySelector<HTMLElement>('[aria-label^="Close "]');
-    initial?.focus({ preventScroll: true });
+    if (layer === 'drawer') {
+      const close = overlay.querySelector<HTMLElement>('[aria-label^="Close "]');
+      if (close && !close.closest('[inert]')) close.focus({ preventScroll: true });
+    }
     const cycle = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
-      const items = menuItems();
+      const items = overlay.querySelectorAll<HTMLElement>(menuItem);
       const first = items[0];
       const last = items[items.length - 1];
       if (document.activeElement !== (event.shiftKey ? first : last)) return;
@@ -49,9 +52,22 @@ export function useWebModalFocus(layer: 'drawer' | 'menu' | undefined) {
     return () => {
       observer.disconnect();
       overlay.removeEventListener('keydown', cycle);
-      for (const element of behind) element.removeAttribute('inert');
+      for (const element of behind) {
+        const layers = owners.get(element);
+        if (layers?.delete(overlay) && layers.size === 0) {
+          owners.delete(element);
+          element.removeAttribute('inert');
+        }
+      }
       if (prior instanceof HTMLElement && prior.isConnected) prior.focus({ preventScroll: true });
     };
   }, [layer]);
+  useLayoutEffect(() => {
+    if (layer !== 'menu' || Platform.OS !== 'web' || !(root.current instanceof HTMLElement)) return;
+    const menu = root.current;
+    if (!menu.contains(document.activeElement)) {
+      menu.querySelector<HTMLElement>(menuItem)?.focus({ preventScroll: true });
+    }
+  });
   return root;
 }

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test } from 'vitest';
 import { SessionWorkspace } from './preview';
@@ -232,6 +232,43 @@ test('project search, drawer and panel selection survive opening Activity and un
   await press('Close activity panel');
   expect(screen.getByDisplayValue('014')).toBeDefined();
 });
+
+test.each([390, 680])(
+  'Decisions stays isolated until the last modal closes when dismissing More at %i px',
+  async (finalWidth) => {
+    const { user, tab, press, resize } = projectDrawer();
+    resize(680);
+    await tab('Decisions');
+    await press('Open decision 014');
+    await tab('Discussion');
+    const editor = () => screen.getByLabelText('Discussion comment');
+    await user.type(editor(), 'Keep my draft');
+    await tab('Activity');
+    await press('Pin activity panel');
+    const trigger = () =>
+      within(screen.getByRole('toolbar', { name: 'Activity panel' })).getByLabelText(
+        'More panel views',
+      );
+    await user.click(trigger());
+    resize(390);
+    expect(editor().closest('[inert]')).not.toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Impact' }));
+    if (finalWidth === 680) {
+      resize(680);
+      expect(editor().closest('[inert]')).not.toBeNull();
+    }
+    await user.keyboard('{Escape}');
+    expect(document.activeElement).toBe(trigger());
+    if (finalWidth === 390) {
+      expect(editor().closest('[inert]')).not.toBeNull();
+      await press('Close activity panel');
+    } else {
+      expect(screen.getByLabelText('Unpin activity panel')).toBeDefined();
+    }
+    expect(editor().closest('[inert]')).toBeNull();
+    expect(screen.getByDisplayValue('Keep my draft')).toBe(editor());
+  },
+);
 
 test('the project feed exposes the question and pending decision behind the Activity indicator', async () => {
   const { press, tab } = projectDrawer();
