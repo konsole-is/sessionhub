@@ -508,6 +508,19 @@ export interface Worktree {
   rootOf: Array<{ id: string; title: string }>;
 }
 
+/** A snapshot for bulk cleanup. Removal requires the same eligible checkout at confirmation. */
+export interface ArchivedWorktree {
+  sessionId: string;
+  path: string;
+  branch: string | null;
+  head: string | null;
+  identity: string | null;
+  pullRequest: string | null;
+  eligible: boolean;
+  removed: boolean;
+  reason: string;
+}
+
 /** A linked worktree that sessionhub created when it started a session. */
 export interface CreatedWorktree {
   path: string;

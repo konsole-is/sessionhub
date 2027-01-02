@@ -3,7 +3,7 @@ import { readdir } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { CreatedWorktree } from '@sessionhub/protocol';
-import { tryGit, withoutRepoFilters } from '../git/git.ts';
+import { git, tryGit, withoutRepoFilters } from '../git/git.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 import { isWithin, realPathOrSame } from '../fs/folders.ts';
 import { readRegularFile } from '../fs/regular-file.ts';
@@ -203,4 +203,33 @@ async function holdsSubmodule(path: string): Promise<boolean> {
     .split('\0')
     .filter((entry) => entry.startsWith('160000 '))
     .some((entry) => existsSync(join(path, entry.slice(entry.indexOf('\t') + 1), '.git')));
+}
+
+// Directory times miss staging and in-place edits. Only removal gets a final Git check.
+export async function captureTrackedFiles(root: string) {
+  const index = await tryGit(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+  if (!index) return () => false;
+  const stamp = (path: string) => {
+    try {
+      const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      if (path === index && !file?.isFile()) return null;
+      return (
+        file && [file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join('/')
+      );
+    } catch {
+      return null;
+    }
+  };
+  const indexBefore = stamp(index);
+  if (!indexBefore) return () => false;
+  const output = await git(root, ['ls-files', '--cached', '-z']).catch(() => null);
+  if (output === null) return () => false;
+  const paths = output
+    .split('\0')
+    .filter(Boolean)
+    .map((file) => join(root, file));
+  const before = paths.map(stamp);
+  return () =>
+    paths.every((path, i) => before[i] !== null && stamp(path) === before[i]) &&
+    stamp(index) === indexBefore;
 }

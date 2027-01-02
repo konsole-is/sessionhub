@@ -14,6 +14,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { CheckSetting, SelectSetting, TextAreaSetting, TextSetting } from './fields.tsx';
 import type { SectionProps } from './SettingsView.tsx';
 import { SettingsGroup } from './SettingsGroup.tsx';
+import { ArchivedWorktrees } from './ArchivedWorktrees.tsx';
 import styles from './Settings.module.css';
 
 type Worktrees = Config['worktrees'];
@@ -46,7 +47,12 @@ function parentFolder(path: string) {
  * This section edits global worktree settings and per-repository overrides for starting
  * sessions in a worktree and copying ignored files.
  */
-export function RepositoriesSection({ config, save, errors }: SectionProps) {
+export function RepositoriesSection({
+  config,
+  save,
+  errors,
+  onCleanupStart,
+}: SectionProps & { onCleanupStart: (() => void) | undefined }) {
   const repositories = useRepositories();
   const { worktrees } = config;
   const setWorktrees = <K extends keyof Worktrees>(field: K, value: Worktrees[K]) =>
@@ -102,6 +108,11 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
           onSave={(text) => setWorktrees('copyFiles', patternsList(text))}
         />
       </SettingsGroup>
+      {onCleanupStart && (
+        <SettingsGroup id="archived-worktrees">
+          <ArchivedWorktrees onCleanupStart={onCleanupStart} />
+        </SettingsGroup>
+      )}
       <SettingsGroup id="each-repository" card={rows.length === 0}>
         {repositories.error && <ErrorText error={repositories.error.message} />}
         {repositories.isPending && (

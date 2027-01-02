@@ -18,6 +18,7 @@ export const FEATURES = [
   'clear-ended-reviews',
   'autoreview-own',
   'mute-others',
+  'archived-worktrees',
 ] as const;
 
 export type Feature = (typeof FEATURES)[number];

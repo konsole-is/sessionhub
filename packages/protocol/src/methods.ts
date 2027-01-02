@@ -5,6 +5,7 @@ import type {
   Activity,
   ActivityFilter,
   ActivityPage,
+  ArchivedWorktree,
   ChangesView,
   DiffFile,
   FileLocation,
@@ -311,6 +312,14 @@ export interface Methods {
   /** Runs the editor command with the session folder as `{file}` and `{dir}`, and 1 as `{line}`. */
   'sessions.openInEditor': { params: { sessionId: string }; result: null };
   'worktrees.list': { params: { sessionId: string }; result: Worktree[] };
+  /** Folder records to inspect on demand. A scan can take minutes on large repositories. */
+  'worktrees.archived': {
+    params: Record<string, never>;
+    result: Pick<ArchivedWorktree, 'sessionId' | 'path'>[];
+  };
+  'worktrees.checkArchived': { params: { sessionId: string }; result: ArchivedWorktree };
+  /** Rechecks one selection and removes only the folder. Both branches stay. */
+  'worktrees.removeArchived': { params: { selection: ArchivedWorktree }; result: ArchivedWorktree };
   /** Runs the editor command with the worktree's folder as `{file}` and `{dir}`. */
   'worktrees.openInEditor': { params: { sessionId: string; path: string }; result: null };
   /**

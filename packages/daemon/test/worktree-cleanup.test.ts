@@ -1,15 +1,28 @@
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import * as gitCommands from '../src/git/git.ts';
 import * as childProcess from '../src/sessions/child-process.ts';
-import { isHeldOpen } from '../src/worktrees/folders-in-use.ts';
-import { MARKER_FILE } from '../src/worktrees/hooks.ts';
+import * as folderUse from '../src/worktrees/folders-in-use.ts';
+import * as removal from '../src/worktrees/remove-unused.ts';
+import { MARKER_FILE, markerOwnerPath } from '../src/worktrees/hooks.ts';
 import * as sessionWorktrees from '../src/worktrees/session-worktree.ts';
 import { slashed } from '../../../test/platform.ts';
 import { fakeAgentCommand } from './helpers.ts';
+import { FakeCodeHost, prRead } from './fake-code-host.ts';
+import { RateLimitError } from '../src/hosts/code-host.ts';
+import { HostRegistry } from '../src/hosts/registry.ts';
 import { waitFor } from './review-daemon.ts';
 import {
   client,
@@ -107,6 +120,426 @@ describe('worktrees of archived sessions', () => {
       gitIn(repo, 'worktree', 'add', '-q', '--no-track', '-b', branch, path, 'main');
       return { path, branch, baseCommit: gitIn(repo, 'rev-parse', 'main'), baseRef: 'main' };
     };
+
+    const pullRequestWorktree = async (
+      state: 'MERGED' | 'OPEN' | 'CLOSED' = 'MERGED',
+      rename = true,
+    ) => {
+      gitIn(repo, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git');
+      const created = { ...sessionWorktree('export'), mainCheckout: repo };
+      const { id } = await daemon.sessions.create({ cwd: created.path });
+      daemon.store.updateSession(id, { createdWorktree: created });
+      const branch = rename ? 'feat/export' : created.branch;
+      if (rename) gitIn(created.path, 'branch', '-m', branch);
+      writeFileSync(join(created.path, '.gitignore'), 'node_modules/\n.env\ndist/*.js\n');
+      mkdirSync(join(created.path, 'dist'));
+      writeFileSync(join(created.path, 'dist', '.gitkeep'), '');
+      gitIn(created.path, 'add', '.gitignore', 'dist/.gitkeep');
+      gitIn(created.path, 'commit', '-qm', 'export');
+      const head = gitIn(created.path, 'rev-parse', 'HEAD');
+      const url = 'https://github.com/acme/widgets/pull/5';
+      const artifact = daemon.store.addArtifact(id, { kind: 'pr', title: 'Export', url });
+      daemon.store.setPullRequest(
+        artifact.id,
+        'Export',
+        prRead({ state, headRefOid: head, headRefName: branch }).status,
+      );
+      return { id, branch, head, url, path: created.path };
+    };
+
+    it('removes a merged worktree with generated output on archive and keeps its branch', async () => {
+      const { id, path, branch, head } = await pullRequestWorktree();
+      mkdirSync(join(path, 'node_modules'));
+      writeFileSync(join(path, 'node_modules', 'installed'), 'dependency');
+      writeFileSync(join(path, 'dist', 'bundle.js'), 'generated');
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(path)).toBe(false);
+      expect(gitIn(repo, 'rev-parse', branch)).toBe(head);
+      expect(daemon.store.getSession(id)?.createdWorktree).toBeNull();
+      expect(activity(id)).toContainEqual(expect.stringContaining('Removed the merged worktree'));
+    });
+
+    it('keeps the original session branch if its pull request merged without a rename', async () => {
+      const { id, path, branch, head } = await pullRequestWorktree('MERGED', false);
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(path)).toBe(false);
+      expect(gitIn(repo, 'rev-parse', branch)).toBe(head);
+    });
+
+    it('requires the worktree and main checkout to agree about origin', async () => {
+      const { id, path } = await pullRequestWorktree();
+      gitIn(repo, 'remote', 'remove', 'origin');
+      gitIn(repo, 'config', 'extensions.worktreeConfig', 'true');
+      gitIn(
+        repo,
+        'config',
+        '--worktree',
+        'remote.origin.url',
+        'https://github.com/acme/widgets.git',
+      );
+      gitIn(
+        path,
+        'config',
+        '--worktree',
+        'remote.origin.url',
+        'https://github.com/fork/widgets.git',
+      );
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(path)).toBe(true);
+      expect((await client.request('worktrees.checkArchived', { sessionId: id })).eligible).toBe(
+        false,
+      );
+    });
+
+    it('holds shutdown until Git finishes a confirmed removal', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const draft = join(path, 'draft');
+      writeFileSync(draft, 'local');
+      await daemon.sessions.archive(id, 'archive');
+      unlinkSync(draft);
+      const selection = await client.request('worktrees.checkArchived', { sessionId: id });
+      expect(selection.eligible).toBe(true);
+      const removing = gate();
+      const finish = gate();
+      const run = gitCommands.tryGit;
+      const git = vi.spyOn(gitCommands, 'tryGit').mockImplementation(async (dir, args, env) => {
+        if (args[0] === 'worktree' && args[1] === 'remove' && args[2] === path) {
+          removing.release();
+          await finish.held;
+        }
+        return run(dir, args, env);
+      });
+      const request = client.request('worktrees.removeArchived', { selection });
+      try {
+        await expectBlocked(request, removing.held);
+        daemon.sessions.beginStop();
+        await expectBlocked(daemon.sessions.settleStops(), removing.held);
+      } finally {
+        finish.release();
+        git.mockRestore();
+        await request;
+      }
+      expect((await request).removed).toBe(true);
+      expect(daemon.store.getSession(id)?.createdWorktree).toBeNull();
+    });
+
+    it('recognizes the original main checkout with a separate Git directory', async () => {
+      gitIn(repo, 'init', '-q', '--separate-git-dir', join(home, 'git-data'));
+      const { id, path, branch } = await pullRequestWorktree();
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(path)).toBe(false);
+      expect(branchExists(branch)).toBe(true);
+    });
+
+    it.each([
+      ['5/files', true],
+      ['6', false],
+    ] as const)('checks the identity of another PR link ending in %s', async (suffix, remove) => {
+      const { id, path, url, head } = await pullRequestWorktree();
+      const link = daemon.store.addArtifact(id, {
+        kind: 'pr',
+        url: new URL(suffix, url).href,
+        title: 'Changes',
+      });
+      daemon.store.setPullRequest(
+        link.id,
+        'Changes',
+        prRead({ state: 'MERGED', headRefOid: head }).status,
+      );
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(path)).toBe(!remove);
+    });
+
+    it('keeps the worktree if origin changes during the last process check', async () => {
+      let scanning = false;
+      let checks = 0;
+      await restartDaemon(undefined, {
+        processFolders: async () => {
+          if (scanning && ++checks === 2)
+            gitIn(repo, 'remote', 'set-url', 'origin', 'https://github.com/acme/other.git');
+          return [];
+        },
+      });
+      const { id, path } = await pullRequestWorktree();
+      const draft = join(path, 'draft');
+      writeFileSync(draft, 'local');
+      await daemon.sessions.archive(id, 'archive');
+      unlinkSync(draft);
+      const selection = await client.request('worktrees.checkArchived', { sessionId: id });
+      expect(selection.eligible).toBe(true);
+      scanning = true;
+      const result = await client.request('worktrees.removeArchived', { selection });
+      expect(checks).toBe(2);
+      expect(result.removed).toBe(false);
+      expect(existsSync(path)).toBe(true);
+    });
+
+    it('allows the Windows open-folder check to change the directory timestamp', async () => {
+      const { id, path } = await pullRequestWorktree();
+      // On macOS, backdating can also change the creation time used to identify the folder.
+      let stamp = Math.ceil(Date.now() / 1000) + 1;
+      const probe = vi.spyOn(folderUse, 'isHeldOpen').mockImplementation((folder) => {
+        utimesSync(folder, stamp, stamp);
+        stamp++;
+        return false;
+      });
+      try {
+        await daemon.sessions.archive(id, 'archive');
+        expect(probe).toHaveBeenCalledWith(path);
+        expect(existsSync(path)).toBe(false);
+      } finally {
+        probe.mockRestore();
+      }
+    });
+
+    it('explains a busy selection and refreshes activity after cleanup', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const draft = join(path, 'draft');
+      writeFileSync(draft, 'local');
+      await daemon.sessions.archive(id, 'archive');
+      unlinkSync(draft);
+      const selection = await client.request('worktrees.checkArchived', { sessionId: id });
+      expect(selection.eligible).toBe(true);
+      const notify = vi.spyOn(daemon.notifier, 'changed');
+      await daemon.sessions.withFolderInUse(path, async () => {
+        const kept = await client.request('worktrees.removeArchived', { selection });
+        expect(kept).toMatchObject({
+          removed: false,
+          reason: 'A session or program uses this folder.',
+        });
+      });
+      expect(notify).toHaveBeenCalledWith('overview', id);
+      notify.mockClear();
+      expect((await client.request('worktrees.removeArchived', { selection })).removed).toBe(true);
+      expect(notify).toHaveBeenCalledWith('overview', id);
+    });
+
+    it.each([
+      'later commit',
+      'different repository',
+      'ignored settings',
+      'untracked file',
+      'changed marker',
+      'nested checkout',
+      'locked',
+      'closed PR',
+      'open PR',
+      'hidden changes',
+    ])('keeps an archived worktree with %s', async (risk) => {
+      const { id, path, branch } = await pullRequestWorktree(
+        risk === 'closed PR' ? 'CLOSED' : risk === 'open PR' ? 'OPEN' : 'MERGED',
+      );
+      if (risk === 'later commit') gitIn(path, 'commit', '--allow-empty', '-qm', 'local');
+      if (risk === 'different repository')
+        gitIn(repo, 'remote', 'set-url', 'origin', 'https://github.com/acme/other.git');
+      if (risk === 'ignored settings') writeFileSync(join(path, '.env'), 'local');
+      if (risk === 'untracked file') writeFileSync(join(path, 'draft'), 'local');
+      if (risk === 'changed marker') {
+        const marker = join(gitIn(path, 'rev-parse', '--absolute-git-dir'), MARKER_FILE);
+        writeFileSync(markerOwnerPath(marker), 'another');
+      }
+      if (risk === 'nested checkout') gitIn(path, 'init', '-q', 'node_modules/nested');
+      if (risk === 'locked') gitIn(repo, 'worktree', 'lock', path);
+      if (risk === 'hidden changes') {
+        gitIn(path, 'update-index', '--assume-unchanged', 'restore.go');
+        writeFileSync(join(path, 'restore.go'), 'local');
+      }
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(join(path, '.git'))).toBe(true);
+      expect(branchExists(branch)).toBe(true);
+      expect((await client.request('worktrees.checkArchived', { sessionId: id })).eligible).toBe(
+        false,
+      );
+    });
+
+    it('keeps a same-size edit with the original modification time even when Git trusts it', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const file = join(path, 'restore.go');
+      const stamp = new Date('2020-01-01T00:00:00Z');
+      utimesSync(file, stamp, stamp);
+      gitIn(path, 'update-index', '--refresh');
+      gitIn(path, 'config', 'core.trustctime', 'false');
+      gitIn(path, 'config', 'core.checkStat', 'minimal');
+      const edited = readFileSync(file, 'utf8').replace('package app', 'package lib');
+      writeFileSync(file, edited);
+      utimesSync(file, stamp, stamp);
+
+      await daemon.sessions.archive(id, 'archive');
+
+      expect(readFileSync(file, 'utf8')).toBe(edited);
+      expect((await client.request('worktrees.checkArchived', { sessionId: id })).eligible).toBe(
+        false,
+      );
+    });
+
+    it('checks a selected checkout again after a file changes and allows a later retry', async () => {
+      const { id, path, branch, url } = await pullRequestWorktree();
+      const draft = join(path, 'draft');
+      writeFileSync(draft, 'local');
+      expect(await client.request('worktrees.archived', {})).toEqual([]);
+      await daemon.sessions.archive(id, 'archive');
+      expect(await client.request('worktrees.archived', {})).toEqual([{ sessionId: id, path }]);
+      unlinkSync(draft);
+      const row = await client.request('worktrees.checkArchived', { sessionId: id });
+      expect(row).toMatchObject({ eligible: true, branch, pullRequest: url });
+      writeFileSync(draft, 'new');
+      expect((await client.request('worktrees.removeArchived', { selection: row })).removed).toBe(
+        false,
+      );
+      expect(readFileSync(draft, 'utf8')).toBe('new');
+      unlinkSync(draft);
+      expect((await client.request('worktrees.removeArchived', { selection: row })).removed).toBe(
+        true,
+      );
+      expect(existsSync(path)).toBe(false);
+      expect(branchExists(branch)).toBe(true);
+    });
+
+    it('keeps a busy unused checkout until a bulk removal and preserves its original branch', async () => {
+      let held = true;
+      const path = join(repo, '..', 'unused');
+      await restartDaemon(undefined, { processFolders: async () => (held ? [path] : []) });
+      const created = { ...sessionWorktree('unused'), mainCheckout: repo };
+      const { id } = await daemon.sessions.create({ cwd: path });
+      daemon.store.updateSession(id, { createdWorktree: created });
+      await daemon.sessions.archive(id, 'archive');
+      expect((await client.request('worktrees.checkArchived', { sessionId: id })).eligible).toBe(
+        false,
+      );
+      held = false;
+      const row = await client.request('worktrees.checkArchived', { sessionId: id });
+      expect(row.eligible).toBe(true);
+      expect((await client.request('worktrees.removeArchived', { selection: row })).removed).toBe(
+        true,
+      );
+      expect(existsSync(path)).toBe(false);
+      expect(branchExists(created.branch)).toBe(true);
+    });
+
+    it('refreshes an open PR for a scan and refuses removal when the host can no longer confirm it', async () => {
+      const host = new FakeCodeHost();
+      await restartDaemon(undefined, { hosts: new HostRegistry([host]) });
+      const { id, head, path, branch } = await pullRequestWorktree('OPEN');
+      await daemon.sessions.archive(id, 'archive');
+      const config = await client.request('config.get', {});
+      await setConfig({ hosts: { github: { ...config.hosts.github, enabled: true } } });
+      const read = vi
+        .spyOn(host, 'pullRequestStates')
+        .mockResolvedValue(
+          new Map([
+            ['github:acme/widgets#5', { state: 'merged', headRefOid: head, headRefName: branch }],
+          ]),
+        );
+      const row = await client.request('worktrees.checkArchived', { sessionId: id });
+      expect(row.eligible).toBe(true);
+      read.mockResolvedValueOnce(
+        new Map([
+          [
+            'github:acme/widgets#5',
+            { state: 'merged', headRefOid: head, headRefName: 'feat/other' },
+          ],
+        ]),
+      );
+      expect(await client.request('worktrees.removeArchived', { selection: row })).toMatchObject({
+        removed: false,
+        reason: 'The host could not confirm a merge.',
+      });
+      expect(existsSync(path)).toBe(true);
+      read.mockRejectedValue(new Error('offline'));
+      expect(await client.request('worktrees.removeArchived', { selection: row })).toMatchObject({
+        removed: false,
+        reason: 'The host could not confirm a merge.',
+      });
+      expect(existsSync(path)).toBe(true);
+    });
+
+    it('honors the host rate limit when scanning old open pull requests', async () => {
+      const host = new FakeCodeHost();
+      await restartDaemon(undefined, { hosts: new HostRegistry([host]) });
+      const { id } = await pullRequestWorktree('OPEN');
+      await daemon.sessions.archive(id, 'archive');
+      const config = await client.request('config.get', {});
+      await setConfig({ hosts: { github: { ...config.hosts.github, enabled: true } } });
+      const read = vi
+        .spyOn(host, 'pullRequestStates')
+        .mockRejectedValue(new RateLimitError('limited', Date.now() + 60000));
+      for (let i = 0; i < 2; i++) {
+        const row = await client.request('worktrees.checkArchived', { sessionId: id });
+        expect(row.eligible).toBe(false);
+      }
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps new ignored settings written while checking for nested worktrees', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const original = removal.captureWorktreeDirectories;
+      const capture = vi
+        .spyOn(removal, 'captureWorktreeDirectories')
+        .mockImplementation(async (root, ...args) => {
+          if (root === path) writeFileSync(join(path, '.env'), 'private');
+          return original(root, ...args);
+        });
+      try {
+        await daemon.sessions.archive(id, 'archive');
+        expect(readFileSync(join(path, '.env'), 'utf8')).toBe('private');
+      } finally {
+        capture.mockRestore();
+      }
+    });
+
+    it('refuses a stale selection even when the new checkout also qualifies', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const draft = join(path, 'draft');
+      writeFileSync(draft, 'local');
+      await daemon.sessions.archive(id, 'archive');
+      unlinkSync(draft);
+      const selection = await client.request('worktrees.checkArchived', { sessionId: id });
+      expect(selection.eligible).toBe(true);
+      for (const field of ['identity', 'head', 'path', 'branch', 'pullRequest']) {
+        const result = await client.request('worktrees.removeArchived', {
+          selection: { ...selection, [field]: 'changed' },
+        });
+        expect(result.removed).toBe(false);
+        expect(existsSync(path)).toBe(true);
+      }
+    });
+
+    it('keeps a merged worktree while a live session declares a folder inside it', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const owner = await daemon.sessions.create({ cwd: repo });
+      daemon.store.updateSession(owner.id, { workspaces: [path] });
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(path)).toBe(true);
+      expect((await client.request('worktrees.checkArchived', { sessionId: id })).eligible).toBe(
+        false,
+      );
+    });
+
+    it('keeps a merged worktree while a process works in a subfolder', async () => {
+      const { id, path } = await pullRequestWorktree();
+      const child = spawn(
+        process.execPath,
+        ['-e', 'process.stdin.resume(); console.log("ready")'],
+        {
+          cwd: join(path, 'dist'),
+        },
+      );
+      const check = () => client.request('worktrees.checkArchived', { sessionId: id });
+      try {
+        await once(child.stdout, 'data');
+        await daemon.sessions.archive(id, 'archive');
+        expect(existsSync(join(path, 'restore.go'))).toBe(true);
+        expect(await check()).toMatchObject({
+          eligible: false,
+          reason: 'A session or program uses this folder.',
+        });
+      } finally {
+        const closed = once(child, 'close');
+        child.kill();
+        await closed;
+      }
+      expect((await check()).eligible).toBe(true);
+    });
 
     it('keeps the checkout until Archive can identify a live terminal after a failed PID read', async () => {
       const created = sessionWorktree('retry0aa');
@@ -694,7 +1127,7 @@ describe('worktrees of archived sessions', () => {
           expect(registered).not.toHaveBeenCalled();
           expect(existsSync(path)).toBe(false);
           // The fake process scan finds no processes even while Windows holds the folder open.
-          await waitFor(() => !isHeldOpen(created.path));
+          await waitFor(() => !folderUse.isHeldOpen(created.path));
         } finally {
           spy.mockRestore();
           release();

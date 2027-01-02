@@ -1,5 +1,4 @@
-import { lstatSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Config, PullRequestStatus, Worktree, WorktreeRemoval } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
@@ -27,7 +26,12 @@ import { endDoneForPullRequest } from '../agents/done-check.ts';
 import { pickPullRequest } from './detect-pull-requests.ts';
 import { isHeldOpen, processFolders } from './folders-in-use.ts';
 import { linkedWorktrees, type LinkedWorktree } from './git-worktrees.ts';
-import { captureWorktreeDirectories, deleteBranchAt, holdsWorktree } from './remove-unused.ts';
+import {
+  captureTrackedFiles,
+  captureWorktreeDirectories,
+  deleteBranchAt,
+  holdsWorktree,
+} from './remove-unused.ts';
 import { captureCheckoutForRemoval } from './session-worktree.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
@@ -579,35 +583,6 @@ export class WorktreeService {
       };
     }
   }
-}
-
-// Directory times miss staging and in-place edits. Only removal gets a final Git check.
-async function captureTrackedFiles(root: string) {
-  const index = await tryGit(root, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
-  if (!index) return () => false;
-  const stamp = (path: string) => {
-    try {
-      const file = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-      if (path === index && !file?.isFile()) return null;
-      return (
-        file && [file.dev, file.ino, file.mode, file.size, file.mtimeNs, file.ctimeNs].join('/')
-      );
-    } catch {
-      return null;
-    }
-  };
-  const indexBefore = stamp(index);
-  if (!indexBefore) return () => false;
-  const output = await git(root, ['ls-files', '--cached', '-z']).catch(() => null);
-  if (output === null) return () => false;
-  const paths = output
-    .split('\0')
-    .filter(Boolean)
-    .map((file) => join(root, file));
-  const before = paths.map(stamp);
-  return () =>
-    paths.every((path, i) => before[i] !== null && stamp(path) === before[i]) &&
-    stamp(index) === indexBefore;
 }
 
 /** The code host repository of each remote of the repository, by name. */
