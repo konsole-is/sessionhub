@@ -5114,6 +5114,13 @@ it.each(['hidden question', 'later permission', 'restart', 'retry', 'restart aft
       }
       await waitFor(() => send.mock.calls.length > 0);
       await queue.settle();
+      const [changeId] = daemon.projects.updates.unread(a.id);
+      expect(send.mock.calls.at(-1)![0]).toMatchObject({
+        conversationId: 'a',
+        text: expect.stringContaining(
+          `Decision ${decision_id} affects your work. Call read_change({change_id: "${changeId}"})`,
+        ),
+      });
       expect(daemon.projects.peekNote(a.id)).toBeNull();
       expect(queue.pending(a.id)).toBeUndefined();
     } finally {

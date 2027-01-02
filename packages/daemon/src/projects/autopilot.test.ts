@@ -76,6 +76,7 @@ function setup() {
     linkedTests: () => new Set(),
   });
   const stopping = new Set<string>();
+  const retryNotes = vi.fn<() => void>();
   const autopilot = new Autopilot({
     projects,
     sessions,
@@ -84,9 +85,11 @@ function setup() {
     turns,
     config,
     pendingStop: (id) => stopping.has(id),
+    retryNotes,
   });
   return {
     autopilot,
+    retryNotes,
     host,
     store,
     notifier,
@@ -498,6 +501,23 @@ describe('project autopilot', () => {
         expect(messages).toEqual([]);
       },
     );
+
+    it('offers the slot to an approval answer when a dependency resume is refused', async () => {
+      const { sessions, store, projects, notifier, autopilot, retryNotes } = context;
+      const notes = new ChangeNotes({ store, sessions, projects, notifier });
+      retryNotes.mockImplementation(() => notes.schedule());
+      store.updateSession('a', { state: 'idle', attention: null });
+      vi.spyOn(projects.updates, 'isAnswer').mockImplementation((id) => id === 'a');
+      vi.spyOn(sessions, 'tracksTurns').mockImplementation((id) => id === 'a');
+      vi.mocked(sessions.deliverToAgent).mockResolvedValueOnce(false);
+      complete();
+      await settle();
+      expect(projects.peekNote('a')).not.toBeNull();
+      autopilot.start();
+      await settle();
+      notes.stop();
+      expect(vi.mocked(sessions.deliverToAgent).mock.calls.map(([id]) => id)).toEqual(['s', 'a']);
+    });
 
     it('leaves ordinary external waits alone even if the reason matches', async () => {
       context.turns.noteCall('s', 'end_turn', { waiting_for: 'external', waiting_on: 'Parser' });

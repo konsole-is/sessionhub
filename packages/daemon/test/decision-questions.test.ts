@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../test/timeouts.ts';
 import {
@@ -5,18 +6,21 @@ import {
   daemon,
   home,
   hookEvent,
+  paths,
+  restartDaemon,
   setConfig,
   startSession,
   useDaemon,
 } from './daemon-suite.ts';
-import { fakeCodexAgent, waitForAgentOutput } from './review-daemon.ts';
+import { fakeCodexAgent, waitFor, waitForAgentOutput } from './review-daemon.ts';
 
 describe('decision approval', manyGitCommands, () => {
   useDaemon();
 
   async function propose() {
-    await setConfig({ agents: { fake: { command: fakeCodexAgent(home), resume: null } } });
-    const { session, terminal } = await startSession();
+    const command = fakeCodexAgent(home);
+    await setConfig({ agents: { fake: { command, resume: command + ' --resume {id}' } } });
+    const { session } = await startSession();
     const { id: projectId } = await client.request('projects.create', { name: 'Export' });
     daemon.projects.addSession(projectId, session.id);
     const hook = (event: string, payload = {}) =>
@@ -75,7 +79,7 @@ describe('decision approval', manyGitCommands, () => {
         .get(projectId)
         .design!.decisions.find((d) => d.id === decision_id)!.outcome!.changeId;
       await waitForAgentOutput(
-        () => daemon.host.buffer(terminal.id),
+        () => daemon.host.buffer(daemon.sessions.agentTerminal(session.id)!.id),
         `got: Decision ${decision_id} affects your work. Call read_change({change_id: "${change_id}"})`,
       );
       expect(JSON.parse(await call('read_change', { change_id }))).toMatchObject({
@@ -111,6 +115,29 @@ describe('decision approval', manyGitCommands, () => {
       }
     },
   );
+
+  it('keeps the approval link across a restart after a spooled Stop', async () => {
+    await restartDaemon(undefined, { spoolDrainMs: 100 });
+    const { projectId, ask, hook, current, accept, received } = await propose();
+    try {
+      daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+      await ask();
+      const event = hookEvent(
+        'Stop',
+        { session_id: 'main' },
+        { sessionEnv: current().id, agent: 'codex' },
+      );
+      writeFileSync(paths.spool, JSON.stringify(event) + '\n');
+      await waitFor(() => current().attentionKind === 'question');
+      await restartDaemon();
+      await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(current().id));
+      await hook('SessionStart');
+      await accept();
+      await received();
+    } finally {
+      await client.request('projects.delete', { projectId });
+    }
+  });
 
   it('keeps the question for a different decision and sends the answer first', async () => {
     const { projectId, call, ask, stop, current, accept, received } = await propose();

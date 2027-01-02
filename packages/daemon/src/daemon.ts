@@ -461,6 +461,7 @@ export class Daemon {
       ...(options.readMainCheckout ? { readMainCheckout: options.readMainCheckout } : {}),
     });
     this.autopilot = new Autopilot({
+      retryNotes: () => this.changeNotes.schedule(),
       sessions: this.sessions,
       projects: this.projects,
       store: this.store,
@@ -1213,6 +1214,7 @@ export class Daemon {
       this.threads.turnEnded(session.id);
     }
     if (session && spooled && event.event === 'Stop') {
+      this.turns.saveDecisionWait(session.id);
       this.reviewSessions.turnEnded(session.id, false);
       this.threads.turnEnded(session.id);
     }

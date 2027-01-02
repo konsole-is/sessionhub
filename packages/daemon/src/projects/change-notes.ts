@@ -88,7 +88,7 @@ export class ChangeNotes {
     this.schedule();
   }
 
-  private schedule(): void {
+  schedule(): void {
     if (this.stopped || this.scheduled) return;
     this.scheduled = true;
     setImmediate(() => {
