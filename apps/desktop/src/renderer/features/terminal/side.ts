@@ -41,7 +41,7 @@ export function shownSide(chosen: Side | null, sides: readonly Side[]): Side | n
 }
 
 /** Wraps from the last tab to the first, or from the first to the last when going back. */
-export function nextSide(side: Side, sides: readonly Side[], backwards = false): Side {
+export function nextSide<T extends string>(side: T, sides: readonly T[], backwards = false): T {
   const step = backwards ? -1 : 1;
   return sides[(sides.indexOf(side) + step + sides.length) % sides.length] ?? side;
 }

@@ -39,7 +39,7 @@ const show = (id: string) =>
     stops.findIndex((stop) => stop.id === id),
   );
 const entry = () => within(part('reviews-entry'));
-const review = () => within(part('review-body'));
+const review = () => within(part('review-changes'));
 /** Opens a comment of the new review from the list, and gives its block. */
 const openComment = async (user: ReturnType<typeof userEvent.setup>, name: RegExp) => {
   await user.click(await review().findByRole('button', { name }));
@@ -86,6 +86,22 @@ describe('the reviews tour', () => {
     expect(refused).toEqual([]);
   });
 
+  it('moves from Files to the suggestions by keyboard and keeps the focus inside the step', async () => {
+    const user = userEvent.setup();
+    show('changes');
+    expect(await screen.findByRole('tab', { name: 'Files', selected: true })).toBeVisible();
+    await user.keyboard('{ArrowRight}');
+    const list = await screen.findByRole('region', { name: 'Your new review' });
+    await user.tab({ shift: true });
+    expect(list).toContainElement(document.activeElement as HTMLElement);
+    await user.tab();
+    expect(within(layer()).getByRole('button', { name: 'Leave tour' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Submit review…' }));
+    expect(screen.queryByRole('menu')).toBeNull();
+    await user.keyboard('{ArrowLeft}');
+    expect(await screen.findByRole('tab', { name: 'Files', selected: true })).toBeVisible();
+  });
+
   it('keeps a follow-up question in the discussion of its suggestion', async () => {
     const user = userEvent.setup();
     const { refused } = show('suggestions');
@@ -117,6 +133,9 @@ describe('the reviews tour', () => {
     const user = userEvent.setup();
     const { refused } = show('suggestions');
     await found();
+    expect(
+      await review().findByRole('tab', { name: /^Your review/, selected: true }),
+    ).toBeVisible();
     await user.click(await review().findByRole('button', { name: /^Overall comment/ }));
     const page = within(await review().findByRole('region', { name: 'Overall comment' }));
     expect(part('review-submit')).toHaveTextContent('4 suggestions to decide');
@@ -126,6 +145,9 @@ describe('the reviews tour', () => {
         'Will be sent: your overall comment and 1 line comment. 3 suggestions to decide.',
       ),
     );
+    expect(
+      review().getByRole('tab', { name: 'Your review 3 suggestions to decide' }),
+    ).toBeVisible();
     expect(refused).toEqual([]);
   });
 

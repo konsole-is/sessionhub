@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { invalidateTopic, keys } from './api/queries.ts';
 import { App } from './App.tsx';
+import { ZoomKeys } from './features/zoom/ZoomKeys.tsx';
 import { loadPage } from './load-page.ts';
 import type { Notice } from '../shared/bridge.ts';
 import { installBridge } from './test/bridge.ts';
@@ -16,7 +17,14 @@ import {
 } from './test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail, waitingComment } from './test/git.ts';
 import { renderWithQueries } from './test/render.tsx';
-import { concerns, hostComment, hostThread, reviewView, sentReview } from './test/reviews.ts';
+import {
+  concerns,
+  hostComment,
+  hostThread,
+  reviewComment,
+  reviewView,
+  sentReview,
+} from './test/reviews.ts';
 import { findTab } from './features/settings/settingsTestSetup.tsx';
 import {
   defaultConfig,
@@ -2228,7 +2236,219 @@ describe('App focus zones', () => {
     expect(tabs[2]).toHaveFocus();
   });
 
-  it('marks the zone that has the focus, and only that zone', async () => {
+  it('keeps the zone ring hidden on startup and while typing in the terminal', async () => {
+    setup(twoSessions, liveTerminals());
+    expect(await agentTextarea()).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+    await userEvent.setup().keyboard('git status{ArrowLeft}');
+    expect(zoneRing()).toHaveLength(0);
+  });
+
+  it.each(['{Enter}', '[Space]'])('shows the zone ring when %s opens Settings', async (key) => {
+    setup(twoSessions, liveTerminals());
+    await agentTextarea();
+    const gear = screen.getByRole('button', { name: 'Settings' });
+    act(() => gear.focus());
+    await userEvent.setup().keyboard(key);
+    const heading = await screen.findByRole('heading', { name: 'Settings' });
+    expect(heading).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(heading);
+  });
+
+  it('shows the zone ring when an arrow moves between native radio buttons', async () => {
+    setup([], { 'config.get': defaultConfig }, <App openAt={{ settings: 'themes' }} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Customize Midnight' }));
+    const widths = within(screen.getByRole('radiogroup', { name: 'Border width' }));
+    await user.click(widths.getByRole('radio', { name: '1 px' }));
+    await user.keyboard('{ArrowRight}');
+    const next = widths.getByRole('radio', { name: '2 px' });
+    expect(next).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(next);
+  });
+
+  it('shows the zone ring when Shift+F10 opens the project menu', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView(),
+    });
+    const group = await screen.findByRole('group', { name: 'Session export' });
+    const project = within(group).getByRole('button', { name: /^Session export/ });
+    await userEvent.setup().click(project);
+    expect(zoneRing()).toHaveLength(0);
+    const menu = group.querySelector<HTMLElement>('[popover]')!;
+    menu.showPopover = () => {
+      menu.style.display = 'block';
+    };
+    fireEvent.keyDown(project, { key: 'F10', code: 'F10', shiftKey: true });
+    fireEvent.contextMenu(project);
+    const rename = screen.getByRole('menuitem', { name: 'Rename project' });
+    expect(rename).toHaveFocus();
+    expect(zoneRing()[0]).toContainElement(rename);
+  });
+
+  it('shows the zone ring when focus moves between native select options', async () => {
+    setup([], { 'config.get': defaultConfig }, <App openAt={{ settings: 'agents' }} />);
+    const select = await screen.findByRole('combobox', { name: 'Default agent' });
+    const options = within(select);
+    const first = options.getByRole('option', { name: 'claude' });
+    const next = options.getByRole('option', { name: 'codex' });
+    await userEvent.setup().click(select);
+    fireEvent.focusIn(first);
+    expect(zoneRing()).toHaveLength(0);
+    fireEvent.keyDown(first, { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.focusIn(next);
+    expect(zoneRing()[0]).toContainElement(next);
+  });
+
+  it.each(['typing', 'zoom', 'dictation', 'custom zoom'])(
+    'keeps the zone ring hidden after %s and shell exit',
+    async (action) => {
+      let open = true;
+      const { client } = setup(
+        [session({ state: 'idle' })],
+        {
+          ...liveTerminals(),
+          'config.get': () => ({
+            ...defaultConfig(),
+            shortcuts: action === 'custom zoom' ? { zoomIn: 'Ctrl+Enter' } : {},
+          }),
+          'terminals.list': () => [
+            terminal({ id: 'agent' }),
+            ...(open ? [terminal({ id: 'sh1', kind: 'shell', title: 'shell' })] : []),
+          ],
+        },
+        <>
+          <ZoomKeys />
+          <App />
+        </>,
+      );
+      const shell = await screen.findByRole('region', { name: 'Shell' });
+      const input = shell.querySelector<HTMLElement>('.xterm-helper-textarea')!;
+      input.addEventListener('keydown', (event) => event.preventDefault());
+      const user = userEvent.setup();
+      if (action === 'custom zoom') {
+        act(() => within(shell).getByRole('button', { name: 'Close shell' }).focus());
+        await user.keyboard('{Control>}{Enter}{/Control}');
+      } else {
+        await user.click(input);
+        if (action === 'typing') await user.keyboard('exit{Enter}');
+        else await user.keyboard(action === 'zoom' ? '{Control>}={/Control}' : '{Alt>}v{/Alt}');
+      }
+      open = false;
+      await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+      await waitFor(() => expect(input).not.toBeInTheDocument());
+      expect(await agentTextarea()).toHaveFocus();
+      expect(zoneRing()).toHaveLength(0);
+    },
+  );
+
+  it.each(['Enter', 'Escape'])('shows the zone ring when %s ends a session rename', async (key) => {
+    setup(twoSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    const name = { name: 'Rename Add retries' };
+    await user.click(screen.getByRole('button', name));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Session title' }), { key, code: key });
+    const title = screen.getByRole('button', name);
+    fireEvent.keyUp(title, { key, code: key });
+    expect(title).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(title);
+  });
+
+  it('shows the zone ring when Enter submits a project rename and focus returns', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView(),
+      'projects.rename': () => null,
+    });
+    const user = userEvent.setup();
+    const group = await screen.findByRole('group', { name: 'Session export' });
+    await user.click(within(group).getByRole('button', { name: /^Session export/ }));
+    const more = await screen.findByRole('button', { name: 'More' });
+    await user.click(more);
+    await user.click(screen.getByRole('menuitem', { name: /Rename project/ }));
+    expect(screen.getByRole('textbox', { name: 'Project name' })).toHaveFocus();
+    await user.keyboard('Backup{Enter}');
+    await waitFor(() => expect(more).toHaveFocus());
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(more);
+  });
+
+  it('shows the zone ring when the Settings search shortcut moves focus', async () => {
+    setup(twoSessions, liveTerminals());
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    await screen.findByRole('heading', { name: 'Settings' });
+    expect(zoneRing()).toHaveLength(0);
+    await user.keyboard('{Control>}f{/Control}');
+    const search = screen.getByLabelText('Search settings');
+    expect(search).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(search);
+  });
+
+  it('shows the zone ring when a custom shortcut moves focus after a click', async () => {
+    setup(twoSessions, { ...liveTerminals(), 'config.get': configWithSingleKeys });
+    const agent = await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await user.keyboard('t');
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(agent);
+  });
+
+  it('hides the zone ring on clicks until the keyboard moves focus again', async () => {
+    setup(twoSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    const terminal = screen.getByRole('tab', { name: 'Terminal' });
+    const tabs = screen.getByRole('tablist', { name: 'Session views' });
+    await user.click(terminal);
+    expect(terminal).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+    expect(zoneRing()).toEqual([tabs]);
+    await user.keyboard('{ArrowLeft}');
+    expect(terminal).toHaveFocus();
+    await user.click(terminal);
+    expect(terminal).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+
+    await user.tab({ shift: true });
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('keeps the zone ring hidden when the window regains focus', async () => {
+    setup(twoSessions, liveTerminals());
+    const agent = await agentTextarea();
+    await userEvent.setup().keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(zoneRing()).toHaveLength(1);
+    fireEvent.blur(window);
+    act(() => agent.focus());
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+  });
+
+  it('keeps the zone ring hidden after adjusting a terminal pane', async () => {
+    setup(twoSessions, liveTerminals(1));
+    const agent = await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('separator', { name: 'Agent terminal width' }));
+    await user.keyboard('{ArrowRight}');
+    act(() => agent.focus());
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+  });
+
+  it('marks only the zone that the keyboard moves focus to', async () => {
     setup(twoSessions, liveTerminals(1));
     const agent = await agentTextarea();
     act(() => agent.focus());
@@ -2238,9 +2458,11 @@ describe('App focus zones', () => {
       expect(ring, label).toHaveLength(1);
       expect(ring[0], label).toContainElement(document.activeElement as HTMLElement);
     };
-    expectRingOn('agent terminal');
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     expectRingOn('shell');
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expectRingOn('agent terminal');
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expectRingOn('shell header');
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
@@ -2319,6 +2541,29 @@ describe('App session switcher', () => {
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
   });
 
+  it.each(['{Tab>}{Shift>}{/Tab}{/Shift}', '{Tab}='])(
+    'keeps the zone ring when other keys overlap a session switch with Ctrl and %s',
+    async (keys) => {
+      setup(
+        threeSessions,
+        { ...liveTerminals(), 'config.get': defaultConfig },
+        <>
+          <ZoomKeys />
+          <App />
+        </>,
+      );
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+      await user.keyboard('{Control>}' + keys + '{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+      const agent = await agentTextarea();
+      expect(agent).toHaveFocus();
+      expect(zoneRing()).toHaveLength(1);
+      expect(zoneRing()[0]).toContainElement(agent);
+    },
+  );
+
   it('goes back to the first session after a click on another one during the switch', async () => {
     setup(threeSessions, liveTerminals());
     await agentTextarea();
@@ -2326,10 +2571,15 @@ describe('App session switcher', () => {
     await user.keyboard('{Control>}{Tab}');
     await user.click(row(/Ship docs/));
     expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+    expect(zoneRing()).toHaveLength(0);
     await user.keyboard('{Tab}{Tab}');
     expect(row(/Add retries/)).toHaveAttribute('data-switch-target', 'true');
     await user.keyboard('{/Control}');
     expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+    const agent = await agentTextarea();
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(agent);
   });
 
   it.each([
@@ -2388,6 +2638,24 @@ describe('App session switcher', () => {
       await user.keyboard('{/Alt}{/Control}');
       expect(await screen.findByRole('heading', { name: 'Update deps' })).toBeInTheDocument();
       expect(target()).toBeNull();
+    });
+
+    it('shows the zone ring when reversing a custom session switch after a click', async () => {
+      setup(mixed, {
+        ...liveTerminals(),
+        'config.get': () => ({ ...defaultConfig(), shortcuts: { nextNeedsYou: 'Ctrl+Shift+N' } }),
+      });
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.keyboard('{Control>}{Shift>}N{/Shift}');
+      expect(target()).toBe('s0');
+      await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+      await user.keyboard('n{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+      const agent = await agentTextarea();
+      expect(agent).toHaveFocus();
+      expect(zoneRing()).toHaveLength(1);
+      expect(zoneRing()[0]).toContainElement(agent);
     });
 
     it('goes on to the next one, back with Shift, and wraps at the end', async () => {
@@ -2633,7 +2901,7 @@ describe('App thread focus', () => {
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     expect(screen.getByRole('button', { name: 'Backoff' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowUp}{ArrowUp}{/Shift}');
-    expect(screen.getByRole('tab', { name: /Changes/ })).toHaveFocus();
+    expect(screen.getByRole('tab', { name: 'Navigation' })).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
     const totals = within(screen.getByRole('group', { name: 'Total changes' })).getByRole('button');
     expect(totals).toHaveFocus();
@@ -2657,6 +2925,11 @@ describe('App thread focus', () => {
     expect(totals.getByRole('button')).toHaveFocus();
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expect(tab).toHaveFocus();
+    for (const name of ['Files', /Your review/]) {
+      await user.click(screen.getByRole('tab', { name }));
+      await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+      expect(tab).toHaveFocus();
+    }
   });
 
   it('leaves Alt+Down to a comment field instead of moving to the next session', async () => {
@@ -2794,7 +3067,11 @@ describe('App push to talk', () => {
     expect(speech.speech.stop).toHaveBeenCalled();
     act(() => speech.emit({ type: 'final', text: 'rename it' }));
     expect(draft).toHaveValue('First rename it');
-    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    const git = screen.getByRole('tab', { name: 'Git' });
+    expect(git).toHaveAttribute('aria-selected', 'true');
+    act(() => git.focus());
+    expect(git).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
     expect(callsOf(request, 'terminals.write')).toEqual([]);
     expect(callsOf(request, 'git.reply')).toEqual([]);
   });
@@ -4304,7 +4581,8 @@ describe('shared session panel', () => {
     expect(screen.getByRole('button', { name: 'Show session panel' })).toBe(toggle);
     for (const name of ['Changes', 'Git']) {
       await user.click(screen.getByRole('tab', { name }));
-      expect(screen.queryByRole('button', { name: /session panel/ })).toBeNull();
+      expect(screen.getByRole('button', { name: 'Minimize session panel' })).toBeVisible();
+      expect(await screen.findByRole('tab', { name: 'Navigation', selected: true })).toBeVisible();
     }
     await user.click(screen.getByRole('tab', { name: 'Overview' }));
     expect(screen.queryByRole('tab', { name: /Activity/ })).toBeNull();
@@ -4597,6 +4875,14 @@ describe('App requests of the agent', () => {
   });
 });
 
+function stubScrollIntoView() {
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  onTestFinished(() => {
+    Element.prototype.scrollIntoView = original;
+  });
+}
+
 describe('App phase links', () => {
   beforeEach(() => localStorage.setItem('sessionhub.lastSession', 's1'));
 
@@ -4614,6 +4900,416 @@ describe('App phase links', () => {
         at: 1,
       },
     });
+
+  it('waits to reveal a linked file until both Changes and Navigation are visible', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'file', path: 'backoff.go' }]),
+      'changes.get': () =>
+        changesView({
+          workspaces: [
+            workspace({ changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])] }),
+          ],
+        }),
+      'files.read': () => ({ content: fileContent }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    const changes = await screen.findByRole('tab', { name: 'Changes' });
+    await user.click(changes);
+    const row = await screen.findByRole('button', { name: /backoff.go/ });
+    const scroll = vi.fn();
+    row.scrollIntoView = scroll;
+    await user.click(screen.getByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
+    await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'));
+    await user.click(screen.getByRole('tab', { name: 'Git' }));
+    expect(scroll).not.toHaveBeenCalled();
+    await user.click(changes);
+    expect(scroll).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['loading', 'ready', 'refreshing'])(
+    'reveals the linked file on the first visit to Changes when the review is %s',
+    async (state) => {
+      const current = session({
+        review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+      });
+      const view = reviewView({
+        sessionId: current.id,
+        workspace: workspace({
+          changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])],
+        }),
+      });
+      const result = Promise.withResolvers<typeof view>();
+      const height = vi
+        .spyOn(Element.prototype, 'scrollHeight', 'get')
+        .mockImplementation(function (this: Element) {
+          return this.hasAttribute('data-list-scroller') ? 1400 : 0;
+        });
+      onTestFinished(() => {
+        height.mockRestore();
+      });
+      let loading = state === 'loading';
+      const { client } = setup([current], {
+        'overview.get': () => ({
+          ...withLinks([{ kind: 'file', path: 'backoff.go' }]),
+          session: current,
+        }),
+        'reviews.get': () => {
+          if (loading) return result.promise;
+          return state === 'refreshing' ? reviewView({ sessionId: current.id }) : view;
+        },
+        'files.locate': () => [{ root: '/work/widgets-api', path: 'backoff.go' }],
+        'files.read': () => ({ content: 'working copy' }),
+      });
+      const scroll = vi.fn();
+      const before = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = scroll;
+      onTestFinished(() => {
+        Element.prototype.scrollIntoView = before;
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
+      await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+      if (state === 'refreshing') {
+        loading = true;
+        void client.invalidateQueries({ queryKey: keys.review(current.id) });
+      }
+      await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
+      await act(async () => result.resolve(view));
+      const row = await screen.findByRole('button', { name: /backoff.go/, current: true });
+      await waitFor(() => expect(scroll.mock.contexts).toContain(row));
+      expect(screen.queryByRole('main', { name: 'File reader' })).not.toBeInTheDocument();
+    },
+  );
+
+  it('returns to the overall comment after a phase link opens the file behind it', async () => {
+    const current = session({
+      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+    });
+    setup([current], {
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'file', path: 'retry.go' }]),
+        session: current,
+      }),
+      'reviews.get': () => reviewView({ sessionId: current.id }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'retry.go' }],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+    await user.click(await screen.findByRole('button', { name: /^Overall comment/ }));
+    const overall = await screen.findByRole('textbox', { name: 'Overall comment' });
+    await user.click(screen.getByRole('tab', { name: /Phases/ }));
+    const link = await screen.findByRole('link', { name: 'retry.go' });
+    await user.click(link);
+    await waitFor(() => expect(overall).not.toBeVisible());
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(overall).toBeVisible());
+    expect(await screen.findByRole('link', { name: 'retry.go' })).toHaveFocus();
+  });
+
+  const reviewWithConcern = async () => {
+    stubScrollIntoView();
+    const current = session({
+      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+    });
+    const thread = hostThread();
+    setup([current], {
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'file', path: thread.path }]),
+        session: current,
+      }),
+      'reviews.get': () => reviewView(concerns([thread, 'needs_you'])),
+      'files.locate': () => [{ root: '/work/widgets-api', path: thread.path }],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const reopenFile = async (tab: string) => {
+      await user.click(await screen.findByRole('tab', { name: tab }));
+      const target =
+        tab === 'Files'
+          ? await screen.findByRole('button', { name: /retry\.go/, current: true })
+          : await screen.findByRole('link', { name: thread.path });
+      await user.click(target);
+      return target;
+    };
+    return { user, reopenFile };
+  };
+
+  it.each(['Phases', 'Files'])(
+    'restores the selected concern on Back after reopening the same file from %s',
+    async (tab) => {
+      const { user, reopenFile } = await reviewWithConcern();
+      await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+      const concern = await screen.findByRole('button', { name: /retry\.go · line 20/ });
+      await user.click(concern);
+      expect(concern).toHaveAttribute('aria-current', 'true');
+      const target = await reopenFile(tab);
+      await waitFor(() => expect(concern).not.toHaveAttribute('aria-current', 'true'));
+      press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+      await waitFor(() => expect(concern).toHaveAttribute('aria-current', 'true'));
+      await waitFor(() => expect(target).toHaveFocus());
+      await user.click(screen.getByRole('tab', { name: /Your review/ }));
+      expect(concern).toBeVisible();
+    },
+  );
+
+  it.each(['Phases', 'Files'])(
+    'skips the same file on Back when reopening it from %s with no concern selected',
+    async (tab) => {
+      const { reopenFile } = await reviewWithConcern();
+      await reopenFile(tab);
+      press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+      expect(await screen.findByRole('tab', { name: 'Overview', selected: true })).toBeVisible();
+    },
+  );
+
+  it('resumes Next to decide at the saved suggestion after Back from a phase link', async () => {
+    stubScrollIntoView();
+    const current = session({
+      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+    });
+    setup([current], {
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'file', path: 'backoff.go' }]),
+        session: current,
+      }),
+      'reviews.get': () =>
+        reviewView({
+          sessionId: current.id,
+          workspace: workspace({
+            changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])],
+          }),
+          comments: [4, 5, 20].map((toLine) =>
+            reviewComment({ id: toLine, toLine, state: 'proposed', origin: 'agent' }),
+          ),
+        }),
+      'files.locate': () => [{ root: '/work/widgets-api', path: 'backoff.go' }],
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const row = await screen.findByRole('button', { name: /backoff.go/ });
+    await user.click(screen.getByRole('tab', { name: /Your review/ }));
+    await user.click(screen.getByRole('button', { name: /retry\.go · line 5/ }));
+    await user.click(screen.getByRole('tab', { name: /Phases/ }));
+    const link = await screen.findByRole('link', { name: 'backoff.go' });
+    await user.click(link);
+    await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'));
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(row).not.toHaveAttribute('aria-current', 'true'));
+    await user.click(screen.getByRole('button', { name: 'Next to decide' }));
+    expect(screen.getByRole('button', { name: /retry\.go · line 20/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+  });
+
+  it('reads a file outside the pull request from review Phases and keeps PR files in Changes', async () => {
+    const current = session({
+      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+    });
+    let state: 'doing' | 'done' = 'doing';
+    const { client } = setup([current], {
+      'overview.get': () =>
+        overviewOf({
+          status: {
+            summary: 'Working',
+            at: 1,
+            diagram: null,
+            phases: [
+              {
+                title: 'Build',
+                state,
+                items: [
+                  {
+                    title: 'Check',
+                    state,
+                    links: [
+                      { kind: 'file', path: 'plan.md' },
+                      { kind: 'file', path: 'backoff.go' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          session: current,
+        }),
+      'reviews.get': () =>
+        reviewView({
+          sessionId: current.id,
+          workspace: workspace({
+            changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])],
+          }),
+        }),
+      'files.locate': ({ paths }) => [{ root: '/work/widgets-api', path: paths[0]! }],
+      'files.read': () => ({ content: '# Release checklist' }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const row = await screen.findByRole('button', { name: /backoff.go/ });
+    row.scrollIntoView = vi.fn();
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    const link = await screen.findByRole('link', { name: 'plan.md' });
+    await user.click(link);
+    await screen.findByRole('heading', { name: 'Release checklist' });
+    state = 'done';
+    await act(() => client.invalidateQueries({ queryKey: ['overview'] }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(link).toHaveFocus());
+    await user.click(await screen.findByRole('link', { name: 'backoff.go' }));
+    await user.click(await screen.findByRole('tab', { name: 'Files' }));
+    await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'));
+    expect(row.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+
+  it('reveals a PR opened from Phases when Git navigation shows again', async () => {
+    const item = prItem(7, { title: 'Retry restores' });
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'pr', url: item.url, number: 7 }]),
+      'git.get': () => ({ items: [prItem(5), item], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    const row = await screen.findByRole('button', { name: /Retry restores/ });
+    const scroll = vi.fn();
+    row.scrollIntoView = scroll;
+    const phases = screen.getByRole('tab', { name: /Phases/ });
+    const navigation = screen.getByRole('tab', { name: 'Navigation' });
+    await user.click(phases);
+    await user.click(await screen.findByRole('link', { name: /#7$/ }));
+    await screen.findByRole('heading', { name: /Retry restores/ });
+    expect(row).not.toBeVisible();
+    expect(scroll).not.toHaveBeenCalled();
+    await user.click(navigation);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    await user.click(phases);
+    await user.click(navigation);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    await user.click(phases);
+    await user.click(await screen.findByRole('link', { name: /#7$/ }));
+    await user.click(navigation);
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
+  it('reopens a folded row of phase links on Back within Changes', async () => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (
+      this: Element,
+    ) {
+      return this.querySelector(':scope > [data-link-item]') ? 200 : 0;
+    });
+    const bounds = vi
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: Element) {
+        return new DOMRect(0, 0, this.hasAttribute('data-link-item') ? 200 : 0, 20);
+      });
+    onTestFinished(() => {
+      width.mockRestore();
+      bounds.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    const files = [changeFile(), changeFile({ path: 'backoff.go' })];
+    setup([session()], {
+      'overview.get': () => withLinks(files.map(({ path }) => ({ kind: 'file', path }))),
+      'changes.get': () => changesView({ workspaces: [workspace({ changes: [change(files)] })] }),
+      'files.read': () => ({ content: fileContent }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    const row = await screen.findByRole('button', { name: /backoff.go/ });
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('button', { name: /Show more/ }));
+    const link = screen.getByRole('link', { name: 'backoff.go' });
+    await user.click(link);
+    await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'));
+    await user.click(screen.getByRole('button', { name: 'Show less' }));
+    expect(link).not.toBeVisible();
+    press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(link).toHaveFocus());
+  });
+
+  it.each(['done', 'doing'] as const)(
+    'restores a file link in an expanded Git phase on Back from Changes (initially %s)',
+    async (initial) => {
+      let state: 'done' | 'doing' = initial;
+      const { client } = setup([session()], {
+        'overview.get': () =>
+          overviewOf({
+            status: {
+              summary: 'Ready',
+              diagram: null,
+              at: 1,
+              phases: [
+                {
+                  title: 'Build',
+                  state,
+                  items: [
+                    {
+                      title: 'Compile',
+                      state: 'done',
+                      links: [{ kind: 'file', path: 'retry.go' }],
+                    },
+                  ],
+                },
+              ],
+            },
+          }),
+        'git.get': () => ({ items: [prItem(7)], hosts: [], threads: [] }),
+        'changes.get': () => changesView(),
+        'files.read': () => ({ content: fileContent }),
+      });
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: 'Git' }));
+      await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+      if (initial === 'done')
+        await user.click(await screen.findByRole('button', { name: /Build/ }));
+      const list = () =>
+        screen
+          .getByRole('link', { name: 'retry.go' })
+          .closest<HTMLElement>('[data-list-scroller]')!;
+      list().scrollTop = 320;
+      await user.click(await screen.findByRole('link', { name: 'retry.go' }));
+      await screen.findByRole('tab', { name: 'Changes', selected: true });
+      state = 'done';
+      await act(() => client.invalidateQueries({ queryKey: ['overview'] }));
+      press({ code: 'Backspace', key: 'Backspace', shiftKey: true });
+      await screen.findByRole('tab', { name: 'Git', selected: true });
+      await screen.findByRole('tab', { name: /Phases/, selected: true });
+      await waitFor(() => expect(screen.getByRole('link', { name: 'retry.go' })).toHaveFocus());
+      expect(list().scrollTop).toBe(320);
+    },
+  );
+
+  it('opens a tracked issue from Phases in the browser in a review session', async () => {
+    const item = issueItem(8, { url: 'https://github.com/acme/api/issues/8' });
+    const current = session({
+      review: { slug: 'acme/api', number: 9, title: 'Fix the cache', author: 'sam' },
+    });
+    setup([current], {
+      'overview.get': () => ({
+        ...withLinks([{ kind: 'issue', url: item.url, number: 8 }]),
+        session: current,
+      }),
+      'git.get': () => ({ items: [item], hosts: [], threads: [] }),
+      'reviews.get': () => reviewView({ sessionId: current.id }),
+    });
+    const open = vi.spyOn(window.sessionhub!, 'openUrl');
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+    await user.click(await screen.findByRole('link', { name: /#8$/ }));
+    expect(open).toHaveBeenCalledWith(item.url);
+    expect(screen.getByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
+  });
 
   it.each(['backoff.go', '/work/widgets-api/backoff.go'])(
     'opens a linked file in the Changes tab, by the path %s',
@@ -4843,29 +5539,74 @@ describe('App phase links', () => {
     expect(external.mock.calls).toEqual([['s1', file.path]]);
   });
 
-  it('marks a requested file opened from a phase with Shift-click', async () => {
-    const file: Artifact = {
+  it.each(['Terminal', 'Changes'])(
+    'marks a requested file opened from a phase with Shift-click in %s',
+    async (tab) => {
+      const file: Artifact = {
+        ...pr,
+        kind: 'file',
+        path: '/work/widgets-api/design.md',
+        title: 'Design',
+        pr: null,
+        url: null,
+      };
+      setup([session()], {
+        'overview.get': () => ({
+          ...withLinks([{ kind: 'artifact', artifactId: file.id }]),
+          artifacts: [file],
+          artifactRequest: {
+            id: tab === 'Terminal' ? 99 : 100,
+            sessionId: 's1',
+            artifactIds: [file.id],
+            note: 'Read.',
+            at: 1,
+          },
+        }),
+        'changes.get': () => changesView({ workspaces: [] }),
+      });
+      const external = vi.spyOn(window.sessionhub!, 'openPath');
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('tab', { name: tab }));
+      await user.click(await screen.findByRole('tab', { name: /Phases/ }));
+      await user.keyboard('{Shift>}');
+      await user.click(await screen.findByRole('link', { name: 'Design' }));
+      await user.keyboard('{/Shift}');
+      expect(external).toHaveBeenCalledWith('s1', file.path);
+      await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+      await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
+      expect(screen.getByText('Opened')).toBeVisible();
+    },
+  );
+
+  it('marks a requested URL opened from Changes in the Artifacts panel', async () => {
+    const report: Artifact = {
       ...pr,
-      kind: 'file',
-      path: '/work/widgets-api/design.md',
-      title: 'Design',
+      kind: 'other',
+      title: 'Report',
       pr: null,
-      url: null,
+      url: 'https://example.org/report',
     };
     setup([session()], {
       'overview.get': () => ({
-        ...withLinks([{ kind: 'artifact', artifactId: file.id }]),
-        artifacts: [file],
-        artifactRequest: { id: 99, sessionId: 's1', artifactIds: [file.id], note: 'Read.', at: 1 },
+        ...withLinks([{ kind: 'artifact', artifactId: report.id }]),
+        artifacts: [report],
+        artifactRequest: {
+          id: 110,
+          sessionId: 's1',
+          artifactIds: [report.id],
+          note: 'Read.',
+          at: 1,
+        },
       }),
+      'changes.get': () => changesView({ workspaces: [] }),
     });
-    const external = vi.spyOn(window.sessionhub!, 'openPath');
+    const external = vi.spyOn(window.sessionhub!, 'openUrl');
     const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
     await user.click(await screen.findByRole('tab', { name: /Phases/ }));
-    await user.keyboard('{Shift>}');
-    await user.click(await screen.findByRole('link', { name: 'Design' }));
-    await user.keyboard('{/Shift}');
-    expect(external).toHaveBeenCalledWith('s1', file.path);
+    await user.click(await screen.findByRole('link', { name: 'Report' }));
+    expect(external).toHaveBeenCalledWith(report.url);
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
     await user.click(screen.getByRole('tab', { name: /Artifacts/ }));
     expect(screen.getByText('Opened')).toBeVisible();
   });
@@ -4942,6 +5683,29 @@ describe('App phase links', () => {
     await user.click(screen.getByRole('button', { name: /Close file/ }));
     const panel = await screen.findByRole('region', { name: 'Artifacts' });
     expect(within(panel).getByText('Please check.')).toBeVisible();
+  });
+
+  it('shows the zone ring when Enter follows a phase link into Repositories', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
+      'git.get': () => ({
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    const link = await overviewLink(pr.title);
+    act(() => link.focus());
+    fireEvent.blur(window);
+    fireEvent.focus(window);
+    expect(zoneRing()).toHaveLength(0);
+    await user.keyboard('{Enter}');
+    const target = await screen.findByRole('link', { name: /PR #7/ });
+    await waitFor(() => expect(target).toHaveFocus());
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(target);
   });
 
   it('restores the filtered issue after visiting Repositories from a phase PR', async () => {
@@ -5150,6 +5914,89 @@ describe('App side column of the terminal', () => {
     });
 
   const preview = () => screen.getByRole('status', { name: 'Session panel' });
+
+  it('keeps the Activity filter in sync between Git and Terminal', async () => {
+    withPhasesAndShell();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Activity' }));
+    await user.click(await screen.findByRole('button', { name: 'All' }));
+    await user.click(screen.getByRole('tab', { name: 'Git' }));
+    await user.click(screen.getByRole('tab', { name: 'Activity' }));
+    await user.click(screen.getByRole('button', { name: 'My messages' }));
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    expect(screen.getByRole('button', { name: 'My messages' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+
+  it('lets the divider use Shift and the arrows to resize Git in large steps', async () => {
+    withPhasesAndShell();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    const divider = screen.getByRole('separator', { name: 'Session panel width' });
+    Object.defineProperty(divider.parentElement!, 'clientWidth', { value: 1000 });
+    act(() => divider.focus());
+    const before = Number(divider.getAttribute('aria-valuenow'));
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(divider).toHaveFocus();
+    expect(divider).toHaveAttribute('aria-valuenow', String(before + 6));
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(divider).toHaveAttribute('aria-valuenow', String(before));
+  });
+
+  it('moves down from Navigation to the active Git filter', async () => {
+    withPhasesAndShell();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    const issues = screen.getByRole('radio', { name: 'Issues' });
+    await user.click(issues);
+    await user.click(screen.getByRole('tab', { name: 'Navigation' }));
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(issues).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Navigation' })).toHaveFocus();
+  });
+
+  it('keeps the project plan in Git before the session reports any phases', async () => {
+    const project = projectView({ sessionIds: ['s1'] });
+    const current = session({ projectId: project.project.id });
+    setup([current], {
+      'projects.list': () => [project.project],
+      'projects.get': () => project,
+      'overview.get': () => overviewOf({ session: current, status: null }),
+      'git.get': () => ({ items: [], hosts: [], threads: [] }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Git' }));
+    await user.click(await screen.findByRole('tab', { name: 'Phases' }));
+    const panel = within(screen.getByRole('region', { name: 'Phases' }));
+    expect(await panel.findByText('This session reported no phases yet.')).toBeVisible();
+  });
+
+  it('moves across the session and panel tabs without leaving Git', async () => {
+    withPhasesAndShell();
+    const user = userEvent.setup();
+    const git = await screen.findByRole('tab', { name: 'Git' });
+    await user.click(git);
+    const navigation = screen.getByRole('tab', { name: 'Navigation' });
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
+    expect(navigation).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(git).toHaveFocus();
+    await user.keyboard('{Control>}pp');
+    expect(preview()).toHaveTextContent('Activity');
+    await user.keyboard('{/Control}');
+    expect(screen.getByRole('region', { name: 'Activity' })).toHaveFocus();
+    expect(git).toHaveAttribute('aria-selected', 'true');
+    expect(
+      within(screen.getByRole('tablist', { name: 'Side column' })).getAllByRole('tab'),
+    ).toEqual([
+      navigation,
+      screen.getByRole('tab', { name: 'Activity' }),
+      screen.getByRole('tab', { name: 'Phases' }),
+    ]);
+  });
 
   it('keeps the original question order across a rename and a switch to Overview', async () => {
     const { client } = withPhasesAndShell();
@@ -5721,6 +6568,79 @@ describe('App: starting a session', () => {
   const pickReview = (...args: Parameters<typeof setupReview>) =>
     chooseReview(setupReview(...args));
 
+  it('returns from Navigation to the selected review page', async () => {
+    localStorage.setItem('sessionhub.lastSession', reviewed.id);
+    setupReview(async () => reviewed, false, [reviewed]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
+    const others = await screen.findByRole('tab', { name: 'Everyone else' });
+    await user.click(others);
+    await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
+    expect(screen.getByRole('tab', { name: 'Navigation' })).toHaveFocus();
+    await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+    expect(others).toHaveFocus();
+  });
+
+  it('returns to Your review after opening a whole PR concern in Reviews', async () => {
+    localStorage.setItem('sessionhub.lastSession', reviewed.id);
+    stubScrollIntoView();
+    const text = 'Move the retry to the queue.';
+    const thread = hostThread();
+    setupReview(
+      async () => reviewed,
+      false,
+      [reviewed],
+      undefined,
+      () => ({
+        hostThreads: [thread],
+        concerns: [
+          { id: thread.id, kind: 'thread', group: 'needs_you' },
+          { id: 'P1', kind: 'point', group: 'needs_you' },
+        ],
+        points: [{ id: 'P1', commentId: 'IC_1', text, quote: text, by: 'agent', since: [] }],
+      }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+    const file = screen.getByRole('button', { name: /retry.go · line 20/ });
+    await user.click(file);
+    expect(file).toHaveAttribute('aria-current', 'true');
+    const concern = screen.getByRole('button', { name: /Whole pull request.*Move the retry/ });
+    await user.click(concern);
+    await screen.findByRole('tab', { name: /Reviews/, selected: true });
+    press({ key: 'Backspace', code: 'Backspace', shiftKey: true });
+    await screen.findByRole('tab', { name: /Your review/, selected: true });
+    await waitFor(() => expect(concern).toHaveFocus());
+    expect(file).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('clears the current concern when Back restores another file', async () => {
+    localStorage.setItem('sessionhub.lastSession', reviewed.id);
+    stubScrollIntoView();
+    const other = hostThread({ path: 'backoff.go', line: 5 });
+    setupReview(
+      async () => reviewed,
+      false,
+      [reviewed],
+      undefined,
+      () => ({
+        ...concerns([other, 'needs_you']),
+        workspace: workspace({
+          changes: [change([changeFile(), changeFile({ path: 'backoff.go' })])],
+        }),
+      }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+    await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+    const concern = screen.getByRole('button', { name: /backoff.go · line 5/ });
+    await user.click(concern);
+    expect(concern).toHaveAttribute('aria-current', 'true');
+    press({ key: 'Backspace', code: 'Backspace', shiftKey: true });
+    await waitFor(() => expect(concern).not.toHaveAttribute('aria-current', 'true'));
+  });
+
   it('leaves new comments unseen while the start of another review covers them', async () => {
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const current = session({ review: { ...review, number: 7, title: 'Another change' } });
@@ -5748,6 +6668,18 @@ describe('App: starting a session', () => {
     expect(callsOf(bridge.request, 'reviews.markSeen')).toEqual([]);
   });
 
+  it('reveals Your review from Reviews even after minimizing the panel', async () => {
+    localStorage.setItem('sessionhub.lastSession', reviewed.id);
+    setupReview(async () => reviewed, false, [reviewed]);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Reviews' }));
+    await user.click(await screen.findByRole('button', { name: 'Minimize session panel' }));
+    await user.click(await screen.findByRole('button', { name: 'Write a review' }));
+    expect(await screen.findByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
+    expect(await screen.findByRole('tab', { name: 'Your review', selected: true })).toBeVisible();
+    expect(screen.getByRole('button', { name: /^Overall comment/ })).toBeVisible();
+  });
+
   it.each(['reopening the same PR', 'a failed start'])(
     'preserves unsent review text after %s',
     async (outcome) => {
@@ -5759,6 +6691,7 @@ describe('App: starting a session', () => {
       const bridge = setupReview(() => pending.promise, true, [current]);
       const user = userEvent.setup();
       await user.click(await screen.findByRole('tab', { name: 'Changes' }));
+      await user.click(await screen.findByRole('tab', { name: 'Your review' }));
       await user.click(await screen.findByRole('button', { name: /^Overall comment/ }));
       await user.type(screen.getByRole('textbox', { name: 'Overall comment' }), 'My draft');
       expect(screen.getByRole('textbox', { name: 'Overall comment' })).toHaveValue('My draft');
@@ -5962,6 +6895,27 @@ describe('App: starting a session', () => {
     expect(screen.getByRole('heading', { name: 'widgets-api' })).toBeInTheDocument();
     const sidebar = within(screen.getByRole('navigation', { name: 'Sessions' }));
     expect(sidebar.getAllByText('widgets-api')).toHaveLength(1);
+  });
+
+  it.each([
+    ['typing', 'git status{Shift}'],
+    ['resetting the sidebar width', '{Enter}'],
+    ['holding Right on the divider', '{ArrowRight>}'],
+    ['holding Down on the divider', '{ArrowDown>}'],
+  ])('keeps the zone ring hidden when %s before automatic terminal focus', async (action, keys) => {
+    const { refresh, request } = startSetup(async () =>
+      session({ id: 's9', title: 'widgets-api' }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Open a repo/ }));
+    await user.click(await screen.findByRole('option', { name: /widgets-api/ }));
+    await refresh();
+    await screen.findByText('Session ready');
+    if (action !== 'typing')
+      await user.click(screen.getByRole('separator', { name: 'Sidebar width' }));
+    await user.keyboard(keys);
+    await expectTerminal(request, 2000);
+    expect(zoneRing()).toHaveLength(0);
   });
 
   it('keeps the session the owner chose during the logo animation', async () => {
@@ -6485,13 +7439,17 @@ describe('App prompt bar', () => {
     expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull();
   });
 
-  it('opens from the header button and closes after a send', async () => {
+  it('opens from the header button and restores the zone ring after sending with Enter', async () => {
     const { request } = withPrompts();
-    await agentTextarea();
+    const agent = await agentTextarea();
     await userEvent.click(screen.getByRole('button', { name: 'Saved prompts' }));
     const bar = await screen.findByRole('group', { name: 'Saved prompts' });
-    fireEvent.keyDown(bar, { key: 'Enter' });
+    fireEvent.keyDown(bar, { key: 'Enter', code: 'Enter' });
+    fireEvent.keyUp(bar, { key: 'Enter', code: 'Enter' });
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull());
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(agent);
     expect(callsOf(request, 'sessions.sendPrompt')).toEqual([
       ['sessions.sendPrompt', { sessionId: 's1', text: 'Run the review loop.', submit: true }],
     ]);
@@ -7765,25 +8723,35 @@ describe('Back in filtered views', () => {
     expect(toggles[0]).toHaveAttribute('aria-expanded', 'true');
     expect(toggles[1]).toHaveAttribute('aria-expanded', 'false');
   });
-  it('goes from the Phases tab to the phases with Shift+Down, past a track with no own step', async () => {
-    setup([session({ projectId: 'p1' })], {
-      'projects.list': () => [projectView().project],
-      'projects.get': () => projectView({ sessionIds: ['s1'], steps: [projectStep({ id: 'a' })] }),
-      'overview.get': () =>
-        overviewOf({
-          status: {
-            summary: 'Working',
-            diagram: null,
-            at: 1,
-            phases: [{ title: 'Build', state: 'done', items: [{ title: 'Test', state: 'done' }] }],
-          },
-        }),
-    });
-    await screen.findByRole('group', { name: 'Steps of the project' });
-    act(() => screen.getByRole('tab', { name: 'Phases' }).focus());
-    await userEvent.setup().keyboard('{Shift>}{ArrowDown}{/Shift}');
-    expect(screen.getByRole('button', { name: /Build/ })).toHaveFocus();
-  });
+  it.each(['Terminal', 'Git', 'Changes'])(
+    'goes from Phases to the phases with Shift+Down in %s, past a track with no own step',
+    async (tab) => {
+      setup([session({ projectId: 'p1' })], {
+        'git.get': () => ({ items: [], hosts: [], threads: [] }),
+        'changes.get': () => changesView(),
+        'projects.list': () => [projectView().project],
+        'projects.get': () =>
+          projectView({ sessionIds: ['s1'], steps: [projectStep({ id: 'a' })] }),
+        'overview.get': () =>
+          overviewOf({
+            status: {
+              summary: 'Working',
+              diagram: null,
+              at: 1,
+              phases: [
+                { title: 'Build', state: 'done', items: [{ title: 'Test', state: 'done' }] },
+              ],
+            },
+          }),
+      });
+      await screen.findByRole('group', { name: 'Steps of the project' });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('tab', { name: tab }));
+      await user.click(screen.getByRole('tab', { name: 'Phases' }));
+      await user.keyboard('{Shift>}{ArrowDown}{/Shift}');
+      expect(screen.getByRole('button', { name: /Build/ })).toHaveFocus();
+    },
+  );
   it('opens the project from the Phases side, and comes back to the session', async () => {
     setup([session({ projectId: 'p1' })], {
       'projects.list': () => [projectView().project],

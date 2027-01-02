@@ -54,6 +54,7 @@ interface Options {
   turns: TurnReports;
   config: () => Config;
   pendingStop: (sessionId: string) => boolean;
+  retryNotes?: () => void;
 }
 
 /** Resumes explicit dependency waits before it offers free slots to new sessions. */
@@ -170,6 +171,7 @@ export class Autopilot {
     return () => {
       undo();
       this.wake();
+      this.options.retryNotes?.();
     };
   }
 
@@ -340,7 +342,10 @@ export class Autopilot {
       this.resuming.delete(end);
       if (!end.resumeSubmitted) {
         const view = this.enabled(projectId);
-        if (view) this.reconcile(view, tried);
+        if (view) {
+          this.reconcile(view, tried);
+          this.options.retryNotes?.();
+        }
       }
     }
   }

@@ -2,6 +2,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type MouseEvent,
   type ReactNode,
   type Ref,
@@ -25,6 +26,13 @@ import styles from './Overview.module.css';
 
 /** Remembers the chosen filter, for every session and the next start. */
 const FILTER = 'sessionhub.activityFilter';
+const listeners = new Set<() => void>();
+function subscribeFilter(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
 
 const ASKED = 'You asked: ';
 
@@ -92,7 +100,7 @@ export function Activity({
   jump?: MessageJump;
   request?: ReactNode;
 }) {
-  const [filter, setFilter] = useState<ActivityFilter>(() =>
+  const filter = useSyncExternalStore<ActivityFilter>(subscribeFilter, () =>
     localStorage.getItem(FILTER) === 'mine' ? 'mine' : 'all',
   );
   const list = useRef<HTMLDivElement>(null);
@@ -101,8 +109,8 @@ export function Activity({
     rows: true,
   });
   const choose = (next: ActivityFilter) => {
-    setFilter(next);
     localStorage.setItem(FILTER, next);
+    for (const listener of listeners) listener();
   };
   const listProps = { sessionId, filter, jump };
   return (

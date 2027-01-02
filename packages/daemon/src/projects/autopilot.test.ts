@@ -77,6 +77,7 @@ function setup() {
     linkedTests: () => new Set(),
   });
   const stopping = new Set<string>();
+  const retryNotes = vi.fn<() => void>();
   const autopilot = new Autopilot({
     projects,
     sessions,
@@ -85,10 +86,12 @@ function setup() {
     turns,
     config,
     pendingStop: (id) => stopping.has(id),
+    retryNotes,
   });
   return {
     profile,
     autopilot,
+    retryNotes,
     host,
     store,
     notifier,
@@ -775,6 +778,34 @@ describe('project autopilot', () => {
         await settle();
         expect(starts.mock.calls.map(([params]) => params.stepIds)).toEqual([[tests]]);
         expect(messages).toEqual([]);
+      },
+    );
+
+    it.each(['dependency resume', 'inbox message'])(
+      'offers the slot to an approval answer after a refused %s',
+      async (kind) => {
+        const { sessions, store, projects, notifier, autopilot, retryNotes } = context;
+        const notes = new ChangeNotes({ store, sessions, projects, notifier });
+        retryNotes.mockImplementation(() => notes.schedule());
+        store.updateSession('a', { state: 'idle', attention: null });
+        vi.spyOn(projects.updates, 'isAnswer').mockImplementation((id) => id === 'a');
+        vi.spyOn(sessions, 'tracksTurns').mockImplementation((id) => id === 'a');
+        if (kind === 'dependency resume') {
+          vi.mocked(sessions.deliverToAgent).mockResolvedValueOnce(false);
+          complete();
+        }
+        await settle();
+        expect(projects.peekNote('a')).not.toBeNull();
+        if (kind === 'inbox message') {
+          const undo = autopilot.reserveWake('s');
+          await notes.run();
+          expect(messages).toEqual([]);
+          undo!();
+        } else autopilot.start();
+        await settle();
+        notes.stop();
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toMatch(/^a /);
       },
     );
 

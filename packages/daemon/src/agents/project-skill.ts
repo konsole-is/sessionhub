@@ -101,6 +101,11 @@ project, and a change that you record at the end reaches them too late.
 A detail that no other step can see stays in your session. A proposal that waits for the
 owner is enough to go on with work that does not depend on the answer.
 
+If your proposal waits for the owner and blocks your work, ask with \`end_turn\` and
+\`waiting_for: "answer"\`. Include its \`decision_id\` only if your session is affected
+and approval alone answers the question. When the owner accepts it in Decisions,
+sessionhub clears the question and sends the change ID. Call \`read_change\` with that ID.
+
 At the end of a turn, sessionhub can ask if something changed. If nothing changed, say so
 and call no tool for it.
 

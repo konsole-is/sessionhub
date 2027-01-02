@@ -69,6 +69,10 @@ export interface ProjectServiceOptions {
   identity: Identity;
   sessions: SessionService;
   notify: (topic: 'projects' | 'sessions') => void;
+  prepareDecisionAnswer?: (
+    projectId: string,
+    decision: ProjectDecision,
+  ) => (() => void) | undefined;
   /** Takes each alert once, when an agent leaves something in a project that waits for the owner. */
   alert?: (alert: ProjectAlert) => void;
   now?: () => number;
@@ -85,6 +89,7 @@ export class ProjectService {
   private readonly identity: Identity;
   private readonly sessions: SessionService;
   private readonly notify: (topic: 'projects' | 'sessions') => void;
+  private readonly prepareDecisionAnswer: ProjectServiceOptions['prepareDecisionAnswer'];
   private readonly alert: (alert: ProjectAlert) => void;
   private readonly now: () => number;
   /** The sessions whose project changed since their agent last read it. */
@@ -104,6 +109,7 @@ export class ProjectService {
       this.returnToOwner(id, d, r),
     );
     this.updates = new ProjectUpdates(options.store);
+    this.prepareDecisionAnswer = options.prepareDecisionAnswer;
     this.proposals = new ProposalNotes(options.store);
     this.discussions = new DiscussionAgent(options.store, options.sessions, (id, d, c) =>
       this.agentStatus(id, d, c, 'failed'),
@@ -233,6 +239,7 @@ export class ProjectService {
         ((input.kind === 'comment' || input.kind === 'accept' || input.kind === 'reject') &&
           asksAgent(input.text ?? '')));
     const command = askAgent ? { ...input, askAgent } : input;
+    let afterCommit: (() => void) | undefined;
     const result = this.store.transaction(() => {
       const view = this.owner(id);
       const assignment = sessionId === null ? undefined : this.reviews.of(sessionId);
@@ -320,8 +327,14 @@ export class ProjectService {
       const decision = decisions[0];
       if (decision && decision.status !== 'pending')
         this.proposals.settled(id, decision.id, decision.status, Object.keys(alerts));
+      if (decision?.status === 'accepted') {
+        afterCommit = this.prepareDecisionAnswer?.(id, decision);
+        if (afterCommit && decision.sessionId)
+          this.updates.markAnswer(decision.sessionId, id, String(seq));
+      }
       return decision;
     });
+    afterCommit?.();
     this.notify('projects');
     if (result && command.kind !== 'comment') this.reviews.cancel(id, result.id);
     if (result && sessionId !== null) this.alertDecision(id, result, command);

@@ -695,6 +695,14 @@ export const toolSchemas = {
       .describe(
         'With "external" only, give the ID of your proposal if you need its delegated verdict before continuing. Autopilot resumes your session after the decision.',
       ),
+    decision_id: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        'With "answer", give the decision_id of your proposal awaiting the owner if it affects your session and approval alone answers the question. Accepting it in Decisions clears the question and sends you the change ID. Omit for other questions and sessions that cannot receive automatic messages.',
+      ),
     dependency_step_id: z
       .string()
       .trim()

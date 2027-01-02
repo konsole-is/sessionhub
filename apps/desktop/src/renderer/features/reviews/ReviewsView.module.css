@@ -1,10 +1,56 @@
 .reviews {
-  display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
   height: 100%;
 }
 
+.tabs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-2);
+}
+
+.tabs button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tabs button:hover {
+  background: var(--surface-hover);
+}
+
+.tabs button[aria-selected='true'] {
+  background: var(--accent-tint);
+  color: var(--text);
+}
+
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: var(--space-2);
+  border-bottom: var(--border-width) var(--border-style) var(--border);
+}
+
+.heading h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+
 .pane {
+  flex: 1;
   min-width: 0;
   overflow: auto;
 }

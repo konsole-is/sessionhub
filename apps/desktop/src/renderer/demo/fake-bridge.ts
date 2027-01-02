@@ -20,8 +20,8 @@ export type FakeHandlers = {
 
 /** What the fake bridge answers with. */
 export interface FakeBridgeOptions {
-  /** The answers of the daemon, by method. A method without a handler rejects. */
-  handlers?: FakeHandlers;
+  /** Use a factory for fresh data and notifications on each visit. */
+  handlers?: FakeHandlers | ((emit: FakeBridge['emit']) => FakeHandlers);
   /** The value of `bridge().platform`. Linux when left out. */
   platform?: string;
   /** The speech models on disk. */
@@ -54,7 +54,13 @@ export function createFakeBridge({
   pickFolder = () => null,
 }: FakeBridgeOptions = {}): FakeBridge {
   let models = speechModels;
-  const answers: FakeHandlers = { ...handlers };
+  const listeners: { [N in NotificationName]?: Set<(params: Notifications[N]) => void> } = {};
+  const listenersOf = <N extends NotificationName>(name: N) =>
+    (listeners[name] ??= new Set() as NonNullable<(typeof listeners)[N]>);
+  const emit: FakeBridge['emit'] = (name, params) => {
+    for (const listener of listenersOf(name)) listener(params);
+  };
+  const answers: FakeHandlers = { ...(typeof handlers === 'function' ? handlers(emit) : handlers) };
   const request = async (method: MethodName, params: unknown) => {
     const handler = answers[method] as ((params: unknown) => unknown) | undefined;
     if (!handler) throw new Error(`The fake bridge has no answer for ${method}.`);
@@ -66,9 +72,6 @@ export function createFakeBridge({
   };
   const none = () => () => {};
   const connections = new Set<(state: ConnectionState) => void>();
-  const listeners: { [N in NotificationName]?: Set<(params: Notifications[N]) => void> } = {};
-  const listenersOf = <N extends NotificationName>(name: N) =>
-    (listeners[name] ??= new Set() as NonNullable<(typeof listeners)[N]>);
   const bridge: Bridge = {
     platform,
     request: request as Bridge['request'],
@@ -144,10 +147,5 @@ export function createFakeBridge({
       onPlaySound: none,
     },
   };
-  return {
-    bridge,
-    emit: (name, params) => {
-      for (const listener of listenersOf(name)) listener(params);
-    },
-  };
+  return { bridge, emit };
 }

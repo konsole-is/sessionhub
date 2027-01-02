@@ -56,6 +56,17 @@ describe('nextZone', () => {
     expect(nextZone(from, move, layout)).toEqual(to);
   });
 
+  it.each(['changes', 'git', 'review', 'reviews'] as const)(
+    'keeps focus in %s when leaving its right panel',
+    (tab) => {
+      const layout = { ...twoShells, tab, sideBody: true, sideTabs: true };
+      expect(nextZone(sideBody, 'left', layout)).toEqual(panel);
+      expect(nextZone(sideTabs, 'left', layout)).toEqual(tabs);
+      expect(nextZone(tabs, 'right', layout)).toEqual(sideTabs);
+      expect(nextZone(panel, 'right', layout)).toEqual(sideBody);
+    },
+  );
+
   it('goes from the tab row into the open Overview or Changes tab, and back up', () => {
     expect(
       nextZone(tabs, 'down', {

@@ -29,3 +29,5 @@ One-shot Claude sessions now check the verdict with read_decision. They cannot r
 The inbox now checks project changes again after reconnect recovery. This clears an unread alert if the owner decided during the first read. The focused run passed 605 tests and skipped two. All eight project end-to-end scenarios passed.
 
 Sessionhub retries the original Gemini conversation if the reviewer disconnects during restart or fails to stop. It keeps the slot reserved until shutdown. The updated branch passed 911 focused tests, eight Gemini tests and eight end-to-end scenarios. Two focused tests were skipped. Type checks, lint, formatting and the desktop build passed.
+
+If reconnect recovery fails, the inbox tries again on the next project change or reconnect. The merged branch includes main through d1ee71b8. A proposal can ask for owner approval after the agent returns it to the owner. The merged branch passed 1,204 focused tests and eight end-to-end scenarios. Two focused tests were skipped. Type checks, lint and the build passed.

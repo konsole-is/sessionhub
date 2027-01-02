@@ -483,7 +483,12 @@ describe('Project review', () => {
     );
     const view = (
       <NavigationContext
-        value={{ register, remember: vi.fn(), restoringRepositoryItem: undefined }}
+        value={{
+          register,
+          registerPanel: () => null,
+          remember: vi.fn(),
+          restoringRepositoryItem: undefined,
+        }}
       >
         <ProjectView projectId="p1" sessions={[]} onOpenSession={vi.fn()} />
       </NavigationContext>

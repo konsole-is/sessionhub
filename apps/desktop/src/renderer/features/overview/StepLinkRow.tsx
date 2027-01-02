@@ -1,14 +1,33 @@
 import { SharedFileContext } from './FilePage.tsx';
-import { useContext, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
 import styles from './Overview.module.css';
 
-export function StepLinkRow({ label, children }: { label: string; children: ReactElement[] }) {
+export function StepLinkRow({
+  label,
+  children,
+  expansion,
+}: {
+  label: string;
+  children: ReactElement[];
+  expansion?: [boolean, (expanded: boolean) => void] | undefined;
+}) {
   const source = useContext(SharedFileContext)?.source;
   const returning = useRef<Element | null>(null);
   const order = JSON.stringify(children.map((child) => child.key));
   const row = useRef<HTMLSpanElement>(null);
   const [limit, setLimit] = useState<number>();
-  const [expanded, setExpanded] = useState(false);
+  const local = useState(false);
+  const [expanded, setExpanded] = expansion ?? local;
+  const reveal = useEffectEvent(() => {
+    if (!expanded) setExpanded(true);
+  });
   useLayoutEffect(() => {
     const element = row.current;
     if (!element) return;
@@ -33,7 +52,7 @@ export function StepLinkRow({ label, children }: { label: string; children: Reac
       }
       const count = total <= available ? items.length : fit;
       const target = returning.current ?? document.activeElement;
-      if (target && items.slice(count).some((item) => item.contains(target))) setExpanded(true);
+      if (target && items.slice(count).some((item) => item.contains(target))) reveal();
       returning.current = null;
       setLimit(count);
     }
