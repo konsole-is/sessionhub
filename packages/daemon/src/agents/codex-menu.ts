@@ -4,11 +4,21 @@ type Question = { title: string; options: string[] };
 
 const compact = (value: string) => value.trim().replace(/\s+/g, ' ');
 
+const shortcuts = [
+  { skip: '^] skip', shift: 'shift+' },
+  { skip: 'ctrl+] skip', shift: 'shift+' },
+  { skip: '⌃] skip', shift: '⇧' },
+];
+
+const hasSkip = (line: string) => shortcuts.some(({ skip }) => line.includes(skip));
+
 const queueRow = (lines: string[]) =>
   lines.findLastIndex((line) => line.trim() === '• Queued follow-up inputs');
 
 export function foldedQuestionCount(lines: string[], queue = queueRow(lines)) {
-  if (queue < 0 || lines[queue + 2]?.trim() !== 'shift+← to answer') return 0;
+  if (queue < 0) return 0;
+  const hint = lines[queue + 2]?.trim();
+  if (!shortcuts.some(({ shift }) => hint === shift + '← to answer')) return 0;
   return Number(lines[queue + 1]?.trim().match(/^\? (\d+) questions?$/)?.[1] ?? 0);
 }
 
@@ -39,7 +49,7 @@ export function menuDrawnAfter(
   const queue = queueRow(lines);
   const fresh = (row: number) => (printed[row] ?? 0) > output;
   if (foldedQuestionCount(lines, queue)) return fresh(queue + 1);
-  const footer = lines.findLastIndex((line) => line.includes('^] skip'));
+  const footer = lines.findLastIndex(hasSkip);
   if (queue < 0 || footer <= queue) {
     const editor = clippedEditor(screen, questions, queue);
     if (editor) return fresh(editor.row);
@@ -61,13 +71,19 @@ export function codexFocus(screen: LiveScreen | null, questions: readonly Questi
   const queue = queueRow(lines);
   const footer = lines.findLast((line) => !!line.trim()) ?? '';
   if (foldedQuestionCount(lines, queue)) return 'prompt';
-  if (!footer.includes('^] skip')) {
+  const skip = hasSkip(footer);
+  if (!skip) {
     const editor = clippedEditor(screen, questions, queue);
     if (editor) return editor.focus;
   }
-  if (queue < 0)
-    return /\^\] skip|shift\+→ (main prompt|prev question)/.test(footer) ? 'unknown' : null;
-  if (!footer.includes('^] skip'))
+  if (queue < 0) {
+    const back = shortcuts.some(
+      ({ shift }) =>
+        footer.includes(shift + '→ main prompt') || footer.includes(shift + '→ prev question'),
+    );
+    return skip || back ? 'unknown' : null;
+  }
+  if (!skip)
     return screen.highlighted.some((row) => row > queue && lines[row]?.trim().startsWith('› '))
       ? 'unknown'
       : null;
@@ -134,8 +150,12 @@ export function codexMenu(
   const index = questions.findIndex((q) => compact(q.title) === name);
   if (index < 0 || questions.findLastIndex((q) => compact(q.title) === name) !== index) return null;
   const back = index === 0 ? 'main prompt' : 'prev question';
-  const next = index + 1 < questions.length ? ' shift+← next question' : '';
-  if (compact(lines[footer]!) !== 'enter submit ^] skip shift+→ ' + back + next) return null;
+  const hints = compact(lines[footer]!);
+  const matches = shortcuts.some(({ skip, shift }) => {
+    const next = index + 1 < questions.length ? ' ' + shift + '← next question' : '';
+    return hints === `enter submit ${skip} ${shift}→ ${back}${next}`;
+  });
+  if (!matches) return null;
   const { options } = questions[index]!;
   if (
     options.length !== labels.length ||

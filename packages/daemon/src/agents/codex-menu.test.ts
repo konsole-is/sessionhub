@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Scrollback } from '../pty/scrollback.ts';
-import { codexFocus, codexMenu } from './codex-menu.ts';
+import { codexFocus, codexMenu, menuDrawnAfter } from './codex-menu.ts';
 
 const question = { title: 'What should we build?', options: ['A house', 'A boat'] };
 const queue = '• Queued follow-up inputs';
@@ -46,6 +46,50 @@ describe('Codex question menu', () => {
     expect(codexMenu(view, [question])).toEqual({ index: 0, selected: 0 });
     expect(codexMenu(view, [{ ...question, options: ['A boat', 'A house'] }])).toBeNull();
     expect(codexMenu(view, [question, question])).toBeNull();
+  });
+
+  it.each([
+    ['macOS', '  enter submit   ⌃] skip   ⇧→ main prompt'],
+    ['Windows', '  enter submit   ctrl+] skip   shift+→ main prompt'.padEnd(120)],
+  ])(
+    'recognizes the %s menu and its redraw without relying on a fresh highlight',
+    async (_, hint) => {
+      const view = await screen([queue, '', ...choices.slice(0, -1), hint]);
+      if (!view || view === 'redrawing') throw Error('Missing terminal screen');
+      expect(codexFocus(view)).toEqual({ index: 0, count: 1 });
+      expect(codexMenu(view, [question])).toEqual({ index: 0, selected: 0 });
+      expect(codexMenu({ ...view, highlighted: [] }, [question])).toBeNull();
+      expect(codexFocus({ ...view, lines: [hint] })).toBe('unknown');
+      const titleRedrawn = { ...view, printed: [0, 0, 2] };
+      expect(menuDrawnAfter(titleRedrawn, 1)).toBe(true);
+      expect(menuDrawnAfter(titleRedrawn, 2)).toBe(false);
+    },
+  );
+
+  it('recognizes a folded macOS queue and both directions on the middle question', async () => {
+    const batch = [{ title: 'First?', options: [] }, question, { title: 'Last?', options: [] }];
+    const folded = await screen(
+      [
+        queue,
+        '  ? 3 questions',
+        '    ⇧← to answer',
+        '',
+        '──────────',
+        '› Ask anything',
+        '──────────',
+      ],
+      '\x1b[6;3H',
+    );
+    if (!folded || folded === 'redrawing') throw Error('Missing terminal screen');
+    expect(codexFocus(folded)).toBe('prompt');
+    expect(codexMenu(folded, batch)).toEqual({ index: 0, selected: null });
+    const middle = [queue, '  2 of 3', ...choices.slice(0, -1)];
+    const hints = '  enter submit   ⌃] skip   ⇧→ prev question   ⇧← next question';
+    expect(codexMenu(await screen([...middle, hints]), batch)).toEqual({ index: 1, selected: 0 });
+    expect(codexMenu(await screen([...middle, hints.replace('⇧←', 'shift+←')]), batch)).toBeNull();
+    expect(
+      codexMenu(await screen([...middle, hints.replace('prev question', 'main prompt')]), batch),
+    ).toBeNull();
   });
 
   it('requires an active selection, the full menu and a unique title', async () => {

@@ -24,6 +24,7 @@ import {
 
 const bin = process.env.SESSIONHUB_MCP_CLIENTS;
 const approvalId = 69201;
+const skipHint = /(?:\^|ctrl\+|⌃)\] skip/;
 const wait = (check: () => void) => vi.waitFor(check, { timeout: waitTimeout, interval: 25 });
 
 async function startCodex(bin: string) {
@@ -192,7 +193,7 @@ async function startTurn(bin: string) {
     showQuestion(id);
     await visible('1 question');
     owner('\x1b[1;2D');
-    await visible('^] skip');
+    await wait(() => expect(text()).toMatch(skipHint));
     await wait(() => expect(question()?.status, text()).toBe('ready'));
   };
   const question = () => {
@@ -262,7 +263,6 @@ it.runIf(bin).each(['hook', 'dialog'])(
   async (order) => {
     const {
       turnId,
-      visible,
       text,
       replies,
       approval,
@@ -287,7 +287,7 @@ it.runIf(bin).each(['hook', 'dialog'])(
     if (order === 'dialog') await hook('PermissionRequest');
     owner('1');
     await wait(() => expect(approval()).toBe('accept'));
-    await visible('^] skip');
+    await wait(() => expect(text()).toMatch(skipHint));
     await hook('PostToolUse');
     await wait(() => expect(question()?.status).toBe('ready'));
     expect(replies).toEqual([]);
@@ -300,7 +300,7 @@ it.runIf(bin).each(['hook', 'dialog'])(
     expect(await choose(second.id)).toBe(false);
     await wait(() => {
       expect(text()).toContain('› ');
-      expect(text()).not.toContain('^] skip');
+      expect(text()).not.toMatch(skipHint);
     });
     await openQuestion('second');
     expect(await choose(second.id)).toBe(true);
@@ -370,7 +370,7 @@ it.runIf(bin).each(['approve', 'cancel'])(
     await visible('1 question');
     expect(await choose(id)).toBe(false);
     owner('\x1b[1;2D');
-    await visible('^] skip');
+    await wait(() => expect(text()).toMatch(skipHint));
     expect(replies).toEqual([]);
     owner('\x1d');
     await wait(() => expect(question()).toBeUndefined());
