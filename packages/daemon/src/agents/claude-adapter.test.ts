@@ -1523,6 +1523,21 @@ describe('ClaudeAdapter', () => {
       expect(tracked()).toEqual([]);
     });
 
+    it('refreshes the parent Git view when a child creates an issue', () => {
+      const { store, adapter, notifier } = setup();
+      store.insertSession(sessionRecord({ id: 'parent' }));
+      store.insertSession(sessionRecord({ id: 'child', parentId: 'parent' }));
+      const changed = vi.spyOn(notifier, 'changed');
+      const event = {
+        tool_name: 'Bash',
+        tool_input: { command: 'gh issue create --title Fix' },
+        tool_response: { stdout: issue(3) },
+      };
+      adapter.handle(hook('PostToolUse', event, { sessionEnv: 'child' }));
+      expect(changed).toHaveBeenCalledWith('git', 'parent');
+      expect(store.artifactsOf(['parent'])).toEqual([]);
+    });
+
     it('tracks only the new issue from gh issue create', () => {
       const { bash, tracked } = session();
       bash(`gh issue create --body "See ${issue(1)}"`, `Warning about ${issue(2)}\n${issue(3)}\n`);

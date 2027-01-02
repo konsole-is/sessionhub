@@ -762,6 +762,13 @@ describe('Overview', () => {
       installBridge({
         'overview.get': () => ({
           ...withLists(),
+          artifacts: [
+            {
+              ...withLists().artifacts[0]!,
+              listed: false,
+              url: 'https://gitlab.com/test/widgets-api/-/merge_requests/7',
+            },
+          ],
           status: {
             summary: 'Progress',
             phases: [

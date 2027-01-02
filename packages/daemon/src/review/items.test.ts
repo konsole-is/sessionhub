@@ -17,6 +17,7 @@ const tracked = (
   id: createdAt,
   sessionId,
   kind: url.includes('/pull/') ? 'pr' : 'issue',
+  title: 'Item',
   url,
   createdAt,
   pr: null,

@@ -368,7 +368,7 @@ export function TerminalView({
     ? []
     : allArtifacts.filter((a) => a.kind === 'pr' || a.kind === 'issue');
   const gitIds = new Set(gitArtifacts.map((a) => a.id));
-  const artifacts = allArtifacts.filter((a) => !gitIds.has(a.id));
+  const artifacts = allArtifacts.filter((a) => a.listed !== false && !gitIds.has(a.id));
   const artifactRequest = overview.data?.artifactRequest;
   const firstRequested = artifactRequest?.artifactIds[0];
   const requestedSide =
@@ -449,6 +449,7 @@ export function TerminalView({
     }
     choose(side);
   };
+  const canShowArtifact = (id: number) => gitIds.has(id) || artifacts.some((a) => a.id === id);
   const showArtifact = (id: number) => {
     onMinimized?.(false);
     const destination = gitIds.has(id) ? 'repositories' : 'artifacts';
@@ -834,6 +835,7 @@ export function TerminalView({
               onResult={overviewPanel.onResult}
               onShowSession={overviewPanel.onShowSession}
               onShowArtifact={showArtifact}
+              canShowArtifact={canShowArtifact}
               {...(onOpenGit ? { onOpenGit } : {})}
               {...(onOpenFile ? { onOpenFile } : {})}
               onOpenProject={onOpenProject}
@@ -889,6 +891,7 @@ export function TerminalView({
               onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
               onOpenFile,
               onShowArtifact: showArtifact,
+              canShowArtifact,
             })}
             sides={sides}
             side={sideShown}

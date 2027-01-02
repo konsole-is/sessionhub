@@ -71,7 +71,8 @@ export function memoryStore(): Store {
 
 /** Restores the last schema without step declarations. */
 export function toVersion48(db: Database): void {
-  db.exec(`ALTER TABLE project_steps DROP COLUMN dependencies_declared;
+  db.exec(`ALTER TABLE artifacts DROP COLUMN shown;
+    ALTER TABLE project_steps DROP COLUMN dependencies_declared;
     ALTER TABLE project_steps DROP COLUMN repository;
     ALTER TABLE projects DROP COLUMN autopilot;
     ALTER TABLE ci_results DROP COLUMN told;

@@ -1,11 +1,11 @@
 ---
 name: storybook
-description: Use after you change how a component of the desktop app looks, or when the owner asks to see a component, a story or Storybook. Starts Storybook for this worktree and attaches a link to each changed story in the sessionhub overview.
+description: Use after you change how a component of the desktop app looks, or when the owner asks to see a component, a story or Storybook. Starts Storybook for this worktree and shares the stories the owner needs to review.
 ---
 
 # Storybook links for the owner
 
-The owner reviews UI changes in Storybook, from the session overview. The owner does not start Storybook. You start it, in your own worktree, and you give the owner a link to each story that you changed.
+The owner reviews UI changes in Storybook from Artifacts. Start Storybook in your own worktree. Share only the stories you ask the owner to review.
 
 ## Write the story
 
@@ -21,8 +21,8 @@ A story file sits next to its component, such as `SpeechSection.stories.tsx` bes
 
 1. Find the id of the story. Storybook builds it from the title and the export name, in lowercase with dashes. For example, the title `Overview/Phases` and the export `InProgress` give `overview-phases--in-progress`.
 2. Run `make storybook STORY=<id>` in the worktree. The command starts Storybook, or reuses the server that runs for this worktree. It prints the link on a line of its own that starts with `http://127.0.0.1:`. If the id is wrong, the command fails and lists the ids that it knows.
-3. Attach the link with the sessionhub tool `add_artifact`: kind `other`, the link as `url`, and a title such as "Storybook: Settings, Speech".
-4. Do this for each story that you changed, so the owner can open each one from the overview.
+3. Register each link you need for review with `add_artifact`. Use kind `other`, the link as `url`, and a title such as "Storybook: Settings, Speech".
+4. Call `show_artifacts` once with the review set and a short note on what to try. This puts the links in Artifacts.
 
 Storybook reloads when a file changes, so a link stays valid while you work. You do not need to run the command again for the same story.
 
@@ -36,4 +36,4 @@ Run `make storybook-stop` in the worktree when one of these is true:
 - The pull request merged or closed.
 - You are about to remove the worktree.
 
-If the owner asks for a story after that, run `make storybook STORY=<id>` again. The port can change, so attach the new link if it differs from the old one.
+If the owner asks for a story after that, run `make storybook STORY=<id>` again. The port can change. Register the new link if it changed and call `show_artifacts` with the current URL.

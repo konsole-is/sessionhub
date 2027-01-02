@@ -1463,6 +1463,23 @@ describe('TerminalView side column', () => {
     ).toBeInTheDocument();
   });
 
+  it('opens an unrequested phase link without adding it to Artifacts', async () => {
+    const url = 'https://example.com/docs';
+    const link = artifact({ id: 8, title: 'Reference', url, listed: false });
+    setupArtifacts(
+      [{ title: 'Read', state: 'doing', links: [{ kind: 'artifact', artifactId: link.id }] }],
+      [],
+      [plan, link],
+    );
+    const open = vi.spyOn(window.sessionhub!, 'openUrl');
+    await userEvent.click(await screen.findByRole('button', { name: /Show more/ }));
+    await userEvent.click(await screen.findByRole('link', { name: 'Reference' }));
+    expect(open).toHaveBeenCalledWith(url);
+    await userEvent.click(await sideTab(/^Artifacts 1$/));
+    expect(screen.getByRole('link', { name: 'Retry plan' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Reference' })).toBeNull();
+  });
+
   it('starts on Activity when there are no artifacts, phases or shells', async () => {
     const { client } = setupArtifacts([], [], []);
     await waitFor(() => expect(client.getQueryData(['overview', 's1'])).toBeDefined());

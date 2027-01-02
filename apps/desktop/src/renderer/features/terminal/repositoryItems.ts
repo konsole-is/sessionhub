@@ -1,4 +1,4 @@
-import type { Artifact, HostItem } from '@sessionhub/protocol';
+import { isGitItemUrl, type Artifact, type HostItem } from '@sessionhub/protocol';
 import { repositoryId } from '../git/repositories.ts';
 import { itemState, sourceSession, type ItemState } from '../git/git.ts';
 
@@ -16,12 +16,9 @@ export interface RepositoryItem {
   /** Null until the code host answers. */
   updatedAt: number | null;
   artifacts: Artifact[];
+  pullRequestStatus?: HostItem['pullRequestStatus'];
   gitUrl: string | null;
   gitKey?: string;
-}
-
-export function isGitItemUrl(url: string) {
-  return /\/(?:pull|issues|merge_requests)\/\d+\/?$/.test(url);
 }
 
 export function linkKey(url: string) {
@@ -71,20 +68,27 @@ export function repositoryItems(
     const repo = host ? host + '/' + item.repo.toLowerCase() : repositoryId(item);
     const identity = repo + '#' + item.number;
     const original = linkKey(item.url);
+    const registration = sessionId !== null ? item.registration : undefined;
+    const target = isGitItemUrl(item.url) ? item.url : (registration?.url ?? item.url);
+    const targetKey = linkKey(target);
     const key =
-      isGitItemUrl(item.url) || byUrl.has(original)
-        ? original
-        : (localLinks.get(identity) ?? original);
+      isGitItemUrl(target) || byUrl.has(targetKey)
+        ? targetKey
+        : (localLinks.get(identity) ?? targetKey);
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
-    const cached = records.find((record) => record.pr)?.pr;
+    const url = artifact?.url ?? target;
+    const label = registration && linkKey(registration.url) === key && registration.title;
+    const cached =
+      records.find((record) => record.pr)?.pr ??
+      (sessionId !== null ? item.pullRequestStatus : null);
     byUrl.delete(key);
 
     return {
       key,
       gitKey: original,
-      url: artifact?.url ?? item.url,
-      title: (key !== original && artifact?.title) || item.title || artifact?.title || item.url,
+      url,
+      title: (key !== original && artifact?.title) || item.title || artifact?.title || label || url,
       kind: item.kind,
       number: item.number,
       state: item.pullRequest || item.issue ? itemState(item) : (cached?.state ?? 'unknown'),
@@ -94,6 +98,7 @@ export function repositoryItems(
       base: item.pullRequest?.baseRefName ?? cached?.baseRefName,
       updatedAt: (item.pullRequest ?? item.issue)?.updatedAt ?? null,
       artifacts: records,
+      pullRequestStatus: cached,
       gitUrl: item.url,
     };
   });
@@ -116,6 +121,7 @@ export function repositoryItems(
       base: cached?.baseRefName,
       updatedAt: null,
       artifacts: group,
+      pullRequestStatus: cached,
       gitUrl: null,
     });
   }
