@@ -164,7 +164,8 @@ export function useZoneRegistry(): ZoneRegistry {
     };
   }, []);
 
-  useEffect(() => {
+  // The session switcher stops Ctrl+Tab in a window capture listener it adds in useEffect.
+  useLayoutEffect(() => {
     let keyboard = false;
     let marked: HTMLElement | null = null;
     const mark = (element: HTMLElement | null) => {
@@ -193,7 +194,6 @@ export function useZoneRegistry(): ZoneRegistry {
         lastShell.current = registry.elementOf({ kind: 'shell', row: left.row });
       mark(find(event.relatedTarget as Element | null));
     };
-    // App shortcuts can move focus and stop the key at the window during capture.
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('focusin', onFocusIn);

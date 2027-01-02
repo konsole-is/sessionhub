@@ -2367,10 +2367,15 @@ describe('App session switcher', () => {
     await user.keyboard('{Control>}{Tab}');
     await user.click(row(/Ship docs/));
     expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+    expect(zoneRing()).toHaveLength(0);
     await user.keyboard('{Tab}{Tab}');
     expect(row(/Add retries/)).toHaveAttribute('data-switch-target', 'true');
     await user.keyboard('{/Control}');
     expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+    const agent = await agentTextarea();
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(agent);
   });
 
   it.each([
