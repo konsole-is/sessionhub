@@ -191,7 +191,9 @@ export abstract class AutomaticReviewer {
         replies,
         beforeWrite,
         beforePublish: stopIfChanged,
-        checkPendingTarget: checkTargetAndOwnerRequests,
+        checkPendingTarget: (target) => {
+          checkTargetAndOwnerRequests(target);
+        },
       });
       update((following) => outgoing.sent(following, reviewId));
       store.updateReview(sessionId, {

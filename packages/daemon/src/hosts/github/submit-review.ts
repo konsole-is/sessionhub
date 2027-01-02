@@ -113,7 +113,7 @@ export async function submitReview(
     if (held && !isOnlyOurs(held, input)) throw new RpcError(PENDING_REVIEW_TEXT, 'pending_review');
     if (held?.comments.length !== input.threads.length + input.replies.length)
       throw new RpcError(PENDING_CHANGED_TEXT, 'unavailable');
-    await input.checkPendingTarget?.(held.target);
+    input.checkPendingTarget?.(held.target);
     return await publish(
       async () => {
         await graphql(

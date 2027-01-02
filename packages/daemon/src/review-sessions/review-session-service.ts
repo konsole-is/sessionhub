@@ -181,17 +181,16 @@ export class ReviewTargetChanged extends RpcError {
   }
 }
 
-async function verifyLiveDiff(review: ReviewRecord, live: ReviewTarget | null): Promise<void> {
-  const { head, baseRefName, mainCheckout, base } = review;
+function checkedTargetTip(review: ReviewRecord, live: ReviewTarget | null): string {
   if (
     !live ||
     (live.state !== 'open' && live.state !== 'draft') ||
-    live.headRefOid !== head ||
-    live.baseRefName !== baseRefName ||
-    !isCommitId(live.baseRefOid) ||
-    (await mergeBase(mainCheckout, head, live.baseRefOid)) !== base
+    live.headRefOid !== review.head ||
+    live.baseRefName !== review.baseRefName ||
+    !isCommitId(live.baseRefOid)
   )
     throw new ReviewTargetChanged();
+  return live.baseRefOid;
 }
 
 function selfReviewFeedback({ hostData, hostThreads }: ReviewRecord): string | undefined {
@@ -2315,7 +2314,14 @@ export class ReviewSessionService {
         'the pull request target needs verification before submission',
         'outdated',
       );
-    const verify = (live: ReviewTarget | null) => verifyLiveDiff(review, live);
+    let verifiedTip: string | undefined;
+    const verify = async () => {
+      const live = await reading(host, host.pullRequestForReview(review.slug, review.number));
+      const tip = checkedTargetTip(review, live);
+      if ((await mergeBase(review.mainCheckout, head, tip)) !== review.base)
+        throw new ReviewTargetChanged();
+      verifiedTip = tip;
+    };
     const submission = host.submitReview({
       slug: review.slug,
       number: review.number,
@@ -2323,11 +2329,12 @@ export class ReviewSessionService {
       event,
       body: typeof body === 'string' ? body : '',
       threads,
-      beforeWrite: repliesOnly
+      beforeWrite: repliesOnly ? undefined : verify,
+      checkPendingTarget: repliesOnly
         ? undefined
-        : async () =>
-            verify(await reading(host, host.pullRequestForReview(review.slug, review.number))),
-      checkPendingTarget: repliesOnly ? undefined : verify,
+        : (live) => {
+            if (checkedTargetTip(review, live) !== verifiedTip) throw new ReviewTargetChanged();
+          },
       replies: drafts.flatMap((draft) =>
         draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
       ),

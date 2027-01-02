@@ -221,7 +221,7 @@ export class FakeCodeHost implements CodeHost {
       this.unpublished = input;
       try {
         await beforePublish?.();
-        await checkPendingTarget?.(this.reviewable.get(`${input.slug}#${input.number}`) ?? null);
+        checkPendingTarget?.(this.reviewable.get(`${input.slug}#${input.number}`) ?? null);
       } finally {
         this.unpublished = null;
       }

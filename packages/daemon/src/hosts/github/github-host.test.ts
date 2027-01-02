@@ -746,6 +746,23 @@ describe('GithubHost.submitReview', () => {
     expect(steps[2]!.variables).toEqual({ review: 'PRR_1', body: 'Looks good.' });
   });
 
+  it('starts publication without yielding after checking the final pending target', async () => {
+    const { host, calls } = recordingHost();
+    const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
+    let published = false;
+    await host.submitReview(
+      input({
+        replies,
+        checkPendingTarget: () => {
+          queueMicrotask(() => {
+            published = calls.some(({ query }) => query.includes('submitPullRequestReview'));
+          });
+        },
+      }),
+    );
+    expect(published).toBe(true);
+  });
+
   it('checks the target from the final page of pending comments before publishing', async () => {
     let first = true;
     const { host, calls } = recordingHost(undefined, undefined, 'PENDING', (comments) => {
@@ -755,8 +772,9 @@ describe('GithubHost.submitReview', () => {
     });
     const replies = [{ threadId: 'PRRT_1', body: 'Agreed.' }];
     const threads = Array.from({ length: 100 }, () => input().threads[0]!);
-    const checkPendingTarget = vi.fn(async (target) => {
+    const checkPendingTarget = vi.fn((target) => {
       if (target?.baseRefName !== 'main') throw new Error('target changed');
+      return undefined;
     });
     await expect(
       host.submitReview(input({ replies, threads, checkPendingTarget })),

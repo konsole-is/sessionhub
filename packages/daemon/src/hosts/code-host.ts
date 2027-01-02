@@ -219,8 +219,8 @@ export interface SubmitReviewInput {
    * When it rejects, nothing goes out.
    */
   beforePublish?: () => Promise<void>;
-  /** Checks the target read with the last page of pending comments. Reject to stop publication. */
-  checkPendingTarget?: (target: ReviewTarget | null) => Promise<void> | void;
+  /** Checks the last pending page’s target synchronously. Throw to stop publication. */
+  checkPendingTarget?: (target: ReviewTarget | null) => undefined;
 }
 
 /** The part of a code host that reads links and remotes. It needs no login and no network. */

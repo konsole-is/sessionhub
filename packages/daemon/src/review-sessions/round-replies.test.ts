@@ -203,10 +203,7 @@ describe('the replies of autoreview', manyGitCommands, () => {
             beforePublish: async () => {
               if (when === 'before') await takeOver();
               await input.beforePublish?.();
-            },
-            checkPendingTarget: async (target) => {
               if (when === 'during') await takeOver();
-              await input.checkPendingTarget?.(target);
             },
           }),
         );

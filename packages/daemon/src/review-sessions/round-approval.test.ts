@@ -168,8 +168,8 @@ describe('autoreview after an interrupted write', manyGitCommands, () => {
 
   it('removes what it left on the host, and sends the review again', async () => {
     await interrupt([`${LABEL}That is no reason.`]);
+    await vi.waitFor(() => expect(pr.submitted()).toHaveLength(2));
     expect(host().pendingTexts).toBeNull();
-    expect(pr.submitted()).toHaveLength(2);
     expect(pr.submitted()[1]!.replies).toHaveLength(1);
     expect(pr.world.alerts).toEqual([]);
   });

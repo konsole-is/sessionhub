@@ -313,6 +313,7 @@ describe('reviews.submit', manyGitCommands, () => {
   it.each([
     ['approve', 'branch'],
     ['approve', 'merge base'],
+    ['approve', 'new tip with the same merge base'],
     ['comment', 'head'],
     ['comment', 'missing target'],
     ['comment', 'branch'],
@@ -333,6 +334,7 @@ describe('reviews.submit', manyGitCommands, () => {
             const pr = host.reviewable.get('acme/widgets#1')!;
             if (change === 'branch') pr.baseRefName = 'develop';
             if (change === 'merge base') pr.baseRefOid = repo.head;
+            if (change === 'new tip with the same merge base') pr.baseRefOid = repo.mergeBase;
             if (change === 'head') pr.headRefOid = repo.baseTip;
             if (change === 'missing target') host.reviewable.delete('acme/widgets#1');
           },
