@@ -5,7 +5,12 @@ export const PROJECT_CHANGED_NOTE =
   'The project changed since you last read it. Call read_project.';
 
 /** The note to an agent about a proposal that can affect its work. It holds no text of the proposal. */
-export function proposalNote(decisionId: string, state: 'proposed' | 'rejected'): string {
+export function proposalNote(
+  decisionId: string,
+  state: 'proposed' | 'accepted' | 'rejected',
+): string {
+  if (state === 'accepted')
+    return `Decision ${decisionId} was accepted. Read the final revision with read_decision({decision_id: "${decisionId}"}) and continue under the published design.`;
   if (state === 'rejected') return `Decision ${decisionId} was rejected. The current design stays.`;
   return `Decision ${decisionId} is proposed and can affect your work. The decision is pending. Keep to the current design, and avoid work that conflicts with the proposal. Read it with read_decision({decision_id: "${decisionId}"}).`;
 }

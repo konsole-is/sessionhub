@@ -2,8 +2,8 @@ import { proposalNote } from '@sessionhub/protocol';
 import type { Store } from '../store/store.ts';
 
 /**
- * The notes that tell a session about a proposal before the owner decides. A row stays after
- * its delivery, because only a session that got the note hears of a rejection.
+ * A row stays after delivery so a session that heard about a proposal also hears the
+ * verdict, even if a later revision no longer affects its work.
  */
 export class ProposalNotes {
   private readonly store: Store;
@@ -26,21 +26,23 @@ export class ProposalNotes {
     for (const sessionId of sessionIds) insert.run(projectId, sessionId, decisionId);
   }
 
-  /** The change note of an accepted decision replaces the early note. */
-  accepted(projectId: string, decisionId: string): void {
-    this.store.db
-      .prepare('DELETE FROM project_proposal_notes WHERE project_id=? AND decision_id=?')
-      .run(projectId, decisionId);
-  }
-
-  rejected(projectId: string, decisionId: string): void {
+  /** Only sessions warned earlier need a verdict. A change note already carries the acceptance. */
+  settled(
+    projectId: string,
+    decisionId: string,
+    outcome: 'accepted' | 'rejected',
+    changeRecipients: string[],
+  ): void {
     const { db } = this.store;
     db.prepare(
-      'DELETE FROM project_proposal_notes WHERE project_id=? AND decision_id=? AND told=0',
-    ).run(projectId, decisionId);
-    db.prepare(
-      "UPDATE project_proposal_notes SET due='rejected' WHERE project_id=? AND decision_id=?",
-    ).run(projectId, decisionId);
+      `DELETE FROM project_proposal_notes WHERE project_id=? AND decision_id=?
+         AND (told=0 OR session_id IN (SELECT value FROM json_each(?)))`,
+    ).run(projectId, decisionId, JSON.stringify(changeRecipients));
+    db.prepare('UPDATE project_proposal_notes SET due=? WHERE project_id=? AND decision_id=?').run(
+      outcome,
+      projectId,
+      decisionId,
+    );
   }
 
   leave(sessionId: string): void {
@@ -60,6 +62,9 @@ export class ProposalNotes {
     db.prepare(
       'UPDATE project_proposal_notes SET told=1, due=NULL WHERE session_id=? AND decision_id=?',
     ).run(sessionId, decisionId);
-    return proposalNote(decisionId, row.due === 'rejected' ? 'rejected' : 'proposed');
+    return proposalNote(
+      decisionId,
+      row.due === 'rejected' || row.due === 'accepted' ? row.due : 'proposed',
+    );
   }
 }

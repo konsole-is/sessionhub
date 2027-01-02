@@ -276,6 +276,48 @@ describe('change notes', () => {
       },
     );
 
+    it.each([true, false])(
+      'closes an earlier warning after an autonomous revision drops the affected section (warned %s)',
+      (warned) => {
+        if (warned) expect(projects.takeNote('b', minutes(1))).toBe(early);
+        projects.setAutopilot({
+          projectId,
+          enabled: true,
+          limit: 1,
+          prompt: null,
+          decisionMode: 'autonomous',
+        });
+        const result = projects.review(
+          projectId,
+          {
+            kind: 'revise',
+            decisionId: '001',
+            revision: 1,
+            proposal: {
+              ...proposal,
+              sections: [
+                {
+                  sectionId: 'storage',
+                  baseRevision: 0,
+                  title: 'Storage',
+                  notes: '',
+                  body: 'Local',
+                  global: false,
+                },
+              ],
+            },
+          },
+          'a',
+        );
+        expect(result?.status).toBe('accepted');
+        expect(result?.affected).not.toContain('b');
+        const note = projects.takeNote('b', minutes(2));
+        if (warned) expect(note).toContain('Decision 001 was accepted');
+        else expect(note).toBeNull();
+        expect(projects.takeNote('b', minutes(3))).toBeNull();
+      },
+    );
+
     it('is followed by the rejection', () => {
       projects.takeNote('b', minutes(1));
       decide('reject');

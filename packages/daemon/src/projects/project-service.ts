@@ -317,9 +317,10 @@ export class ProjectService {
       this.append(this.loadState(id), id, { kind: 'design.changed', patch, changes }, sessionId);
       this.updates.add(id, alerts);
       if (concerned) this.proposals.proposed(id, decisions[0]!.id, concerned);
-      if (decisions[0]?.status === 'accepted') this.proposals.accepted(id, decisions[0].id);
-      if (command.kind === 'reject') this.proposals.rejected(id, command.decisionId);
-      return decisions[0];
+      const decision = decisions[0];
+      if (decision && decision.status !== 'pending')
+        this.proposals.settled(id, decision.id, decision.status, Object.keys(alerts));
+      return decision;
     });
     this.notify('projects');
     if (result && command.kind !== 'comment') this.reviews.cancel(id, result.id);
