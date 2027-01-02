@@ -241,18 +241,18 @@ export function transcriptEntries(
   const seen = new Set<string>();
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
-    let entry: RawEntry;
+    let entry: RawEntry | null;
     try {
       entry = JSON.parse(line) as RawEntry;
     } catch {
-      continue;
+      entry = null;
     }
-    if (!entry || typeof entry !== 'object') continue;
-    if (scope === 'reply' && invalidatesReply(entry, agent)) {
+    if (scope === 'reply' && (!entry || invalidatesReply(entry, agent))) {
       entries.length = 0;
       seen.clear();
       continue;
     }
+    if (!entry || typeof entry !== 'object') continue;
     if (agent === 'gemini') {
       const message = geminiMessage(entry);
       if (message) entries.push(message);

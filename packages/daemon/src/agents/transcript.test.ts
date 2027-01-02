@@ -67,7 +67,7 @@ describe('codexReviewsItself', () => {
 });
 
 describe('transcriptEntries', () => {
-  it('does not use Gemini progress as the reply while the last answer is incomplete', () => {
+  it.each(['running', 'partial'])('ignores Gemini progress before a %s answer', (state) => {
     const file = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
     const progress = {
       created_at: '2026-12-13T10:01:00Z',
@@ -76,8 +76,15 @@ describe('transcriptEntries', () => {
       status: 'DONE',
       content: 'Checking https://example.org/preview',
     };
-    const pending = { ...progress, status: 'RUNNING', content: 'Preparing the report' };
-    writeFileSync(file, JSON.stringify(progress) + '\n' + JSON.stringify(pending));
+    const pending = JSON.stringify({
+      ...progress,
+      status: 'RUNNING',
+      content: 'Preparing the report',
+    });
+    writeFileSync(
+      file,
+      JSON.stringify(progress) + '\n' + (state === 'partial' ? pending.slice(0, 5) : pending),
+    );
     expect(transcriptEntries(file, undefined, 'gemini', 'reply')).toEqual([]);
   });
 

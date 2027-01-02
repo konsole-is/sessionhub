@@ -583,21 +583,33 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(answer?.stdout).toContain('add_artifact');
     });
 
+    it('checks both links in a compact comparison', async () => {
+      const { stop } = await preview();
+      const answer = await stop({ last_assistant_message: `(${saved})/(${missing})` });
+      expect(answer?.stdout).toContain('add_artifact');
+    });
+
     it('skips links inside the code block of a long reply', async () => {
       const { stop } = await preview();
       const reply = `~~~text\n${'report\n'.repeat(6000)}${missing}\n~~~\n**${saved}**`;
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
-    it('keeps the end_turn reminder alongside a link inside deeply nested quotes', async () => {
-      const { session } = await startSession();
-      const env = { sessionEnv: session.id };
-      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Try it' }, env));
-      const reply = { last_assistant_message: '>'.repeat(8000) + missing };
-      const answer = await client.request('hooks.event', hookEvent('Stop', reply, env));
-      expect(answer?.stdout).toContain('end_turn');
-      expect(answer?.stdout).toContain('add_artifact');
-    });
+    it.each(['>', '- ', '1. '])(
+      'keeps the end_turn reminder alongside a deeply nested link (%s)',
+      async (marker) => {
+        const { session } = await startSession();
+        const env = { sessionEnv: session.id };
+        await client.request(
+          'hooks.event',
+          hookEvent('UserPromptSubmit', { prompt: 'Try it' }, env),
+        );
+        const reply = { last_assistant_message: marker.repeat(8000) + missing };
+        const answer = await client.request('hooks.event', hookEvent('Stop', reply, env));
+        expect(answer?.stdout).toContain('end_turn');
+        expect(answer?.stdout).toContain('add_artifact');
+      },
+    );
 
     it('respects the setting that turns off reporting reminders', async () => {
       await setConfig({ remindToReport: false });

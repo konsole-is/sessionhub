@@ -12,27 +12,25 @@ function replyText(stop: HookEventParams, store: Store, sessionId: string, start
   if (last?.role === 'assistant' && last.at >= startedAt && last.at <= stop.at) return last.text;
 }
 
-// In "(https://example.org/page(v2))." only the outer pair belongs to the sentence.
-function proseUrl(value: string) {
-  const closers: string[] = [];
-  let end = value.length;
-  for (let i = 0; i < value.length; i++) {
-    const char = value[i]!;
-    const open = '([{'.indexOf(char);
-    if (open !== -1) closers.push(')]}'[open]!);
-    else if (')]}'.includes(char) && closers.pop() !== char) {
-      end = i;
-      break;
-    }
-  }
-  while (end && ".,;:!?'".includes(value[end - 1]!)) end--;
-  return value.slice(0, end);
-}
-
 function* proseLinks(text: string) {
-  const pattern = /(?<!\w)([*_~]{0,3})(https?:\/\/[^\s<>"`|“”‘’]+)/gi;
-  for (const [, emphasis, value] of text.matchAll(pattern)) {
-    const url = proseUrl(value!);
+  const pattern = /(?<!\w)([*_~]{0,3})https?:\/\//gi;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    const emphasis = match[1]!;
+    const start = match.index + emphasis.length;
+    // In "(https://example.org/page(v2))." only the outer pair belongs to the sentence.
+    const closers: string[] = [];
+    let end = pattern.lastIndex;
+    while (end < text.length) {
+      const char = text[end]!;
+      if (/[\s<>"`|“”‘’]/.test(char)) break;
+      const open = '([{'.indexOf(char);
+      if (open !== -1) closers.push(')]}'[open]!);
+      else if (')]}'.includes(char) && closers.pop() !== char) break;
+      end++;
+    }
+    pattern.lastIndex = end;
+    while (end > start && ".,;:!?'".includes(text[end - 1]!)) end--;
+    const url = text.slice(start, end);
     yield emphasis && url.endsWith(emphasis) ? url.slice(0, -emphasis.length) : url;
   }
 }
@@ -56,7 +54,7 @@ function* markdownLinks(text: string) {
 
 function* webLinks(text: string) {
   // Markdown parsing runs on the daemon thread, within the Stop hook's deadline.
-  if (text.length <= 32_768 && (text.match(/[*_>[`]/g)?.length ?? 0) <= 512) {
+  if (text.length <= 32_768 && (text.match(/[^\p{L}\p{N}\s]/gu)?.length ?? 0) <= 512) {
     try {
       yield* markdownLinks(text);
       return;
