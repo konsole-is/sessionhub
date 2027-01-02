@@ -21,6 +21,13 @@ const compress = promisify(deflateRaw);
 const blockSize = 64 * 1024;
 const pageSize = 96 * 1024;
 
+export interface LiveScreen {
+  lines: string[];
+  cursorX: number;
+  cursorY: number;
+  inverse: number[];
+}
+
 interface Block {
   data: string | Buffer;
   /** Original write boundaries, so compression cannot change the eviction policy. */
@@ -310,6 +317,11 @@ export class Scrollback {
     return { ...snapshot(prefix), sizes };
   }
 
+  /** The current alternate screen only. Returns null while output is still being parsed. */
+  liveScreen(): LiveScreen | null {
+    return this.pending || this.modes.incomplete ? null : this.current.liveScreen();
+  }
+
   text(): string {
     return this.blocks
       .map((block, i) => unpack(block.data).slice(i === 0 ? this.skip : 0))
@@ -429,6 +441,10 @@ class TerminalModes {
   private readonly modes = new Map<string, number>();
   private partial = '';
   private heldString = '';
+
+  get incomplete() {
+    return this.partial.length > 0;
+  }
 
   update(chunk: string): string {
     const raw = this.partial + chunk;
@@ -578,6 +594,22 @@ class TerminalScreen {
       boundLinkMarkers(this.terminal);
       this.replies = new ScreenReplies(this.terminal);
     } else this.terminal.parser.registerOscHandler(8, () => true);
+  }
+
+  liveScreen(): LiveScreen | null {
+    const buffer = this.terminal.buffer.active;
+    if (buffer.type !== 'alternate') return null;
+    const { cursorX, cursorY } = buffer;
+    const lines: string[] = [];
+    const inverse: number[] = [];
+    for (let row = 0; row < this.terminal.rows; row++) {
+      const line = buffer.getLine(buffer.baseY + row);
+      const text = line?.translateToString(true, 0, this.terminal.cols) ?? '';
+      lines.push(text);
+      const first = text.search(/\S/);
+      if (first >= 0 && line?.getCell(first)?.isInverse()) inverse.push(row);
+    }
+    return { lines, cursorX, cursorY, inverse };
   }
 
   private serializeRows(width: number, count?: number, alternate = false): string {

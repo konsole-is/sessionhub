@@ -9,6 +9,16 @@ export type SessionState =
   | 'ended'
   | 'archived';
 
+/** A question Codex can leave open while it works. Only a ready question takes a choice. */
+export interface PendingQuestion {
+  id: string;
+  groupId: string;
+  title: string;
+  options: string[];
+  at: number;
+  status: 'ready' | 'terminal' | 'sending';
+}
+
 export interface Session {
   id: string;
   title: string;
@@ -38,6 +48,7 @@ export interface Session {
    */
   attentionOptions?: string[] | null;
   questionId?: string;
+  pendingQuestions?: PendingQuestion[];
   /**
    * When the wait of a `waiting` session started, as milliseconds since the epoch. Null in
    * every other state. An older daemon leaves it out.
@@ -812,7 +823,8 @@ export interface SessionAlert {
   };
   /** The tab of the session that shows what the alert is about, when it is not the overview. */
   tab?: 'reviews' | 'changes';
-  /** The agent asks for something. The alert is over once the session no longer needs the owner. */
+  /** For a group of questions the alert lasts until that group clears. */
+  questionGroupId?: string;
   prompt?: true;
   /** What the owner must do about the pull request. The alert is over once that changes. */
   advice?: ReviewAdvice['outcome'];

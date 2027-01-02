@@ -14,9 +14,9 @@ status: foundational-wave
 
 ## PRs / worktrees
 
-| Issue | Branch | Worktree path | PR | Status |
-| --- | --- | --- | --- | --- |
-| #727 | feat/codex-pending-questions | ../sessionhub-711ce8bf | main | in-progress |
+| Issue | Branch                       | Worktree path          | PR   | Status      |
+| ----- | ---------------------------- | ---------------------- | ---- | ----------- |
+| #727  | feat/codex-pending-questions | ../sessionhub-711ce8bf | main | in-progress |
 
 ## Contracts
 

@@ -13,7 +13,7 @@ const startTimeout = 2 * codexHookTimeout + 5_000;
 const stopTimeout = codexHookTimeout + 5_000;
 const timeout = startTimeout + stopTimeout + 20_000;
 
-it('runs installed Codex hooks and applies an MCP question at Stop', { timeout }, async () => {
+it('shows Codex questions during work and MCP questions at Stop', { timeout }, async () => {
   const daemon = await startTestDaemon();
   const { client, home } = daemon;
   try {
@@ -66,6 +66,25 @@ it('runs installed Codex hooks and applies an MCP question at Stop', { timeout }
     await waitForState('working');
     expect(await output()).toContain('Model received: test-model');
     expect((await session()).agentSessionId).toBe('thread');
+    const alerts: string[] = [];
+    client.on('session.alert', (alert) => {
+      if (alert.sessionId === sessionId && alert.questionGroupId)
+        alerts.push(alert.questionGroupId);
+    });
+    await client.request('terminals.write', { terminalId, data: 'ask\r' });
+    await waitFor(() => alerts.length > 0, 'Codex did not notify the owner');
+    const working = await session();
+    expect(working.state).toBe('working');
+    expect(working.pendingQuestions).toMatchObject([
+      { title: 'Where?', options: ['Here', 'There'], groupId: alerts[0] },
+    ]);
+    await client.request('terminals.write', { terminalId, data: 'there\r' });
+    await waitFor(
+      async () => !(await session()).pendingQuestions,
+      'Codex did not clear the question',
+    );
+    expect(alerts).toHaveLength(1);
+    expect((await session()).state).toBe('working');
     const { mcp_servers } = parse(readFileSync(join(configDir, 'config.toml'), 'utf8')) as {
       mcp_servers: {
         sessionhub: { command: string; args: string[]; env?: Record<string, string> };

@@ -1,0 +1,217 @@
+import { appendFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, it, expect, vi } from 'vitest';
+import type { SessionAlert } from '@sessionhub/protocol';
+import { manyGitCommands, waitTimeout } from '../../../test/timeouts.ts';
+import { client, daemon, home, hookEvent, startSession, useDaemon } from './daemon-suite.ts';
+
+const question = { title: 'Pick one', options: ['A', 'B'] };
+const collapsed = {
+  lines: [
+    '• Queued follow-up inputs',
+    '  ? 1 question',
+    '    shift+← to answer',
+    '',
+    '──────────',
+    '› Ask anything',
+    '──────────',
+  ],
+  cursorX: 2,
+  cursorY: 5,
+  inverse: [],
+};
+const menu = {
+  lines: [
+    '• Queued follow-up inputs',
+    '',
+    '  Pick one',
+    '',
+    '  › 1. A',
+    '    2. B',
+    '    3. Other',
+    '',
+    '  enter submit   ^] skip   shift+→ main prompt',
+  ],
+  inverse: [4],
+  cursorX: 46,
+  cursorY: 8,
+};
+
+async function setup() {
+  const {
+    session: { id },
+    terminal,
+  } = await startSession();
+  const file = join(home, 'rollout.jsonl');
+  writeFileSync(file, '');
+  daemon.store.updateSession(id, { agent: 'codex', usesCodex: true, agentSessionId: 'thread' });
+  const send = (event: string) =>
+    client.request(
+      'hooks.event',
+      hookEvent(
+        event,
+        { session_id: 'thread', transcript_path: file, turn_id: 't' },
+        { agent: 'codex', sessionEnv: id },
+      ),
+    );
+  await send('UserPromptSubmit');
+  const alerts: SessionAlert[] = [];
+  client.on('session.alert', (alert) => alerts.push(alert));
+  const append = (item: unknown) =>
+    appendFileSync(
+      file,
+      JSON.stringify({
+        type: 'event_msg',
+        timestamp: new Date().toISOString(),
+        payload: { type: 'item_completed', thread_id: 'thread', turn_id: 't', item },
+      }) + '\n',
+    );
+  const ask = (call = 'a') =>
+    append({ type: 'AgentMessage', id: call, delivery: 'async', questions: [question] });
+  const reply = () =>
+    append({
+      type: 'UserMessage',
+      content: [
+        {
+          type: 'text',
+          text:
+            '<send_user_message_question_reply>\n' +
+            JSON.stringify([
+              { questionItemId: JSON.stringify(['request_user_input_async', 'a', 0]), answer: 'B' },
+            ]) +
+            '\n</send_user_message_question_reply>',
+        },
+      ],
+    });
+  const shown = () => daemon.overview(id).session;
+  const choose = (questionId: string) =>
+    client.request('sessions.choose', { sessionId: id, questionId, option: 1 });
+  return { id, terminal, send, ask, reply, alerts, shown, choose };
+}
+
+describe('pending Codex questions', manyGitCommands, () => {
+  useDaemon();
+
+  it('alerts once per group during work and retires only answered or interrupted questions', async () => {
+    const { ask, reply, send, shown, alerts } = await setup();
+    ask();
+    ask();
+    ask('b');
+    await vi.waitFor(() => expect(alerts).toHaveLength(2), waitTimeout);
+    const [a, b] = shown().pendingQuestions!;
+    expect(shown().state).toBe('working');
+    expect(alerts.map((x) => x.questionGroupId)).toEqual([a!.groupId, b!.groupId]);
+    expect((await client.request('sessions.list', {}))[0]?.pendingQuestions).toEqual([a, b]);
+    await send('PostToolUse');
+    reply();
+    await vi.waitFor(() => expect(shown().pendingQuestions).toEqual([b]), waitTimeout);
+    await send('Interrupt');
+    expect(shown().pendingQuestions).toBeUndefined();
+    expect(alerts).toHaveLength(2);
+  });
+
+  it.each(['owner', 'reply', 'ambiguous', 'permission', 'changed', 'confirmed'])(
+    'rechecks the expanded queue when interrupted by %s',
+    async (action) => {
+      const { terminal, id, ask, reply, shown, choose } = await setup();
+      vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(collapsed);
+      const write = vi.spyOn(daemon.host, 'write').mockImplementation((_, data) => {
+        if (data !== '\x1b[1;2D') return;
+        screen.mockReturnValue(menu);
+        if (action === 'owner') daemon.sessions.ownerTypes(terminal.id, '1');
+        if (action === 'reply') reply();
+        if (action === 'ambiguous') ask('b');
+        if (action === 'permission')
+          daemon.store.updateSession(id, {
+            state: 'needs_you',
+            attentionKind: 'permission',
+            attention: 'Allow?',
+          });
+        if (action === 'changed')
+          screen.mockReturnValue({
+            ...menu,
+            lines: menu.lines.map((line) => line.replace('Pick one', 'Different')),
+          });
+      });
+      ask();
+      daemon.sessions.codexPrompts.poll();
+      const q = shown().pendingQuestions![0]!;
+      expect(await choose(q.id)).toBe(action === 'confirmed');
+      expect(write.mock.calls.map(([, input]) => input)).toEqual([
+        '\x1b[1;2D',
+        ...(action === 'confirmed' ? ['2'] : action === 'owner' ? ['1'] : []),
+      ]);
+    },
+  );
+
+  it('retires a question skipped locally without a transcript reply', async () => {
+    const { terminal, ask, shown, choose } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const q = shown().pendingQuestions![0]!;
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+    expect(await choose(q.id)).toBe(false);
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '\x1d');
+  });
+
+  it('refuses a click after the owner already selected in the terminal', async () => {
+    const { terminal, ask, shown, choose } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const q = shown().pendingQuestions![0]!;
+    daemon.sessions.ownerTypes(terminal.id, '1');
+    expect(await choose(q.id)).toBe(false);
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '1');
+  });
+
+  it('keeps a second question answerable after a terminal choice', async () => {
+    const { terminal, ask, reply, shown } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '1');
+    reply();
+    ask('b');
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions?.[0]?.status).toBe('ready');
+  });
+
+  it('sends one digit only to the matching live menu and waits for confirmation', async () => {
+    const { terminal, ask, shown, choose, reply } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    await vi.waitFor(
+      () => expect(shown().pendingQuestions?.[0]?.status).toBe('ready'),
+      waitTimeout,
+    );
+    const { id } = shown().pendingQuestions![0]!;
+    screen.mockReturnValue(null);
+    expect(await choose(id)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    screen.mockReturnValue(menu);
+    await vi.waitFor(
+      () => expect(shown().pendingQuestions?.[0]?.status).toBe('ready'),
+      waitTimeout,
+    );
+    expect(await choose(id)).toBe(true);
+    expect(await choose(id)).toBe(false);
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '2');
+    expect(shown().pendingQuestions?.[0]?.status).toBe('sending');
+    reply();
+    await vi.waitFor(() => expect(shown().pendingQuestions).toBeUndefined(), waitTimeout);
+    expect(await choose(id)).toBe(false);
+  });
+});

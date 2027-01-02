@@ -1,0 +1,256 @@
+import { randomUUID } from 'node:crypto';
+import { setTimeout as pause } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
+import type { HookEventParams, PendingQuestion, Session, SessionAlert } from '@sessionhub/protocol';
+import type { TerminalHost } from '../pty/terminal-host.ts';
+import { codexMenu } from './codex-menu.ts';
+import { CodexQuestions } from './codex-questions.ts';
+
+interface Run {
+  terminal: string;
+  generation: number;
+  thread: string;
+  file: string;
+  prefix: string;
+  reader: CodexQuestions;
+  questions: PendingQuestion[];
+  sent: Set<string>;
+  skipped: Set<string>;
+  opening: boolean;
+  input: number;
+}
+
+interface Options {
+  host: TerminalHost;
+  session(id: string): Session | null;
+  available(id: string, terminal: string): boolean;
+  changed(id: string): void;
+  alert(alert: SessionAlert): void;
+}
+
+/** Questions belong to the live Codex terminal, independently of whether a turn has stopped. */
+export class CodexPrompts {
+  private readonly runs = new Map<string, Run>();
+  private readonly options: Options;
+
+  constructor(options: Options) {
+    this.options = options;
+  }
+
+  track(session: Session, terminal: string, event: HookEventParams) {
+    const { id, agentSessionId: thread, transcriptPath: file } = session;
+    const generation = this.options.host.generationOf(terminal);
+    if (
+      !thread ||
+      !file ||
+      !generation ||
+      session.state === 'ended' ||
+      session.state === 'archived'
+    ) {
+      this.runs.delete(id);
+      return;
+    }
+    let run = this.runs.get(id);
+    if (
+      !run ||
+      run.terminal !== terminal ||
+      run.thread !== thread ||
+      run.generation !== generation ||
+      run.file !== file ||
+      (event.event === 'SessionStart' && event.payload.source !== 'compact')
+    ) {
+      run = {
+        terminal,
+        generation,
+        thread,
+        file,
+        prefix: 'codex:' + randomUUID() + ':',
+        reader: new CodexQuestions(file, thread, event.at),
+        questions: [],
+        sent: new Set(),
+        skipped: new Set(),
+        opening: false,
+        input: 0,
+      };
+      this.runs.set(id, run);
+    }
+    if (event.event === 'Interrupt') {
+      const turn = event.payload.turn_id;
+      run.reader.read();
+      run.reader.interrupt(typeof turn === 'string' ? turn : undefined);
+      run.input++;
+      this.update(session, run);
+    }
+  }
+
+  private current(session: Session, run: Run) {
+    return (
+      session.state !== 'archived' &&
+      session.state !== 'ended' &&
+      !session.needsReopen &&
+      session.agentSessionId === run.thread &&
+      session.transcriptPath === run.file &&
+      this.options.host.generationOf(run.terminal) === run.generation
+    );
+  }
+
+  pending(session: Session) {
+    const run = this.runs.get(session.id);
+    return run?.questions.length && this.current(session, run) ? run.questions : undefined;
+  }
+
+  poll() {
+    for (const [id, run] of this.runs) {
+      const session = this.options.session(id);
+      if (!session || !this.current(session, run)) {
+        this.runs.delete(id);
+        if (session && run.questions.length) this.options.changed(id);
+        continue;
+      }
+      run.reader.read();
+      this.update(session, run);
+    }
+  }
+
+  private menu(run: Run) {
+    return codexMenu(this.options.host.liveScreen(run.terminal), run.questions);
+  }
+
+  private update(session: Session, run: Run) {
+    const previous = run.questions;
+    const pending = run.reader.pending;
+    if (!previous.length && !pending.length) return;
+    const known = new Set(previous.map((q) => q.groupId));
+    const questions: PendingQuestion[] = [];
+    for (const q of pending) {
+      const id = run.prefix + q.id;
+      if (run.skipped.has(id) || (!run.reader.caughtUp && !previous.some((p) => p.id === id)))
+        continue;
+      questions.push({
+        id,
+        groupId: run.prefix + q.groupId,
+        title: q.title,
+        options: q.options,
+        at: q.at,
+        status: run.sent.has(id) ? 'sending' : 'terminal',
+      });
+    }
+    run.questions = questions;
+    if (
+      run.reader.caughtUp &&
+      questions.length &&
+      this.options.available(session.id, run.terminal)
+    ) {
+      const menu = this.menu(run);
+      const q = menu && questions[menu.index];
+      if (q && q.options.length && q.options.length <= 9 && !run.sent.has(q.id)) q.status = 'ready';
+    }
+    if (isDeepStrictEqual(previous, questions)) return;
+    this.options.changed(session.id);
+    for (const q of questions) {
+      if (known.has(q.groupId)) continue;
+      known.add(q.groupId);
+      this.options.alert({
+        sessionId: session.id,
+        title: session.title + ' has a question',
+        body: q.title.slice(0, 160),
+        prompt: true,
+        questionGroupId: q.groupId,
+      });
+    }
+  }
+
+  blocksInput(id: string) {
+    const run = this.runs.get(id);
+    if (!run?.questions.length) return false;
+    const screen = this.options.host.liveScreen(run.terminal);
+    return (
+      run.opening ||
+      !screen ||
+      screen.lines.some((line) => line.trim() === '• Queued follow-up inputs')
+    );
+  }
+
+  /** True when the owner typed into the question menu rather than the main input box. */
+  ownerInput(id: string, data: string): boolean {
+    const run = this.runs.get(id);
+    if (!run?.questions.length) return false;
+    run.input++;
+    const menu = this.menu(run);
+    if (!menu || menu.selected === null) return false;
+    const q = run.questions[menu.index]!;
+    // Skip removes a question locally. Codex writes no reply to the transcript.
+    if (data === '\x1d') run.skipped.add(q.id);
+    else if (data === '\r' || (/^[1-9]$/.test(data) && Number(data) <= q.options.length))
+      run.sent.add(q.id);
+    const session = this.options.session(id);
+    if (session) this.update(session, run);
+    return true;
+  }
+
+  /** True means a digit went to the menu. Only the matching transcript reply confirms it. */
+  async choose(id: string, questionId: string, option: number) {
+    const run = this.runs.get(id);
+    const question = run?.questions.find((q) => q.id === questionId);
+    if (
+      !run ||
+      run.opening ||
+      !question ||
+      question.status !== 'ready' ||
+      !Number.isInteger(option) ||
+      !question.options[option]
+    )
+      return false;
+    const { terminal, input } = run;
+    const { host } = this.options;
+    const group = host.foregroundGroup(terminal, true);
+    run.opening = true;
+    try {
+      let opened = false;
+      for (let attempt = 0; attempt < 24; attempt++) {
+        if (attempt) await pause(25);
+        await host.refreshForeground();
+        const session = this.options.session(id);
+        if (
+          !session ||
+          this.runs.get(id) !== run ||
+          run.input !== input ||
+          !this.current(session, run) ||
+          !this.options.available(id, terminal)
+        )
+          return false;
+        run.reader.read();
+        const pending = run.reader.pending.filter((q) => !run.skipped.has(run.prefix + q.id));
+        if (
+          !run.reader.caughtUp ||
+          run.sent.has(questionId) ||
+          pending.length !== run.questions.length ||
+          pending.some((q, i) => run.prefix + q.id !== run.questions[i]?.id) ||
+          host.foregroundGroup(terminal, true) !== group
+        )
+          return false;
+        const menu = this.menu(run);
+        if (!menu) {
+          if (opened) continue;
+          return false;
+        }
+        if (run.questions[menu.index]?.id !== questionId) return false;
+        if (menu.selected === null) {
+          if (!opened) host.write(terminal, '\x1b[1;2D');
+          opened = true;
+          continue;
+        }
+        // Codex submits on the number itself. An Enter would reach the next prompt.
+        run.sent.add(questionId);
+        host.write(terminal, String(option + 1));
+        return true;
+      }
+      return false;
+    } finally {
+      run.opening = false;
+      const session = this.options.session(id);
+      if (session && this.runs.get(id) === run && this.current(session, run))
+        this.update(session, run);
+    }
+  }
+}

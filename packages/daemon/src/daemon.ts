@@ -264,6 +264,10 @@ export class Daemon {
     const gitHooksDir = join(this.paths.stateDir, 'git-hooks');
     installGitHooks(gitHooksDir);
     this.sessions = new SessionService({
+      alertQuestion: (alert) => {
+        if (this.config.reviews.notifications.enabled)
+          this.server.broadcast('session.alert', alert);
+      },
       codexReconnected: (id, threadId) => this.turns.restoreDependencyWait(id, threadId),
       confirmComment: (id, pending) => this.threads.confirmComment(id, pending),
       geminiCommentAccepted: (id) => this.recoverReplies(id),
@@ -597,7 +601,10 @@ export class Daemon {
       START_CHECK_MS,
     );
     this.startTimer.unref();
-    this.answerTimer = setInterval(() => this.claude.checkAnsweredPermissions(), ANSWER_CHECK_MS);
+    this.answerTimer = setInterval(() => {
+      this.claude.checkAnsweredPermissions();
+      this.sessions.codexPrompts.poll();
+    }, ANSWER_CHECK_MS);
     this.answerTimer.unref();
     this.projects.start();
     this.autopilot.start();
@@ -1125,6 +1132,16 @@ export class Daemon {
         this.handledHooks.delete(this.handledHooks.values().next().value!);
     }
     const session = this.claude.handle(event, spooled, recovering);
+    if (
+      session &&
+      !session.outside &&
+      event.agent === 'codex' &&
+      !recovering &&
+      (!spooled || event.at >= this.startedAt)
+    ) {
+      const terminal = this.sessions.agentTerminal(session.id);
+      if (terminal) this.sessions.codexPrompts.track(session, terminal.id, event);
+    }
     if (session && !session.outside) {
       if (
         event.event === 'Notification' &&

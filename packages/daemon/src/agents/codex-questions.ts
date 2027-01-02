@@ -35,6 +35,7 @@ export class CodexQuestions {
   private readonly seen = new Set<string>();
   private readonly interrupted = new Set<string>();
   private source?: string;
+  private modified?: bigint;
   private size = 0;
   private searchEnd?: number;
   private offset = 0;
@@ -59,12 +60,24 @@ export class CodexQuestions {
 
   /** Reads a bounded part of the transcript. Call again to follow appends or retry a failed read. */
   read(): void {
+    const wasCurrent = this.current;
     this.current = false;
     try {
       const stat = statSync(this.file, { bigint: true });
       if (!stat.isFile()) return;
       const source = `${stat.dev}/${stat.ino}`;
       const size = Number(stat.size);
+      if (
+        wasCurrent &&
+        !this.open.size &&
+        this.source === source &&
+        size === this.size &&
+        this.modified === stat.mtimeNs
+      ) {
+        this.current = true;
+        return;
+      }
+      this.modified = stat.mtimeNs;
       if (source !== this.source || size < this.size) this.restart(size);
       this.source = source;
       this.size = size;

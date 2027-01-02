@@ -1,0 +1,69 @@
+import type { LiveScreen } from '../pty/scrollback.ts';
+
+type Question = { title: string; options: string[] };
+
+const compact = (value: string) => value.trim().replace(/\s+/g, ' ');
+
+/** A null selection means the owner can open the queue, but cannot select a number yet. */
+export function codexMenu(
+  screen: LiveScreen | null,
+  questions: readonly Question[],
+): { index: number; selected: number | null } | null {
+  if (!screen || !questions.length) return null;
+  const { lines, cursorX, cursorY, inverse } = screen;
+  const queue = lines.findLastIndex((line) => line.trim() === '• Queued follow-up inputs');
+  if (queue < 0) return null;
+  const count = lines[queue + 1]?.trim().match(/^\? (\d+) questions?$/);
+  if (count) {
+    if (
+      Number(count[1]) !== questions.length ||
+      questions.slice(1).some((q) => compact(q.title) === compact(questions[0]!.title)) ||
+      lines[queue + 2]?.trim() !== 'shift+← to answer' ||
+      cursorX !== 2 ||
+      cursorY !== queue + 5 ||
+      !lines[cursorY]?.startsWith('› ') ||
+      !/^─+$/.test(lines[cursorY - 1] ?? '') ||
+      !/^─+$/.test(lines[cursorY + 1] ?? '')
+    )
+      return null;
+    return { index: 0, selected: null };
+  }
+
+  const footer = lines.findLastIndex((line) => !!line.trim());
+  if (
+    !/^enter submit \^\] skip shift\+→ main prompt( shift\+← next question)?$/.test(
+      compact(lines[footer]!),
+    )
+  )
+    return null;
+  const title: string[] = [];
+  const labels: string[] = [];
+  let selected = -1;
+  for (let row = queue + 1; row < footer; row++) {
+    const text = lines[row]!;
+    if (!text.trim()) continue;
+    const choice = /^  (› |  )(\d+)\. (.+)$/.exec(text);
+    if (choice) {
+      if (Number(choice[2]) !== labels.length + 1) return null;
+      if (choice[1] === '› ') {
+        if (selected !== -1 || !inverse.includes(row)) return null;
+        selected = labels.length;
+      }
+      labels.push(choice[3]!);
+    } else if (labels.length) {
+      if (!text.startsWith('       ')) return null;
+      labels[labels.length - 1] += ' ' + text.trim();
+    } else if (title.length || !/^\d+ of \d+$/.test(text.trim())) title.push(text);
+  }
+  if (labels.pop() !== 'Other' || selected < 0 || selected >= labels.length) return null;
+  const name = compact(title.join(' '));
+  const index = questions.findIndex((q) => compact(q.title) === name);
+  if (index < 0 || questions.findLastIndex((q) => compact(q.title) === name) !== index) return null;
+  const { options } = questions[index]!;
+  if (
+    options.length !== labels.length ||
+    !options.every((option, i) => compact(option) === compact(labels[i]!))
+  )
+    return null;
+  return { index, selected };
+}

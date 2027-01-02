@@ -17,6 +17,7 @@ import type {
   CreatedWorktree,
   CreateSessionParams,
   HookEventParams,
+  SessionAlert,
   RestartStatus,
   ServerRestart,
   Session,
@@ -124,6 +125,7 @@ import {
   type McpLaunch,
 } from '../agents/mcp-launch.ts';
 import { CodexInbox } from '../agents/codex-inbox.ts';
+import { CodexPrompts } from '../agents/codex-prompts.ts';
 import { codexLaunchArgs } from '../agents/codex-launch.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
@@ -146,6 +148,7 @@ import type { IgnoredFileSelection } from '../worktrees/copy-ignored-files.ts';
 import { isWithin, realPath, realPathOrSame } from '../fs/folders.ts';
 
 export interface SessionServiceOptions {
+  alertQuestion?: (alert: SessionAlert) => void;
   codexReconnected?: (sessionId: string, threadId: string) => void;
   confirmComment?: (id: number, pending: PendingComment) => void;
   geminiCommentAccepted?: (sessionId: string) => void;
@@ -771,6 +774,7 @@ export class SessionService {
   private readonly deferredReopens = new Map<string, SavedProjectPrompt>();
   private readonly continuations = new Map<string, Continuation>();
   private readonly codexReconnected: SessionServiceOptions['codexReconnected'];
+  readonly codexPrompts: CodexPrompts;
   readonly gemini: GeminiAdapter;
   readonly geminiMessages: GeminiQueue;
   readonly projectWakes: SessionServiceOptions['projectWakes'];
@@ -878,6 +882,38 @@ export class SessionService {
     this.store = options.store;
     this.host = options.host;
     this.notifier = options.notifier;
+    this.codexPrompts = new CodexPrompts({
+      host: this.host,
+      session: (id) => (this.stopping ? null : this.store.getSession(id)),
+      available: (id, terminal) => {
+        const session = this.store.getSession(id);
+        if (
+          !session ||
+          this.stopping ||
+          this.closing.has(id) ||
+          !takesInput(session, 'now') ||
+          this.typing.has(terminal) ||
+          this.drafts.has(terminal) ||
+          this.heldKeys.has(terminal) ||
+          this.agentTerminal(id)?.id !== terminal ||
+          !this.agentRunning(id)
+        )
+          return false;
+        const launch = this.launches.get(terminal);
+        if (launch?.stateFile) return readShellJob(launch.stateFile) === 'agent';
+        const group = this.host.foregroundGroup(terminal, true);
+        return (
+          group !== null &&
+          (launch?.group === undefined || launch.group === group) &&
+          programName(this.host.foreground(terminal) ?? '') === 'codex'
+        );
+      },
+      changed: (id) => {
+        this.notifier.changed('sessions', id);
+        this.statusChanged(id);
+      },
+      alert: (alert) => options.alertQuestion?.(alert),
+    });
     this.gemini = new GeminiAdapter(this.store, this, this.notifier);
     this.notifier.on('changed', ({ topic }) => {
       if (topic === 'sessions') for (const wake of this.wakes) wake();
@@ -1007,6 +1043,8 @@ export class SessionService {
    */
   asShown<T extends Session>(sessions: T[]): T[] {
     return sessions.map((session) => {
+      const pendingQuestions = this.codexPrompts.pending(session);
+      if (pendingQuestions) session = { ...session, pendingQuestions };
       if (session.attentionKind === 'question' && this.gemini.ownsSession(session.id))
         return { ...session, questionId: this.geminiMessages.questionId(session.id) };
       const start = this.unreported.get(session.id);
@@ -3640,7 +3678,9 @@ export class SessionService {
   }
 
   private writeOwnerInput(terminalId: string, data: string, session: SessionRecord | null) {
+    const menu = session && this.codexPrompts.ownerInput(session.id, data);
     this.host.write(terminalId, data);
+    if (menu) return;
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
       if (this.drafts.typed(terminalId, data)) this.ownerSubmitted(terminalId);
@@ -3745,7 +3785,10 @@ export class SessionService {
   /** True while a dialog of the agent takes each key as its answer. */
   private dialogOpen(sessionId: string): boolean {
     const session = this.store.getSession(sessionId);
-    return session?.state === 'needs_you' && !takesInput(session, 'now');
+    return (
+      this.codexPrompts.blocksInput(sessionId) ||
+      (session?.state === 'needs_you' && !takesInput(session, 'now'))
+    );
   }
 
   /** Waits for a session change or cancellation. */
@@ -4443,7 +4486,10 @@ export class SessionService {
       return launch?.clientChanged || this.store.value(geminiKey(sessionId)) === 'active';
     };
     const blocked = () =>
-      (prompt && !prompt.current()) || changed() || (native && this.gemini.blocksInput(id));
+      (prompt && !prompt.current()) ||
+      changed() ||
+      this.codexPrompts.blocksInput(sessionId) ||
+      (native && this.gemini.blocksInput(id));
     if (blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = !native && this.launches.has(id);
@@ -4596,10 +4642,12 @@ export class SessionService {
   }
 
   /**
-   * Pass the displayed Gemini question ID. A second answer is refused.
-   * True means Gemini queued the answer or another agent received Enter.
+   * Pass the displayed question ID when present. True means the input was sent or queued.
+   * The question can stay visible while the agent confirms delivery.
    */
   async chooseOption(sessionId: string, option: number, questionId?: string): Promise<boolean> {
+    if (typeof questionId === 'string' && questionId.startsWith('codex:'))
+      return this.codexPrompts.choose(sessionId, questionId, option);
     const terminalId = this.agentTerminal(sessionId)?.id;
     if (!terminalId || (this.gemini.has(terminalId) && !questionId)) return false;
     const session = this.get(sessionId);
