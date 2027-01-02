@@ -2348,6 +2348,50 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['reply', 'edit', 'post-closure reply'])(
+    'checks delayed inline feedback against the time of closure (%s)',
+    async (kind) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const question = asked();
+      const original = comment('reply', world.author, 'Fixed.');
+      const approval = world.ownReview(
+        'R_2',
+        'APPROVED',
+        repo.head,
+        comment('ok', 'owner').createdAt,
+      );
+      const reviews = { nodes: [...world.ownReviews(), approval] };
+      const initial = thread('T_1', kind === 'edit' ? [question, original] : [question]);
+      await poll([initial], { reviews });
+      const response = comment('reply', world.author, 'Can you check this again?');
+      const reply =
+        kind === 'edit'
+          ? { ...original, body: response.body, lastEditedAt: response.createdAt }
+          : response;
+      const closedAt = kind === 'post-closure reply' ? approval.submittedAt : response.createdAt;
+      const closed = { state: 'CLOSED', reviews, closedAt };
+      await poll([initial], closed);
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('done');
+      world.answer([thread('T_1', [question, reply])], closed);
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      const expected = kind === 'post-closure reply' ? 'done' : 'waiting';
+      expect(step().state).toBe(expected);
+      world.answer([thread('T_1', [question])], closed);
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(step().state).toBe(expected);
+    },
+  );
+
   it.each(['delete reply', 'settle locally'])(
     'keeps the blocking inline concern at closure despite a later action (%s)',
     async (action) => {

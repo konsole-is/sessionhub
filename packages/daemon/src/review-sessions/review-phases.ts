@@ -15,6 +15,7 @@ import { concernsOf, concernThreads } from './concerns.ts';
 import {
   allWideBefore,
   approvalCounts,
+  commentKey,
   discussionAtClosure,
   editsAtClosure,
   isFollowed,
@@ -356,6 +357,21 @@ export function feedbackAtClosure(
   if (latest && saved?.concerns?.approvalId !== latest.id) {
     const blocking = blockingConcerns(discussion).map(({ id }) => id);
     saved = { at, originals: {}, ...saved, concerns: { approvalId: latest.id, blocking } };
+  } else if (latest && saved?.concerns && current.hostThreads !== next.hostThreads) {
+    const before = discussionAtClosure(current);
+    const known = new Set(before.hostThreads.flatMap(published).map(commentKey));
+    const delayed = new Set<string>();
+    for (const thread of discussion.hostThreads) {
+      if (published(thread).some((entry) => !entry.author.bot && !known.has(commentKey(entry))))
+        delayed.add(thread.id);
+    }
+    if (!delayed.size) return saved;
+    const blocking = new Set(saved.concerns.blocking);
+    for (const { id, kind } of blockingConcerns(discussion)) {
+      if (kind === 'thread' && delayed.has(id)) blocking.add(id);
+    }
+    if (blocking.size !== saved.concerns.blocking.length)
+      saved = { ...saved, concerns: { approvalId: latest.id, blocking: [...blocking] } };
   }
   return saved;
 }
