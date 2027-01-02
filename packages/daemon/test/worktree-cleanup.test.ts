@@ -275,7 +275,8 @@ describe('worktrees of archived sessions', () => {
 
     it('allows the Windows open-folder check to change the directory timestamp', async () => {
       const { id, path } = await pullRequestWorktree();
-      let stamp = 100;
+      // On macOS, backdating can also change the creation time used to identify the folder.
+      let stamp = Math.ceil(Date.now() / 1000) + 1;
       const probe = vi.spyOn(folderUse, 'isHeldOpen').mockImplementation((folder) => {
         utimesSync(folder, stamp, stamp);
         stamp++;
