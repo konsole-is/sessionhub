@@ -3575,7 +3575,8 @@ export class SessionService {
     const session = terminal?.kind === 'agent' ? this.store.getSession(terminal.sessionId) : null;
     const held = this.heldKeys.get(terminalId);
     if (held && !(session && this.dialogOpen(session.id, 'owner'))) {
-      held.push(data);
+      if (session) this.codexPrompts.holdInput(session.id, held, data);
+      else held.push(data);
       return;
     }
     const launch = this.launches.get(terminalId);
@@ -3713,6 +3714,7 @@ export class SessionService {
     while (this.heldKeys.get(terminalId)?.length) {
       // A fork can close its dialog without sending a session change to wake us.
       if (!(await canWrite()) || changed() || this.gemini.blocksInput(terminalId)) break;
+      this.codexPrompts.sendHeldControls(sessionId, this.heldKeys.get(terminalId));
       if (this.dialogOpen(sessionId)) {
         await this.nextChange();
         continue;
@@ -4554,6 +4556,7 @@ export class SessionService {
           if (this.launches.has(id)) this.drafts.typed(id, input);
           return false;
         }
+        this.codexPrompts.sendHeldControls(sessionId, this.heldKeys.get(id));
         // No wait can come between this look and the Enter, which would answer a dialog.
         if (!ready || !this.dialogOpen(sessionId)) break;
         if (signal?.aborted) cancelled?.resolve(false);
@@ -4593,6 +4596,7 @@ export class SessionService {
       try {
         await this.releaseKeys(sessionId, id, canWrite, changed);
       } finally {
+        this.codexPrompts.clearHeldInput(sessionId, this.heldKeys.get(id));
         this.heldKeys.delete(id);
         if (ready && launch) delete launch.message;
       }

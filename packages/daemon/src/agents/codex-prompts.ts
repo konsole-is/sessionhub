@@ -27,6 +27,7 @@ interface Run {
   closedAtOutput?: number;
   opening: boolean;
   waitingForPrompt?: boolean;
+  heldInput?: { held: string[]; controls: string; pasting: boolean };
   navigating?: boolean;
   ownerQuestion?: string;
   selection?: { id: string | number; index: number; movedAtOutput?: number };
@@ -42,6 +43,10 @@ interface Options {
   changed(id: string): void;
   alert(alert: SessionAlert): void;
 }
+
+const SKIP = '\x1d';
+const NEXT = '\x1b[1;2D';
+const FOLD = '\x1b[1;2C';
 
 function visibleChoices(screen: LiveScreen | null) {
   if (!screen) return;
@@ -108,6 +113,7 @@ export class CodexPrompts {
       else delete run.activeTurn;
     }
     if (event.event === 'Interrupt') {
+      if (run.heldInput) run.heldInput.controls = '';
       run.deferred = [];
       for (const key of run.editing.keys()) if (typeof key === 'number') run.editing.delete(key);
       delete run.nextPosition;
@@ -157,7 +163,10 @@ export class CodexPrompts {
       const { session, run } = active;
       this.read(run);
       this.update(session, run);
-      if (run.waitingForPrompt && !this.blocksInput(id)) {
+      if (
+        run.waitingForPrompt &&
+        (!this.blocksInput(id) || (run.heldInput?.controls && this.menuVisible(run)))
+      ) {
         delete run.waitingForPrompt;
         this.options.changed(id);
       }
@@ -300,11 +309,56 @@ export class CodexPrompts {
     return !!run && this.options.host.liveScreen(run.terminal) === 'redrawing';
   }
 
+  private menuVisible(run: Run) {
+    const screen = this.options.host.liveScreen(run.terminal);
+    const focus = screen !== 'redrawing' && codexFocus(screen);
+    return !!focus && typeof focus === 'object';
+  }
+
+  holdInput(id: string, held: string[], data: string) {
+    const run = this.active(id)?.run;
+    if (!run || (!data.includes(SKIP) && !data.includes('\x1b'))) {
+      held.push(data);
+      return;
+    }
+    if (run.heldInput?.held !== held) run.heldInput = { held, controls: '', pasting: false };
+    const input = run.heldInput;
+    const pending =
+      input.controls ||
+      this.options.host.liveScreen(run.terminal) === 'redrawing' ||
+      (input.pasting && this.menuVisible(run));
+    let draft = '';
+    for (const { key, paste, pasting } of terminalKeys(data, input.pasting)) {
+      input.pasting = pasting;
+      if (pending && !paste && (key === SKIP || key === NEXT || key === FOLD))
+        input.controls += key;
+      else draft += key;
+    }
+    held.push(draft);
+  }
+
+  sendHeldControls(id: string, held?: string[]) {
+    if (!held?.length) return;
+    const run = this.active(id)?.run;
+    const input = run?.heldInput;
+    if (!run || !input?.controls || input.held !== held || !this.menuVisible(run)) return;
+    const { controls } = input;
+    input.controls = '';
+    const { write } = this.ownerInput(id, controls, held);
+    if (write) this.options.host.write(run.terminal, write);
+  }
+
+  clearHeldInput(id: string, held?: string[]) {
+    const run = this.runs.get(id);
+    if (run && run.heldInput?.held === held) delete run.heldInput;
+  }
+
   blocksInput(id: string, source: 'owner' | 'automation' = 'automation') {
     const run = this.active(id)?.run;
     if (!run) return false;
     const screen = this.options.host.liveScreen(run.terminal);
     if (source === 'owner') {
+      if (run.heldInput?.pasting || run.heldInput?.controls) return false;
       if (run.closedAtOutput === this.options.host.outputEnd(run.terminal)) return false;
       if (run.navigating && !run.ownerQuestion) return false;
       if (screen === 'redrawing') return !!run.ownerQuestion || !!run.nextPosition;
@@ -314,6 +368,7 @@ export class CodexPrompts {
     const focus = screen === 'redrawing' ? 'unknown' : this.focus(run, screen);
     const blocked = run.opening || (focus !== 'prompt' && (!!focus || !!run.questions.length));
     if (blocked) run.waitingForPrompt = true;
+    else if (run.heldInput) run.heldInput.controls = '';
     return blocked;
   }
 
@@ -354,7 +409,7 @@ export class CodexPrompts {
       !run.nextPosition &&
       !run.pasting &&
       !held &&
-      !data.includes('\x1d') &&
+      !data.includes(SKIP) &&
       !data.includes('\x1b')
     )
       return { write: data, draft: data };
@@ -363,7 +418,7 @@ export class CodexPrompts {
     for (const { key, paste, pasting } of terminalKeys(data, run.pasting)) {
       if (!this.ownerKey(run, session, screen, displayed, key, paste)) {
         if (held) {
-          held.push(data.slice(offset));
+          this.holdInput(id, held, data.slice(offset));
           return { write: data.slice(0, offset), draft };
         }
         draft += key;
@@ -382,9 +437,9 @@ export class CodexPrompts {
     data: string,
     paste: boolean,
   ): boolean {
-    const skip = !paste && data === '\x1d';
-    const next = !paste && data === '\x1b[1;2D';
-    const fold = !paste && data === '\x1b[1;2C';
+    const skip = !paste && data === SKIP;
+    const next = !paste && data === NEXT;
+    const fold = !paste && data === FOLD;
     const output = this.options.host.outputEnd(run.terminal);
     const position =
       run.nextPosition && (!screen || run.nextPosition.output === output)
@@ -542,7 +597,7 @@ export class CodexPrompts {
           if (!opened) {
             run.ownerQuestion = questionId;
             run.navigating = true;
-            host.write(terminal, '\x1b[1;2D');
+            host.write(terminal, NEXT);
           }
           opened = true;
           continue;

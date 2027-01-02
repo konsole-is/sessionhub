@@ -1175,4 +1175,70 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(alerts.map((a) => a.body)).toEqual(['Current?']);
     expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['Current?']);
   });
+
+  it.each(['skip', 'fold'])(
+    'sends a buffered %s when the first menu appears and holds the draft through Enter',
+    async (action) => {
+      const { id, terminal, ask, shown } = await setup();
+      daemon.sessions.setInbox(id, null);
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
+      const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      const blocked = vi.spyOn(daemon.sessions.codexPrompts, 'blocksInput');
+      const key = action === 'skip' ? '\x1d' : '\x1b[1;2C';
+      const sent = daemon.sessions.deliverToAgent(id, 'queued comment', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      const inputs = () => write.mock.calls.map(([, data]) => data);
+      await vi.waitFor(() => expect(inputs()).toEqual(['queued comment']), waitTimeout);
+      screen.mockReturnValue('redrawing');
+      ask();
+      daemon.sessions.codexPrompts.poll();
+      await vi.waitFor(
+        () => expect(blocked.mock.results.some((r) => r.value === true)).toBe(true),
+        waitTimeout,
+      );
+      daemon.sessions.ownerTypes(terminal.id, '\x1b[200~draft');
+      screen.mockReturnValue(menu);
+      daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      screen.mockReturnValue('redrawing');
+      daemon.sessions.ownerTypes(terminal.id, '\x1b[201~' + key + 'private');
+      expect(inputs()).toEqual(['queued comment']);
+      screen.mockReturnValue(menu);
+      daemon.sessions.codexPrompts.poll();
+      await vi.waitFor(() => expect(inputs()).toEqual(['queued comment', key]), waitTimeout);
+      expect(shown().pendingQuestions?.length ?? 0).toBe(action === 'skip' ? 0 : 1);
+      screen.mockReturnValue(action === 'skip' ? null : collapsed);
+      daemon.sessions.codexPrompts.poll();
+      expect(await sent).toBe(true);
+      await vi.waitFor(
+        () => expect(inputs().slice(2).join('')).toBe('\r\x1b[200~draft\x1d\x1b[201~private'),
+        waitTimeout,
+      );
+    },
+  );
+
+  it('never sends a buffered skip to the main prompt after an ordinary redraw', async () => {
+    const { id, terminal } = await setup();
+    daemon.sessions.setInbox(id, null);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const sent = daemon.sessions.deliverToAgent(id, 'queued comment', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1), waitTimeout);
+    screen.mockReturnValue('redrawing');
+    daemon.sessions.ownerTypes(terminal.id, '\x1d2draft');
+    screen.mockReturnValue(null);
+    daemon.sessions.codexPrompts.poll();
+    expect(await sent).toBe(true);
+    await vi.waitFor(
+      () =>
+        expect(write.mock.calls.map(([, data]) => data)).toEqual([
+          'queued comment',
+          '\r',
+          '2draft',
+        ]),
+      waitTimeout,
+    );
+  });
 });
