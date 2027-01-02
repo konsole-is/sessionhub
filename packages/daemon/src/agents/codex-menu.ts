@@ -16,7 +16,10 @@ export function codexFocus(screen: LiveScreen | null) {
     lines[queue + 2]?.trim() === 'shift+← to answer'
   )
     return 'prompt';
-  if (!footer.includes('^] skip')) return 'unknown';
+  if (!footer.includes('^] skip'))
+    return screen.inverse.some((row) => row > queue && lines[row]?.trim().startsWith('› '))
+      ? 'unknown'
+      : null;
   const first = lines.slice(queue + 1).find((line) => !!line.trim());
   const position = first?.trim().match(/^(\d+) of (\d+)$/);
   return position

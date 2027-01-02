@@ -43,6 +43,16 @@ describe('Codex question menu', () => {
     expect(codexMenu(await screen([queue, ...choices], '\x1b[?1049l'), [question])).toBeNull();
   });
 
+  it('hides the old menu until Codex finishes a synchronized redraw', async () => {
+    const history = new Scrollback();
+    history.append('\x1b[?1049h' + [queue, '', ...choices].join('\r\n') + '\x1b[?2026h');
+    await history.latest();
+    expect(history.liveScreen()).toBeNull();
+    history.append('\x1b[?2026l');
+    await history.latest();
+    expect(codexMenu(history.liveScreen(), [question])).toEqual({ index: 0, selected: 0 });
+  });
+
   it('distinguishes a folded queue with an untouched prompt from an active menu', async () => {
     const lines = [
       queue,

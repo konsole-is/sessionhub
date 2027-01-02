@@ -598,7 +598,7 @@ class TerminalScreen {
 
   liveScreen(): LiveScreen | null {
     const buffer = this.terminal.buffer.active;
-    if (buffer.type !== 'alternate') return null;
+    if (buffer.type !== 'alternate' || this.terminal.modes.synchronizedOutputMode) return null;
     const { cursorX, cursorY } = buffer;
     const lines: string[] = [];
     const inverse: number[] = [];

@@ -18,6 +18,7 @@ interface Run {
   skipped: Set<string>;
   opening: boolean;
   navigatingFrom?: number | 'prompt';
+  ownerQuestion?: string;
   editing?: string;
   input: number;
 }
@@ -116,14 +117,6 @@ export class CodexPrompts {
 
   private focus(run: Run, screen = this.options.host.liveScreen(run.terminal)) {
     const focus = codexFocus(screen);
-    if (focus && !run.questions.length) {
-      run.reader.read();
-      if (
-        run.reader.caughtUp &&
-        !run.reader.pending.some((q) => !run.skipped.has(run.prefix + q.id))
-      )
-        return null;
-    }
     if (run.navigatingFrom !== undefined) {
       if (
         !focus ||
@@ -132,6 +125,11 @@ export class CodexPrompts {
       )
         return 'unknown';
       delete run.navigatingFrom;
+    }
+    if (focus === 'prompt' || (screen && !focus)) delete run.ownerQuestion;
+    else if (focus && focus !== 'unknown' && focus.count === run.questions.length) {
+      const question = run.questions[focus.index];
+      if (question) run.ownerQuestion = question.id;
     }
     return focus;
   }
@@ -167,15 +165,20 @@ export class CodexPrompts {
       });
     }
     run.questions = questions;
-    if (!questions.length) delete run.navigatingFrom;
-    if (
-      run.reader.caughtUp &&
-      questions.length &&
-      this.options.available(session.id, run.terminal)
-    ) {
+    if (!questions.length) {
+      delete run.navigatingFrom;
+      delete run.ownerQuestion;
+    } else if (run.reader.caughtUp) {
       const menu = this.menu(run);
       const q = menu && questions[menu.index];
-      if (q && q.options.length && q.options.length <= 9 && !run.sent.has(q.id)) q.status = 'ready';
+      if (
+        q &&
+        q.options.length &&
+        q.options.length <= 9 &&
+        !run.sent.has(q.id) &&
+        this.options.available(session.id, run.terminal)
+      )
+        q.status = 'ready';
     }
     if (isDeepStrictEqual(previous, questions)) return;
     this.options.changed(session.id);
@@ -206,7 +209,12 @@ export class CodexPrompts {
     if (!run) return false;
     run.input++;
     const screen = this.options.host.liveScreen(run.terminal);
-    const focus = this.focus(run, screen);
+    let focus = this.focus(run, screen);
+    // During redraw, only the owner's keystrokes can use the last visible question.
+    if ((!screen || focus === 'unknown') && run.ownerQuestion) {
+      const index = run.questions.findIndex((q) => q.id === run.ownerQuestion);
+      if (index >= 0) focus = { index, count: run.questions.length };
+    }
     if (data === '\x1d' && focus !== 'prompt' && (focus || !screen)) {
       const session = this.options.session(id);
       if (!session) return true;
@@ -221,7 +229,7 @@ export class CodexPrompts {
       }
       return true;
     }
-    if (!focus) return false;
+    if (!focus) return !screen && !!run.questions.length && run.opening;
     if (focus === 'unknown') return true;
     if (data === '\x1b[1;2D' || data === '\x1b[1;2C') {
       if (focus === 'prompt') {
@@ -233,12 +241,10 @@ export class CodexPrompts {
     const session = this.options.session(id);
     const q = run.questions[focus.index];
     if (!q || run.questions.length !== focus.count) return true;
-    if (data === String(q.options.length + 1) && q.options.length) run.editing = q.id;
-    else if (
-      this.menu(run) &&
-      (data === '\r' || (/^[1-9]$/.test(data) && Number(data) <= q.options.length))
-    )
-      run.sent.add(q.id);
+    if (q.options.length && (data === '\r' || /^[1-9]$/.test(data))) {
+      if (data === String(q.options.length + 1) || !this.menu(run)) run.editing = q.id;
+      else if (data === '\r' || Number(data) <= q.options.length) run.sent.add(q.id);
+    }
     if (session) this.update(session, run);
     return true;
   }
