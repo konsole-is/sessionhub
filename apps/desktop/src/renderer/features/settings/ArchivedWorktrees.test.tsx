@@ -105,3 +105,26 @@ it('shows skipped and failed removals and continues through the selection', asyn
   expect(screen.getByText(/Connection lost/)).toBeInTheDocument();
   expect(screen.getByText('Worktree changed.')).toBeInTheDocument();
 });
+
+it('stops after the current removal and keeps its result visible', async () => {
+  const user = userEvent.setup();
+  const pending = Promise.withResolvers<ArchivedWorktree>();
+  const remove = vi.fn(() => pending.promise);
+  installBridge({
+    'worktrees.archived': () => [row('one'), row('two')],
+    'worktrees.checkArchived': ({ sessionId }) => row(sessionId),
+    'worktrees.removeArchived': remove,
+  });
+  renderWithQueries(<ArchivedWorktrees />);
+  await user.click(screen.getByRole('button', { name: 'Scan archived sessions' }));
+  await user.click(await screen.findByRole('button', { name: 'Select all eligible' }));
+  await user.click(screen.getByRole('button', { name: 'Remove selected (2)' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+  expect(remove).toHaveBeenCalledWith({ selection: row('one') });
+  await user.click(screen.getByRole('button', { name: 'Stop' }));
+  pending.resolve({ ...row('one'), eligible: false, removed: true, reason: 'Removed' });
+  expect(await screen.findByText('Cleanup stopped.')).toBeInTheDocument();
+  expect(screen.getByText('Removed')).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: '/repo-two' })).toBeEnabled();
+  expect(remove).toHaveBeenCalledTimes(1);
+});
