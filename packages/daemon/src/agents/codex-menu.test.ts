@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { Scrollback } from '../pty/scrollback.ts';
-import { codexMenu } from './codex-menu.ts';
+import { codexFocus, codexMenu } from './codex-menu.ts';
 
 const question = { title: 'What should we build?', options: ['A house', 'A boat'] };
 const queue = '• Queued follow-up inputs';
@@ -24,6 +24,23 @@ async function screen(lines: string[], after = '') {
 }
 
 describe('Codex question menu', () => {
+  it('distinguishes a clipped answer field from the main prompt and quoted text', async () => {
+    const questions = [{ title: 'Which site?', options: [] }];
+    const view = await screen(['', '  Which site?', '  Type your answer', ''], '\x1b[3;3H');
+    if (!view || view === 'redrawing') throw Error('Missing terminal screen');
+    expect(codexFocus(view, questions)).toEqual({ index: 0, count: 1 });
+    expect(codexMenu(view, questions)).toBeNull();
+    const clipped = { ...view, lines: [queue, '', '  Which site?', '', '  ›'] };
+    expect(codexFocus(clipped, questions)).toEqual({ index: 0, count: 1 });
+    const prompt = {
+      ...view,
+      lines: [...view.lines, '› Ask anything'],
+      cursorY: view.lines.length,
+    };
+    expect(codexFocus(prompt, questions)).toBeNull();
+    expect(codexFocus({ ...view, lines: ['', '  Which site?', '› draft'] }, questions)).toBeNull();
+  });
+
   it('matches a wrapped title and every choice on the live screen', async () => {
     const view = await screen([queue, '', ...choices]);
     expect(codexMenu(view, [question])).toEqual({ index: 0, selected: 0 });

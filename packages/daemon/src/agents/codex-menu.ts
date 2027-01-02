@@ -12,18 +12,42 @@ export function foldedQuestionCount(lines: string[], queue = queueRow(lines)) {
   return Number(lines[queue + 1]?.trim().match(/^\? (\d+) questions?$/)?.[1] ?? 0);
 }
 
-export function menuDrawnAfter(screen: LiveScreen | 'redrawing' | null, output: number) {
+function clippedEditor(screen: LiveScreen, questions: readonly Question[], queue: number) {
+  const { lines, cursorY, cursorX } = screen;
+  const row = lines.findLastIndex((line) => !!line.trim());
+  const field = lines[row];
+  if (row <= queue || !field?.startsWith('  ')) return null;
+  const marker = queue >= 0 && field.trim() === '›';
+  if (!marker && (row !== cursorY || cursorX < 2)) return null;
+  const title = compact(lines.slice(queue + 1, row).findLast((line) => line.trim()) ?? '');
+  const matches = (q: Question) => !q.options.length && compact(q.title) === title;
+  const index = questions.findIndex(matches);
+  if (index >= 0 && questions.findLastIndex(matches) === index)
+    return { row, focus: { index, count: questions.length } };
+  if (index >= 0 || (cursorX === 2 && field.trim() === 'Type your answer'))
+    return { row, focus: 'unknown' as const };
+  return null;
+}
+
+export function menuDrawnAfter(
+  screen: LiveScreen | 'redrawing' | null,
+  output: number,
+  questions: readonly Question[] = [],
+) {
   if (!screen || screen === 'redrawing') return false;
   const { lines, printed } = screen;
   const queue = queueRow(lines);
   const fresh = (row: number) => (printed[row] ?? 0) > output;
   if (foldedQuestionCount(lines, queue)) return fresh(queue + 1);
   const footer = lines.findLastIndex((line) => line.includes('^] skip'));
-  if (queue < 0 || footer <= queue)
+  if (queue < 0 || footer <= queue) {
+    const editor = clippedEditor(screen, questions, queue);
+    if (editor) return fresh(editor.row);
     return (
       !!codexFocus(screen) &&
       screen.highlighted.some((row) => row > queue && lines[row]?.startsWith('  › ') && fresh(row))
     );
+  }
   for (let row = queue + 1; row < footer; row++) {
     if (fresh(row) && lines[row]?.trim()) return true;
   }
@@ -31,14 +55,18 @@ export function menuDrawnAfter(screen: LiveScreen | 'redrawing' | null, output: 
 }
 
 /** A clipped menu still takes keystrokes, even when it cannot identify a choice. */
-export function codexFocus(screen: LiveScreen | null) {
+export function codexFocus(screen: LiveScreen | null, questions: readonly Question[] = []) {
   if (!screen) return null;
   const { lines } = screen;
   const queue = queueRow(lines);
   const footer = lines.findLast((line) => !!line.trim()) ?? '';
+  if (foldedQuestionCount(lines, queue)) return 'prompt';
+  if (!footer.includes('^] skip')) {
+    const editor = clippedEditor(screen, questions, queue);
+    if (editor) return editor.focus;
+  }
   if (queue < 0)
     return /\^\] skip|shift\+→ (main prompt|prev question)/.test(footer) ? 'unknown' : null;
-  if (foldedQuestionCount(lines, queue)) return 'prompt';
   if (!footer.includes('^] skip'))
     return screen.highlighted.some((row) => row > queue && lines[row]?.trim().startsWith('› '))
       ? 'unknown'

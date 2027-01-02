@@ -49,6 +49,13 @@ const secondMenu = {
   ),
 };
 const redrawn = { ...menu, printed: menu.lines.map(() => 20) };
+const clippedEditor = {
+  ...menu,
+  lines: ['', '  Pick one', '  Type your answer', ''],
+  cursorX: 2,
+  cursorY: 2,
+  highlighted: [],
+};
 
 async function setup() {
   const {
@@ -237,6 +244,35 @@ describe('pending Codex questions', manyGitCommands, () => {
     daemon.sessions.codexPrompts.poll();
     expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
     daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+  });
+
+  it('skips the active free-text question while the title and draft are the only visible rows', async () => {
+    const { terminal, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...clippedEditor,
+      lines: ['', '  Pick one', '  draft', ''],
+      cursorX: 7,
+    });
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [{ title: 'First?' }, { title: 'Pick one' }]);
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['First?']);
+  });
+
+  it('remembers the skip when a clipped editor redraws before its question record arrives', async () => {
+    const { terminal, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(collapsed);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
+    const timestamp = new Date().toISOString();
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2D');
+    screen.mockReturnValue({ ...clippedEditor, printed: [0, 20, 20] });
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    screen.mockReturnValue(null);
+    ask('a', [{ title: 'Pick one' }], 't', timestamp);
     daemon.sessions.codexPrompts.poll();
     expect(shown().pendingQuestions).toBeUndefined();
   });
@@ -1285,6 +1321,7 @@ describe('pending Codex questions', manyGitCommands, () => {
   it.each(
     ['skip', 'fold'].flatMap((action) => [
       { action, view: 'complete', screen: menu },
+      { action, view: 'a clipped free-text editor', screen: clippedEditor },
       {
         action,
         view: 'clipped at the top',
@@ -1311,7 +1348,7 @@ describe('pending Codex questions', manyGitCommands, () => {
       const inputs = () => write.mock.calls.map(([, data]) => data);
       await vi.waitFor(() => expect(inputs()).toEqual(['queued comment']), waitTimeout);
       screen.mockReturnValue('redrawing');
-      ask();
+      ask('a', [visible === clippedEditor ? { title: question.title } : question]);
       daemon.sessions.codexPrompts.poll();
       await vi.waitFor(
         () => expect(blocked.mock.results.some((r) => r.value === true)).toBe(true),
