@@ -611,6 +611,39 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
     });
 
+    it.each([
+      ['', ''],
+      ['- ', '  '],
+      ['10. ', '    '],
+      ['-\t', '\t'],
+      ['> - ', '>   '],
+    ])('keeps a four-space marker inside a fence following %j', async (list, indent) => {
+      const { stop } = await preview();
+      const sample = `${list}~~~text\n${indent}    ~~~\n${indent}${missing}\n${indent}~~~`;
+      const reply = `${'report\n'.repeat(6000)}\n${sample}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each([
+      ['10. Example', '    '],
+      ['- Example\n  - Sample', '    '],
+      ['> 10. Example', '>     '],
+    ])('ignores code-only URLs in a list continuation after %j', async (opening, indent) => {
+      const { stop } = await preview();
+      const sample = `${opening}\n${indent}~~~text\n${indent.trimEnd()}\n${indent}${missing}\n${indent}~~~`;
+      const reply = `${'report\n'.repeat(6000)}\n${sample}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['Try ', '- Try ', '  ~~~\n  Try ', '     ~~~\n  Try '])(
+      'finds a preview when a list fence ends before %j',
+      async (boundary) => {
+        const { stop } = await preview();
+        const reply = `${'report\n'.repeat(6000)}\n- ~~~text\n  example\n\n${boundary}${missing}`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
     it('ignores code-only URLs in a blockquote in a long reply', async () => {
       const { stop } = await preview();
       const reply = `${'report\n'.repeat(6000)}> ~~~text\n> ${missing}\n> ~~~\n${saved}`;

@@ -59,6 +59,56 @@ function* markdownLinks(text: string) {
   for (const id of references) yield definitions.get(id) ?? '';
 }
 
+function expandTabs(line: string) {
+  let added = 0;
+  return line.replace(/\t/g, (_, offset: number) => {
+    const width = 4 - ((offset + added) % 4);
+    added += width - 1;
+    return ' '.repeat(width);
+  });
+}
+
+function* outsideFences(text: string) {
+  const containers: string[] = [];
+  const quote = /^ {0,3}> ?/;
+  let fence: string | undefined;
+  for (const [raw] of text.matchAll(/[^\r\n]*(?:\r\n?|\n|$)/g)) {
+    let line = expandTabs(raw.trimEnd());
+    for (const [depth, prefix] of containers.entries()) {
+      if (prefix !== '>' && !line) continue;
+      const required = prefix === '>' ? quote.exec(line)?.[0] : prefix;
+      if (!required || !line.startsWith(required)) {
+        containers.length = depth;
+        fence = undefined;
+        break;
+      }
+      line = line.slice(required.length);
+    }
+    if (fence) {
+      const closing = /^ {0,3}(`{3,}|~{3,})$/.exec(line)?.[1];
+      if (closing?.startsWith(fence)) fence = undefined;
+      continue;
+    }
+    // Each blank line can continue every enclosing list without consuming any indentation.
+    while (line && containers.length < 64) {
+      const marker = quote.exec(line)?.[0];
+      if (marker) {
+        containers.push('>');
+        line = line.slice(marker.length);
+        continue;
+      }
+      const item = /^( {0,3}(?:[-+*]|\d{1,9}[.)]))( +|$)/.exec(line);
+      if (!item) break;
+      const spaces = item[2]!.length;
+      const indent = item[1]!.length + (spaces >= 1 && spaces <= 4 ? spaces : 1);
+      containers.push(' '.repeat(indent));
+      line = line.slice(indent);
+    }
+    fence = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/.exec(line)?.[1];
+    if (!fence) yield line;
+  }
+}
+
 function* webLinks(text: string) {
   // Markdown parsing runs on the daemon thread, within the Stop hook's deadline.
   if (text.length <= 32_768 && (text.match(/[^\p{L}\p{N}\s]/gu)?.length ?? 0) <= 512) {
@@ -69,22 +119,7 @@ function* webLinks(text: string) {
       // A parser failure must not discard the other reminders for this turn.
     }
   }
-  let fence: { marker: string; depth: number } | undefined;
-  for (const [raw] of text.matchAll(/[^\r\n]*(?:\r\n?|\n|$)/g)) {
-    const quote = /^(?: {0,3}>[ \t]?)+/.exec(raw)?.[0] ?? '';
-    const depth = quote.match(/>/g)?.length ?? 0;
-    const line = raw.slice(quote.length);
-    if (fence && depth < fence.depth) fence = undefined;
-    if (fence) {
-      const marker = line.trim();
-      if (depth === fence.depth && marker.startsWith(fence.marker) && /^(`+|~+)$/.test(marker))
-        fence = undefined;
-      continue;
-    }
-    const marker = /^ {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})/.exec(line)?.[1];
-    if (marker) fence = { marker, depth };
-    else yield* proseLinks(line);
-  }
+  for (const line of outsideFences(text)) yield* proseLinks(line);
 }
 
 /** Whether the final reply links to a result the agent cannot yet show with show_artifacts. */
