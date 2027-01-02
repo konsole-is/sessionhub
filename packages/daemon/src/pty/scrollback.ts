@@ -25,7 +25,8 @@ export interface LiveScreen {
   lines: string[];
   cursorX: number;
   cursorY: number;
-  inverse: number[];
+  highlighted: number[];
+  rowBackground: readonly (number | undefined)[];
   /** End offset of the last write that printed nonblank text on each row. */
   printed: readonly number[];
 }
@@ -626,15 +627,38 @@ class TerminalScreen {
     if (buffer.type !== 'alternate') return null;
     const { cursorX, cursorY } = buffer;
     const lines: string[] = [];
-    const inverse: number[] = [];
+    const highlighted: number[] = [];
+    const rowBackground: number[] = [];
     for (let row = 0; row < this.terminal.rows; row++) {
       const line = buffer.getLine(buffer.baseY + row);
       const text = line?.translateToString(true, 0, this.terminal.cols) ?? '';
       lines.push(text);
       const first = text.search(/\S/);
-      if (first >= 0 && line?.getCell(first)?.isInverse()) inverse.push(row);
+      const marker = first >= 0 ? line?.getCell(first) : undefined;
+      const left = line?.getCell(0);
+      if (left?.isBgRGB()) {
+        const right = line?.getCell(this.terminal.cols - 1);
+        if (right?.isBgRGB() && left.getBgColor() === right.getBgColor())
+          rowBackground[row] = left.getBgColor();
+      }
+      if (
+        marker?.isInverse() ||
+        (marker?.isBold() &&
+          marker.isFgRGB() &&
+          marker.isBgRGB() &&
+          left?.isBgRGB() &&
+          marker.getBgColor() !== left.getBgColor())
+      )
+        highlighted.push(row);
     }
-    return { lines, cursorX, cursorY, inverse, printed: this.printed.slice(0, lines.length) };
+    return {
+      lines,
+      cursorX,
+      cursorY,
+      highlighted,
+      rowBackground,
+      printed: this.printed.slice(0, lines.length),
+    };
   }
 
   private serializeRows(width: number, count?: number, alternate = false): string {

@@ -68,4 +68,56 @@ describe('Codex question menu', () => {
     expect(codexMenu(view, [question, question])).toBeNull();
     expect(codexMenu(await screen(lines, '\x1b[6;8H'), [question])).toBeNull();
   });
+
+  it('recognizes the shaded main prompt only when both padding rows are intact', async () => {
+    const pad = (s: string) => '\x1b[38;2;255;255;255;48;2;30;30;30m' + s.padEnd(120) + '\x1b[0m';
+    const lines = [
+      queue,
+      '  ? 1 question',
+      '    shift+← to answer',
+      '',
+      pad(''),
+      pad('› Ask anything'),
+      pad(''),
+    ];
+    expect(codexMenu(await screen(lines, '\x1b[6;3H'), [question])).toEqual({
+      index: 0,
+      selected: null,
+    });
+    expect(codexMenu(await screen(lines, '\x1b[6;8H'), [question])).toBeNull();
+    expect(codexMenu(await screen(lines.slice(0, -1), '\x1b[6;3H'), [question])).toBeNull();
+    expect(
+      codexMenu(await screen([...lines.slice(0, -1), pad('Allow?')], '\x1b[6;3H'), [question]),
+    ).toBeNull();
+  });
+
+  it('recognizes a contrasting truecolor selection on middle and last questions', async () => {
+    const other = { title: 'What next?', options: ['A', 'B'] };
+    for (const count of [2, 3]) {
+      const batch = count === 2 ? [other, question] : [other, question, other];
+      const draw = (background: string) =>
+        screen([
+          queue,
+          '  2 of ' + count,
+          '  What should we build?',
+          '',
+          '\x1b[48;2;30;30;30m  \x1b[1;38;2;0;0;46;48;2;' + background + 'm› 1. A house\x1b[0m',
+          '    2. A boat'.padEnd(120),
+          '    3. Other'.padEnd(120),
+          '',
+          '  enter submit   ^] skip   shift+→ prev question' +
+            (count === 3 ? '   shift+← next question' : ''),
+        ]);
+      expect(codexMenu(await draw('99;168;248'), batch)).toEqual({ index: 1, selected: 0 });
+      expect(codexMenu(await draw('30;30;30'), batch)).toBeNull();
+    }
+  });
+
+  it('rejects navigation hints left over from a different question', async () => {
+    const previous = footer.replace('main prompt', 'prev question');
+    const view = await screen([queue, ...choices.slice(0, -1), previous]);
+    expect(codexMenu(view, [question])).toBeNull();
+    const last = await screen([queue, '  2 of 2', ...choices]);
+    expect(codexMenu(last, [{ title: 'First?', options: [] }, question])).toBeNull();
+  });
 });

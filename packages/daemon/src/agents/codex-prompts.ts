@@ -47,7 +47,7 @@ interface Options {
 
 const SKIP = '\x1d';
 const NEXT = '\x1b[1;2D';
-const FOLD = '\x1b[1;2C';
+const PREVIOUS = '\x1b[1;2C';
 
 function displayedId({ id, title, options }: PendingQuestion) {
   return id + ':' + hash('sha256', JSON.stringify([title, options]), 'base64url');
@@ -55,10 +55,10 @@ function displayedId({ id, title, options }: PendingQuestion) {
 
 function visibleChoices(screen: LiveScreen | null) {
   if (!screen) return;
-  const row = screen.inverse.findLast((i) => screen.lines[i]?.startsWith('  › '));
+  const row = screen.highlighted.findLast((i) => screen.lines[i]?.startsWith('  › '));
   if (row === undefined) return { count: 0 };
   const selected = screen.lines[row]?.match(/^ {2}› (\d+)\. /)?.[1];
-  const other = screen.lines.findLast((line) => /^ {2}(› | {2})\d+\. Other$/.test(line));
+  const other = screen.lines.findLast((line) => /^ {2}(› | {2})\d+\. Other\s*$/.test(line));
   if (selected && other)
     return { count: Number.parseInt(other.slice(4), 10) - 1, selected: Number(selected) - 1 };
 }
@@ -217,7 +217,7 @@ export class CodexPrompts {
         run.selection.movedAtOutput === undefined ||
         menuDrawnAfter(screen, run.selection.movedAtOutput))
     ) {
-      const selected = screen.inverse.findLast((i) => screen.lines[i]?.startsWith('  › '));
+      const selected = screen.highlighted.findLast((i) => screen.lines[i]?.startsWith('  › '));
       if (selected !== undefined) {
         const label = screen.lines[selected]?.match(/^ {2}› (\d+)\. /);
         if (label) run.selection = { id: question.id, index: Number(label[1]) - 1 };
@@ -364,7 +364,7 @@ export class CodexPrompts {
     let draft = '';
     for (const { key, paste, pasting } of terminalKeys(data, input.pasting)) {
       input.pasting = pasting;
-      if (pending && !paste && (key === SKIP || key === NEXT || key === FOLD))
+      if (pending && !paste && (key === SKIP || key === NEXT || key === PREVIOUS))
         input.controls += key;
       else draft += key;
     }
@@ -476,7 +476,7 @@ export class CodexPrompts {
   ): boolean {
     const skip = !paste && data === SKIP;
     const next = !paste && data === NEXT;
-    const fold = !paste && data === FOLD;
+    const previous = !paste && data === PREVIOUS;
     const output = this.options.host.outputEnd(run.terminal);
     if (this.consumed(run, screen)) return skip;
     if (
@@ -496,7 +496,7 @@ export class CodexPrompts {
     let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
     if (!run.navigating && position && typeof position === 'object') {
       if (position.index < 0 || position.index >= position.count) return true;
-      if ((position.index >= run.queue.length || run.deferred.length) && !next && !fold) {
+      if ((position.index >= run.queue.length || run.deferred.length) && !next && !previous) {
         const { index, count } = position;
         if (!skip) {
           const choices = visibleChoices(screen);
@@ -540,8 +540,8 @@ export class CodexPrompts {
     if (!focus && !screen && run.queue.length && next) focus = 'prompt';
     if (!focus) return !screen && !!run.questions.length && run.opening;
     if (focus === 'unknown') return true;
-    if (next || fold) {
-      if (fold) {
+    if (next || previous) {
+      if (previous && (focus === 'prompt' || focus.index === 0)) {
         delete run.nextPosition;
         delete run.ownerQuestion;
         run.navigating = true;
@@ -549,8 +549,8 @@ export class CodexPrompts {
         const count = (screen && foldedQuestionCount(screen.lines)) || run.queue.length;
         if (count) this.moveTo(run, count > run.queue.length ? undefined : run.queue[0], 0, count);
       } else {
-        const index = (focus.index + 1) % focus.count;
-        this.moveTo(run, run.queue[index], index, focus.count);
+        const index = focus.index + (previous ? -1 : 1);
+        if (index < focus.count) this.moveTo(run, run.queue[index], index, focus.count);
       }
       return true;
     }

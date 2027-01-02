@@ -22,7 +22,7 @@ export function menuDrawnAfter(screen: LiveScreen | 'redrawing' | null, output: 
   if (queue < 0 || footer <= queue)
     return (
       !!codexFocus(screen) &&
-      screen.inverse.some((row) => row > queue && lines[row]?.startsWith('  › ') && fresh(row))
+      screen.highlighted.some((row) => row > queue && lines[row]?.startsWith('  › ') && fresh(row))
     );
   for (let row = queue + 1; row < footer; row++) {
     if (fresh(row) && lines[row]?.trim()) return true;
@@ -36,10 +36,11 @@ export function codexFocus(screen: LiveScreen | null) {
   const { lines } = screen;
   const queue = queueRow(lines);
   const footer = lines.findLast((line) => !!line.trim()) ?? '';
-  if (queue < 0) return /\^\] skip|shift\+→ main prompt/.test(footer) ? 'unknown' : null;
+  if (queue < 0)
+    return /\^\] skip|shift\+→ (main prompt|prev question)/.test(footer) ? 'unknown' : null;
   if (foldedQuestionCount(lines, queue)) return 'prompt';
   if (!footer.includes('^] skip'))
-    return screen.inverse.some((row) => row > queue && lines[row]?.trim().startsWith('› '))
+    return screen.highlighted.some((row) => row > queue && lines[row]?.trim().startsWith('› '))
       ? 'unknown'
       : null;
   const first = lines.slice(queue + 1).find((line) => !!line.trim());
@@ -55,42 +56,43 @@ export function codexMenu(
   questions: readonly Question[],
 ): { index: number; selected: number | null } | null {
   if (!screen || screen === 'redrawing' || !questions.length) return null;
-  const { lines, cursorX, cursorY, inverse } = screen;
+  const { lines, cursorX, cursorY, highlighted } = screen;
   const queue = queueRow(lines);
   if (queue < 0) return null;
   const count = foldedQuestionCount(lines, queue);
   if (count) {
+    const background = screen.rowBackground[cursorY];
+    const framed = [-1, 1].every((offset) => /^─+$/.test(lines[cursorY + offset] ?? ''));
+    const shaded =
+      background !== undefined &&
+      [-1, 1].every(
+        (offset) =>
+          screen.rowBackground[cursorY + offset] === background && !lines[cursorY + offset]?.trim(),
+      );
     if (
       count !== questions.length ||
       questions.slice(1).some((q) => compact(q.title) === compact(questions[0]!.title)) ||
       cursorX !== 2 ||
       cursorY !== queue + 5 ||
       !lines[cursorY]?.startsWith('› ') ||
-      !/^─+$/.test(lines[cursorY - 1] ?? '') ||
-      !/^─+$/.test(lines[cursorY + 1] ?? '')
+      (!framed && !shaded)
     )
       return null;
     return { index: 0, selected: null };
   }
 
   const footer = lines.findLastIndex((line) => !!line.trim());
-  if (
-    !/^enter submit \^\] skip shift\+→ main prompt( shift\+← next question)?$/.test(
-      compact(lines[footer]!),
-    )
-  )
-    return null;
   const title: string[] = [];
   const labels: string[] = [];
   let selected = -1;
   for (let row = queue + 1; row < footer; row++) {
-    const text = lines[row]!;
-    if (!text.trim()) continue;
+    const text = lines[row]!.trimEnd();
+    if (!text) continue;
     const choice = /^ {2}(› | {2})(\d+)\. (.+)$/.exec(text);
     if (choice) {
       if (Number(choice[2]) !== labels.length + 1) return null;
       if (choice[1] === '› ') {
-        if (selected !== -1 || !inverse.includes(row)) return null;
+        if (selected !== -1 || !highlighted.includes(row)) return null;
         selected = labels.length;
       }
       labels.push(choice[3]!);
@@ -103,6 +105,9 @@ export function codexMenu(
   const name = compact(title.join(' '));
   const index = questions.findIndex((q) => compact(q.title) === name);
   if (index < 0 || questions.findLastIndex((q) => compact(q.title) === name) !== index) return null;
+  const back = index === 0 ? 'main prompt' : 'prev question';
+  const next = index + 1 < questions.length ? ' shift+← next question' : '';
+  if (compact(lines[footer]!) !== 'enter submit ^] skip shift+→ ' + back + next) return null;
   const { options } = questions[index]!;
   if (
     options.length !== labels.length ||
