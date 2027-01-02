@@ -23,7 +23,7 @@ function failed(target: Target, error: unknown): ArchivedWorktree {
 }
 
 /** Reviews archived folders across repositories. No scan runs until the owner requests one. */
-export function ArchivedWorktrees() {
+export function ArchivedWorktrees({ onCleanupStart }: { onCleanupStart?: () => void }) {
   const [rows, setRows] = useState<ArchivedWorktree[] | null>(null);
   const [selected, setSelected] = useState(new Set<string>());
   const [confirm, setConfirm] = useState(false);
@@ -63,6 +63,7 @@ export function ArchivedWorktrees() {
     });
   const remove = () =>
     void action.run(async () => {
+      onCleanupStart?.();
       stopped.current = false;
       setConfirm(false);
       setSelected(new Set());
@@ -190,7 +191,7 @@ export function ArchivedWorktrees() {
         >
           <p>
             Sessionhub will check each folder again and delete it with its generated files. Local
-            and remote branches stay.
+            and remote branches stay. Closing Settings stops cleanup after the current folder.
           </p>
           <ul className={styles.archivedWorktrees}>
             {chosen.map((row) => (

@@ -410,6 +410,19 @@ describe('worktrees of archived sessions', () => {
         );
       const row = await client.request('worktrees.checkArchived', { sessionId: id });
       expect(row.eligible).toBe(true);
+      read.mockResolvedValueOnce(
+        new Map([
+          [
+            'github:acme/widgets#5',
+            { state: 'merged', headRefOid: head, headRefName: 'feat/other' },
+          ],
+        ]),
+      );
+      expect(await client.request('worktrees.removeArchived', { selection: row })).toMatchObject({
+        removed: false,
+        reason: 'The host could not confirm a merge.',
+      });
+      expect(existsSync(path)).toBe(true);
       read.mockRejectedValue(new Error('offline'));
       expect(await client.request('worktrees.removeArchived', { selection: row })).toMatchObject({
         removed: false,

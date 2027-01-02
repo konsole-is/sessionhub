@@ -51,8 +51,8 @@ export function RepositoriesSection({
   config,
   save,
   errors,
-  canCleanWorktrees,
-}: SectionProps & { canCleanWorktrees: boolean }) {
+  onCleanupStart,
+}: SectionProps & { onCleanupStart: (() => void) | undefined }) {
   const repositories = useRepositories();
   const { worktrees } = config;
   const setWorktrees = <K extends keyof Worktrees>(field: K, value: Worktrees[K]) =>
@@ -108,9 +108,9 @@ export function RepositoriesSection({
           onSave={(text) => setWorktrees('copyFiles', patternsList(text))}
         />
       </SettingsGroup>
-      {canCleanWorktrees && (
+      {onCleanupStart && (
         <SettingsGroup id="archived-worktrees">
-          <ArchivedWorktrees />
+          <ArchivedWorktrees onCleanupStart={onCleanupStart} />
         </SettingsGroup>
       )}
       <SettingsGroup id="each-repository" card={rows.length === 0}>

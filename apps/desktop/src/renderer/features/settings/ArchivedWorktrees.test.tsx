@@ -1,11 +1,12 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
-import type { ArchivedWorktree } from '@sessionhub/protocol';
+import { defaultConfig, type ArchivedWorktree } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { ArchivedWorktrees } from './ArchivedWorktrees.tsx';
-import { openSettings } from './settingsTestSetup.tsx';
+import { openSettings, tabButton } from './settingsTestSetup.tsx';
+import { SettingsView } from './SettingsView.tsx';
 
 const row = (sessionId: string): ArchivedWorktree => ({
   sessionId,
@@ -127,4 +128,30 @@ it('stops after the current removal and keeps its result visible', async () => {
   expect(screen.getByText('Removed')).toBeInTheDocument();
   expect(screen.getByRole('checkbox', { name: '/repo-two' })).toBeEnabled();
   expect(remove).toHaveBeenCalledTimes(1);
+});
+
+it('retains the confirmed batch and both results when switching Settings tabs', async () => {
+  const user = userEvent.setup();
+  const pending = Promise.withResolvers<ArchivedWorktree>();
+  installBridge({
+    'config.get': () => defaultConfig(),
+    'repositories.list': () => [],
+    'worktrees.archived': () => [row('one'), row('two')],
+    'worktrees.checkArchived': ({ sessionId }) => row(sessionId),
+    'worktrees.removeArchived': ({ selection }) =>
+      selection.sessionId === 'one'
+        ? pending.promise
+        : { ...selection, eligible: false, reason: 'Folder busy.' },
+  });
+  renderWithQueries(<SettingsView initialSection="repositories" onClose={vi.fn()} />);
+  await user.click(await screen.findByRole('button', { name: 'Scan archived sessions' }));
+  await user.click(await screen.findByRole('button', { name: 'Select all eligible' }));
+  await user.click(screen.getByRole('button', { name: 'Remove selected (2)' }));
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
+  await user.click(tabButton('General'));
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  pending.resolve({ ...row('one'), eligible: false, removed: true, reason: 'Removed' });
+  await user.click(tabButton('Repositories'));
+  expect(await screen.findByText('Folder busy.')).toBeVisible();
+  expect(screen.getByText('Removed')).toBeVisible();
 });

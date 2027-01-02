@@ -84,6 +84,7 @@ export function SettingsView({
   const canCleanWorktrees = useFeature('archived-worktrees') ?? false;
   const { save, errors } = useSave();
   const [section, setSection] = useState<SectionId>(initialSection);
+  const [keepCleanup, setKeepCleanup] = useState(false);
   const [query, setQuery] = useState('');
   const [counts, setCounts] = useState<Partial<Record<SectionId, number>>>({});
   const heading = useRef<HTMLHeadingElement>(null);
@@ -304,11 +305,13 @@ export function SettingsView({
             {props &&
               sections.map(
                 (item) =>
-                  (searching || item.id === section) && (
+                  (searching ||
+                    item.id === section ||
+                    (item.id === 'repositories' && keepCleanup)) && (
                     <div
                       key={item.id}
                       data-tab={item.id}
-                      hidden={searching && counts[item.id] === 0}
+                      hidden={searching ? counts[item.id] === 0 : item.id !== section}
                       className={searching ? styles.searchTab : styles.tabBlock}
                     >
                       {searching && (
@@ -326,7 +329,7 @@ export function SettingsView({
                         props={props}
                         canAutoreview={canAutoreview}
                         canAutopilot={canAutopilot}
-                        canCleanWorktrees={canCleanWorktrees}
+                        onCleanupStart={canCleanWorktrees ? () => setKeepCleanup(true) : undefined}
                         onOpen={openTabFromPanel}
                         onRunSetup={onRunSetup}
                       />
@@ -346,7 +349,7 @@ function Section({
   props,
   canAutoreview,
   canAutopilot,
-  canCleanWorktrees,
+  onCleanupStart,
   onOpen,
   onRunSetup,
 }: {
@@ -354,7 +357,7 @@ function Section({
   props: SectionProps;
   canAutoreview: boolean;
   canAutopilot: boolean;
-  canCleanWorktrees: boolean;
+  onCleanupStart: (() => void) | undefined;
   onOpen: (id: SectionId) => void;
   onRunSetup: (() => void) | undefined;
 }) {
@@ -400,7 +403,7 @@ function Section({
     case 'reviews':
       return <ReviewsSection {...props} canAutoreview={canAutoreview} />;
     case 'repositories':
-      return <RepositoriesSection {...props} canCleanWorktrees={canCleanWorktrees} />;
+      return <RepositoriesSection {...props} onCleanupStart={onCleanupStart} />;
     case 'prompts':
       return (
         <SettingsGroup id="saved-prompts" card={false}>
