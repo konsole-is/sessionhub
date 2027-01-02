@@ -141,6 +141,29 @@ describe('new comments', manyGitCommands, () => {
     expect(alerts).toHaveLength(1);
   });
 
+  it('keeps an edit unread when a late read receipt covers the earlier text', async () => {
+    const same = comment('same', author);
+    const first = comment('edited', author);
+    const sessionId = session.id;
+    await poll([same], [thread('T_1', 'R_1', [first])]);
+    const displayed = await env.client.request('reviews.get', { sessionId });
+    const edited = { ...first, body: 'Does that handle empty rows?' };
+    await poll([same], [thread('T_1', 'R_1', [edited])]);
+    await env.client.request('reviews.markSeen', {
+      sessionId,
+      ids: displayed.newComments!,
+      versions: displayed.newCommentVersions!,
+    });
+    const latest = await env.client.request('reviews.get', { sessionId });
+    expect(latest.newComments).toEqual(['edited']);
+    await env.client.request('reviews.markSeen', {
+      sessionId,
+      ids: latest.newComments!,
+      versions: latest.newCommentVersions!,
+    });
+    expect((await env.client.request('reviews.get', { sessionId })).newComments).toEqual([]);
+  });
+
   it('keeps an answer new while the reply of the owner is a draft on the host', async () => {
     const [q, a] = [comment('q', 'owner'), comment('a', author)];
     const draft = { ...comment('draft', 'owner'), state: 'PENDING' as const };

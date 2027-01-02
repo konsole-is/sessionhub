@@ -1442,6 +1442,8 @@ export interface ReviewView {
    * `reviews.markSeen`. An older daemon leaves it out.
    */
   newComments?: string[];
+  /** The version of each new comment by id, for `reviews.markSeen`. Older daemons omit it. */
+  newCommentVersions?: Record<string, string>;
   /** The concerns of the owner in all their sent reviews. An older daemon leaves it out. */
   concerns?: ReviewConcern[];
   /** The points of the owner's comments, also a removed one. An older daemon leaves it out. */

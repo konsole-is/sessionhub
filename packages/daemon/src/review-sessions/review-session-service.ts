@@ -538,6 +538,7 @@ export class ReviewSessionService {
     const files = await pinnedDiff(review.mainCheckout, review.base, review.head);
     const changedSinceReview = await this.changedSinceReview(review);
     const unknown = review.reviewedHead !== null && changedSinceReview === null;
+    const unseen = newComments(review);
     return {
       sessionId,
       pullRequest: pullRequestOf(review),
@@ -572,7 +573,8 @@ export class ReviewSessionService {
         ? review.suggestions
         : stoppedRequest(review.suggestions),
       host: review.hostData,
-      newComments: newComments(review).map((comment) => comment.id),
+      newComments: unseen.map(({ id }) => id),
+      newCommentVersions: Object.fromEntries(unseen.map(({ id, body }) => [id, textId(body)])),
       concerns: concernsOf(review, { agentRuns: this.sessions.agentRunning(sessionId) }),
       points: pointsOf(review).map((point) => publicPoint(point, review)),
       unreadComments: unreadComments(review).map(({ id }) => id),
@@ -1057,10 +1059,15 @@ export class ReviewSessionService {
   }
 
   /** Records that the owner saw the comments `ids` on the host, as `reviews.markSeen` says. */
-  markSeen(sessionId: string, ids: string[]): null {
+  markSeen(sessionId: string, ids: string[], versions?: Record<string, string>): null {
     const review = this.reviewOf(sessionId);
-    const isNew = new Set(newComments(review).map((comment) => comment.id));
-    const seen = ids.filter((id) => isNew.has(id));
+    const displayed = new Set(ids);
+    const seen = newComments(review)
+      .filter(
+        ({ id, body }) =>
+          displayed.has(id) && (versions === undefined || versions[id] === textId(body)),
+      )
+      .map(({ id }) => id);
     if (seen.length === 0) return null;
     this.store.updateReview(sessionId, { seenComments: [...review.seenComments, ...seen] });
     this.notifier.changed('reviews', sessionId);

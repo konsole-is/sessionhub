@@ -604,8 +604,11 @@ export interface Methods {
       advice?: ReviewAdvice['outcome'] | null;
     }>;
   };
-  /** Records that the owner saw the new comments `ids`, which `ReviewView.newComments` names. */
-  'reviews.markSeen': { params: { sessionId: string; ids: string[] }; result: null };
+  /** Marks the displayed versions of new comments as read. Older clients send only ids. */
+  'reviews.markSeen': {
+    params: { sessionId: string; ids: string[]; versions?: Record<string, string> };
+    result: null;
+  };
   /**
    * Adds a draft: a line comment, or with `replyTo` a reply to that host thread, whose path and
    * lines the daemon copies. `head` is the `ReviewView.head` that the lines were picked at. The

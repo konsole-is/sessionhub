@@ -156,7 +156,7 @@ export function ReviewsView({
               )
               .flatMap((item) => newInConcern(view, item))
           : [];
-  const fresh = useNewComments(sessionId, visible ? page : null, unseen);
+  const fresh = useNewComments(sessionId, visible ? page : null, unseen, view?.newCommentVersions);
   // What someone else wrote since the last visit starts open.
   for (const item of items) {
     const id = otherItemId(item);
