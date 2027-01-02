@@ -521,6 +521,103 @@ describe('hooks and reports of agents', manyGitCommands, () => {
     expect(daemon.sessions.get(session.id).state).toBe('working');
   });
 
+  describe('artifact reminders at Stop', () => {
+    const saved = 'http://localhost:6006/?path=/story/list--full';
+    const missing = 'http://localhost:6006/?path=/story/list--empty';
+
+    async function preview() {
+      const { session } = await startSession();
+      const sessionId = session.id;
+      const hook = (event: string, payload: Record<string, unknown>) =>
+        client.request('hooks.event', hookEvent(event, payload, { sessionEnv: sessionId }));
+      const call = (tool: string, args: Record<string, unknown>) =>
+        client.request('mcp.call', { caller: { sessionEnv: sessionId, parentPid: 0 }, tool, args });
+      await hook('UserPromptSubmit', { prompt: 'Compare the previews' });
+      await call('add_artifact', { kind: 'other', title: 'Full list', url: saved });
+      await call('end_turn', { waiting_for: 'nothing' });
+      return { sessionId, stop: (payload: Record<string, unknown>) => hook('Stop', payload) };
+    }
+
+    it('asks once about a missing preview even after the agent saved another and called end_turn', async () => {
+      const { sessionId, stop } = await preview();
+      const reply = { last_assistant_message: `Compare [full](${saved}) and [empty](${missing}).` };
+      const answer = await stop(reply);
+      expect(answer).not.toBeNull();
+      const { decision, reason } = JSON.parse(answer!.stdout);
+      expect(decision).toBe('block');
+      expect(reason).toContain('add_artifact');
+      expect(reason).toContain('show_artifacts');
+      expect(reason).not.toContain(missing);
+      const overview = await client.request('overview.get', { sessionId });
+      expect(overview.artifacts.map((item) => item.url)).toEqual([saved]);
+      expect(overview.artifactRequest).toBeNull();
+      expect(await stop({ ...reply, stop_hook_active: true })).toBeNull();
+    });
+
+    it('recognizes saved links from the session and its children and skips code blocks', async () => {
+      const { sessionId, stop } = await preview();
+      daemon.store.insertSession(sessionRecord({ id: 'child', parentId: sessionId }));
+      const child = 'https://example.org/preview(v2)';
+      daemon.store.addArtifact('child', { kind: 'other', title: 'Preview', url: child });
+      const reply = `[Full](${saved}) or (${child}).\n\n~~~\n${missing}\n~~~`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('checks a referenced preview and ignores an unused link definition', async () => {
+      const { stop } = await preview();
+      const reply = `Try [the list][full] or \`${saved}\`.\n\n[full]: ${saved}\n[unused]: ${missing}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('respects the setting that turns off reporting reminders', async () => {
+      await setConfig({ remindToReport: false });
+      const { stop } = await preview();
+      expect(await stop({ last_assistant_message: missing })).toBeNull();
+    });
+
+    function transcript(...messages: unknown[]) {
+      const file = join(home, 'preview.jsonl');
+      writeFileSync(file, messages.map((message) => JSON.stringify(message)).join('\n'));
+      return file;
+    }
+
+    const row = (role: string, content: unknown, timestamp = new Date()) => ({
+      type: role,
+      timestamp,
+      message: { role, content },
+    });
+
+    it('uses the last reply of this turn if the Stop has no reply text', async () => {
+      const { stop } = await preview();
+      const file = transcript(row('assistant', `Try ${missing}.`));
+      const answer = await stop({ transcript_path: file });
+      expect(answer).not.toBeNull();
+      expect(JSON.parse(answer!.stdout).reason).toContain('add_artifact');
+    });
+
+    it('prefers the Stop reply over an earlier message in this turn', async () => {
+      const { stop } = await preview();
+      const file = transcript(row('assistant', missing));
+      expect(await stop({ transcript_path: file, last_assistant_message: 'Ready.' })).toBeNull();
+    });
+
+    it('does not reuse the previous turn when the transcript ends before the new prompt', async () => {
+      const { stop } = await preview();
+      const file = transcript(row('assistant', missing, new Date(1)));
+      expect(await stop({ transcript_path: file })).toBeNull();
+    });
+
+    it('ignores a previous reply, a prompt and tool output when no reply is available', async () => {
+      const { stop } = await preview();
+      const file = transcript(
+        row('assistant', missing, new Date(1)),
+        row('user', missing),
+        row('user', [{ type: 'tool_result', content: missing }]),
+      );
+      expect(await stop({ transcript_path: file })).toBeNull();
+    });
+  });
+
   describe('CI results in hook answers', () => {
     /** A review starts a turn while one check still runs. */
     const reviewDuringCi = async (windows: 'passed' | 'failed' = 'failed') => {
