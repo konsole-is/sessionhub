@@ -34,11 +34,32 @@ test('the empty Reviews section offers its tour once, and the tour knows the def
     ]) {
       await page.getByRole('button', { name: 'Next', exact: true }).click();
       await expect(page.getByRole('dialog', { name: title })).toBeVisible();
+      if (title === 'Ask about the code') {
+        await page
+          .getByRole('button', { name: 'Select line 10', exact: true })
+          .click({ trial: true });
+        await expect(page.getByRole('tab', { name: 'Files', selected: true })).toBeVisible();
+        await expect(page.getByRole('region', { name: 'Your new review' })).toBeHidden();
+      }
+      if (title === 'Decide on each suggestion') {
+        const panel = page.getByRole('tablist', { name: 'Side column' });
+        await expect(panel.getByRole('tab').first()).toHaveText('Files');
+        const review = panel.getByRole('tab', { name: /Your review/, selected: true });
+        await expect(review).toBeVisible();
+        await page.getByRole('button', { name: /pay\.ts · line 6/ }).click();
+        await expect(page.getByRole('article').getByText('src/checkout/pay.ts')).toBeVisible();
+        await expect(review).toBeVisible();
+      }
       await shot(title);
       if (title !== 'Send your review') continue;
+      const browser = await app.app.browserWindow(page);
+      const size = await browser.evaluate((window) => window.getSize());
+      await browser.evaluate((window) => window.setSize(960, 800));
       await page.getByRole('button', { name: 'Submit review…' }).click();
+      await expect(page.getByRole('menu')).toBeInViewport({ ratio: 1 });
       await page.getByRole('menuitem', { name: /Request changes/ }).click();
       await expect(page.getByText(/^Your review is on GitHub/)).toBeVisible();
+      await browser.evaluate((window, [width, height]) => window.setSize(width!, height!), size);
     }
 
     await page.getByRole('button', { name: 'Open this setting' }).click();

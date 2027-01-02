@@ -359,18 +359,23 @@ export function PhaseRow({
             )}
           </>
         )}
-        <LinkLabels step={phase} context={links} />
+        <LinkLabels step={phase} context={{ ...links, rowKey: phaseKey }} />
         {phase.note && <div className={styles.muted}>{phase.note}</div>}
         {items.length === 0 && children}
         {items.length > 0 && open && (
-          <ol id={listId} className={styles.phaseItems} aria-label={phase.title}>
+          <ol
+            id={listId}
+            data-phase-steps={phaseKey}
+            className={styles.phaseItems}
+            aria-label={phase.title}
+          >
             {children ??
               items.map((item, index) => (
                 <PhaseItemRow
                   key={itemKeys[index]}
                   compact={compact}
                   item={item}
-                  links={links}
+                  links={{ ...links, rowKey: JSON.stringify([phaseKey, itemKeys[index]]) }}
                   label={item.stepId === phase.stepId ? null : tagOf(item.stepId)}
                   dimmed={!phaseDimmed && dimmed(item.stepId ?? phase.stepId)}
                 />
@@ -430,6 +435,7 @@ export function itemCount(items: PhaseItem[]): string {
 
 /** What the labels of the links need from the session: states, artifacts and where to open them. */
 export interface PhaseLinkContext {
+  rowKey?: string;
   renderLinks?: (links: PhaseLink[], context: PhaseLinkContext) => ReactNode;
   gitRepositories?: ReadonlyMap<string, string>;
   preservePhaseExpansion?: () => void;
@@ -538,6 +544,7 @@ export function PhaseLinkRows({
   links: PhaseLink[];
   context: PhaseLinkContext;
 }) {
+  const choices = useContext(PhaseChoices);
   const rows = new Map<string, PhaseLink[]>();
   for (const link of links) {
     const kind =
@@ -558,8 +565,20 @@ export function PhaseLinkRows({
         return link.kind + ':' + target;
       }),
     );
+    const key = JSON.stringify(['links', context.rowKey, label]);
     return (
-      <StepLinkRow label={label} key={label}>
+      <StepLinkRow
+        label={label}
+        key={label}
+        expansion={
+          choices
+            ? [
+                choices[0].get(key) ?? false,
+                (expanded) => choices[1](new Map(choices[0]).set(key, expanded)),
+              ]
+            : undefined
+        }
+      >
         {links.map((link, index) => (
           <LinkLabel key={keys[index]} link={link} context={context} />
         ))}
@@ -627,12 +646,10 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       const onShow = context.onShowArtifact;
       if (onShow && context.canShowArtifact?.(artifact.id) !== false)
         inApp = () => onShow(artifact.id);
-      outside =
-        artifact.url || artifact.path ? () => openArtifact(artifact, context.sessionId) : undefined;
+      outside = artifact.url || artifact.path ? () => openShared(artifact, true) : undefined;
       title = artifact.path ?? artifact.title;
       if (reader && artifact.path && artifact.kind === 'file') {
         inApp = () => openShared(artifact);
-        outside = () => openShared(artifact, true);
         choose = chooseShared(artifact) ?? undefined;
       }
       break;
@@ -645,8 +662,14 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       const { cwd } = context;
       const target = cwd ? sessionPathKey(cwd, path) : path;
       if (onOpen)
-        inApp = () => (menu ? void menu.readOutside(path, () => onOpen(path)) : onOpen(path));
-      if (menu) choose = (at) => void menu.showPath({ path, line: null }, at);
+        inApp = () => {
+          context.preservePhaseExpansion?.();
+          if (menu) void menu.readOutside(path, () => onOpen(path));
+          else onOpen(path);
+        };
+      if (menu)
+        choose = (at) =>
+          void menu.showPath({ path, line: null }, at, context.preservePhaseExpansion);
       title = path;
       const matches =
         context.artifacts?.filter(

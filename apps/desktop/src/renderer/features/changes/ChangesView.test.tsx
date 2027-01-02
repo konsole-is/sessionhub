@@ -91,29 +91,57 @@ describe('ChangesView', () => {
     );
   });
 
-  describe('the width of the file list', () => {
-    afterEach(() => localStorage.clear());
+  it('keeps Navigation open while the file list loads and when the session has no changes', async () => {
+    const pending = Promise.withResolvers<ReturnType<typeof changesView>>();
+    installBridge({ 'changes.get': () => pending.promise });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    const navigation = () => within(screen.getByRole('region', { name: 'Navigation' }));
+    expect(navigation().getByRole('status', { name: 'Loading the changes' })).toBeVisible();
+    expect(screen.getByRole('status', { name: 'Loading the file' })).toBeVisible();
+
+    pending.resolve(changesView({ workspaces: [] }));
+    expect(await screen.findByText('The session has no changes to show right now.')).toBeVisible();
+    expect(navigation().getByRole('navigation', { name: 'Changed files' })).toBeVisible();
+  });
+
+  it('keeps the session panel available if the changes fail to load', async () => {
+    installBridge({
+      'changes.get': () => {
+        throw new Error('Cannot read the changes');
+      },
+    });
+    renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
+    expect(await screen.findByText('Cannot read the changes')).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Navigation', selected: true })).toBeVisible();
+    expect(screen.queryByRole('status', { name: 'Loading the changes' })).toBeNull();
+  });
+
+  describe('the width of the session panel', () => {
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1000);
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      localStorage.clear();
+    });
     const show = async () => {
       installBridge({
         'changes.get': () => changesView(),
         'files.read': () => ({ content: fileContent }),
       });
       const rendered = renderWithQueries(<ChangesView sessionId="s1" focus={null} />);
-      await screen.findByRole('separator', { name: 'File list width' });
+      await screen.findByRole('navigation', { name: 'Changed files' });
       return rendered;
     };
-    const handle = () => screen.getByRole('separator', { name: 'File list width' });
-    const columns = () =>
-      (handle().parentElement as HTMLElement).style.gridTemplateColumns.split(' ')[0];
+    const handle = () => screen.getByRole('separator', { name: 'Session panel width' });
 
-    it('follows a drag of the handle between the file list and the file', async () => {
+    it('starts at 400 pixels and widens the file list when dragged left', async () => {
       await show();
-      expect(columns()).toBe('300px');
-      fireEvent.pointerDown(handle(), { clientX: 300, pointerId: 1 });
-      fireEvent.pointerMove(handle(), { clientX: 420, pointerId: 1 });
+      expect(handle()).toHaveAttribute('aria-valuenow', '60');
+      fireEvent.pointerDown(handle(), { clientX: 600, pointerId: 1 });
+      fireEvent.pointerMove(handle(), { clientX: 500, pointerId: 1 });
       fireEvent.pointerUp(handle(), { pointerId: 1 });
-      expect(handle()).toHaveAttribute('aria-valuenow', '420');
-      expect(columns()).toBe('420px');
+      expect(handle()).toHaveAttribute('aria-valuenow', '50');
     });
 
     it('keeps the width for the next time the view opens', async () => {
@@ -121,7 +149,7 @@ describe('ChangesView', () => {
       fireEvent.keyDown(handle(), { key: 'ArrowRight' });
       first.unmount();
       await show();
-      expect(handle()).toHaveAttribute('aria-valuenow', '316');
+      expect(handle()).toHaveAttribute('aria-valuenow', '62');
     });
   });
 
@@ -897,25 +925,25 @@ describe('ChangesView', () => {
     };
     const selectedFile = () => document.querySelector<HTMLElement>('nav [aria-current="true"]')!;
 
-    it('goes from the selected file to the file with Shift Right, and back with Shift Left', async () => {
+    it('moves from the selected row to the file with Shift Left and back with Shift Right', async () => {
       await show();
       act(() => selectedFile().focus());
-      expect(move('right')).toBe(true);
-      expect(screen.getByRole('article').contains(document.activeElement)).toBe(true);
       expect(move('left')).toBe(true);
+      expect(screen.getByRole('article').contains(document.activeElement)).toBe(true);
+      expect(move('right')).toBe(true);
       expect(selectedFile()).toHaveFocus();
     });
 
-    it('goes back to the name of the folded group that holds the file with Shift Left', async () => {
+    it('returns to the folded group that holds the file with Shift Right', async () => {
       await show();
       const head = document.querySelector<HTMLElement>('nav [data-group-head][data-current]')!;
       await userEvent.setup().click(within(head).getByRole('button', { name: /^Fold / }));
       act(() => screen.getByRole('button', { name: 'Diff' }).focus());
-      expect(move('left')).toBe(true);
+      expect(move('right')).toBe(true);
       expect(head.querySelector('[data-group-title]')).toHaveFocus();
     });
 
-    it('goes back to the folded generated files that hold the file with Shift Left', async () => {
+    it('returns to the folded generated files with Shift Right', async () => {
       const generated = 'internal/generated.go';
       installBridge({
         'changes.get': () =>
@@ -938,7 +966,7 @@ describe('ChangesView', () => {
       await user.click(document.querySelector('[data-file-key*="generated.go"]')!);
       await user.click(section);
       act(() => screen.getByRole('button', { name: 'Diff' }).focus());
-      expect(move('left')).toBe(true);
+      expect(move('right')).toBe(true);
       expect(section).toHaveFocus();
     });
 
@@ -969,7 +997,7 @@ describe('ChangesView', () => {
       expect(screen.getByRole('button', { name: 'Select line 4' })).toHaveFocus();
       expect(move('down')).toBe(true);
       expect(document.getElementById('thread-7')).toHaveFocus();
-      expect(move('left')).toBe(true);
+      expect(move('right')).toBe(true);
       expect(selectedFile()).toHaveFocus();
     });
   });

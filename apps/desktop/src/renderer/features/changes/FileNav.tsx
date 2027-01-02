@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import { flushSync } from 'react-dom';
 import type { Change, ChangeFile, DiffFile, Thread, Workspace } from '@sessionhub/protocol';
 import { bridge } from '../../api/bridge.ts';
@@ -9,6 +17,7 @@ import { Skeleton, SkeletonRows } from '../../components/Skeleton.tsx';
 import { basename, plural } from '../../components/format.ts';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import { useOwnMoves } from '../../keys/FocusZones.tsx';
+import { NavigationVisible } from '../session/NavigationLayout.tsx';
 import { ChangeTotals } from './ChangeTotals.tsx';
 import { DiffStat } from './DiffStat.tsx';
 import {
@@ -58,8 +67,6 @@ interface FileNavProps {
   byPullRequest?: boolean;
   /** Shows the lines that each folder adds and deletes above its groups. */
   totals?: boolean;
-  /** True when the list is a column of its own among the parts of the view. */
-  column?: boolean;
   /** A new number opens the groups that hold the selected file and scrolls to its row. */
   reveal?: number;
   /** Why the files of the folder at `root` did not load. */
@@ -889,7 +896,6 @@ export function FileNav({
   fileBadge,
   byPullRequest = false,
   totals = false,
-  column = false,
   reveal = 0,
   folderError = () => null,
   expected,
@@ -938,14 +944,19 @@ export function FileNav({
     row.focus();
     focusRow.current = null;
   });
-  const revealed = useRef(reveal);
+  const visible = useContext(NavigationVisible);
+  const revealed = useRef<number | null>(null);
   useEffect(() => {
-    if (revealed.current === reveal) return;
+    if (!visible || revealed.current === reveal) return;
+    const first = revealed.current === null;
     revealed.current = reveal;
-    nav.current
-      ?.querySelector('[data-file-key][aria-current="true"]')
-      ?.scrollIntoView({ block: 'nearest' });
-  }, [reveal]);
+    if (!reveal) return;
+    const list = nav.current?.querySelector<HTMLElement>('[data-list-scroller]');
+    if (!list || (first && list.scrollHeight <= list.clientHeight)) return;
+    list
+      .querySelector('[data-file-key][aria-current="true"]')
+      ?.scrollIntoView?.({ block: 'nearest' });
+  }, [reveal, visible]);
   // The folder whose next file opens when its files arrive, unless the owner goes elsewhere first.
   const openNext = useRef<{
     root: string;
@@ -1078,7 +1089,6 @@ export function FileNav({
       onKeyDown={onKeyDown}
       data-part
       data-part-start
-      data-part-column={column || undefined}
     >
       {onOpenThread && open.length > 0 && (
         <OpenComments threads={open} showRoot={showName} onOpen={onOpenThread} />
