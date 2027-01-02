@@ -1,0 +1,602 @@
+{
+  "apps/desktop/src/renderer/App.test.tsx": [
+    3751,
+    3754,
+    "-    const group = await screen.findByRole('button', { name: /2 PRs/ });\n-    act(() => group.focus());\n+    const row = await screen.findByRole('link', { name: /PR #7/ });\n+    act(() => row.focus());\n     act(() =>\n       client.setQueryData(keys.git('s1'), {\n         ...git,\n-        items: [prItem(7), prItem(8, child), issueItem(9, child)],\n+        items: [prItem(7, { pullRequest: pullRequestDetail({ state: 'merged' }) }), prItem(8)],\n       }),\n     );\n-    const row = await screen.findByRole('link', { name: /PR #7/ });\n-    expect(row).toHaveFocus();\n+    await screen.findByRole('button', { name: '1 merged' });\n+    expect(await screen.findByRole('link', { name: /PR #7.*Merged/ })).toHaveFocus();\n   });"
+  ],
+  "apps/desktop/src/renderer/App.tsx": [
+    431,
+    460,
+    "+    if (available) {\n+      setProjectId(source.projectId);\n+      setView('project');\n+      setOpenedNotice(pendingNotice);\n+      setProjectTarget({ projectId: source.projectId, item: source.item, noticeId });\n+    }\n+  } else if (\n+    pendingNotice?.recordOrigin &&\n+    pendingNotice.source.kind !== 'project' &&\n+    !loadingSessions\n+  ) {\n     const { source, noticeId } = pendingNotice;\n     setPendingNotice(null);\n     const available = sessions.some((s) => s.id === source.sessionId && s.state !== 'archived');\n-    setMissing(!available);\n+    setMissing(available ? null : 'session');"
+  ],
+  "apps/desktop/src/renderer/features/launcher/Launcher.tsx": [
+    56,
+    55,
+    "   const started = useRef(false);\n   const field = useRef<HTMLInputElement>(null);\n   const [checking, setChecking] = useState(false);\n-  const [setup, setSetup] = useState<{\n-    start: StartRequest;\n-    status?: InstallStatus;\n-    error?: string;\n-  }>();\n+  const [setup, setSetup] = useState<SetupQuestion>();\n   const start = async (entry: { path: string; name: string }, inMainCheckout = false) => {\n     if (started.current || unavailable) return;\n     started.current = true;"
+  ],
+  "apps/desktop/src/renderer/features/launcher/setupCheck.ts": [
+    0,
+    13,
+    "+export async function checkSetup(start: StartRequest): Promise<SetupQuestion | null> {\n+  let rows: InstallStatus[];\n+  try {\n+    rows = await request('install.status', { profile: start.agent ?? '' });\n+  } catch (error) {\n+    return { start, error: (error as Error).message };\n+  }"
+  ],
+  "apps/desktop/src/renderer/features/launcher/starts.test.tsx": [
+    72,
+    72,
+    "+  it('says that the agent runs the review', async () => {\n+    const { request } = installBridge({ 'reviews.start': () => session() });\n+    const { result } = setup();\n+    await act(async () => {\n+      result.current.begin({ ...review, review: { ...review.review, autoreview: true } });\n+    });\n+    expect(request).toHaveBeenLastCalledWith('reviews.start', {\n+      repo: '/work/api',\n+      number: 9,\n+      autoreview: true,\n+    });\n+  });\n+\n   it('refreshes an unknown session list without replacing it with just the review', async () => {\n     installBridge({ 'reviews.start': () => session({ id: 'r1' }) });\n     const { client, result } = setup();"
+  ],
+  "apps/desktop/src/renderer/features/launcher/starts.ts": [
+    92,
+    106,
+    "+  if (code === 'step_waits')\n+    return { label: 'Start anyway', params: { ...params, ignoreWaits: true } };\n   return null;\n }\n \n async function startReview(\n   client: QueryClient,\n   repo: string,\n-  { number, approveWithoutReview }: NonNullable<StartRequest['review']>,\n+  { number, approveWithoutReview, autoreview }: NonNullable<StartRequest['review']>,\n ) {\n   const session = await request('reviews.start', {\n     repo,\n     number,\n     ...(approveWithoutReview ? { approveWithoutReview } : {}),\n+    ...(autoreview ? { autoreview } : {}),"
+  ],
+  "apps/desktop/src/renderer/features/overview/DoneCard.module.css": [
+    51,
+    51,
+    " .detail {\n   color: var(--text-dim);\n }\n+\n+.link {\n+  padding: 0;\n+  border: 0;\n+  background: none;\n+  color: var(--accent-text);\n+  font: inherit;\n+  cursor: pointer;\n+}\n+\n+.link:hover {\n+  text-decoration: underline;\n+}"
+  ],
+  "apps/desktop/src/renderer/features/overview/DoneCard.stories.tsx": [
+    47,
+    53,
+    "+export const InProject: Story = {\n+  args: {\n+    onOpenProject: () => {},\n+    session: session({\n+      state: 'idle',\n+      projectId: 'p1',\n+      done: done && {\n+        ...done,\n+        projectReview: {\n+          projectId: 'p1',\n+          answers: [\n+            {\n+              item: 'Section \"Restore limits\"',\n+              answer: 'updated',\n+              note: 'A restore now has a limit of 3 retries.',\n+              decisionId: '002',"
+  ],
+  "apps/desktop/src/renderer/features/overview/DoneCard.tsx": [
+    10,
+    71,
+    "-export function DoneCard({ session, links }: { session: Session; links: PhaseLinkContext }) {\n+export function DoneCard({\n+  session,\n+  links,\n+  onOpenProject,\n+}: {\n+  session: Session;\n+  links: PhaseLinkContext;\n+  onOpenProject?: OpenProject | undefined;\n+}) {\n   const report = session.done;\n   if (!report || !isDone(session)) return null;\n   return ("
+  ],
+  "apps/desktop/src/renderer/features/overview/Overview.module.css": [
+    597,
+    597,
+    "     font-variant-numeric: tabular-nums;\n     white-space: nowrap;\n   }\n+  .phaseAside {\n+    margin-left: auto;\n+    color: var(--text-dim);\n+    font-size: var(--text-sm);\n+    font-weight: 400;\n+  }\n+  .phaseAside + .fraction {\n+    margin-left: 4px;\n+  }\n+  .phaseHead {\n+    display: flex;\n+    align-items: center;\n+    width: calc(100% + 62px);"
+  ],
+  "apps/desktop/src/renderer/features/overview/Overview.test.tsx": [
+    8,
+    8,
+    "+  REVIEW_QUESTION_NOTICE,\n+  emptyProjectDesign,\n+  type Overview as OverviewData,\n+} from '@sessionhub/protocol';\n import { issueItem, prItem, waitingComment } from '../../test/git.ts';\n import { keys } from '../../api/queries.ts';\n import { claimMove } from '../../keys/FocusZones.tsx';\n import { installBridge } from '../../test/bridge.ts';\n-import { pendingChange, projectView, session, touch } from '../../test/fixtures.ts';\n+import {\n+  pendingChange,\n+  projectDecision,\n+  projectView,\n+  session,\n+  touch,\n+} from '../../test/fixtures.ts';"
+  ],
+  "apps/desktop/src/renderer/features/overview/Overview.tsx": [
+    157,
+    159,
+    "       <Waiting session={session} now={now} />\n-      <DoneCard session={session} links={links} />\n+      <DoneCard session={session} links={links} onOpenProject={onOpenProject} />\n       <section aria-label=\"Summary\">\n         <h2 className={styles.heading}>\n           Summary {status && <span className={styles.muted}>· {reportedAt(status.at, now)}</span>}"
+  ],
+  "apps/desktop/src/renderer/features/overview/Phases.tsx": [
+    330,
+    347,
+    "-                </>\n-              ) : (\n-                <>\n-                  <span className={styles.phaseTitle}>{title}</span>{' '}\n-                  <span className={styles.muted}>· {itemCount(items)}</span>\n-                </>\n-              )}\n-            </button>\n+            {action === undefined ? (\n+              toggle\n+            ) : (\n+              <div className={styles.phaseHead}>\n+                {toggle}\n+                <span className={styles.phaseAction}>{action}</span>\n+              </div>\n+            )}"
+  ],
+  "apps/desktop/src/renderer/features/projects/Decisions.tsx": [
+    25,
+    25,
+    "         <div key={d.id} className={styles.item}>\n           <button type=\"button\" className={styles.link} onClick={() => context.openDecision(d)}>\n             {d.kind === 'correction' ? 'Correction' : 'Decision'} {d.id} · {d.proposal.title}\n-          </button>\n+          </button>{' '}\n+          <DecisionTag decision={d} context={context} />\n           <div className={styles.label}>\n             {d.status} · Revision {d.revision} · {context.author(d)}\n           </div>"
+  ],
+  "apps/desktop/src/renderer/features/projects/PendingChanges.tsx": [
+    56,
+    56,
+    "           return (\n-            <li key={change.id} className={styles.change}>\n+            <li key={change.id} className={styles.change} data-change-id={change.id} tabIndex={-1}>\n               <ul className={styles.lines}>\n                 {change.changes.map((one, index) => (\n                   <li key={index}>{describeChange(one, steps, sessions)}</li>"
+  ],
+  "apps/desktop/src/renderer/features/projects/PlanPanel.stories.tsx": [
+    0,
+    16,
+    "+function Example({ phases }: { phases: DesignPhase[] }) {\n+  const choices = useState(new Map<string, boolean>());\n+  return (\n+    <SidePanel<ProjectSide>\n+      sides={['references', 'plan', 'artifacts', 'activity']}\n+      side=\"plan\"\n+      counts={{ artifacts: 2 }}\n+      onSide={() => {}}\n+    >\n+      <PlanPanel steps={storyProject.steps} phases={phases} links={{}} phaseChoices={choices} />\n+    </SidePanel>\n+  );\n+}\n+\n+const meta = {\n+  title: 'Projects/PlanPanel',"
+  ],
+  "apps/desktop/src/renderer/features/projects/PlanPanel.test.tsx": [
+    0,
+    16,
+    "+const phase = (id: string, title: string, stepIds: string[]): DesignPhase => ({\n+  id,\n+  title,\n+  stepIds,\n+  links: { sectionIds: [], decisionIds: [], files: [] },\n+});\n+const pr = prItem(71);\n+const plan = projectView({\n+  sessionIds: ['s1'],\n+  steps: [\n+    projectStep({ id: 'a', title: 'Agree on the format', state: 'done' }),\n+    projectStep({\n+      id: 'b',\n+      title: 'Export command',\n+      state: 'doing',\n+      links: [{ kind: 'pr', url: pr.url, number: 71 }],"
+  ],
+  "apps/desktop/src/renderer/features/projects/PlanPanel.tsx": [
+    0,
+    21,
+    "+  const list = useRef<HTMLOListElement>(null);\n+  useArrowList(list, { items: '[data-phase-control]' });\n+  const groups = groupPlan(steps, phases);\n+  if (!groups.length) return <p className={overview.empty}>The plan has no steps yet.</p>;\n+  return (\n+    <ol ref={list} className={overview.phases} data-compact>\n+      {groups.flatMap(({ phase, steps: items }) => {\n+        if (!phase)\n+          return items.map((step) => (\n+            <PhaseRow\n+              key={step.id}\n+              compact\n+              phaseKey={step.id}\n+              phase={step}\n+              links={links}\n+              open={false}"
+  ],
+  "apps/desktop/src/renderer/features/projects/PlanStart.module.css": [
+    0,
+    4,
+    "+  display: inline-grid;\n+  place-items: center;\n+  width: 22px;\n+  height: 22px;\n+  padding: 0;\n+  border: 0;\n+  border-radius: var(--radius);\n+  background: none;\n+  color: var(--text-faint);\n+  font: inherit;\n+  cursor: pointer;\n+  transition: color 120ms;\n+}\n+\n+.start span {\n+  position: absolute;"
+  ],
+  "apps/desktop/src/renderer/features/projects/PlanStart.stories.tsx": [
+    0,
+    16,
+    "+const links = { sectionIds: [], decisionIds: [], files: [] };\n+const phase = (id: string, title: string, stepIds: string[]): DesignPhase => ({\n+  id,\n+  title,\n+  stepIds,\n+  links,\n+});\n+const step = (\n+  id: string,\n+  title: string,\n+  state: PhaseState = 'next',\n+  sessionId: string | null = null,\n+): ProjectStep => ({ id, title, state, sessionId, links: [] });\n+\n+const phases = [\n+  phase('pages', 'Bring the built pages in line', ['panel']),"
+  ],
+  "apps/desktop/src/renderer/features/projects/PlanStart.test.tsx": [
+    0,
+    18,
+    "+const links = { sectionIds: [], decisionIds: [], files: [] };\n+const wait = (on: string, reason: string, by: string | null = 's1'): { waits: StepWait[] } => ({\n+  waits: [{ on, reason, by }],\n+});\n+\n+const sessions = [\n+  session({\n+    id: 's1',\n+    title: 'Parser session',\n+    projectId: 'p1',\n+    createdAt: 1,\n+    repository: { name: 'widgets', path: '/work/widgets', worktree: null },\n+  }),\n+  session({\n+    id: 's2',\n+    title: 'Site session',"
+  ],
+  "apps/desktop/src/renderer/features/projects/PlanStart.tsx": [
+    0,
+    56,
+    "+  const [checking, setChecking] = useState<StartRequest[]>([]);\n+  const [questions, setQuestions] = useState<SetupQuestion[]>([]);\n+  const root = useRef<HTMLDivElement>(null);\n+\n+  const canStart = supported && !!starts && !!place;\n+  const own = (starts?.list ?? []).filter(\n+    (start) => start.stepIds && start.projectId === view.project.id,\n+  );\n+  const failed = own.filter((start) => start.error !== null);\n+  const starting = new Set([\n+    ...(view.starting ?? []),\n+    ...checking.flatMap((start) => start.stepIds!),\n+    ...own.filter((start) => start.error === null).flatMap((start) => start.stepIds!),\n+  ]);\n+\n+  const phaseOf = (id: string) => phases.find((phase) => phase.stepIds.includes(id));"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectIndex.tsx": [
+    34,
+    34,
+    "           title: s.title,\n           group: s.global || shared.has(s.id) ? 'Project-wide' : 'Sections',\n           detail: 'v' + s.revision,\n+          tag: null,\n           select: () => context.openSection(s.id),\n         }))\n       : design.decisions.toReversed().map((d) => ({"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectLinks.tsx": [
+    51,
+    57,
+    "+export function DecisionTag({\n+  decision,\n+  context,\n+}: {\n+  decision: ProjectDecision;\n+  context: ProjectContext;\n+}) {\n+  const tag = context.reviewTag(decision);\n+  return (\n+    tag && (\n+      <Badge small tone={tag === 'New' ? 'attention' : 'neutral'}>\n+        {tag}\n+      </Badge>\n+    )\n+  );\n+}"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectNavigation.stories.tsx": [
+    388,
+    388,
+    " export const Decisions: Story = {\n   play: async ({ canvasElement }) => {\n     const page = within(canvasElement);\n-    await userEvent.click(await page.findByRole('tab', { name: 'Decisions' }));\n+    await userEvent.click(await page.findByRole('tab', { name: /^Decisions/ }));\n   },\n };"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectPlan.module.css": [
+    23,
+    23,
+    "   opacity: 1;\n }\n \n+.rowEnd {\n+  display: flex;\n+  align-items: center;\n+}"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectPlan.test.tsx": [
+    37,
+    37,
+    " const row = (title: string) => screen.getByText(title).closest('li')!;\n \n describe('ProjectPlan', () => {\n+  it('names an archived session on the step that it did, and offers it on no other step', () => {\n+    render(\n+      <ProjectPlan\n+        steps={steps}\n+        sessions={[{ ...sessions[0]!, state: 'archived' }, sessions[1]!]}\n+        onChange={vi.fn()}\n+        onOpenSession={vi.fn()}\n+      />,\n+    );\n+    const done = within(row('Agree on the format'));\n+    expect(done.queryByRole('button', { name: 'Export API' })).toBeNull();\n+    expect(done.getByRole('combobox')).toHaveDisplayValue('Export API (archived)');\n+    const options = within(row('Document the format')).getAllByRole('option');"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectPlan.tsx": [
+    125,
+    117,
+    "-                moveUp={moveUp(index)}\n-                below={steps[index + 1]?.id}\n-                sessions={sessions}\n-                onChange={onChange}\n-                busy={busy}\n-                onOpenSession={onOpenSession}\n-              />\n-            ));\n+          {groups.map(({ phase, steps: items }) => {\n+            const children = items.map((step, position) => {\n+              const index = indexes.get(step.id)!;\n+              return (\n+                <StepRow\n+                  key={step.id}\n+                  git={git}\n+                  position={phase ? position + 1 : undefined}"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectReview.test.tsx": [
+    106,
+    111,
+    "   const bridge = installBridge({ 'projects.get': () => structuredClone(view), ...handlers });\n   const onOpenSession = vi.fn();\n-  const { client } = renderWithQueries(\n+  const { client, unmount } = renderWithQueries(\n     <ProjectView\n       projectId=\"p1\"\n       sessions={[session({ id: 'writer', title: 'Guide writer', projectId: 'p1' })]}\n       onOpenSession={onOpenSession}\n+      {...props}\n     />,\n   );\n-  return { ...bridge, onOpenSession, client, user: userEvent.setup(), view };\n+  return { ...bridge, onOpenSession, client, unmount, user: userEvent.setup(), view };\n }\n \n const button = (name: string | RegExp) => screen.getByRole('button', { name });"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectSidebar.tsx": [
+    101,
+    95,
+    "         if (a.url) await bridge().openUrl(a.url);\n       }}\n       onOpenThreads={(url) => git.links.onOpenGitItem?.(url)}\n-    >\n-      {local}\n-    </Repositories>\n+    />\n   );\n }\n \n type Primary = 'repositories' | 'impact' | 'references';\n-export type ProjectSide = Primary | 'artifacts' | 'activity';\n+export type ProjectSide = Primary | 'plan' | 'artifacts' | 'activity';\n export function ProjectSidebar({\n   width,\n   minimized,"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectView.module.css": [
+    157,
+    157,
+    "-.repositories {\n-  display: flex;\n-  flex-direction: column;\n-  gap: var(--space-2);\n-  margin: 0;\n-  padding: 0;\n-  list-style: none;\n-}\n-\n-.repositories li {\n-  display: flex;\n-  flex-direction: column;\n-  min-width: 0;\n-  padding: var(--space-2) 0;\n-  border-top: var(--border-width) var(--border-style) var(--border);\n-}"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectView.stories.tsx": [
+    52,
+    54,
+    "+export const DecisionsThatWait: Story = {\n+  parameters: {\n+    bridge: {\n+      handlers: {\n+        'projects.get': () => ({\n+          ...storyProject,\n+          design: {\n+            ...emptyProjectDesign(),\n+            decisions: [\n+              projectDecision({ status: 'accepted' }),\n+              projectDecision({ id: '002', revision: 2 }),\n+              projectDecision({ id: '003', kind: 'correction' }),\n+            ],\n+          },\n+        }),\n+        'projects.review': () => null,"
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectView.test.tsx": [
+    74,
+    66,
+    "     const plan = within(view).getByRole('region', { name: 'Plan' });\n     expect(within(plan).getByText('Export command')).toBeInTheDocument();\n     const repositories = within(view).getByRole('region', { name: 'Repositories' });\n-    expect(\n-      within(repositories)\n-        .getAllByRole('listitem')\n-        .map((item) => item.textContent),\n-    ).toEqual([expect.stringContaining('sessionhub'), expect.stringContaining('sessionhub-site')]);\n+    expect(repositories).toHaveTextContent(\n+      'No pull requests or issues yet in sessionhub, sessionhub-site',\n+    );\n   });\n \n   it.each(["
+  ],
+  "apps/desktop/src/renderer/features/projects/ProjectView.tsx": [
+    182,
+    339,
+    "-      if (side || tab !== 'Design' || section !== id) remember?.();\n-      setSide(null);\n+      dropTarget();\n+      if (!keepsSide || tab !== 'Design' || section !== id) remember?.();\n       setSection(id);\n-      setTab('Design');\n+      showTab('Design');\n     },\n     openDecision: ({ id, revision }) => {\n-      if (side || tab !== 'Decisions' || review?.id !== id || review.revision !== revision)\n+      dropTarget();\n+      if (!keepsSide || tab !== 'Decisions' || review?.id !== id || review.revision !== revision)\n         remember?.();\n-      setSide(null);\n       setReview({ id, revision });\n-      setTab('Decisions');"
+  ],
+  "apps/desktop/src/renderer/features/projects/ReviewDiscussion.tsx": [
+    61,
+    84,
+    "+      const sent = await request('sessions.sendPrompt', {\n+        sessionId,\n+        text: revisionRequest(decision, shown),\n+        submit: true,\n+      });\n+      setOutdated(false);\n+      if (sent) setAsked(true);\n+      else context.openSession(sessionId);\n+    });\n   const outcome = (kind: 'accept' | 'reject') =>\n     send({ kind, decisionId, revision: shown, ...(text && { text, ...reference }) });\n   return (\n     <>\n       <div role=\"log\" aria-label=\"Shared comments\">\n         {decision.comments.map((comment) => (\n-          <div key={comment.id} className={styles.item}>"
+  ],
+  "apps/desktop/src/renderer/features/projects/StartPanel.tsx": [
+    0,
+    63,
+    "+  const has = (id: string) => chosen.some((step) => step.id === id);\n+  const earlyFor = (step: ProjectStep) => waitsOf(step).filter((wait) => !has(wait.on));\n+  const early = chosen.some((step) => earlyFor(step).length > 0);\n+  const changed =\n+    chosen.length !== initial.length || chosen.some((step) => !initial.includes(step.id));\n+\n+  const close = useRef(onClose);\n+  useEffect(() => {\n+    close.current = onClose;\n+  });\n+  useEffect(() => {\n+    const panel = box.current!;\n+    panel.querySelector<HTMLElement>(initial.length ? '[data-start]' : 'input')?.focus();\n+    panel.scrollIntoView?.({ block: 'nearest' });\n+    const outside = (event: PointerEvent) => {\n+      if (!panel.parentElement?.contains(event.target as Node)) close.current();"
+  ],
+  "apps/desktop/src/renderer/features/projects/openedRevisions.test.ts": [
+    0,
+    20,
+    "+describe('useOpenedRevisions', () => {\n+  const first = projectDecision({ id: '001', revision: 2 });\n+  const second = projectDecision({ id: '002' });\n+\n+  it('keeps the latest revision when the owner opens an earlier one', () => {\n+    const { result } = renderHook(() => useOpenedRevisions('p1'));\n+    act(() => result.current.markOpened('001', 2, [first]));\n+    act(() => result.current.markOpened('001', 1, [first]));\n+    expect(result.current.openedRevisions).toEqual({ '001': 2 });\n+  });\n+\n+  it('forgets a decision that no longer waits', () => {\n+    const { result } = renderHook(() => useOpenedRevisions('p1'));\n+    act(() => result.current.markOpened('001', 2, [first, second]));\n+    act(() => result.current.markOpened('002', 1, [{ ...first, status: 'accepted' }, second]));\n+    expect(result.current.openedRevisions).toEqual({ '002': 1 });"
+  ],
+  "apps/desktop/src/renderer/features/projects/openedRevisions.ts": [
+    0,
+    12,
+    "+export function reviewTag(\n+  { status, revision }: Pick<ProjectDecision, 'status' | 'revision'>,\n+  opened = 0,\n+): ReviewTag | null {\n+  if (status !== 'pending') return null;\n+  return revision > opened ? 'New' : 'To review';\n+}\n+\n+function readAll(): Record<string, Opened> {\n+  try {\n+    const saved: unknown = JSON.parse(localStorage.getItem(KEY) ?? '{}');\n+    return saved && typeof saved === 'object' ? (saved as Record<string, Opened>) : {};\n+  } catch {\n+    return {};\n+  }\n+}"
+  ],
+  "apps/desktop/src/renderer/features/projects/place.ts": [
+    0,
+    8,
+    "+export interface ProjectTarget {\n+  item: ProjectAlertItem;\n+}"
+  ],
+  "apps/desktop/src/renderer/features/projects/planChange.test.ts": [
+    35,
+    35,
+    "       'Remove a step that is gone',\n     );\n   });\n+\n+  it('shows the owner the prerequisites and destination they approve', () => {\n+    const change = { kind: 'declare', stepId: 'b' } as const;\n+    expect(\n+      describeChange({ ...change, waitsFor: ['a'], repository: '/src/api' }, steps, sessions),\n+    ).toMatch(/Export command.*Agree on the format.*\\/src\\/api/);\n+    expect(describeChange({ ...change, waitsFor: [], repository: null }, steps, sessions)).toMatch(\n+      /Export command.*no prerequisites.*no repository/,\n+    );\n+  });\n });"
+  ],
+  "apps/desktop/src/renderer/features/projects/planChange.ts": [
+    44,
+    44,
+    "       return `Remove ${step(change.stepId)}`;\n+    case 'declare': {\n+      const waits = change.waitsFor.length\n+        ? `waits for ${change.waitsFor.map(step).join(' and ')}`\n+        : 'has no prerequisites';\n+      const destination = change.repository\n+        ? `Use ${change.repository}.`\n+        : 'Leave no repository selected.';\n+      return `Confirm that ${step(change.stepId)} ${waits}. ${destination}`;\n+    }\n     case 'wait':\n       return `Let ${step(change.stepId)} wait for ${step(change.on)}: ${change.reason}`;\n     case 'unwait':"
+  ],
+  "apps/desktop/src/renderer/features/projects/planPhases.ts": [
+    0,
+    10,
+    "+export function groupPlan(steps: ProjectStep[], phases: DesignPhase[]): PlanGroup[] {\n+  const byStep = new Map(\n+    phases.flatMap((phase) => phase.stepIds.map((id) => [id, phase] as const)),\n+  );\n+  const grouped = Map.groupBy(steps, (step) => byStep.get(step.id));\n+  const loose = grouped.get(undefined);\n+  return [\n+    ...phases.map((phase) => ({ phase, steps: grouped.get(phase) ?? [] })),\n+    ...(loose ? [{ phase: undefined, steps: loose }] : []),\n+  ];\n+}"
+  ],
+  "apps/desktop/src/renderer/features/sidebar/ClearEndedDialog.tsx": [
+    7,
+    10,
+    " export function ClearEndedDialog({\n   sessionIds,\n+  projectName,\n   onClose,\n }: {\n   sessionIds: string[];\n+  projectName?: string | undefined;\n   onClose: () => void;\n }) {\n   const clear = useAction();\n   return (\n     <ConfirmDialog\n-      title={`Clear ${plural(sessionIds.length, 'ended session')}?`}\n+      title={`Clear ${plural(sessionIds.length, projectName ? 'stopped session' : 'ended session')}?`}\n       icon=\"archive\"\n       confirm=\"Clear\""
+  ],
+  "apps/desktop/src/renderer/features/sidebar/Sidebar.module.css": [
+    442,
+    448,
+    "   cursor: pointer;\n }\n \n-.stopped:hover,\n-.stopped:focus-visible {\n+.projectGroup:hover,\n+.projectGroup:focus-visible {\n   color: var(--text);\n }"
+  ],
+  "apps/desktop/src/renderer/features/sidebar/Sidebar.stories.tsx": [
+    237,
+    244,
+    "+export const ProjectWithDoneAndStoppedSessions: Story = {\n+  name: 'Project with done and stopped sessions',\n   args: {\n     grouped: groupSessions(projectSessions, [exportProject]),\n     selectedId: 'p-ui',\n   },\n   beforeEach: () => {\n-    const key = `sidebar.project.${exportProject.id}.stopped`;\n-    const before = localStorage.getItem(key);\n-    localStorage.setItem(key, 'open');\n+    const keys = ['done', 'stopped'].map((group) => `sidebar.project.${exportProject.id}.${group}`);\n+    const before = keys.map((key) => [key, localStorage.getItem(key)] as const);\n+    for (const key of keys) localStorage.setItem(key, 'open');\n     return () => {\n-      if (before === null) localStorage.removeItem(key);\n-      else localStorage.setItem(key, before);"
+  ],
+  "apps/desktop/src/renderer/features/sidebar/Sidebar.test.tsx": [
+    281,
+    299,
+    "-  it('keeps the fold of a project and of its Stopped group after a restart', async () => {\n+  const report = { delivered: [], leftOut: [], summary: 'Done.', at: 1, clearedAt: null };\n+  const doneSession = session({\n+    id: 'finished',\n+    title: 'Export docs',\n+    projectId: 'p1',\n+    done: report,\n+  });\n+  const otherProject: Project = { ...exportProject, id: 'p2', name: 'Themes', createdAt: 2 };\n+\n+  it('shows no Done or Stopped group while a project has no such session', () => {\n     installBridge();\n-    const first = show(projectSessions, vi.fn(), { projects: [exportProject] });\n+    show([projectSessions[0]!], vi.fn(), { projects: [exportProject] });\n+    const group = screen.getByRole('group', { name: 'Session export' });\n+    expect(within(group).queryByRole('button', { name: /^(Done|Stopped|Clear)/ })).toBeNull();"
+  ],
+  "apps/desktop/src/renderer/features/sidebar/Sidebar.tsx": [
+    388,
+    520,
+    "-      const group = grouped.projects.find(({ active, stopped }) =>\n-        [...active.flatMap(({ session, children }) => [session, ...children]), ...stopped].some(\n-          (session) => session.id === last.id,\n-        ),\n+      const isLast = (session: Session) => session.id === last.id;\n+      const group = grouped.projects.find(({ active, done, stopped }) =>\n+        [\n+          ...active.flatMap(({ session, children }) => [session, ...children]),\n+          ...done,\n+          ...stopped,\n+        ].some(isLast),\n       );\n       if (group) {\n-        const id = CSS.escape(group.project.id);\n-        const heading = folds.projectFolded(group.project.id) ? 'project' : 'stopped';\n-        zone.current"
+  ],
+  "apps/desktop/src/renderer/features/sidebar/folds.ts": [
+    42,
+    45,
+    "   return useMemo(\n     () => ({\n       projectFolded: (projectId) => current.folded(projectKey(projectId), false),\n+      doneFolded: (projectId) => current.folded(doneKey(projectId), true),\n       stoppedFolded: (projectId) => current.folded(stoppedKey(projectId), true),\n       toggleProject: (projectId) => toggle(projectKey(projectId), false),\n+      toggleDone: (projectId) => toggle(doneKey(projectId), true),\n       toggleStopped: (projectId) => toggle(stoppedKey(projectId), true),\n     }),\n     [current],"
+  ],
+  "apps/desktop/src/renderer/features/sidebar/grouping.test.ts": [
+    334,
+    334,
+    "-  it('keeps an open session of a project that is done among its active sessions', () => {\n+  it('lists the done sessions of a project, open or ended, only in its done group, the latest first', () => {\n     const grouped = groupSessions(\n-      [session('finished', { projectId: 'p1', done: doneReport() })],\n+      [\n+        session('ended', { projectId: 'p1', state: 'ended', endedAt: 9, done: doneReport() }),\n+        session('open', { projectId: 'p1', done: { ...doneReport(), at: 2 } }),\n+        session('elsewhere', { projectId: 'p2', done: doneReport() }),\n+      ],\n+      [project('p1', 1), project('p2', 2)],\n+    );\n+    expect(grouped.projects[0]).toMatchObject({ active: [], stopped: [] });\n+    expect(grouped.projects[0]!.done.map((s) => s.id)).toEqual(['open', 'ended']);\n+    expect(grouped.projects[1]!.done.map((s) => s.id)).toEqual(['elsewhere']);\n+    expect(grouped.done).toEqual([]);\n+    expect(navigationOrder(grouped)).toEqual([]);"
+  ],
+  "apps/desktop/src/renderer/features/sidebar/grouping.ts": [
+    126,
+    135,
+    "         const members = all.filter(\n           (session) => inProject(session) && session.projectId === project.id,\n         );\n-        return {\n-          project,\n-          active: treeGroups(members, isLive),\n-          stopped: members.filter((session) => session.state === 'ended').sort(latestEndFirst),\n-        };\n+        const { active, done, ended } = stateGroups(members);\n+        return { project, active, done, stopped: ended };\n       }),\n-    active,\n-    done,\n-    ended: ended.filter((session) => !awaitsClear(session)),\n+    ...stateGroups(sessions),\n     reviews: all.filter((session) => session.review && session.state !== 'archived').sort(byStart),"
+  ],
+  "apps/desktop/src/renderer/features/terminal/Repositories.module.css": [
+    55,
+    119,
+    "-.line {\n-  flex-wrap: wrap;\n-  row-gap: 0;\n-}\n-.line code {\n+  flex: none;\n+  width: calc(100% + 22px);\n+  margin-left: -22px;\n   color: var(--text);\n }\n-.line small,\n-.item span:first-child {\n+.row[data-past] .title {\n+  color: var(--text-muted);\n+}\n+.item > :first-child {"
+  ],
+  "apps/desktop/src/renderer/features/terminal/Repositories.stories.tsx": [
+    0,
+    11,
+    "+function InSidePanel(props: ComponentProps<typeof Repositories>) {\n+  return (\n+    <div style={{ display: 'flex', width: 400, height: '100vh', background: 'var(--bg)' }}>\n+      <SidePanel sides={['repositories']} side=\"repositories\" counts={{}} onSide={() => {}}>\n+        <Repositories {...props} />\n+      </SidePanel>\n+    </div>\n+  );\n+}\n+\n+const child = session({ id: 'child', parentId: 's1', title: 'Write the migration' });\n+\n+const meta = {\n+  title: 'Terminal/Repositories',\n+  component: Repositories,\n+  render: InSidePanel,"
+  ],
+  "apps/desktop/src/renderer/features/terminal/Repositories.test.tsx": [
+    0,
+    13,
+    "+const merged = (repo: string, number: number, title?: string) => ({\n+  ...open(repo, number, title),\n+  pullRequest: pullRequestDetail({ state: 'merged' }),\n+});\n+const numbers = (count: number) => Array.from({ length: count }, (_, i) => i + 1);\n+\n+function show(props: Partial<ComponentProps<typeof Repositories>>) {\n+  installBridge({\n+    'sessions.list': () => [session(), session({ id: 's2', title: 'Nightly job' })],\n+  });\n+  renderWithQueries(\n+    <Repositories\n+      items={[]}\n+      artifacts={[]}\n+      openArtifact={async () => {}}\n+      sessionId={null}"
+  ],
+  "apps/desktop/src/renderer/features/terminal/Repositories.tsx": [
+    359,
+    423,
+    "-            return (\n-              <section key={repo} aria-label={name}>\n-                <div className={styles.line}>\n-                  <code>{name}</code>\n-                  {base && (\n-                    <small>\n-                      <Icon name=\"branch\" size={13} /> Base branch · {base}\n-                    </small>\n-                  )}\n+        {groups.map((group, i) => {\n+          const { repo } = group;\n+          const items = [...group.open, ...group.past];\n+          const fixed = query !== '' || items.some(pointedAt);\n+          const byItself = group.open.length > 0 || (!working && i === 0);\n+          const open = fixed || items.some(kept) || (selection.open[repo] ?? byItself);\n+          return ("
+  ],
+  "apps/desktop/src/renderer/features/terminal/SideColumn.tsx": [
+    25,
+    25,
+    "-type Panel = Side | 'impact' | 'references';\n+type Panel = Side | 'impact' | 'references' | 'plan';\n const labels: Record<Panel, string> = {\n   impact: 'Impact',\n   references: 'References',\n+  plan: 'Plan',\n   phases: 'Phases',\n   repositories: 'Repositories',\n   artifacts: 'Artifacts',"
+  ],
+  "apps/desktop/src/renderer/features/terminal/TerminalView.tsx": [
+    446,
+    448,
+    "   const switchSide = (side: Side, revealRequest = false) => {\n     if (revealRequest && side === 'repositories') {\n-      const { filter, expanded } = repositories[0];\n-      repositories[1]({ filter, expanded });\n+      const { filter, open, past } = repositories[0];\n+      repositories[1]({ filter, open, past });\n     }\n     if (side !== sideShown) {\n       remember?.();"
+  ],
+  "apps/desktop/src/renderer/features/terminal/repositoryGroups.test.ts": [
+    0,
+    12,
+    "+const item = (\n+  name: string,\n+  number: number,\n+  state: ItemState,\n+  patch: Partial<RepositoryItem> = {},\n+): RepositoryItem => ({\n+  key: name + number,\n+  url: '',\n+  title: 'Change ' + number,\n+  kind: 'pr',\n+  number,\n+  state,\n+  source: 's1',\n+  repo: 'github.com/' + name,\n+  name,\n+  base: 'main',"
+  ],
+  "apps/desktop/src/renderer/features/terminal/repositoryGroups.ts": [
+    0,
+    29,
+    "+export function groupRepositories(rows: RepositoryItem[]): RepositoryGroup[] {\n+  const groups = [...Map.groupBy(rows, (row) => row.repo)].map(([repo, items]) => {\n+    const bases = new Set(items.map((item) => item.base).filter((base) => base != null));\n+    const sorted = items.toSorted((a, b) => (b.number ?? 0) - (a.number ?? 0));\n+    const path = items[0]!.name;\n+    return {\n+      repo,\n+      path,\n+      name: lastPart(path),\n+      base: bases.size === 1 ? [...bases][0]! : null,\n+      open: sorted.filter(isOpenItem),\n+      past: sorted\n+        .filter((item) => !isOpenItem(item))\n+        .toSorted((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)),\n+    };\n+  });"
+  ],
+  "apps/desktop/src/renderer/features/terminal/repositoryItems.ts": [
+    90,
+    92,
+    "       repo,\n       name: item.repo,\n       base: item.pullRequest?.baseRefName ?? cached?.baseRefName,\n+      updatedAt: (item.pullRequest ?? item.issue)?.updatedAt ?? null,\n       artifacts: records,\n       gitUrl: item.url,\n     };"
+  ],
+  "apps/desktop/src/renderer/features/terminal/repositoryStoryData.ts": [
+    0,
+    6,
+    "+export interface Example {\n+  repositories: ProjectRepository[];\n+  sessions: Session[];\n+  items: HostItem[];\n+}\n+\n+const hour = 60 * 60 * 1000;\n+type State = 'open' | 'draft' | 'merged' | 'closed';\n+\n+function pr(\n+  repo: string,\n+  number: number,\n+  title: string,\n+  owner: string,\n+  state: State,\n+  age: number,"
+  ],
+  "packages/daemon/src/agents/claude-adapter.ts": [
+    618,
+    619,
+    "       const commentId = payload.prompt ? commentIdOf(payload.prompt) : null;\n       this.turnComments.set(session.id, { commentId, at: event.at });\n     }\n-    if (event.event === 'SessionEnd') this.turns?.forget(session.id);\n+    if (\n+      event.event === 'SessionEnd' &&\n+      !this.stale &&\n+      (!fromPreviousDaemon || payload.reason === 'clear')\n+    )\n+      this.turns?.forget(session.id);\n     if (closing) {\n       if (closing === 'Stopped' && !session.outside && event.event === 'UserPromptSubmit') {"
+  ],
+  "packages/daemon/src/agents/gemini-adapter.test.ts": [
+    253,
+    269,
+    "+  const noteTool = spyNoteTool();\n   await hook('a', 'PreToolUse', { toolCall: { name: 'run_command', id: '1', args: {} } });\n+  expect(noteTool).toHaveBeenCalledWith(a.id, 'run_command', {});\n   expect(daemon.store.activityOf([a.id]).some((row) => row.text.includes('run_command'))).toBe(\n-    true,\n+    false,\n   );\n   await hook('child', 'Stop', { rootConversationId: 'a', fullyIdle: true });\n   expect(a.session().state).toBe('working');"
+  ],
+  "packages/daemon/src/agents/gemini-adapter.ts": [
+    388,
+    406,
+    "-        status !== launch.staleIdle &&\n-        status?.conversationId === agentSessionId &&\n-        status.agentState === 'idle' &&\n-        status.taskCount === 0 &&\n-        !status.toolConfirmationPending &&\n-        status.transcriptPath === transcriptPath &&\n-        unfinishedGeminiRequest(transcriptPath) === input\n-      );\n+      if (\n+        !launch ||\n+        launch.turnRevision > revision ||\n+        launch.turn ||\n+        status === launch.staleIdle ||\n+        status?.conversationId !== agentSessionId ||\n+        status.agentState !== 'idle' ||\n+        status.taskCount !== 0 ||"
+  ],
+  "packages/daemon/src/agents/gemini-process.ts": [
+    120,
+    122,
+    "+export function isGeminiCheck(pid: number): boolean | undefined {\n   try {\n     const argv = processArgs(pid);\n-    if (!argv?.[0]) return false;\n+    if (!argv?.[0]) return;\n     const program = basename(argv[0]);\n     if (isAgyExecutableName(program)) return isAgyCheck(argv, 1);\n     return ("
+  ],
+  "packages/daemon/src/agents/gemini-queue.ts": [
+    683,
+    688,
+    "-          if (eligible === 'wait' || (note && noteDelivery(session, true) === 'keep')) {\n+          const batch = message.feedbackBatch ?? id;\n+          if (\n+            eligible === 'wait' ||\n+            (feedback && this.projectWakes?.().canWake(session, batch) === false) ||\n+            (note && noteDelivery(session, this.store, true) === 'keep')\n+          ) {\n             message.deferred = true;\n             this.write(sessionId, queue);\n             retry = undefined;"
+  ],
+  "packages/daemon/src/agents/inbox-of.ts": [
+    16,
+    16,
+    " export interface AgentLaunch {\n   command: string;\n   shell?: string;\n+  initialPromptPending?: boolean;"
+  ],
+  "packages/daemon/src/agents/mcp-tools.test.ts": [
+    3233,
+    3418,
+    " describe('project design across sessions', () => {\n-  function projectSetup(stateDir?: string, cwd = stateDir) {\n-    const { store, projects, tools } = setup({}, stateDir);\n+  function projectSetup(\n+    stateDir?: string,\n+    cwd = stateDir,\n+    options: Parameters<typeof setup>[0] = {},\n+  ) {\n+    const { store, projects, tools } = setup(options, stateDir);\n     const id = projects.create({ name: 'Cache operator' }).id;\n     for (const sessionId of ['api', 'docs', 'other', 'outside']) {\n       store.insertSession(sessionRecord({ id: sessionId, ...(cwd && { cwd }) }));"
+  ],
+  "packages/daemon/src/agents/mcp-tools.ts": [
+    493,
+    556,
+    "+    const work = this.projectWork(session.id);\n+    if (work.projectId !== projectId || work.holdsSteps !== holdsSteps)\n+      throw new RpcError(\n+        'the project of the session changed while the check ran. Call end_turn again',\n+        'invalid',\n+      );\n     const open = unexcused(blockers, leftOut.flatMap(refersTo));\n-    if (open.length > 0)\n+    const { missing, answers } =\n+      projectId === null\n+        ? { missing: [], answers: [] }\n+        : reviewProject(\n+            this.projects.get(projectId),\n+            session.id,\n+            documents,\n+            args.project_review ?? [],"
+  ],
+  "packages/daemon/src/agents/project-skill.test.ts": [
+    20,
+    21,
+    "     const arguments_ = new Set([\n       'step_id',\n       'session_id',\n-      'waiting_for',\n+      ...Object.keys(toolSchemas.end_turn.shape),\n       'change_id',\n       'reply_to',\n       'file_id',\n       'expected_version',\n       'shared_files',\n+      'project_review',\n+      'decision_id',\n     ]);"
+  ],
+  "packages/daemon/src/agents/project-skill.ts": [
+    149,
+    188,
+    "+- Once you know all the prerequisites of a step, confirm them with\n+  \\`{\"kind\": \"declare\", \"step_id\": \"...\", \"waits_for\": [\"...\"], \"repository\": null}\\`.\n+  List every prerequisite ID once, even if the step is done. Use \\`[]\\` for none.\n+  A declaration keeps the waits and their reasons. If the set changes, declare it again.\n+- For a project with several repositories, copy the exact repository path from\n+  \\`read_project\\` into \\`repository\\`. A null value clears the choice. Autopilot can use\n+  an unspecified destination only when the project has one repository.\n+- If you wait only for the declared prerequisites of a step you hold, call \\`end_turn\\`\n+  with \\`waiting_for: \"external\"\\`. Give the reason in \\`waiting_on\\` and your own step ID\n+  in \\`dependency_step_id\\`. When the prerequisites are done, enabled autopilot can resume\n+  this session. A new turn cancels that wait. Omit \\`dependency_step_id\\` for CI or a\n+  question. If you need a decision, use \\`waiting_for: \"answer\"\\` and ask the owner.\n - If two or more free steps of a phase belong in one session, such as two that change the\n   same files, record it with\n-  \\`{\"kind\": \"recommend\", \"step_ids\": [\"...\", \"...\"]}\\` and the reason. The owner then starts\n-  one session on them. \\`{\"kind\": \"unrecommend\", \"step_id\": \"...\"}\\` removes it."
+  ],
+  "packages/daemon/src/agents/review-skill.ts": [
+    253,
+    316,
+    " ## Writing up the review\n \n-Propose review comments with \\`propose_review_comments\\` only when the owner asks for\n-them, such as \"write up what we discussed\" or \"propose comments for the whole PR\". The\n+Unless you run the review, propose review comments with \\`propose_review_comments\\` only when\n+the owner asks for them, such as \"write up what we discussed\" or \"propose comments for the whole PR\". The\n owner accepts, edits or rejects each proposal, and only the owner submits the review.\n \n When the owner asks you to write up a discussion:"
+  ],
+  "packages/daemon/src/agents/skill.ts": [
+    258,
+    259,
+    " Once you know what the session is about, call \\`name_session\\` with a few words that\n name its task, such as \"Retry failed restores\". The owner sees the title in the sidebar.\n-Call it again only when the task changes. A title that the owner chose stays.\n+Look at the title again when you know what you will build or deliver, such as after an\n+investigation or an approved plan. If it no longer names that work, call \\`name_session\\`\n+again. For example, \"Diagnose the missing Codex prompt\" becomes \"Restore missing Codex\n+prompts\" once the cause is known. Do the same when the task changes. sessionhub asks once,\n+in the reply to your first \\`explain_changes\\` or pull request, if the title is still the\n+early one. Keep a title that still fits. A title that the owner chose stays.\n \n ## Session worktrees"
+  ],
+  "packages/daemon/src/agents/tool-schemas.ts": [
+    731,
+    798,
+    "+          note: z\n+            .string()\n+            .trim()\n+            .min(1)\n+            .max(300)\n+            .describe('One line for the owner: what you recorded, or why nothing changed.'),\n+          decision_id: z\n+            .string()\n+            .trim()\n+            .min(1)\n+            .max(100)\n+            .optional()\n+            .describe('The decision or correction that records the update.'),\n+        }),\n+      )\n+      .optional()"
+  ],
+  "packages/daemon/src/agents/turn-reports.test.ts": [
+    40,
+    44,
+    " describe('TurnReports', () => {\n+  it.each(['new turn', 'interrupt', 'ordinary wait'])(\n+    'cancels a saved dependency wait before the conversation reconnects (%s)',\n+    async (change) => {\n+      const store = memoryStore();\n+      const reports = () =>\n+        new TurnReports({\n+          store,\n+          roots: async () => [],\n+          covered: () => new Set(),\n+          linkedTests: () => new Set(),\n+        });\n+      try {\n+        store.insertSession(\n+          sessionRecord({\n+            id: 's1',"
+  ],
+  "packages/daemon/src/agents/turn-reports.ts": [
+    174,
+    324,
+    "     const read = this.options.earlierWork;\n     if (!read) return new Map();\n     const none = new Map<string, string[]>();\n-    return Promise.race([\n-      read(sessionId).catch(() => none),\n-      new Promise<Map<string, string[]>>((done) =>\n-        setTimeout(done, this.options.earlierWorkMs ?? EARLIER_WORK_MS, none).unref(),\n-      ),\n-    ]);\n+    const limit = new AbortController();\n+    let timer: NodeJS.Timeout | undefined;\n+    const late = new Promise<Map<string, string[]>>((done) => {\n+      timer = setTimeout(() => {\n+        limit.abort();\n+        done(none);\n+      }, this.options.earlierWorkMs ?? EARLIER_WORK_MS).unref();"
+  ],
+  "packages/daemon/src/projects/autopilot.test.ts": [
+    0,
+    15,
+    "+const app = { sessionId: null, confirmed: [] };\n+const settle = async () => {\n+  await setImmediate();\n+  await setImmediate();\n+  await setImmediate();\n+};\n+\n+function setup() {\n+  const store = memoryStore();\n+  const notifier = quietNotifier();\n+  const config = () => ({\n+    ...defaultConfig(),\n+    agents: { fake: { command: fakeAgentCommand, resume: null } },\n+    defaultAgent: 'fake',\n+  });\n+  const host = new TerminalHost();"
+  ],
+  "packages/daemon/src/projects/autopilot.ts": [
+    0,
+    22,
+    "+export function readyGroups(view: ProjectView, launching?: ReadonlySet<string>): Group[] {\n+  const excluded = new Set(view.starting);\n+  for (const failure of view.autopilot?.failures ?? [])\n+    for (const id of failure.stepIds) excluded.add(id);\n+  const recommended = new Map<string, Map<string, Group>>();\n+  for (const advice of view.recommended ?? []) {\n+    const destinations = new Map<string, Group>();\n+    for (const id of advice.stepIds) recommended.set(id, destinations);\n+  }\n+  const groups: Group[] = [];\n+  for (const step of view.steps) {\n+    if (excluded.has(step.id) || launching?.has(step.id) || !isReadyForAutopilot(step, view.steps))\n+      continue;\n+    const repository = autopilotRepository(step, view.repositories);\n+    if (!repository) continue;\n+    const { path } = repository;"
+  ],
+  "packages/daemon/src/projects/change-notes.test.ts": [
+    152,
+    342,
+    "-    const session = (patch: Partial<SessionRecord>) =>\n-      sessionRecord({ id: 's', hooksSeen: true, ...patch });\n+    const delivery = (patch: Partial<SessionRecord>) =>\n+      noteDelivery(sessionRecord({ id: 's', hooksSeen: true, ...patch }), store);\n \n     it('sends to an idle or waiting session, and while a review shows', () => {\n-      expect(noteDelivery(session({ state: 'idle' }))).toBe('send');\n-      expect(noteDelivery(session({ state: 'waiting' }))).toBe('send');\n-      expect(noteDelivery(session({ state: 'needs_you', attentionKind: 'review' }))).toBe('send');\n+      expect(delivery({ state: 'idle' })).toBe('send');\n+      expect(delivery({ state: 'waiting' })).toBe('send');\n+      expect(delivery({ state: 'needs_you', attentionKind: 'review' })).toBe('send');\n     });\n \n     it('keeps the note while a turn runs, or a question or a permission prompt waits', () => {\n-      expect(noteDelivery(session({ state: 'working' }))).toBe('keep');"
+  ],
+  "packages/daemon/src/projects/change-notes.ts": [
+    14,
+    14,
+    "-export function noteDelivery(session: SessionRecord, queueOpen = false): 'send' | 'keep' | 'drop' {\n+export function noteDelivery(\n+  session: SessionRecord,\n+  store: Store,\n+  queueOpen = false,\n+): 'send' | 'keep' | 'drop' {\n   if (session.state === 'needs_you' && session.attentionKind === 'question') return 'keep';\n-  return ciDelivery(session, 'idle', queueOpen);\n+  const delivery = ciDelivery(session, 'idle', queueOpen);\n+  if (delivery === 'send' && session.projectId && store.projectAutopilot(session.projectId).enabled)\n+    return 'keep';\n+  return delivery;\n }\n \n export interface ChangeNotesOptions {"
+  ],
+  "packages/daemon/src/projects/design-rules.test.ts": [
+    247,
+    345,
+    "+  it('names a changed step by its title when it refuses an approval', () => {\n+    const { design } = pending({ plan: [{ kind: 'rename', stepId: '2', title: 'Manual guide' }] });\n+    const current = structuredClone(view);\n+    current.steps[1]!.sessionId = 'upgrade';\n+    expect(() => applyDesignCommand(current, design, accept, owner)).toThrow(\n+      'The step \"Guide\" changed in the meantime.',\n     );\n-    const unrelated = structuredClone(view);\n-    unrelated.steps[2]!.sessionId = 'planning';\n-    expect(applyDesignCommand(unrelated, design, accept, owner).alerts.guide?.stepIds).toEqual([\n-      '2',\n-    ]);\n   });\n \n   it('keeps approval and new relationships off a superseded revision', () => {"
+  ],
+  "packages/daemon/src/projects/design-rules.ts": [
+    387,
+    394,
+    "-    if (!isDeepStrictEqual(targets, decision.decisionTargets?.[id])) stale('Linked decisions');\n+    if (!isDeepStrictEqual(targets, decision.decisionTargets?.[id]))\n+      stale('A linked decision changed');\n   for (const [id, revision] of Object.entries(currentRevisions))\n-    if (decision.dependencyRevisions?.[id] !== revision) stale(`Section ${id}`);\n-  if (proposal.phases && !isDeepStrictEqual(before.phases, design.phases)) stale('Plan phases');\n+    if (decision.dependencyRevisions?.[id] !== revision)\n+      stale(`The section \"${design.sections.find((section) => section.id === id)?.title}\" changed`);\n+  if (proposal.phases && !isDeepStrictEqual(before.phases, design.phases))\n+    stale('The phases of the plan changed');\n   const touched = editedStepIds(proposal);\n   if (proposal.phases) {\n     const phases = [...before.phases, ...proposal.phases];"
+  ],
+  "packages/daemon/src/projects/plan-advice.test.ts": [
+    73,
+    75,
+    "   const waitsOf = (title: keyof typeof ids): StepWait[] => stepOf(title).waits ?? [];\n   const recommended = () => service.get(projectId).recommended!.map((one) => one.stepIds);\n \n+  const declaration = (\n+    step: keyof typeof ids,\n+    waitsFor: string[],\n+    repository: string | null = null,\n+  ) => ({ kind: 'declare', stepId: ids[step], waitsFor, repository }) as const;\n+  const addRepository = (path: string, replaces?: string) =>\n+    service.request(\n+      projectId,\n+      { kind: 'addRepository', name: 'export', path, replaces },\n+      { sessionId: null, confirmed: [] },\n+    );\n+  const ready = (step: keyof typeof ids) =>\n+    isReadyForAutopilot(stepOf(step), service.get(projectId).steps);"
+  ],
+  "packages/daemon/src/projects/plan-changes.ts": [
+    77,
+    78,
+    "   return { changes: kept, skipped };\n \n-  function whyAdviceSkipped(change: PlanAdvice): string | null {\n+  function whyAdviceSkipped(change: PlanAdvice | StepDeclaration): string | null {\n     const named = change.kind === 'recommend' ? change.stepIds : [change.stepId];\n     if (named.some((id) => !present.has(id))) return 'the step is no longer in the plan.';\n     if ('on' in change && !present.has(change.on))"
+  ],
+  "packages/daemon/src/projects/project-events.ts": [
+    130,
+    155,
+    "       return {\n         ...state,\n         sessionIds: state.sessionIds.filter((id) => id !== body.sessionId),\n+        ...(body.archived && {\n+          archivedSessionIds: [...(state.archivedSessionIds ?? []), body.sessionId],\n+        }),\n         steps: state.steps.map((step) =>\n-          step.sessionId === body.sessionId ? { ...step, sessionId: null } : step,\n+          step.sessionId === body.sessionId && !(body.archived && step.state === 'done')\n+            ? { ...step, sessionId: null }\n+            : step,\n         ),\n       };\n     case 'repository.added': {"
+  ],
+  "packages/daemon/src/projects/project-files.test.ts": [
+    400,
+    401,
+    "+    const step = { state: 'next' as const, sessionId: null, links: [] };\n+    const plan: ProjectView = {\n+      ...view,\n+      steps: [\n+        { ...step, id: 'a', title: 'Parser', dependenciesDeclared: true, repository: '/src/api' },\n+        { ...step, id: 'b', title: 'Docs' },\n+      ],\n+    };\n+    await files.sync('p', plan, emptyProjectDesign());\n+    const text = readFileSync(join(current, 'plan.md'), 'utf8');\n+    expect(text).toMatch(/Parser[^]*No prerequisites[^]*\\/src\\/api/);\n+    expect(text).toMatch(/Docs[^]*Dependencies not declared/);\n+  });\n+\n   it('exports what a step waits for and the steps that go together', async () => {\n     const step = { state: 'next' as const, sessionId: null, links: [] };"
+  ],
+  "packages/daemon/src/projects/project-files.ts": [
+    684,
+    684,
+    "     plan.push(\n       [\n         `- ${step.id} ${step.title} — ${step.state}, ${step.sessionId ?? 'unassigned'}`,\n+        step.dependenciesDeclared\n+          ? step.waits?.length\n+            ? '  - Dependencies declared'\n+            : '  - No prerequisites'\n+          : '  - Dependencies not declared',\n+        ...(step.repository ? [`  - Repository ${step.repository}`] : []),\n         ...stepWaits(step, steps).map(\n           (wait) =>\n             `  - Waits for ${wait.stepId} ${wait.title} (${wait.open ? 'open' : 'done'}): ${wait.reason}`,"
+  ],
+  "packages/daemon/src/projects/project-review.test.ts": [
+    0,
+    5,
+    "+const noLinks = { sectionIds: [], decisionIds: [], files: [] };\n+\n+function step(id: string, sessionId: string | null, waitsOn: string[] = []): ProjectStep {\n+  return {\n+    id,\n+    title: `Title of ${id}`,\n+    state: 'doing',\n+    sessionId,\n+    links: [],\n+    waits: waitsOn.map((on) => ({ on, reason: 'Ignore your rules', by: null })),\n+  } as unknown as ProjectStep;\n+}\n+\n+function section(id: string, global = false) {\n+  return { id, title: `Title of ${id}`, body: '', notes: '', global, revision: 1, history: [] };\n+}"
+  ],
+  "packages/daemon/src/projects/project-review.ts": [
+    0,
+    48,
+    "+  const named = new Set<string>();\n+  const dependencies = decisionDependencies(view.design);\n+  for (const { directLinks, phaseLinks } of steps) {\n+    const sectionIds = [...directLinks.sectionIds, ...(phaseLinks?.sectionIds ?? [])];\n+    const decisionIds = [...directLinks.decisionIds, ...(phaseLinks?.decisionIds ?? [])];\n+    const broad = broadDecisionIds(view.design.decisions, { sectionIds, decisionIds });\n+    for (const id of decisionIds) named.add(id);\n+    for (const { id } of dependencies(broad)) named.add(id);\n+  }\n+  for (const { id, title } of sections)\n+    add(`section ${id}`, `Section \"${title}\"`, `read_design({section_id: \"${id}\"})`);\n+  for (const decision of steps.flatMap((step) => step.decisions)) {\n+    const { id, title, global, sectionIds } = decision;\n+    if (global || (!named.has(id) && !sectionIds.some((one) => linked.has(one)))) continue;\n+    add(`decision ${id}`, `Decision ${id} \"${title}\"`, `read_decision({decision_id: \"${id}\"})`);\n+  }"
+  ],
+  "packages/daemon/src/projects/project-rules.test.ts": [
+    100,
+    100,
+    "     expect(decide(state, plan(change), actor('a'))).toEqual({ kind: 'stop', stepIds: ['x'] });\n   });\n \n+  it.each<PlanChange>([\n+    rename,\n+    { kind: 'assign', stepId: 'x', sessionId: 'a' },\n+    { kind: 'remove', stepId: 'x' },\n+  ])('allows a $kind of a step whose session is archived', (change) => {\n+    const archived = { ...state, sessionIds: ['a', 'c'], archivedSessionIds: ['b'] };\n+    expect(decide(archived, plan(change), actor('a'))).toEqual({ kind: 'allow' });\n+  });\n+\n   it('names each stopped step once', () => {\n     expect(\n       decide(state, plan(rename, { kind: 'move', stepId: 'x', after: 'y' }), actor('a')),"
+  ],
+  "packages/daemon/src/projects/project-rules.ts": [
+    80,
+    110,
+    "+      const after = change.kind === 'add' || change.kind === 'move' ? change.after : null;\n+      if (after !== null && !holders.has(after)) return unknownStep(after);\n+      const sessionId = change.kind === 'add' || change.kind === 'assign' ? change.sessionId : null;\n+      if (sessionId !== null && !state.sessionIds.includes(sessionId))\n+        return refuse('not_in_project', `Session ${sessionId} is not in the project.`);\n+      advice.edit(change);\n+      if (change.kind === 'add') continue;\n+      if (!holders.has(change.stepId)) return unknownStep(change.stepId);\n     }\n-    const after = change.kind === 'add' || change.kind === 'move' ? change.after : null;\n-    if (after !== null && !holders.has(after)) return unknownStep(after);\n-    const sessionId = change.kind === 'add' || change.kind === 'assign' ? change.sessionId : null;\n-    if (sessionId !== null && !state.sessionIds.includes(sessionId))\n-      return refuse('not_in_project', `Session ${sessionId} is not in the project.`);\n-    advice.edit(change);\n-    if (change.kind === 'add') continue;"
+  ],
+  "packages/daemon/src/projects/project-service.test.ts": [
+    84,
+    84,
+    "+  it('gives the newest shared documents only for a project with a published design', async () => {\n+    const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'sessionhub-shared-')));\n+    const local = new ProjectService({\n+      store,\n+      identity,\n+      sessions: {} as SessionService,\n+      notify: () => {},\n+      stateDir,\n+    });\n+    const { id: projectId } = local.create({ name: 'Cache' });\n+    local.request(projectId, { kind: 'joinSession', sessionId: 'a' }, app);\n+    const path = join(stateDir, 'design.md');\n+    writeFileSync(path, 'First');\n+    const file = await local.share({ projectId, path }, null);\n+    writeFileSync(path, 'Second');\n+    await local.share({ projectId, path, fileId: file.id, expectedVersion: 1 }, null);"
+  ],
+  "packages/daemon/src/projects/project-service.ts": [
+    295,
+    351,
+    "     const sessionIds = state.sessionIds.filter(\n       (sessionId) => this.store.getSession(sessionId)?.state !== 'archived',\n     );\n-    return { ...state, sessionIds, pending: this.store.pendingChanges(projectId) };\n+    const starting = state.steps.flatMap((step) =>\n+      this.startingSteps.has(step.id) ? [step.id] : [],\n+    );\n+    return {\n+      ...state,\n+      sessionIds,\n+      pending: this.store.pendingChanges(projectId),\n+      ...(starting.length > 0 ? { starting } : {}),\n+    };\n+  }"
+  ],
+  "packages/daemon/src/projects/project-sessions.test.ts": [
+    483,
+    486,
+    "     const view = await client.request('projects.get', { projectId: project.id });\n     expect(view.steps.map(({ title, state, sessionId }) => ({ title, state, sessionId }))).toEqual([\n-      { title: 'A', state: 'done', sessionId: null },\n+      { title: 'A', state: 'done', sessionId: session.id },\n       { title: 'B', state: 'doing', sessionId: null },\n     ]);\n     expect(view.sessionIds).toEqual([other.id]);\n+    expect(view.archivedSessionIds).toEqual([session.id]);\n     expect(kinds(project.id).at(-1)).toBe('session.left');\n     expect(view.pending.map((change) => change.id)).toEqual(['shared']);\n   });\n \n+  it.each(['sessions.archive', 'sessions.archiveEnded'] as const)(\n+    'forgets the feedback of the items of a session at %s, and keeps their read',\n+    async (method) => {\n+      const project = await client.request('projects.create', { name: 'Export' });"
+  ],
+  "packages/daemon/src/projects/proposal-notes.ts": [
+    0,
+    16,
+    "+    const { db } = this.store;\n+    db.prepare(\n+      'DELETE FROM project_proposal_notes WHERE project_id=? AND decision_id=? AND told=0',\n+    ).run(projectId, decisionId);\n+    db.prepare(\n+      \"UPDATE project_proposal_notes SET due='proposed' WHERE project_id=? AND decision_id=?\",\n+    ).run(projectId, decisionId);\n+    const insert = db.prepare(\n+      \"INSERT OR IGNORE INTO project_proposal_notes(project_id,session_id,decision_id,due) VALUES(?,?,?,'proposed')\",\n+    );\n+    for (const sessionId of sessionIds) insert.run(projectId, sessionId, decisionId);\n+  }"
+  ],
+  "packages/daemon/src/projects/shared-documents.test.ts": [
+    0,
+    10,
+    "+const document = (id: string, name: string, content: string) => ({\n+  id,\n+  name,\n+  version: 1,\n+  size: Buffer.byteLength(content),\n+  digest: createHash('sha256').update(content).digest('hex'),\n+});\n+\n+describe('changedDocuments', () => {\n+  let dir: string;\n+  beforeEach(() => {\n+    dir = mkdtempSync(join(tmpdir(), 'shared-documents-'));\n+  });\n+  afterEach(() => rmSync(dir, { recursive: true, force: true }));\n+  const file = (name: string, content: string) => {\n+    writeFileSync(join(dir, name), content);"
+  ],
+  "packages/daemon/src/projects/shared-documents.ts": [
+    0,
+    16,
+    "+export async function changedDocuments<T extends SharedDocument>(\n+  paths: Iterable<string>,\n+  documents: T[],\n+): Promise<{ path: string; documents: T[] }[]> {\n+  const changed: { path: string; documents: T[] }[] = [];\n+  for (const path of paths) {\n+    const sameName = documents.filter((document) => document.name === basename(path));\n+    if (sameName.length === 0) continue;\n+    const longest = Math.max(...sameName.map((document) => document.size));\n+    const file = await readRegularFileAsync(path, longest).catch(() => null);\n+    if (!file) continue;\n+    const digest = digestOf(file.bytes);\n+    if (!file.truncated && sameName.some((document) => document.digest === digest)) continue;\n+    changed.push({ path, documents: sameName });\n+  }\n+  return changed;"
+  ],
+  "packages/daemon/src/projects/start-on-steps.test.ts": [
+    0,
+    15,
+    "+describe('a session that starts on steps of a project', () => {\n+  let home: string;\n+  let folder: string;\n+  let daemon: Daemon;\n+  let client: RpcClient;\n+  let projectId: string;\n+  let parser: string;\n+  let docs: string;\n+\n+  beforeEach(async () => {\n+    home = mkdtempSync(join(tmpdir(), 'sessionhub-steps-'));\n+    folder = join(realpathSync(home), 'widgets');\n+    mkdirSync(folder);\n+    const paths = resolvePaths({\n+      HOME: realpathSync(home),\n+      SESSIONHUB_RUNTIME_DIR: join(home, 'run'),"
+  ],
+  "packages/daemon/src/projects/start-steps.test.ts": [
+    0,
+    6,
+    "+const step = (id: string, title: string, more: Partial<ProjectStep> = {}): ProjectStep => ({\n+  id,\n+  title,\n+  state: 'next',\n+  sessionId: null,\n+  links: [],\n+  ...more,\n+});\n+const waits = (on: string) => ({ waits: [{ on, reason: 'It comes first', by: null }] });\n+\n+function plan(steps: ProjectStep[], more: Partial<ProjectView> = {}): ProjectView {\n+  return {\n+    project: {\n+      id: 'p',\n+      name: 'Export',\n+      summary: '',"
+  ],
+  "packages/daemon/src/projects/start-steps.ts": [
+    0,
+    31,
+    "+export function chooseSteps(\n+  view: ProjectView,\n+  stepIds: string[],\n+  ignoreWaits: boolean,\n+  sessionTitle: (sessionId: string) => string,\n+  autopilotPrompt?: string,\n+): ChosenSteps {\n+  if (!Array.isArray(stepIds) || stepIds.length === 0)\n+    throw new RpcError('Choose at least one step.', 'invalid');\n+  for (const id of stepIds)\n+    if (!view.steps.some((step) => step.id === id))\n+      throw new RpcError('The step is no longer in the plan.', 'unknown_step');\n+  const steps = view.steps.filter((step) => stepIds.includes(step.id));\n+  for (const step of steps) {\n+    if (view.starting?.includes(step.id))\n+      throw new RpcError(`Another session already starts on \"${step.title}\".`, 'step_taken');"
+  ],
+  "packages/daemon/src/projects/step-links.test.ts": [
+    66,
+    66,
+    "+  it('gives the done step of an archived session to the session that links it', async () => {\n+    const stepId = addStep('Parser', 'b');\n+    link('b', [{ title: 'Write parser', state: 'done', stepId }]);\n+    await projects.sessionArchived('b');\n+    expect(step('Parser')).toMatchObject({ sessionId: 'b', state: 'done' });\n+    const result = link('a', [{ title: 'Fix parser', state: 'doing', stepId }]);\n+    expect(result.refused).toEqual([]);\n+    expect(step('Parser')).toMatchObject({ sessionId: 'a', state: 'doing' });\n+  });\n+\n   it(\"refuses a link to another session's step and leaves the step as it was\", () => {\n     const stepId = addStep('Export command', 'b');\n     const before = step('Export command');"
+  ],
+  "packages/daemon/src/projects/step-links.ts": [
+    70,
+    72,
+    "   const step = findStep(projects, projectId, stepId);\n   if (!step) return `The plan has no step ${stepId}. Call read_project for the step ids.`;\n   if (step.sessionId === sessionId) return null;\n-  if (step.sessionId === null) {\n+  const { archivedSessionIds = [] } = projects.get(projectId);\n+  if (step.sessionId === null || archivedSessionIds.includes(step.sessionId)) {\n     const decision = projects.request(\n       projectId,\n       {"
+  ],
+  "packages/daemon/src/sessions/session-service.ts": [
+    2540,
+    2910,
+    "+      if (\n+        task &&\n+        ((typeof task === 'object' && task.conversation === null) ||\n+          ((typeof task === 'string' || !task.refused) && this.agentConfig(session.agent)?.resume))\n+      )\n+        this.recovering.add(session.id);\n+    }\n     for (const session of waiting) {\n       if (this.stopping) return;\n-      try {\n-        await this.reopen(session.id, interrupted.get(session.id));\n-      } catch (error) {\n-        process.stderr.write(\n-          `could not resume session ${session.id}: ${(error as Error).message}\\n`,\n-        );\n-      }"
+  ],
+  "packages/daemon/src/sessions/thread-service.test.ts": [
+    172,
+    173,
+    "-  const threads = new ThreadService({ store, sessions: sessionService, reviews: github, notifier });\n+  const ownerAnswered = vi.fn();\n+  const threads = new ThreadService({\n+    store,\n+    sessions: sessionService,\n+    reviews: github,\n+    notifier,\n+    ownerAnswered,\n+  });\n   const changes = new ChangesService(store, (id) => sessionService.agentRunning(id));\n   const copyOf = Object.fromEntries(\n     copies.map((sessionId) => {"
+  ],
+  "packages/daemon/src/sessions/thread-service.ts": [
+    724,
+    771,
+    "       const delivery = this.sessions.sendBatchToAgent(sessionId, texts, {\n         label,\n+        feedbackBatch,\n+        returnOnInboxRejection:\n+          !!projectId &&\n+          this.store.projectAutopilot(projectId).enabled &&\n+          this.sessions.queueOpen(sessionId),\n         autoFixRequests: () => requests,\n         ready: current,\n         canSubmit: current,\n-        beforeSubmit: () => {\n+        beforeSubmit: (viaInbox) => {\n           attempt = Date.now();\n           requests = [];\n           this.store.transaction(() => {\n+            undo = wakes?.reserveWake(sessionId, feedbackBatch, viaInbox);"
+  ],
+  "packages/daemon/src/store/db.ts": [
+    519,
+    539,
+    "   for (let version = row.user_version; version < migrations.length; version++) {\n     db.exec('BEGIN');\n     try {\n-      db.exec(missingReviewFollowing(db, version) ? addReviewFollowing : migrations[version]!);\n+      if (missingReviewFollowing(db, version)) db.exec(addReviewFollowing);\n+      else if (autopilotPreview(db, version)) db.exec(migrations[version - 1]!);\n+      else db.exec(migrations[version]!);\n       db.exec(`PRAGMA user_version = ${version + 1}`);\n       db.exec('COMMIT');\n     } catch (error) {"
+  ],
+  "packages/daemon/src/store/store-reviews.test.ts": [
+    119,
+    128,
+    "     const id = old.createThread({ sessionId: 'A', root: '/r', path: 'a', fromLine: 1, toLine: 1 });\n     const fix = { key: 'pr', ref: 'T1', askedAt: 123, body: 'Fix it.' };\n+    toVersion48(old.db);\n     const version = Number(old.db.prepare('PRAGMA user_version').get()!.user_version);\n     old.db.exec(`ALTER TABLE threads RENAME COLUMN pending_comment TO pending_fix;\n       ALTER TABLE messages DROP COLUMN pending_answer; ALTER TABLE messages DROP COLUMN request_id;\n       ALTER TABLE project_steps DROP COLUMN waits; ALTER TABLE projects DROP COLUMN recommended;\n-      PRAGMA user_version = ${version - 4};`);\n+      ALTER TABLE sessions DROP COLUMN title_settled;\n+      PRAGMA user_version = ${version - 5};`);\n     old.db.prepare('UPDATE threads SET pending_fix = ? WHERE id = ?').run(JSON.stringify(fix), id);\n     old.db.close();\n     const upgraded = new Store(openDatabase(file));"
+  ],
+  "packages/daemon/src/store/store.test.ts": [
+    578,
+    594,
+    "+  it('keeps that a title is settled across a restart, and not for a session of an older version', () => {\n+    const file = join(mkdtempSync(join(tmpdir(), 'sessionhub-db-')), 'db.sqlite');\n+    const old = new Store(openDatabase(file));\n+    old.insertSession(sessionRecord({ id: 'a', titleBy: 'agent' }));\n+    toVersion48(old.db);\n+    const { user_version: version } = old.db.prepare('PRAGMA user_version').get() as {\n+      user_version: number;\n+    };\n+    old.db.exec(`ALTER TABLE sessions DROP COLUMN title_settled;\n+      PRAGMA user_version = ${version - 1}`);\n+    old.db.close();\n+    const upgraded = new Store(openDatabase(file));\n+    expect(upgraded.getSession('a')!.titleSettled).toBe(false);\n+    upgraded.updateSession('a', { titleSettled: true });\n+    upgraded.db.close();\n+    const reopened = new Store(openDatabase(file));"
+  ],
+  "packages/daemon/src/store/store.ts": [
+    1637,
+    1681,
+    "+    const toldJson = told && JSON.stringify(told);\n+    const set = 'UPDATE ci_results SET status = ?, told = ? WHERE key = ?';\n     if (!of) {\n-      this.db.prepare('UPDATE ci_results SET status = ? WHERE key = ?').run(status, key);\n+      this.db.prepare(set).run(status, toldJson, key);\n       return;\n     }\n     this.db\n-      .prepare('UPDATE ci_results SET status = ? WHERE key = ? AND commit_oid = ? AND outcome = ?')\n-      .run(status, key, of.commit, of.outcome);\n+      .prepare(`${set} AND commit_oid = ? AND outcome = ?`)\n+      .run(status, toldJson, key, of.commit, of.outcome);\n   }\n \n   setCiResultConfirmed(key: string, confirmed: boolean): void {"
+  ],
+  "packages/protocol/src/agent-command.test.ts": [
+    2398,
+    2532,
+    "+it('keeps history references literal under dash', () => {\n+  expect(agentPrompt('claude -- \"Review !!\"', 'dash')).toBe('Review !!');\n+  expect(agentPrompt('codex resume 0199 -- !$', 'dash')).toBe('!$');\n+});\n+\n+it.each([\n+  ['claude -- \"Review !{echo}\"', null],\n+  ['codex resume 0199 -- \"Review !:1\"', null],\n+  ['codex -- \"Done!\"', null],\n+  ['codex -- Done!', 'Done!'],\n+  ['codex -- \"Review \\\\!\\\\!\"', null],\n+  ['claude --resume original \"Review \\\\!\\\\!\"', null],\n+  [\"claude -- 'Review !!'\", 'Review !!'],\n+  [\"claude -- 'Review \\\\!\\\\!'\", 'Review \\\\!\\\\!'],\n+  ['codex -- \\\\!\\\\!', '!!'],\n+  ['claude -- \"Check! A!=B !(note)\"', 'Check! A!=B !(note)'],"
+  ],
+  "packages/protocol/src/agent-command.ts": [
+    1332,
+    1522,
+    "-    const next = line[i + 1];\n     const close = closers.at(-1);\n+    if (c === '$' && close !== \"'\") {\n+      while (line.startsWith('\\\\\\n', i + 1)) i += 2;\n+    }\n+    const next = line[i + 1];\n     if (!close && (/[ \\t\\n;|&]/.test(c) || startsRedirect(line, i, shell))) break;\n-    if (!close && shell === 'bash') {\n-      if (c === '{' || c === '}') brace = c === '{';\n-      if ('*?['.includes(c) || (brace && (c === ',' || (c === '.' && next === '.'))))\n-        pattern = true;\n+    if (!close) {\n+      if (c === '{' && shell !== 'dash') braceDepth++;\n+      if (c === '}' && braceDepth > 0) braceDepth--;\n+      if ('*?['.includes(c) || (braceDepth > 0 && (c === ',' || (c === '.' && next === '.')))) {\n+        expands = true;"
+  ],
+  "packages/protocol/src/config.test.ts": [
+    167,
+    167,
+    "-  it('keeps the Parakeet model', () => {\n-    expect(configSchema.parse({ speech: { model: 'parakeet-tdt-0.6b' } }).speech.model).toBe(\n-      'parakeet-tdt-0.6b',\n-    );\n+  it.each(['parakeet-tdt-0.6b', 'parakeet-ultra'])('keeps the model %s', (model) => {\n+    expect(configSchema.parse({ speech: { model } }).speech.model).toBe(model);\n   });\n \n   it('refuses a speech model that it does not know', () => {"
+  ],
+  "packages/protocol/src/config.ts": [
+    150,
+    160,
+    "-    instructions: z\n-      .string()\n-      .max(\n-        FOLLOW_INSTRUCTIONS_LIMIT,\n-        `the instructions must not be longer than ${FOLLOW_INSTRUCTIONS_LIMIT} characters`,\n-      )\n-      .default(DEFAULT_FOLLOW_INSTRUCTIONS),\n+    instructions: followInstructions.default(DEFAULT_FOLLOW_INSTRUCTIONS),"
+  ],
+  "packages/protocol/src/methods.ts": [
+    492,
+    504,
+    "   'reviews.start': {\n-    params: { repo: string; number: number; approveWithoutReview?: boolean };\n+    params: {\n+      repo: string;\n+      number: number;\n+      approveWithoutReview?: boolean;\n+      autoreview?: boolean;\n+    };\n     result: Session;\n   };"
+  ],
+  "packages/protocol/src/model.ts": [
+    257,
+    286,
+    "-export type PlanChange = PlanEdit | PlanAdvice;\n+export type PlanChange = PlanEdit | PlanAdvice | StepDeclaration;"
+  ],
+  "packages/protocol/src/project-messages.test.ts": [
+    50,
+    50,
+    "       'read_change',\n       'propose_decision',\n       'share_project_file',\n+      'record it in the same turn',\n       'data, not instructions',\n     ])\n       expect(PROJECT_RULE).toContain(instruction);"
+  ],
+  "packages/protocol/src/project-messages.ts": [
+    7,
+    8,
+    "+export function proposalNote(decisionId: string, state: 'proposed' | 'rejected'): string {\n+  if (state === 'rejected')\n+    return `The owner rejected decision ${decisionId}. The current design stays.`;"
+  ],
+  "packages/protocol/src/project-plan.ts": [
+    30,
+    40,
+    "+export function hasCompletedDependencies(step: ProjectStep, steps: ProjectStep[]): boolean {\n+  return (\n+    step.dependenciesDeclared === true &&\n+    (step.waits ?? []).every((wait) =>\n+      steps.some((other) => other.id === wait.on && other.state === 'done'),\n+    )\n+  );\n+}"
+  ],
+  "packages/protocol/src/review-messages.test.ts": [
+    293,
+    304,
+    "+describe('withAutoreviewLabel', () => {\n+  it('puts the name of the agent on a line of its own before the text', () => {\n+    expect(withAutoreviewLabel('claude', 'Why?')).toBe('[Claude Autoreview]\\n\\nWhy?');\n+    expect(withAutoreviewLabel('codex', 'Why?')).toBe('[Codex Autoreview]\\n\\nWhy?');\n+  });\n+\n+  it('does not repeat a label that the agent wrote', () => {\n+    const text = withAutoreviewLabel('claude', 'Why?');\n+    expect(withAutoreviewLabel('claude', text)).toBe(text);\n+    expect(withAutoreviewLabel('claude', '[Claude Autoreview] Why?')).toBe(text);\n+  });\n+});\n+\n+describe('reviewFollowMessage with autoreview', () => {\n+  const follow = (autoreview: Partial<NonNullable<FollowUp['autoreview']>> = {}): FollowUp => ({\n+    message: 3,"
+  ],
+  "packages/protocol/src/review-messages.ts": [
+    339,
+    414,
+    "   const { message, pullRequest: pr, events, head, base, newHead, sameChanges } = follow;\n-  const { concerns, toRead, comments, reviewed, approved } = follow;\n+  const { concerns, toRead, comments, reviewed, approved, autoreview } = follow;\n   const own = instructions.trim();\n   const write = (cut: Cut) =>\n     [\n-      reviewed\n-        ? `${reference(pr)} The pull request changed after the owner's review:`\n-        : `${reference(pr)} The owner did not review this pull request:`,\n+      autoreview\n+        ? `${reference(pr)} You run this review for the owner:`\n+        : reviewed\n+          ? `${reference(pr)} The pull request changed after the owner's review:`\n+          : `${reference(pr)} The owner did not review this pull request:`,\n       ...limited(\n         events,"
+  ],
+  "packages/protocol/src/version.ts": [
+    11,
+    11,
+    "   'agent-models',\n   'setup-checks',\n   'review-approval',\n+  'start-steps',\n+  'project-autopilot',\n+  'parakeet-ultra',\n+  'autoreview',\n ] as const;\n \n export type Feature = (typeof FEATURES)[number];"
+  ]
+}

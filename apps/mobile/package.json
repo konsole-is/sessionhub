@@ -1,0 +1,37 @@
+{
+  "name": "@sessionhub/mobile",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start --go",
+    "storybook": "storybook dev --no-open --host 127.0.0.1 --port 6007",
+    "build-storybook": "storybook build -o dist/storybook",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@sessionhub/protocol": "workspace:*",
+    "expo": "58.1.5",
+    "lucide-react-native": "1.98.0",
+    "marked": "16.4.2",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "5.11.1",
+    "react-native-svg": "15.16.0"
+  },
+  "devDependencies": {
+    "@storybook/react-native-web-vite": "11.0.6",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.1",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "31.0.1",
+    "lucide-react": "1.98.0",
+    "react-dom": "19.3.0",
+    "react-native-web": "0.21.4",
+    "storybook": "11.0.6",
+    "typescript": "6.0.3",
+    "vite": "8.4.2"
+  }
+}
