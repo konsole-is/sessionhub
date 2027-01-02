@@ -90,6 +90,12 @@ function sessionPhases(work: Work, session: SampleSession): Phase[] {
   ];
 }
 
+export function completedStepTitles(work: Work, session: SampleSession) {
+  return sessionPhases(work, session).flatMap(({ steps, done }) =>
+    steps.slice(0, done).map((step) => step.title),
+  );
+}
+
 export type Progress = 'done' | 'doing' | 'waiting' | 'next';
 const marks = {
   done: [CircleCheck, 'success'],

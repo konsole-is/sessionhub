@@ -5,6 +5,7 @@ import { createStyles } from './theme';
 import Plus from 'lucide-react-native/icons/plus';
 import X from 'lucide-react-native/icons/x';
 import { AgentComposer, type ComposerProps } from './conversation';
+import { completedStepTitles } from './phases';
 import type { Work, SessionView, UpdateView, Shell } from './session-work';
 
 function response(command: string, work: Work, path: string) {
@@ -173,7 +174,7 @@ export function TerminalPreview({
                     </Text>
                   </View>
                 ))
-              : work.steps.slice(0, session.state === 'ended' ? 1 : 2).map((step) => (
+              : completedStepTitles(work, session).map((step) => (
                   <Text key={step} selectable style={font}>
                     ✓ {step}
                   </Text>

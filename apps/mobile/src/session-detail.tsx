@@ -147,6 +147,7 @@ export function SessionDetail({
       else if (tab === 'Changes' && view.reviewLine) update({ tab: 'Git', reviewLine: undefined });
       else if (tab === 'Changes' && view.file && !splitFiles) update({ file: undefined });
       else if (tab !== 'Chat') update({ tab: 'Chat' });
+      else if (backToProject) backToProject();
       else if (goHome) goHome();
       else if (!sidebarVisible) onNavigate();
       else return false;
@@ -168,6 +169,7 @@ export function SessionDetail({
     view.reviewLine,
     splitFiles,
     update,
+    backToProject,
     goHome,
     onNavigate,
   ]);

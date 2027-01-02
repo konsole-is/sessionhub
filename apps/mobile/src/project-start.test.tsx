@@ -1,6 +1,7 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test } from 'vitest';
+import { BackHandler, Platform } from 'react-native';
+import { afterEach, expect, test, vi } from 'vitest';
 import { SessionWorkspace } from './preview';
 
 afterEach(cleanup);
@@ -70,6 +71,61 @@ test('the phase selection survives folding and cancel leaves the ready work alon
   expect(play(iphone)).toBeDefined();
   expect(play(foldable)).toBeDefined();
   expect(screen.getByText('Project · 3 sessions · Preview')).toBeDefined();
+});
+
+test('a newly started phase has no completed steps in Activity or the agent terminal', async () => {
+  const { user } = start();
+  await user.click(play(phase));
+  await user.click(button('Start 2 steps'));
+  await user.click(button('Open activity panel'));
+  expect(screen.getByText('Session started')).toBeDefined();
+  expect.soft(screen.queryByText(iphone)).toBeNull();
+  expect.soft(screen.queryByText(foldable)).toBeNull();
+  await user.click(button('Close activity panel'));
+  await user.click(button('More session views'));
+  await user.click(screen.getByText('Terminal'));
+  expect(screen.getByText(/Work on Device testing/)).toBeDefined();
+  expect(screen.queryByText('✓ ' + iphone)).toBeNull();
+  expect(screen.queryByText('✓ ' + foldable)).toBeNull();
+});
+
+test.each([390, 1024])(
+  'Android Back returns from Chat to the project at width %i',
+  async (width) => {
+    const user = userEvent.setup();
+    const original = Platform.OS;
+    const listener = vi.spyOn(BackHandler, 'addEventListener').mockReturnValue({ remove: vi.fn() });
+    try {
+      Object.assign(Platform, { OS: 'android' });
+      render(
+        <SessionWorkspace
+          width={width}
+          initialProject="SessionHub"
+          initialTab="Projects"
+          activityTab
+          phoneDrawers
+        />,
+      );
+      await user.click(button('Open project step Review the app icon'));
+      expect(button('Back to project')).toBeDefined();
+      const back = listener.mock.lastCall![1];
+      act(() => {
+        expect(back({ type: 'hardwareBackPress', timeStamp: 1 })).toBe(true);
+      });
+      expect(play(phase)).toBeDefined();
+      expect(screen.queryByLabelText('Reply to agent')).toBeNull();
+    } finally {
+      Object.assign(Platform, { OS: original });
+      listener.mockRestore();
+    }
+  },
+);
+
+test('an empty sidebar search keeps the selected project visible on tablets', async () => {
+  const { user } = start(1024);
+  await user.type(screen.getByLabelText('Search sessions and projects'), 'missing');
+  expect(screen.getByText('No matching sessions')).toBeDefined();
+  expect(play(phase)).toBeDefined();
 });
 
 test('the Plan side panel can start a subset with a chosen repository and agent', async () => {

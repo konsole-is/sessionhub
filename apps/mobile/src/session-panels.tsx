@@ -16,7 +16,7 @@ import type { ActivityPlacement } from './pane-layout';
 import { RepositoryPanel } from './repository-panel';
 import { ReviewAlerts, type ReviewAlert } from './review-conversation';
 import { openReview } from './review-threads';
-import { Phases, type PhaseProps } from './phases';
+import { completedStepTitles, Phases, type PhaseProps } from './phases';
 import { QuestionOptions } from './question-options';
 import type { Decision } from './project-library';
 import { DecisionLink } from './project-reader';
@@ -218,8 +218,7 @@ export function ActivityPanel({
                             detail={event.time + ' · ' + event.result}
                           />
                         ))
-                    : work.steps
-                        .slice(0, 2)
+                    : completedStepTitles(work, session)
                         .reverse()
                         .map((step) => (
                           <Event

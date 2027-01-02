@@ -564,7 +564,7 @@ function Workspace({
         {Array.from(grouped).map(([name, rows]) => (
           <SessionList key={name} {...listProps} project={name} sessions={rows} />
         ))}
-        {empty && (!wide || open) && <Text style={styles.empty}>{emptyMessage}</Text>}
+        {empty && (!wide || open || project) && <Text style={styles.empty}>{emptyMessage}</Text>}
       </ScrollView>
       <View style={[styles.tabs, ui.divider]}>
         {tabs.map(({ name, Icon }) => {
