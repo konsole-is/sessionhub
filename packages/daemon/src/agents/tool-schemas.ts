@@ -693,7 +693,7 @@ export const toolSchemas = {
       .min(1)
       .optional()
       .describe(
-        'With "answer", give the decision_id of your pending proposal if it affects your session and approval alone answers the question. Accepting it in Decisions clears the question and sends you the change ID. Omit for other questions and sessions started outside sessionhub.',
+        'With "answer", give the decision_id of your pending proposal if it affects your session and approval alone answers the question. Accepting it in Decisions clears the question and sends you the change ID. Omit for other questions and sessions that cannot receive automatic messages.',
       ),
     dependency_step_id: z
       .string()

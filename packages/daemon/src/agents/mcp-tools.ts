@@ -314,6 +314,11 @@ export class McpTools {
           'This session started outside sessionhub and cannot receive approval notices. Omit decision_id and ask the owner to reply after approval.',
           'invalid',
         );
+      if (nativeGemini && !this.sessions.supportsGeminiAnswers(session.id))
+        throw new RpcError(
+          'This Gemini session cannot receive approval notices. Omit decision_id and ask the owner to reply after approval.',
+          'invalid',
+        );
     }
     if (args.dependency_step_id !== undefined) {
       const step = this.projects

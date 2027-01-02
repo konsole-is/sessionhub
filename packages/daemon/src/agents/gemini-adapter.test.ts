@@ -5026,8 +5026,15 @@ it('starts working immediately after a canceled permission wait', async () => {
   expect(a.session().state).toBe('working');
 });
 
-it.each(['hidden question', 'later permission', 'restart', 'retry', 'restart after approval'])(
-  'delivers the decision answer to the same Gemini conversation (%s)',
+it.each([
+  'hidden question',
+  'later permission',
+  'restart',
+  'retry',
+  'restart after approval',
+  'no inbox',
+])(
+  'handles the decision answer for the same Gemini conversation (%s)',
   { timeout: waitTimeout * 2 },
   async (when) => {
     const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
@@ -5060,11 +5067,18 @@ it.each(['hidden question', 'later permission', 'restart', 'retry', 'restart aft
           })
         ).text,
       );
-      await call('a', 'end_turn', {
-        waiting_for: 'answer',
-        decision_id,
-        question: 'Approve JSON?',
-      });
+      const question = { waiting_for: 'answer', question: 'Approve JSON?' };
+      if (when === 'no inbox') {
+        support.mockReturnValue(false);
+        await expect(call('a', 'end_turn', { ...question, decision_id })).rejects.toThrow(
+          'Omit decision_id',
+        );
+        await call('a', 'end_turn', question);
+        await stop('a');
+        expect(a.session().attentionKind).toBe('question');
+        return;
+      }
+      await call('a', 'end_turn', { ...question, decision_id });
       await stop('a');
       expect(a.session().attentionKind).toBe('question');
       daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
@@ -5093,7 +5107,7 @@ it.each(['hidden question', 'later permission', 'restart', 'retry', 'restart aft
         projectId,
         command: { kind: 'accept', decisionId: decision_id, revision: 1 },
       });
-      if (when === 'later permission') await a.status('a', permission);
+      if (when === 'later permission') await a.status('a', { tool_confirmation_pending: true });
       if (when === 'hidden question' || when === 'later permission') {
         expect(a.session().attentionKind).toBe('permission');
         await a.status('a', permission);

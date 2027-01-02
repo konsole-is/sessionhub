@@ -12,6 +12,7 @@ import { shellQuote } from '@sessionhub/protocol/node';
 import { readRegularFile } from '../fs/regular-file.ts';
 import { makePrivateDir } from '../private-dir.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
+import { ProjectUpdates } from '../projects/project-updates.ts';
 import { json } from '../store/db.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
@@ -398,11 +399,17 @@ export class GeminiAdapter {
     const ownerLaunch = owner && (owner.id === id ? launch : this.attached(owner.id));
     const workInProgress = (client: Launch) =>
       client.nonIdleStop !== undefined || client.backgroundAt !== undefined;
+    const awaitingAnswer =
+      toolConfirmationPending &&
+      owner?.state === 'idle' &&
+      owner.projectId &&
+      new ProjectUpdates(this.store).isAnswer(owner.id, owner.projectId);
     const confirmsWork = (client: Launch) =>
       listedWork ||
       (parentActive && workInProgress(client)) ||
       (toolConfirmationPending &&
         (client !== launch ||
+          awaitingAnswer ||
           (owner?.attentionKind === 'question' && (!parentWorking || client.activitySinceIdle)) ||
           client.turn !== undefined ||
           client.pendingSubmissionAt !== undefined));
