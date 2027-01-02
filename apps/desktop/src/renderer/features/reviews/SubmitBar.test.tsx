@@ -65,6 +65,29 @@ describe('SubmitBar', () => {
     );
   });
 
+  it('holds only Approve while the latest GitHub discussion is pending', async () => {
+    const view = reviewView({ overall });
+    const { user, request, read } = show(view);
+    const menu = within(await openMenu(user));
+    const approve = menu.getByRole('menuitem', { name: /^Approve/ });
+    read({ ...view, host: { ...view.host!, discussionPending: true } });
+    expect(approve).toHaveAttribute('aria-disabled', 'true');
+    expect(approve).toHaveAccessibleDescription(/latest discussion from GitHub/i);
+    await user.click(approve);
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    for (const name of [/^Comment/, /^Request changes/]) {
+      expect(menu.getByRole('menuitem', { name })).not.toHaveAttribute('aria-disabled', 'true');
+    }
+    read(view);
+    expect(approve).not.toHaveAttribute('aria-disabled', 'true');
+    expect(approve).not.toHaveAccessibleDescription(/latest discussion/i);
+    await user.click(approve);
+    expect(request).toHaveBeenCalledWith(
+      'reviews.submit',
+      expect.objectContaining({ event: 'approve' }),
+    );
+  });
+
   it('allows only replies while verifying the target with the menu open', async () => {
     const reply = reviewComment({ replyTo: 'PRRT_1' });
     const view = reviewView({ comments: [reply] });

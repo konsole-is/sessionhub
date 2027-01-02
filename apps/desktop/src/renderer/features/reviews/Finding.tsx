@@ -11,7 +11,7 @@ import {
   isUnsent,
   linesText,
   reviewTargetKey,
-  verifyingTargetHint,
+  submissionWaitHint,
 } from './review.ts';
 import { focusBlock, useReviewState } from './reviewState.ts';
 import { StaleReview } from './StaleReview.tsx';
@@ -104,7 +104,8 @@ export function Advice({
   const { sessionId, head, base, pullRequest } = view;
   const canApprove = (outcome === 'approve' || outcome === 'ask_owner') && !pullRequest.isOwn;
   const title = adviceTitle(outcome, pullRequest.isOwn);
-  const blocked = action.busy || held || stale || !!view.verifyingTarget;
+  const waitHint = submissionWaitHint(view);
+  const blocked = action.busy || held || stale || !!waitHint;
   return (
     <section className={styles.advice} aria-label={title} data-part>
       <b>{title}</b>
@@ -144,8 +145,8 @@ export function Advice({
               Approve
             </Button>
             <span id={targetId} className={`${styles.dim} ${styles.wrap}`}>
-              {view.verifyingTarget ? (
-                verifyingTargetHint
+              {waitHint ? (
+                waitHint
               ) : validatesTarget ? (
                 <>
                   Target branch <code>{pullRequest.baseRefName}</code>

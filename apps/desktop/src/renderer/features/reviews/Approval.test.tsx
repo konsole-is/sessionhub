@@ -322,6 +322,21 @@ describe('the advice', () => {
     expect(approve).toHaveAccessibleDescription('The pull request can merge.');
   });
 
+  it('holds the approval shortcut while the latest GitHub discussion is pending', async () => {
+    const view = reviewView({ host, advice: advice('approve') });
+    const { request, user, client } = show({ ...view, host: { ...host, discussionPending: true } });
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    expect(approve).toHaveAttribute('aria-disabled', 'true');
+    expect(approve).toHaveAccessibleDescription(/latest discussion from GitHub/i);
+    await user.click(approve);
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    act(() => {
+      client.setQueryData(keys.review(view.sessionId), view);
+    });
+    await waitFor(() => expect(approve).not.toHaveAttribute('aria-disabled', 'true'));
+    expect(approve).toHaveAccessibleDescription(/Target branch/);
+  });
+
   it('disables the approval shortcut while verifying the target', async () => {
     const view = reviewView({ host, advice: advice('approve'), verifyingTarget: true });
     const { request, user, client } = show(view);

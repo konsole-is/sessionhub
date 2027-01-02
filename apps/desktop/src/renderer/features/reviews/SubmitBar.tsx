@@ -20,9 +20,9 @@ import {
   overallOf,
   reviewTargetKey,
   sendable,
+  submissionWaitHint,
   suggestedOverall,
   undecided,
-  verifyingTargetHint,
 } from './review.ts';
 import { StaleReview } from './StaleReview.tsx';
 import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
@@ -87,7 +87,8 @@ export function SubmitBar({
   const [sent, setSent] = useState<'nothing' | 'replies' | 'comments'>('nothing');
   const [finished, setFinished] = useState<string | null>(null);
   const menuId = useId();
-  const verificationId = useId();
+  const waitHintId = useId();
+  const waitHint = submissionWaitHint(view);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -412,9 +413,9 @@ export function SubmitBar({
                 )}
               </div>
             )}
-            {view.verifyingTarget && (
-              <div id={verificationId} className={`${styles.choices} ${styles.warn}`}>
-                {verifyingTargetHint}
+            {waitHint && (
+              <div id={waitHintId} className={`${styles.choices} ${styles.warn}`}>
+                {waitHint}
               </div>
             )}
             <div
@@ -430,7 +431,10 @@ export function SubmitBar({
                   // GitHub takes an approval without text, but no other empty review.
                   const empty = event !== 'approve' && parts.length === 0;
                   // The review can change while the menu is open.
-                  const waits = view.verifyingTarget && !(event === 'comment' && repliesOnly);
+                  const waits =
+                    event === 'approve'
+                      ? !!waitHint
+                      : view.verifyingTarget && !(event === 'comment' && repliesOnly);
                   const off = blocked || ended || empty || waits;
                   return (
                     <button
@@ -439,7 +443,7 @@ export function SubmitBar({
                       role="menuitem"
                       tabIndex={-1}
                       aria-disabled={off || undefined}
-                      aria-describedby={waits ? verificationId : undefined}
+                      aria-describedby={waits ? waitHintId : undefined}
                       onClick={() => !off && send(event)}
                     >
                       <span className={styles.verdict}>

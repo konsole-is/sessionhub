@@ -19,8 +19,14 @@ import {
 import { plural } from '../../components/format.ts';
 
 export const genericApprovalHint = 'The pull request can merge.';
-export const verifyingTargetHint =
-  'While Sessionhub verifies the pull request target, you can only send replies to existing threads.';
+
+export function submissionWaitHint(view: ReviewView) {
+  if (view.verifyingTarget)
+    return 'While Sessionhub verifies the pull request target, you can only send replies to existing threads.';
+  if (!view.pullRequest.isOwn && view.host?.discussionPending)
+    return 'Wait for the latest discussion from GitHub before approving.';
+  return null;
+}
 
 /** A changed file opens on its own. A test outside the diff opens under the file it tests. */
 export function reviewFile(view: ReviewView, path: string) {
