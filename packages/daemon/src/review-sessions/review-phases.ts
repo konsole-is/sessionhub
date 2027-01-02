@@ -109,7 +109,13 @@ export function reviewTurn(
       reviewEvents(review.following.heard, review).length > 0)
   )
     return moment.agentRuns ? 'agent' : 'stopped';
-  if (review.pendingReview || moment.writing || pending === 'approve' || wait === 'own')
+  if (
+    review.pendingReview ||
+    moment.writing ||
+    pending === 'approve' ||
+    wait === 'own' ||
+    wait === null
+  )
     return undefined;
   if (wait === 'approved') return confirmedApproval(review) ? 'approved' : undefined;
   return followed ? 'author' : undefined;

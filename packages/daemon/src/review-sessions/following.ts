@@ -55,7 +55,7 @@ export interface Heard {
   marks?: string[];
   /** The reviews of the owner that are dismissed, by id. */
   dismissed: string[];
-  changeRequests?: { ids: string[]; requested?: true };
+  changeRequests?: { ids: string[]; versions?: Record<string, string>; requested?: true };
   /** When someone last requested a review of the owner, or null for no open request. */
   request: number | null;
   /** What the owner settled or removed by hand, as `settledByOwner`. */

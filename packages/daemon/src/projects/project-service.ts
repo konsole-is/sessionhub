@@ -616,7 +616,7 @@ export class ProjectService {
 
   /** Only the owner can erase a project. Its sessions keep their own history and running agents. */
   async deleteProject(projectId: string): Promise<void> {
-    const { project, sessionIds } = this.loadState(projectId);
+    const { project, sessionIds, steps } = this.loadState(projectId);
     if (project.ownerId !== this.identity.memberId)
       throw new RpcError('Only the owner can delete this project.', 'not_owner');
     const pending = this.store.pendingChanges(projectId);
@@ -624,6 +624,7 @@ export class ProjectService {
       this.mirror?.markRemoved(projectId);
       this.store.deleteProject(projectId);
     });
+    this.notifyFormerHolders(steps, []);
     this.discussions.forget(projectId);
     for (const id of sessionIds) {
       this.changed.delete(id);
@@ -976,15 +977,18 @@ export class ProjectService {
       (body.kind === 'plan.changed' ||
         body.kind === 'design.changed' ||
         body.kind === 'session.left')
-    ) {
-      const holders = new Map(next.steps.map((step) => [step.id, step.sessionId]));
-      const former = new Set<string>();
-      for (const step of state.steps)
-        if (step.sessionId && holders.get(step.id) !== step.sessionId) former.add(step.sessionId);
-      for (const id of former) this.stepsLost(id);
-    }
+    )
+      this.notifyFormerHolders(state.steps, next.steps);
     if (next.design) this.mirror?.schedule(projectId);
     return next;
+  }
+
+  private notifyFormerHolders(before: ProjectState['steps'], after: ProjectState['steps']) {
+    const holders = new Map(after.map((step) => [step.id, step.sessionId]));
+    const former = new Set<string>();
+    for (const step of before)
+      if (step.sessionId && holders.get(step.id) !== step.sessionId) former.add(step.sessionId);
+    for (const id of former) this.stepsLost(id);
   }
 }
 

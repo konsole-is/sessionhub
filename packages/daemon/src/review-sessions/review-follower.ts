@@ -869,6 +869,8 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
       return 'The review of the owner was dismissed, so it does not count any more.';
     case 'changes_requested':
       return 'Another reviewer requested changes on your pull request. Check the review on GitHub.';
+    case 'changes_cleared':
+      return 'GitHub no longer shows any requests for changes. Check whether the pull request still needs a fix.';
     case 'request':
       return `${event.by ?? 'Someone'} asked the owner for a review.`;
     default: {

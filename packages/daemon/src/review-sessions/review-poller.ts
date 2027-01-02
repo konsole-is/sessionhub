@@ -18,6 +18,7 @@ import { afterReview, isOwnAutoreview, reviewsByClosure, type Following } from '
 import { pinnedDiffChanges, reviewedBaseOf, reviewRefs, type Pins } from './pinned-diff.ts';
 import { remindersAfter } from './reminder.ts';
 import { withRoundPoints } from './points.ts';
+import { changeRequestsOf } from './review-events.ts';
 import { feedbackAtClosure } from './review-phases.ts';
 import { roundsAfter } from './rounds.ts';
 import type { ReviewFollower } from './review-follower.ts';
@@ -232,24 +233,25 @@ export class ReviewPoller {
       } catch (error) {
         if (error instanceof RateLimitError) this.limitedUntil.set(hostId, error.until);
         this.log(`review poll of ${host.displayName} failed: ${(error as Error).message}`);
-        continue;
       }
       for (const { review, ref } of entries) {
-        const read = reads.get(itemKey(ref));
-        let refresh: number | undefined;
+        const start = starts.get(review.sessionId)!;
+        if (!reads && !this.superseded(review.sessionId, start)) continue;
+        const read = reads?.get(itemKey(ref));
         try {
           if (read instanceof RateLimitError) this.limitedUntil.set(hostId, read.until);
           if (read instanceof Error) throw read;
-          if (read && read !== 'missing' && read.kind === 'pr') {
-            await this.follow(review, read, starts.get(review.sessionId)!, host.viewer());
-            // A refresh can take over this poll, but only the poll tells the agent about new replies.
-            refresh = this.newerRefresh(review.sessionId, number);
-          }
+          if (read && read !== 'missing' && read.kind === 'pr')
+            await this.follow(review, read, start, host.viewer());
         } catch (error) {
           this.log(`review poll of ${review.url} failed: ${(error as Error).message}`);
-          await this.notify(review);
-          continue;
+          if (!this.superseded(review.sessionId, start)) {
+            await this.notify(review);
+            continue;
+          }
         }
+        // A refresh can take over this poll, but only the poll tells the agent about new replies.
+        const refresh = this.newerRefresh(review.sessionId, number);
         const delivery = this.finishRead(review, refresh);
         if (refresh) deferred.push(delivery);
         else await delivery;
@@ -545,6 +547,17 @@ export class ReviewPoller {
             concerns,
             ...(resolvedThreads ? { resolvedThreads } : {}),
           };
+      }
+      if (readIsNewer && current.isOwn && patch.hostData) {
+        const following = patch.following ?? this.followingOf(sessionId);
+        const { heard } = following;
+        if (heard?.changeRequests && !heard.changeRequests.versions) {
+          const { versions } = changeRequestsOf(current.hostData);
+          patch.following = {
+            ...following,
+            heard: { ...heard, changeRequests: { ...heard.changeRequests, versions } },
+          };
+        }
       }
       const pending = detail.viewerHasPendingReview ?? current.pendingReview;
       if (readIsNewer && pending !== current.pendingReview) patch.pendingReview = pending;

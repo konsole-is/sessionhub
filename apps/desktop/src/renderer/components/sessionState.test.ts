@@ -52,6 +52,16 @@ describe('statusText', () => {
     expect(statusText({ state: 'waiting', attention: null })).toBe('Waiting');
   });
 
+  it('shows verification before a saved wait for the author', () => {
+    const { review } = session({ review: { ...reviewSession, turn: 'verifying' } });
+    expect(statusText({ state: 'waiting', attention: 'the author', review })).toBe(
+      'Waiting to verify the pull request target',
+    );
+    expect(statusText({ state: 'needs_you', attention: 'Answer the question', review })).toBe(
+      'Answer the question',
+    );
+  });
+
   it('shows whose turn it is in a review that nothing else happens in', () => {
     const of = (turn: ReviewTurn, state: SessionState = 'idle') => {
       const { review } = session({ review: { ...reviewSession, turn } });

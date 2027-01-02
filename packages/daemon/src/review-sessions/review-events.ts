@@ -1,4 +1,4 @@
-import type { HostComment } from '@sessionhub/protocol';
+import type { HostComment, ReviewHostData } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
 import { answeredNow, concernsOf, concernThreads, markKey, ownInConcerns } from './concerns.ts';
 import {
@@ -46,6 +46,7 @@ export type FollowEvent =
   | { kind: 'settled' }
   | { kind: 'dismissed'; reviewId: string }
   | { kind: 'changes_requested' }
+  | { kind: 'changes_cleared' }
   | { kind: 'request'; by: string | null };
 
 /**
@@ -63,6 +64,18 @@ function settledByOwner(review: ReviewRecord): string | null {
     .map(pointKey);
   const keys = [...settled, ...removed].sort();
   return keys.length > 0 ? JSON.stringify(keys) : null;
+}
+
+export function changeRequestsOf({ reviews, textlessVerdicts, changesRequested }: ReviewHostData) {
+  const requests = reviews.filter(({ state }) => state === 'changes_requested');
+  const ids = requests.map(({ id }) => id);
+  for (const { id, state } of textlessVerdicts ?? [])
+    if (state === 'changes_requested') ids.push(id);
+  return {
+    ids,
+    versions: Object.fromEntries(requests.map((request) => [request.id, commentKey(request)])),
+    requested: changesRequested,
+  };
 }
 
 /** What the agent hears about `review` as it is stored now. */
@@ -88,14 +101,7 @@ export function heardOf(review: ReviewRecord): Heard {
       .map(pointKey),
     marks: Object.entries(review.concernMarks).map(([id, mark]) => markKey(id, mark)),
     dismissed: sentReviews.filter(({ state }) => state === 'dismissed').map(({ id }) => id),
-    ...(review.isOwn && {
-      changeRequests: {
-        ids: [...hostData.reviews, ...(hostData.textlessVerdicts ?? [])]
-          .filter(({ state }) => state === 'changes_requested')
-          .map(({ id }) => id),
-        requested: hostData.changesRequested,
-      },
-    }),
+    ...(review.isOwn && { changeRequests: changeRequestsOf(hostData) }),
     request: reviewRequest?.at ?? null,
     settled: settledByOwner(review),
   };
@@ -196,12 +202,17 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
   const events: FollowEvent[] = [];
   const prior = before.changeRequests;
   const requests = now.changeRequests;
-  if (
-    requests &&
-    (requests.ids.some((id) => !prior?.ids.includes(id)) ||
-      (!requests.ids.length && requests.requested && !prior?.requested))
-  )
-    events.push({ kind: 'changes_requested' });
+  if (requests) {
+    const changed = requests.ids.some(
+      (id) =>
+        !prior?.ids.includes(id) ||
+        (prior.versions && prior.versions[id] !== requests.versions?.[id]),
+    );
+    if (changed || (!requests.ids.length && requests.requested && !prior?.requested))
+      events.push({ kind: 'changes_requested' });
+    else if (!requests.ids.length && !requests.requested && (prior?.ids.length || prior?.requested))
+      events.push({ kind: 'changes_cleared' });
+  }
   if (owed && isOvertaken(before, review)) events.push({ kind: 'review' });
   if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });
   // A push moves the merge base too. Alone, it moves only with the base branch.

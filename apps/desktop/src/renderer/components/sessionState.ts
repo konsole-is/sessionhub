@@ -54,7 +54,7 @@ function turnText({
   review,
 }: Pick<Session, 'state' | 'review'> & { agent?: string }) {
   const turn = review?.turn;
-  if (turn === 'verifying' && (state === 'idle' || state === 'ended'))
+  if (turn === 'verifying' && (state === 'idle' || state === 'ended' || state === 'waiting'))
     return 'Waiting to verify the pull request target';
   if (reviewStopped({ state, review }))
     return 'Needs you: the pull request changed, and the agent does not run';
@@ -73,8 +73,10 @@ export function statusText(
   session: Pick<Session, 'state' | 'attention' | 'done' | 'review'> & { agent?: string },
 ): string {
   if (session.state === 'needs_you' && session.attention) return session.attention;
-  if (session.state === 'waiting' && session.attention) return `Waiting: ${session.attention}`;
   if (isDone(session) && !needsYou(session))
     return session.review?.ended ? `Done · ${endLabel[session.review.ended]}` : 'Done';
-  return turnText(session) ?? stateLabel[session.state];
+  const turn = turnText(session);
+  if (turn) return turn;
+  if (session.state === 'waiting' && session.attention) return `Waiting: ${session.attention}`;
+  return stateLabel[session.state];
 }

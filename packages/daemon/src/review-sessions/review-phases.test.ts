@@ -6,7 +6,7 @@ import { followedReview } from '../../test/followed-review.ts';
 import { sessionRecord } from '../../test/helpers.ts';
 import { waitFor } from '../../test/review-daemon.ts';
 import { fetchCommits } from '../git/git.ts';
-import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
+import { itemKey, MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
 import { commentsForOwner } from './attention.ts';
 
 vi.mock(import('../git/git.ts'), async (importOriginal) => {
@@ -1068,6 +1068,9 @@ describe('the phases of a review session', manyGitCommands, () => {
       await poll([], before);
       await client.request('reviews.setPermission', { sessionId, permission: 'after_review' });
       await assess({ outcome: 'approve', reason: 'Everything is settled.' });
+      expect((await world.view()).approval?.waitsOn).toBeNull();
+      expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'doing']);
+      expect(await turn()).toBeUndefined();
       await daemon.reviewApprover.run(sessionId);
       expect(host.submitted).toMatchObject([{ event: 'approve' }]);
       expect((await world.view()).approval?.waitsOn).toBe('confirming');
@@ -1406,6 +1409,22 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await status()).phases.flatMap(({ stepId }) => stepId ?? [])).toEqual(before);
   });
 
+  it('drops all step links from a closed review when its project is deleted', async () => {
+    const { client } = world.env;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: world.session.id,
+    });
+    await poll([], closePullRequest('CLOSED'));
+    expect((await status()).phases.some(({ stepId }) => stepId)).toBe(true);
+    await client.request('projects.delete', { projectId: project.id });
+    expect((await read()).phases).not.toContainEqual(
+      expect.objectContaining({ step_id: expect.any(String) }),
+    );
+    expect((await status()).phases.every(({ stepId }) => !stepId)).toBe(true);
+  });
+
   it('finishes a clean manual self-review locally and follows the next push', async () => {
     const { daemon, client, repo, host } = world.env;
     const sessionId = world.session.id;
@@ -1651,6 +1670,65 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['current', 'legacy'])(
+    'reassesses an edited change request and its dismissal on a finished self-review (%s)',
+    async (snapshot) => {
+      const { daemon, repo, client } = world.env;
+      const sessionId = world.session.id;
+      daemon.store.updateReview(sessionId, { isOwn: true, author: 'owner' });
+      await report();
+      const request = {
+        ...world.ownReview('R_1', 'CHANGES_REQUESTED', repo.head, new Date().toISOString()),
+        viewerDidAuthor: false,
+        author: { login: 'sam', __typename: 'User' },
+        body: 'Keep empty rows.',
+      };
+      const initial = { reviews: { nodes: [request] }, reviewDecision: 'CHANGES_REQUESTED' };
+      await finishSelfReview(await poll([], initial));
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () =>
+        daemon.projects.get(project.id).steps.find(({ title }) => title === 'Review changes')!;
+      await poll([], initial);
+      expect(step().state).toBe('done');
+      if (snapshot === 'legacy') {
+        const heard = world.record().following.heard!;
+        delete heard.changeRequests!.versions;
+        world.setFollowing({ heard });
+      }
+      const sent = world.sends().length;
+      const edited = {
+        ...request,
+        body: 'Keep the headings too.',
+        lastEditedAt: new Date().toISOString(),
+      };
+      const changed = { reviews: { nodes: [edited] }, reviewDecision: 'CHANGES_REQUESTED' };
+      await poll([], changed);
+      expect(await phases()).toContainEqual(['Review changes', 'doing']);
+      expect(step().state).toBe('doing');
+      expect(world.sends()).toHaveLength(sent + 1);
+      await assess({ outcome: 'wait', reason: 'Keep the headings.' });
+      await poll([], changed);
+      expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+      expect(world.sends()).toHaveLength(sent + 1);
+      const cleared = {
+        reviews: { nodes: [{ ...edited, state: 'DISMISSED' }] },
+        reviewDecision: null,
+      };
+      await poll([], cleared);
+      expect(await phases()).toContainEqual(['Review changes', 'doing']);
+      expect(step().state).toBe('doing');
+      expect(world.sends().at(-1)).toContain('no longer');
+      await assess({ outcome: 'approve', reason: 'The headings can stay as they are.' });
+      await poll([], cleared);
+      expect(await phases()).toContainEqual(['Review changes', 'done']);
+      expect(step().state).toBe('done');
+      expect(world.sends()).toHaveLength(sent + 2);
+    },
+  );
+
   it('finishes a clean self-review without submitting an approval', async () => {
     world.env.daemon.store.updateReview(world.session.id, { isOwn: true });
     world.setFollowing({ permission: 'without_review' });
@@ -1712,6 +1790,7 @@ describe('the phases of a review session', manyGitCommands, () => {
 
   it('does not ask the owner to approve their own pull request', async () => {
     world.env.daemon.store.updateReview(world.session.id, { isOwn: true });
+    await poll([], { reviews: { nodes: [] } });
     await report();
     expect(await phases()).toEqual([['Review the pull request', 'doing']]);
     await world.env.client.request('reviews.submit', {
@@ -4092,6 +4171,44 @@ describe('the phases of a review session', manyGitCommands, () => {
         base: repo.mergeBase,
         baseRefName: 'main',
       });
+    },
+  );
+
+  it.each(['error', 'missing', 'batch failure'])(
+    'delivers the newer refresh’s reply after a poll returns %s',
+    async (result) => {
+      const { daemon, host } = world.env;
+      const question = asked();
+      await poll([thread('T_1', [question])]);
+      const start = Promise.withResolvers<void>();
+      vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+        await start.promise;
+        if (result === 'batch failure') throw new Error('offline');
+        if (result === 'missing') return new Map();
+        return new Map(refs.map((ref) => [itemKey(ref), new Error('offline')]));
+      });
+      const fetching = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      vi.mocked(fetchCommits).mockImplementationOnce(async () => {
+        fetching.resolve();
+        await release.promise;
+        return true;
+      });
+      const polling = daemon.reviewPoller.poll();
+      world.answer([
+        thread('T_1', [question, comment('answer', world.author, 'Fixed the export.')]),
+      ]);
+      const refresh = daemon.reviewPoller.refresh(world.session.id);
+      try {
+        await fetching.promise;
+        start.resolve();
+        await new Promise((resolve) => setImmediate(resolve));
+      } finally {
+        start.resolve();
+        release.resolve();
+        await Promise.all([polling, refresh]);
+      }
+      expect(world.sends()).toEqual([expect.stringContaining('Fixed the export.')]);
     },
   );
 
