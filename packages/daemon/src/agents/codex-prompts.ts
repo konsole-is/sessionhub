@@ -145,8 +145,10 @@ export class CodexPrompts {
   private focus(run: Run, screen: LiveScreen | null) {
     const focus = codexFocus(screen);
     if (!focus || focus === 'unknown') return run.navigating ? 'unknown' : focus;
-    if (run.nextPosition && run.nextPosition.output !== this.options.host.outputEnd(run.terminal))
+    if (run.nextPosition) {
+      if (run.nextPosition.output === this.options.host.outputEnd(run.terminal)) return 'unknown';
       delete run.nextPosition;
+    }
     if (focus !== 'prompt' && focus.count !== run.queue.length) return 'unknown';
     const question = focus === 'prompt' ? undefined : run.queue[focus.index];
     const active = question?.id;
@@ -261,6 +263,8 @@ export class CodexPrompts {
     if (!run) return false;
     const screen = this.options.host.liveScreen(run.terminal);
     if (source === 'owner') {
+      if (run.closedAtOutput === this.options.host.outputEnd(run.terminal)) return false;
+      if (run.navigating && !run.ownerQuestion) return false;
       const menu = screen !== 'redrawing' && codexFocus(screen);
       return !!menu && menu !== 'prompt';
     }
@@ -270,21 +274,24 @@ export class CodexPrompts {
     return blocked;
   }
 
-  private advance(run: Run, index: number, count = run.queue.length) {
-    if (index + 1 === run.queue.length && count > run.queue.length) {
-      run.nextPosition = {
-        index,
-        count: count - 1,
-        output: this.options.host.outputEnd(run.terminal),
-      };
-      return;
-    }
-    delete run.nextPosition;
-    const next = run.queue[index + 1] ?? run.queue[index - 1];
+  private moveTo(run: Run, next: PendingQuestion | undefined, index: number, count: number) {
     if (next) {
+      delete run.nextPosition;
       run.ownerQuestion = next.id;
       run.navigating = true;
-    } else run.closedAtOutput = this.options.host.outputEnd(run.terminal);
+    } else {
+      delete run.ownerQuestion;
+      delete run.navigating;
+      run.nextPosition = { index, count, output: this.options.host.outputEnd(run.terminal) };
+    }
+  }
+
+  private advance(run: Run, index: number, count = run.queue.length) {
+    if (count === 1) {
+      delete run.nextPosition;
+      run.closedAtOutput = this.options.host.outputEnd(run.terminal);
+    } else if (index + 1 < count) this.moveTo(run, run.queue[index + 1], index, count - 1);
+    else this.moveTo(run, run.queue[index - 1], index - 1, count - 1);
   }
 
   /** True when the owner typed into the question menu rather than the main input box. */
@@ -293,14 +300,16 @@ export class CodexPrompts {
     if (!run) return false;
     run.input++;
     const session = this.options.session(id);
-    if (!session || !takesInput(session, 'now')) return false;
+    if (!session) return false;
     const live = this.options.host.liveScreen(run.terminal);
     const screen = live === 'redrawing' ? null : live;
+    const displayed = codexFocus(screen);
+    if (!takesInput(session, 'now') && (!displayed || typeof displayed !== 'object')) return false;
     const output = this.options.host.outputEnd(run.terminal);
     const position =
       run.nextPosition && (!screen || run.nextPosition.output === output)
         ? run.nextPosition
-        : codexFocus(screen);
+        : displayed;
     if (run.closedAtOutput === output) return data === '\x1d';
     if (
       data === '\x1d' ||
@@ -313,8 +322,7 @@ export class CodexPrompts {
     let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
     if (!run.navigating && position && typeof position === 'object') {
       if (position.index < 0 || position.index >= position.count) return true;
-      if (position.index >= run.queue.length || run.deferredSkips.length) {
-        if (data !== '\x1d') return true;
+      if (data === '\x1d' && (position.index >= run.queue.length || run.deferredSkips.length)) {
         const previous = run.deferredSkips.at(-1);
         const sameFrame = previous?.output === output;
         const count = sameFrame ? previous.count - 1 : position.count;
@@ -347,18 +355,22 @@ export class CodexPrompts {
     if (focus === 'unknown') return true;
     if (data === '\x1b[1;2D' || data === '\x1b[1;2C') {
       if (data === '\x1b[1;2C') {
+        delete run.nextPosition;
         delete run.ownerQuestion;
         run.navigating = true;
-      } else {
-        const next = run.queue[focus === 'prompt' ? 0 : (focus.index + 1) % focus.count];
-        if (next) {
-          run.ownerQuestion = next.id;
-          run.navigating = true;
-        }
+      } else if (focus !== 'prompt' || run.queue.length) {
+        const index = focus === 'prompt' ? 0 : (focus.index + 1) % focus.count;
+        this.moveTo(
+          run,
+          run.queue[index],
+          index,
+          focus === 'prompt' ? run.queue.length : focus.count,
+        );
       }
       return true;
     }
     if (focus === 'prompt') return false;
+    if (run.deferredSkips.length) return true;
     const q = run.queue[focus.index];
     if (!q) return true;
     let submitted = false;
