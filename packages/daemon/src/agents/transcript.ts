@@ -208,8 +208,13 @@ function rolloutMessage(entry: RawEntry): TranscriptEntry | null {
   return null;
 }
 
-function toolEntry(entry: RawEntry, agent: string): boolean {
-  if (agent === 'gemini') return entry.type === 'TOOL_RESULT' || entry.type === 'TOOL_CALL';
+function invalidatesReply(entry: RawEntry, agent: string): boolean {
+  if (agent === 'gemini')
+    return (
+      entry.type === 'TOOL_RESULT' ||
+      entry.type === 'TOOL_CALL' ||
+      (entry.type === 'PLANNER_RESPONSE' && entry.status !== 'DONE')
+    );
   if (agent === 'codex')
     return entry.type === 'response_item' && /_call(_output)?$/.test(entry.payload?.type ?? '');
   const content = entry.message?.content;
@@ -228,7 +233,7 @@ export function transcriptEntries(
   file: string,
   tailBytes = 512_000,
   agent = 'claude',
-  scope: 'all' | 'afterLastTool' = 'all',
+  scope: 'all' | 'reply' = 'all',
 ): TranscriptEntry[] {
   const raw = readTail(file, tailBytes);
   if (raw === null) return [];
@@ -243,7 +248,7 @@ export function transcriptEntries(
       continue;
     }
     if (!entry || typeof entry !== 'object') continue;
-    if (scope === 'afterLastTool' && toolEntry(entry, agent)) {
+    if (scope === 'reply' && invalidatesReply(entry, agent)) {
       entries.length = 0;
       seen.clear();
       continue;

@@ -585,7 +585,7 @@ describe('hooks and reports of agents', manyGitCommands, () => {
 
     it('skips links inside the code block of a long reply', async () => {
       const { stop } = await preview();
-      const reply = `~~~text\n${'report\n'.repeat(6000)}${missing}\n~~~\n[Preview](${saved})`;
+      const reply = `~~~text\n${'report\n'.repeat(6000)}${missing}\n~~~\n**${saved}**`;
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 

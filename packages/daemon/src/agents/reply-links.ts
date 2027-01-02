@@ -8,7 +8,7 @@ function replyText(stop: HookEventParams, store: Store, sessionId: string, start
   if (typeof text === 'string') return text;
   const file = store.getSession(sessionId)?.transcriptPath;
   if (!file) return;
-  const last = transcriptEntries(file, undefined, stop.agent, 'afterLastTool').at(-1);
+  const last = transcriptEntries(file, undefined, stop.agent, 'reply').at(-1);
   if (last?.role === 'assistant' && last.at >= startedAt && last.at <= stop.at) return last.text;
 }
 
@@ -30,7 +30,11 @@ function proseUrl(value: string) {
 }
 
 function* proseLinks(text: string) {
-  for (const [url] of text.matchAll(/\bhttps?:\/\/[^\s<>"`|“”‘’]+/gi)) yield proseUrl(url);
+  const pattern = /(?<!\w)([*_~]{0,3})(https?:\/\/[^\s<>"`|“”‘’]+)/gi;
+  for (const [, emphasis, value] of text.matchAll(pattern)) {
+    const url = proseUrl(value!);
+    yield emphasis && url.endsWith(emphasis) ? url.slice(0, -emphasis.length) : url;
+  }
 }
 
 function* markdownLinks(text: string) {
@@ -52,7 +56,7 @@ function* markdownLinks(text: string) {
 
 function* webLinks(text: string) {
   // Markdown parsing runs on the daemon thread, within the Stop hook's deadline.
-  if (text.length <= 32_768) {
+  if (text.length <= 32_768 && (text.match(/[*_>[`]/g)?.length ?? 0) <= 512) {
     try {
       yield* markdownLinks(text);
       return;

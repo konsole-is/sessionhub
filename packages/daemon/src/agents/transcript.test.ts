@@ -67,6 +67,20 @@ describe('codexReviewsItself', () => {
 });
 
 describe('transcriptEntries', () => {
+  it('does not use Gemini progress as the reply while the last answer is incomplete', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
+    const progress = {
+      created_at: '2026-12-13T10:01:00Z',
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content: 'Checking https://example.org/preview',
+    };
+    const pending = { ...progress, status: 'RUNNING', content: 'Preparing the report' };
+    writeFileSync(file, JSON.stringify(progress) + '\n' + JSON.stringify(pending));
+    expect(transcriptEntries(file, undefined, 'gemini', 'reply')).toEqual([]);
+  });
+
   it.each(['codex', 'gemini'])('keeps only replies after the last %s tool for Stop', (agent) => {
     const file = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
     const timestamp = '2026-12-13T10:01:00Z';
@@ -90,9 +104,9 @@ describe('transcriptEntries', () => {
         : { created_at: timestamp, type: 'TOOL_RESULT', content: 'ok' };
     const messages = [reply('Checking'), tool, reply('Ready')];
     writeFileSync(file, messages.map((message) => JSON.stringify(message)).join('\n'));
-    expect(
-      transcriptEntries(file, undefined, agent, 'afterLastTool').map((entry) => entry.text),
-    ).toEqual(['Ready']);
+    expect(transcriptEntries(file, undefined, agent, 'reply').map((entry) => entry.text)).toEqual([
+      'Ready',
+    ]);
     expect(transcriptEntries(file, undefined, agent).map((entry) => entry.text)).toEqual([
       'Checking',
       'Ready',
