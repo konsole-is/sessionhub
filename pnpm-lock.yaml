@@ -356,6 +356,9 @@ importers:
       mdast-util-from-markdown:
         specifier: 2.1.0
         version: 2.1.0(supports-color@7.2.0)
+      micromark-util-decode-string:
+        specifier: 2.0.1
+        version: 2.0.1
       node-pty:
         specifier: 1.2.0-beta.19
         version: 1.2.0-beta.19(patch_hash=017e681ffa505b9747d0f5708872328c399e9304604f58d24619870b8f0e7605)

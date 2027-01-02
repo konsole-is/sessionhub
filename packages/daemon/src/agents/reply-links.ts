@@ -1,4 +1,5 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
+import { decodeString } from 'micromark-util-decode-string';
 import type { HookEventParams } from '@sessionhub/protocol';
 import type { Store } from '../store/store.ts';
 import { transcriptEntries } from './transcript.ts';
@@ -21,41 +22,71 @@ function punctuationStart(text: string, end: number) {
   return end;
 }
 
-function* proseLinks(text: string) {
+function trackEmphasis(prefix: string, open: Map<string, number>) {
+  for (const [run] of prefix.matchAll(/\\.|\*+|_+|~+/g)) {
+    const marker = run[0]!;
+    if (marker === '\\') continue;
+    open.set(marker, Math.abs((open.get(marker) ?? 0) - run.length));
+  }
+}
+
+function* proseLinks(text: string, rawMarkdown = false) {
   const pattern = /(?<!\w)([*_~]{0,3})https?:\/\//gi;
+  const markers = new Map<string, number>();
+  let previous = 0;
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const emphasis = match[1]!;
     const start = match.index + emphasis.length;
+    if (rawMarkdown) trackEmphasis(text.slice(previous, start), markers);
+    const opener = text[start - 1];
+    const delimited = opener === '`' || opener === '<';
+    let before = opener === '<' ? start - 1 : start;
+    while (before > 0 && /[ \t]/.test(text[before - 1]!)) before--;
+    const destination = text.endsWith('](', before);
+    const decode = rawMarkdown && (!delimited || destination);
     // In "(https://example.org/page(v2))." only the outer pair belongs to the sentence.
     const closers: string[] = [];
     let end = pattern.lastIndex;
     while (end < text.length) {
       const char = text[end]!;
       if (/[\s<>"`|“”‘’]/.test(char)) break;
-      const open = '([{'.indexOf(char);
-      if (open !== -1) closers.push(')]}'[open]!);
-      else if (')]}'.includes(char) && closers.pop() !== char) break;
+      if (decode && char === '\\' && /[!-/:-@[-`{-~]/.test(text[end + 1] ?? '')) {
+        end += 2;
+        continue;
+      }
+      if (!delimited) {
+        const open = '([{'.indexOf(char);
+        if (open !== -1) closers.push(')]}'[open]!);
+        else if (')]}'.includes(char) && closers.pop() !== char) break;
+      }
       end++;
     }
     pattern.lastIndex = end;
-    let before = start;
-    while (before > 0 && /[ \t]/.test(text[before - 1]!)) before--;
+    previous = end;
+    const token = text.slice(start, end);
+    const url = decode ? decodeString(token) : token;
     if (
-      text.endsWith('](', before) ||
-      (text[start - 1] === '<' && text[end] === '>') ||
-      (text[start - 1] === '`' && text[end] === '`')
+      destination ||
+      (opener === '<' && text[end] === '>') ||
+      (opener === '`' && text[end] === '`')
     ) {
-      yield { url: text.slice(start, end) };
+      yield { url };
       continue;
     }
-    let bare = punctuationStart(text, end);
-    if (emphasis && text.endsWith(emphasis, bare)) {
-      end = bare - emphasis.length;
-      bare = punctuationStart(text, end);
-    }
+    let bare = punctuationStart(url, url.length);
+    if (rawMarkdown) {
+      while (bare) {
+        const marker = url[bare - 1]!;
+        const count = markers.get(marker);
+        if (!count) break;
+        markers.set(marker, count - 1);
+        bare--;
+      }
+    } else if (emphasis && url.endsWith(emphasis, bare)) bare -= emphasis.length;
+    bare = punctuationStart(url, bare);
     yield {
-      url: text.slice(start, bare),
-      punctuated: bare < end ? text.slice(start, end) : undefined,
+      url: url.slice(0, bare),
+      punctuated: bare < url.length ? url : undefined,
     };
   }
 }
@@ -141,7 +172,7 @@ function* webLinks(text: string): Generator<{ url: string; punctuated?: string }
       // A parser failure must not discard the other reminders for this turn.
     }
   }
-  for (const line of outsideFences(text)) yield* proseLinks(line);
+  for (const line of outsideFences(text)) yield* proseLinks(line, true);
 }
 
 function listedWithPunctuation(listed: Set<string>, bare: string, punctuated: string) {

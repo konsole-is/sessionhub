@@ -28,6 +28,7 @@
     "@xterm/headless": "6.0.0",
     "koffi": "3.4.1",
     "mdast-util-from-markdown": "2.1.0",
+    "micromark-util-decode-string": "2.0.1",
     "node-pty": "1.2.0-beta.19",
     "saxes": "6.0.0",
     "smol-toml": "1.4.2",

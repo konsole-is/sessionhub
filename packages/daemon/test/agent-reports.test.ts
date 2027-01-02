@@ -611,6 +611,44 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(answer?.stdout).toContain('add_artifact');
     });
 
+    it.each(['long', 'dense', 'repeated'])(
+      'recognizes escaped URLs and emphasis around saved previews in a %s reply',
+      async (kind) => {
+        const prefix = kind === 'long' ? 'report\n'.repeat(6000) : '*'.repeat(600) + ' ';
+        const url = `${saved}(v2)_full`;
+        const { stop } = await preview(url);
+        const escaped = `${saved}\\(v2\\)\\_full`;
+        const links = `[Full](${escaped}) or **Preview: ${url}**. Try **_${escaped}_**.`;
+        const reply = kind === 'repeated' ? (links + '\n').repeat(100) : prefix + links;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('keeps literal Markdown characters in saved destinations and code spans', async () => {
+      const url = `${saved}*_&amp;`;
+      const { stop } = await preview(url);
+      const reply = `${'x'.repeat(33000)} [Preview](${saved}*_&amp;amp;) or \`${url}\`.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('still detects a missing escaped preview next to a saved link in a long line', async () => {
+      const { stop } = await preview();
+      const reply = `${'x'.repeat(33000)} **Preview: ${saved}** or [Other](${saved}\\)).`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('does not drop a literal suffix after earlier emphasis closes', async () => {
+      const { stop } = await preview();
+      const reply = `${'x'.repeat(33000)} **Preview**: ${saved}*`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('decodes an escaped parenthesis in a destination wrapped in angle brackets', async () => {
+      const { stop } = await preview(`${saved})`);
+      const reply = `${'x'.repeat(33000)} [Preview](<${saved}\\)>) or <${saved})>.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
     it('checks both links in a compact comparison', async () => {
       const { stop } = await preview();
       const answer = await stop({ last_assistant_message: `(${saved})/(${missing})` });
