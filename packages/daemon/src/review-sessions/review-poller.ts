@@ -348,6 +348,7 @@ export class ReviewPoller {
           ({ id }) => !saved?.[id] && !this.reviews.resolvedSince(sessionId, id, start.writes),
         );
         const headRefOid = head ?? (previous && previousHead);
+        const savedHead = previous && (previous.head === undefined ? previousHead : previous.head);
         const ended = closedAt ?? (sameClosure ? hostData.closedAt : null);
         const captured = {
           ...observedTarget(
@@ -356,13 +357,14 @@ export class ReviewPoller {
             previous ? commit(previous.tip) : tip,
             at,
           ),
-          mergeBase:
-            headRefOid && headRefOid === previousHead ? (previous?.mergeBase ?? null) : null,
+          head: savedHead ?? head,
+          mergeBase: savedHead ? (previous?.mergeBase ?? null) : null,
         };
         if (
           previous &&
           !unseen.length &&
           previous.tip === captured.tip &&
+          previous.head === captured.head &&
           headRefOid === previousHead &&
           ended === hostData.closedAt
         )
@@ -412,7 +414,7 @@ export class ReviewPoller {
     const sentReviews = detail.viewerReviews ?? [];
     const listed = reviewsByClosure(snapshot, sentReviews);
     const closure = open ? undefined : snapshot.hostData.baseAtClosure;
-    const head = closure ? commit(snapshot.hostData.headRefOid) : reportedHead;
+    const head = closure ? commit(closure.head) : reportedHead;
     const tip = closure ? commit(closure.tip) : baseTip;
     const baseRefName = closure?.name ?? detail.baseRefName;
     const observed = observedTarget(closure ?? snapshot.hostData.openTarget, baseRefName, tip, at);
@@ -454,14 +456,16 @@ export class ReviewPoller {
         closure &&
         (current.state !== snapshot.state ||
           current.hostData.closedAt !== snapshot.hostData.closedAt ||
-          current.hostData.headRefOid !== snapshot.hostData.headRefOid ||
+          current.hostData.baseAtClosure?.head !== closure.head ||
           current.hostData.baseAtClosure?.name !== closure.name ||
           current.hostData.baseAtClosure.tip !== closure.tip)
       )
         return;
-      const sameHead = head === current.head;
+      const sameHead = reportedHead === current.head;
       const openBase =
-        open && sameHead && tip && !waits ? await mergeBase(current.mainCheckout, head, tip) : null;
+        open && sameHead && tip && !waits
+          ? await mergeBase(current.mainCheckout, reportedHead, tip)
+          : null;
       if (open && sameHead && tip && !waits && !openBase)
         this.log(`the head ${head} of ${review.url} has no commit in common with its base`);
       // A write after the read stored something that the read does not have.
@@ -486,7 +490,8 @@ export class ReviewPoller {
       if (open !== (current.endedAt === null)) patch.endedAt = open ? null : Date.now();
       if (readIsNewer && !open) this.endedReads.set(sessionId, Date.now());
       else this.endedReads.delete(sessionId);
-      const headRefOid = open ? (head ?? current.hostData.headRefOid ?? current.head) : head;
+      const headRefOid =
+        reportedHead ?? current.hostData.headRefOid ?? (open ? current.head : null);
       const hostData: ReviewHostData = {
         viewer: viewer ?? current.hostData.viewer,
         ...(headRefOid && { headRefOid }),
@@ -513,7 +518,7 @@ export class ReviewPoller {
         const { baseAtClosure: _closed, openTarget: _open, ...stored } = current.hostData;
         patch.hostData = {
           ...stored,
-          ...(head && { headRefOid: head }),
+          ...(headRefOid && { headRefOid }),
           ...target,
         };
       }

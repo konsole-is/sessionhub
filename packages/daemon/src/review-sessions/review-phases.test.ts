@@ -2198,7 +2198,13 @@ describe('the phases of a review session', manyGitCommands, () => {
             : [earlier];
       const posted =
         kind === 'review body'
-          ? [{ ...world.ownReview('R_2', 'COMMENTED', repo.head, time(1000)), body: 'Fix this.' }]
+          ? [
+              {
+                ...world.ownReview('R_2', 'COMMENTED', repo.head, time(1000)),
+                body: 'Fix this.',
+                lastEditedAt: time(2000),
+              },
+            ]
           : [];
       const later = {
         comments: { totalCount: comments.length, nodes: comments },
@@ -2219,32 +2225,44 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each(['owner', 'author'])(
-    'ignores a review body first seen after a post-closure edit until reopening (%s)',
+  it.each(['owner', 'author', 'cleared'])(
+    'keeps approval unverified when a review body first appears after a post-closure edit (%s)',
     async (by) => {
-      const { daemon, repo } = world.env;
+      const { client, daemon, repo } = world.env;
       await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: world.session.id,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
       const at = Date.now();
       const time = (ms: number) => new Date(at + ms).toISOString();
       const approved = world.ownReview('R_1', 'APPROVED', repo.head, time(-2000));
       await poll([], { reviews: { nodes: [approved] } });
       const edited = {
         ...world.ownReview('R_2', 'COMMENTED', repo.head, time(-1000)),
-        ...(by === 'author' && {
+        ...(by !== 'owner' && {
           viewerDidAuthor: false,
           author: { login: world.author, __typename: 'User' },
         }),
-        body: 'Fix the export.',
+        body: by === 'cleared' ? '' : 'Fix the export.',
         lastEditedAt: time(1000),
       };
       const reviews = { nodes: [approved, edited] };
       await poll([], { reviews, state: 'CLOSED', closedAt: time(0) });
-      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('waiting');
       const host = (await world.view()).host!;
-      expect((by === 'author' ? host.reviews : host.sentReviews).at(-1)?.body).toBe(edited.body);
+      if (by === 'cleared') expect(host.reviews).toEqual([]);
+      else
+        expect((by === 'author' ? host.reviews : host.sentReviews).at(-1)?.body).toBe(edited.body);
+      await daemon.reviewPoller.read(world.session.id);
+      await status();
+      expect(step().state).toBe('waiting');
       world.answer([], { reviews, state: 'OPEN', closedAt: null });
       await daemon.reviewPoller.read(world.session.id);
-      expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+      await status();
+      expect(step().state === 'done').toBe(by === 'cleared');
     },
   );
 
@@ -2896,7 +2914,10 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(step().state).toBe('done');
       const { hostData } = world.record();
       if (missing === 'base') delete hostData.baseAtClosure;
-      else delete hostData.headRefOid;
+      else {
+        delete hostData.baseAtClosure!.head;
+        delete hostData.headRefOid;
+      }
       daemon.store.updateReview(sessionId, { hostData });
       daemon.reviewSessions.reviewChanged(sessionId, daemon.projects);
       expect(step().state).toBe('waiting');
@@ -3904,6 +3925,9 @@ describe('the phases of a review session', manyGitCommands, () => {
     };
     await poll([], first);
     expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+    const { hostData } = world.record();
+    delete hostData.baseAtClosure!.head;
+    daemon.store.updateReview(id, { hostData });
     world.answer([], { ...first, headRefOid: null });
     await daemon.reviewPoller.read(id);
     expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
@@ -3916,6 +3940,44 @@ describe('the phases of a review session', manyGitCommands, () => {
     await daemon.reviewPoller.read(id);
     expect((await phases()).flat()).not.toContain('Approve the pull request');
   });
+
+  it.each(['CLOSED', 'MERGED'])(
+    'keeps the first known closing head when the host reports another commit (%s)',
+    async (state) => {
+      const { client, daemon, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+      const approval = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const reviews = { nodes: [approval] };
+      await poll([], { reviews });
+      const closed = { ...closePullRequest(state), reviews };
+      await poll([], { ...closed, headRefOid: null });
+      await status();
+      expect(step().state).toBe('waiting');
+      world.answer([], { ...closed, headRefOid: repo.head });
+      await daemon.reviewPoller.read(sessionId);
+      await status();
+      expect(step().state).toBe('done');
+      const newer = world.push({ 'added.txt': 'one\n' });
+      world.answer([], { ...closed, headRefOid: newer });
+      await daemon.reviewPoller.read(sessionId);
+      expect(world.record().hostData.headRefOid).toBe(newer);
+      expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+      expect(step().state).toBe('done');
+      if (state === 'CLOSED') {
+        world.answer([], { reviews, headRefOid: newer, state: 'OPEN', closedAt: null });
+        await daemon.reviewPoller.read(sessionId);
+        await poll([], { ...closePullRequest('CLOSED'), reviews, headRefOid: newer });
+        await status();
+        expect(step().state).toBe('waiting');
+      }
+    },
+  );
 
   it('retries an unpinned head after the first closure fetch fails', async () => {
     const { daemon, repo } = world.env;

@@ -1643,8 +1643,8 @@ export interface ReviewHostData {
   headRefOid?: string;
   /** The target of the open PR. A null merge base still needs verification. */
   openTarget?: ReviewTarget;
-  /** The first target seen at closure. A missing merge base leaves approval unverified. */
-  baseAtClosure?: ReviewTarget;
+  /** The first target and first known head at closure. Approval requires a verified merge base. */
+  baseAtClosure?: ReviewTarget & { head?: string | null };
   /** The first resolution seen for each thread while the pull request was closed. */
   threadResolutionsAtClosure?: Record<string, Pick<HostReviewThread, 'resolved' | 'resolvedBy'>>;
   /** The comments on the whole pull request, oldest first. */

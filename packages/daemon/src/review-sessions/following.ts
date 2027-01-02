@@ -259,6 +259,7 @@ export interface Following {
   atClosure?: {
     at: number;
     unreadAt?: number;
+    unknownReview?: true;
     concerns?: { approvalId: string; blocking: string[] };
     originals: Record<string, { body: string; editedAt?: number | null }>;
   };
@@ -427,27 +428,36 @@ function discussion({ hostData, hostThreads }: Pick<ReviewRecord, 'hostData' | '
   ];
 }
 
-export function editsAtClosure(
-  current: ReviewRecord,
-  next: Pick<ReviewRecord, 'hostData' | 'hostThreads'>,
+function editsAtClosure(
+  review: ReviewRecord,
+  at: number,
+  previous?: ReviewRecord,
 ): Following['atClosure'] {
-  const at = next.hostData.closedAt ?? current.endedAt;
-  if (at === null) return;
-  const saved = current.following.atClosure;
+  const saved = (previous ?? review).following.atClosure;
   const prior = saved?.at === at ? saved : undefined;
-  const edited = new Set(
-    discussion(next)
-      .filter((entry) => (entry.editedAt ?? 0) > at)
-      .map(({ id }) => id),
-  );
-  if (!edited.size) return prior;
+  const edits = discussion(review).filter((entry) => (entry.editedAt ?? 0) > at);
+  if (!edits.length) return prior;
+  const edited = new Set(edits.map(({ id }) => id));
   let additions: NonNullable<Following['atClosure']> | undefined;
-  for (const { id, body, editedAt } of discussion(current)) {
+  for (const { id, body, editedAt } of previous ? discussion(previous) : []) {
     if (!edited.has(id) || prior?.originals[id] || (editedAt ?? 0) > at) continue;
     additions ??= { ...prior, at, originals: { ...prior?.originals } };
     additions.originals[id] = { body, editedAt };
   }
-  return additions ?? prior;
+  const snapshot = additions ?? prior;
+  if (
+    !snapshot?.unknownReview &&
+    edits.some(
+      (entry) =>
+        'submittedAt' in entry &&
+        entry.submittedAt <= at &&
+        !entry.author.bot &&
+        (entry.author.login === review.author || entry.author.login === review.hostData.viewer) &&
+        !snapshot?.originals[entry.id],
+    )
+  )
+    return { at, originals: {}, ...snapshot, unknownReview: true };
+  return snapshot;
 }
 
 /** All reviews while open, then only those submitted by closure, including later dismissals. */
@@ -457,17 +467,17 @@ export function reviewsByClosure(review: ReviewRecord, reviews = review.hostData
 }
 
 /** Limit feedback to the closed discussion without hiding later activity in the review view. */
-export function discussionAtClosure(review: ReviewRecord): ReviewRecord {
+export function discussionAtClosure(review: ReviewRecord, previous?: ReviewRecord): ReviewRecord {
   const { hostData, following } = review;
   const at = hostData.closedAt ?? review.endedAt;
   if (at === null) return review;
-  const originals = following.atClosure?.at === at ? following.atClosure.originals : undefined;
+  const atClosure = editsAtClosure(review, at, previous);
   const before = <T extends HostComment | HostReview>(entries: T[]): T[] => {
     return entries.flatMap((entry) => {
       const submitted = 'submittedAt' in entry ? entry.submittedAt : shownAt(entry);
       if (submitted > at) return [];
       if ((entry.editedAt ?? 0) <= at) return [entry];
-      const original = originals?.[entry.id];
+      const original = atClosure?.originals[entry.id];
       if (original) return [{ ...entry, body: original.body, editedAt: original.editedAt }];
       if ('submittedAt' in entry) return [{ ...entry, body: '', editedAt: undefined }];
       return [{ ...entry, body: '' }];
@@ -475,6 +485,7 @@ export function discussionAtClosure(review: ReviewRecord): ReviewRecord {
   };
   return {
     ...review,
+    following: { ...following, atClosure },
     hostData: {
       ...hostData,
       comments: before(hostData.comments),

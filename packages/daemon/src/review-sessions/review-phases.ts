@@ -17,7 +17,6 @@ import {
   approvalCounts,
   commentKey,
   discussionAtClosure,
-  editsAtClosure,
   isFollowed,
   matchedAnswers,
   ownApproval,
@@ -339,19 +338,15 @@ export function feedbackAtClosure(
 ): Following['atClosure'] {
   const at = next.hostData.closedAt ?? next.endedAt;
   if (at === null) return;
-  let saved = editsAtClosure(current, next);
+  const discussion = discussionAtClosure(
+    {
+      ...next,
+      hostData: { ...next.hostData, reviews: [...next.hostData.reviews, ...clearedReviews] },
+    },
+    current,
+  );
+  let saved = discussion.following.atClosure;
   if (next.isOwn) return saved;
-  const cleared = new Set(
-    clearedReviews.filter(({ editedAt }) => editedAt > at).map(({ id }) => id),
-  );
-  const recovered = current.hostData.reviews.filter(
-    ({ id, editedAt }) => cleared.has(id) && (editedAt ?? 0) <= at,
-  );
-  const discussion = discussionAtClosure({
-    ...next,
-    hostData: { ...next.hostData, reviews: [...next.hostData.reviews, ...recovered] },
-    following: { ...next.following, atClosure: saved },
-  });
   const unreadAt = lastUnreadFeedback(discussion);
   if (unreadAt > (saved?.unreadAt ?? 0)) saved = { at, originals: {}, ...saved, unreadAt };
   const latest = discussion.hostData.sentReviews.findLast(({ state }) => state === 'approved');
@@ -445,7 +440,8 @@ function blockingConcerns(review: ReviewRecord, moment?: Moment) {
 
 function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
   const { hostData, following } = review;
-  const { headRefOid: head, baseAtClosure } = hostData;
+  const { baseAtClosure } = hostData;
+  const { head = hostData.headRefOid } = baseAtClosure ?? {};
   if (!head || !baseAtClosure?.mergeBase) return false;
   if (review.isOwn || following.submitted || !confirmedApproval(review, head)) return false;
   const closedAt = hostData.closedAt ?? review.endedAt;
@@ -466,7 +462,8 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
   const approved = hostData.sentReviews.findLast(({ state }) => state === 'approved')!;
   if (
     following.atClosure?.at === closedAt &&
-    (following.atClosure.unreadAt ?? 0) > approved.submittedAt
+    (following.atClosure.unknownReview ||
+      (following.atClosure.unreadAt ?? 0) > approved.submittedAt)
   )
     return false;
   const checked =
