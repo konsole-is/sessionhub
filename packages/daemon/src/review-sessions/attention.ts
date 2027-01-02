@@ -1,7 +1,13 @@
 import type { HostComment, ReviewAdvice, ReviewConcern, SessionAlert } from '@sessionhub/protocol';
 import { firstLine } from '../review/alerts.ts';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvalWait, finishReason, isAssessed, type Moment } from './approval.ts';
+import {
+  approvalWait,
+  finishReason,
+  isAssessed,
+  pendingSubmission,
+  type Moment,
+} from './approval.ts';
 import { concernParts, concernsOf, concernThreads, ownInConcerns } from './concerns.ts';
 import {
   ASSESS_MS,
@@ -171,6 +177,7 @@ function assessedAdvice(
     const wait = approvalWait(review, moment);
     if (wait === 'unfinished' || wait === 'pending')
       return { outcome: 'finish_review', reason: finishReason(review, moment.unsent), at };
+    if (pendingSubmission(review) === 'approve') return null;
     if (wait === 'failed')
       return { outcome, reason: `sessionhub could not approve it: ${refused!.error}`, at };
     if (wait !== 'permission' && wait !== 'review') return null;

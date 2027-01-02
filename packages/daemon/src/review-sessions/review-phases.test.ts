@@ -251,16 +251,20 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
-  it.each(['approve', 'wait'] as const)(
-    'keeps a second approval pending unless a reassessment finds work (%s)',
-    async (outcome) => {
-      const { client, repo } = world.env;
+  it.each([
+    ['APPROVED', 'approve'],
+    ['APPROVED', 'wait'],
+    ['CHANGES_REQUESTED', 'approve'],
+  ] as const)(
+    'keeps a manual approval pending after %s unless a reassessment finds work (%s)',
+    async (previous, outcome) => {
+      const { client, daemon, repo } = world.env;
       const sessionId = world.session.id;
       await report();
-      const earlier = world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString());
+      const earlier = world.ownReview('R_1', previous, repo.head, new Date().toISOString());
       const reviews = { nodes: [earlier] };
       await poll([], { reviews });
-      expect(await turn()).toBe('approved');
+      if (previous === 'APPROVED') expect(await turn()).toBe('approved');
       const { reviewId } = await client.request('reviews.submit', {
         sessionId,
         event: 'approve',
@@ -270,6 +274,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       const comments = { totalCount: 1, nodes: [comment('a', world.author, 'One more detail.')] };
       await poll([], { comments, reviews });
       expect((await world.view()).approval?.waitsOn).toBe('confirming');
+      daemon.store.updateSession(sessionId, { state: 'idle' });
       await assess({ outcome, reason: outcome === 'approve' ? 'All clear.' : 'One fix remains.' });
       if (outcome === 'wait') {
         expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
@@ -277,7 +282,11 @@ describe('the phases of a review session', manyGitCommands, () => {
         expect((await world.view()).approval?.waitsOn).toBe('confirming');
         return;
       }
+      expect((await world.view()).advice).toBeNull();
       expect(await phases()).toContainEqual(['Approve the pull request', 'doing']);
+      const listed = (await client.request('sessions.list', {})).find(({ id }) => id === sessionId);
+      expect(listed?.state).toBe('idle');
+      expect(world.alerts).not.toContainEqual(expect.objectContaining({ advice: 'approve' }));
       expect(await turn()).toBeUndefined();
       expect((await world.view()).approval?.waitsOn).toBe('confirming');
       const confirmed = world.ownReview(reviewId!, 'APPROVED', repo.head, new Date().toISOString());
