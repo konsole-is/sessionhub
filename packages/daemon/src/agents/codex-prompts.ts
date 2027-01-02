@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { HookEventParams, PendingQuestion, Session, SessionAlert } from '@sessionhub/protocol';
 import type { LiveScreen } from '../pty/scrollback.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
+import { DraftTracker, KITTY_ENTER } from '../sessions/draft-tracker.ts';
 import { codexFocus, codexMenu } from './codex-menu.ts';
 import { CodexQuestions } from './codex-questions.ts';
 
@@ -18,12 +19,14 @@ interface Run {
   queue: PendingQuestion[];
   sent: Set<string>;
   skipped: Set<string>;
-  deferredSkips: { index: number; count: number }[];
+  deferredSkips: { index: number; count: number; at: number }[];
+  closedAtOutput?: number;
   opening: boolean;
   waitingForPrompt?: boolean;
   navigating?: boolean;
   ownerQuestion?: string;
-  editing?: string;
+  editing: Set<string>;
+  drafts: DraftTracker;
   input: number;
 }
 
@@ -78,6 +81,8 @@ export class CodexPrompts {
         sent: new Set(),
         skipped: new Set(),
         deferredSkips: [],
+        editing: new Set(),
+        drafts: new DraftTracker(),
         opening: false,
         input: 0,
       };
@@ -150,7 +155,7 @@ export class CodexPrompts {
     const focus = this.focus(run, screen);
     if (!focus || focus === 'unknown') return null;
     const menu = codexMenu(screen, run.queue);
-    if (menu && run.editing && run.queue[menu.index]?.id === run.editing) return null;
+    if (menu && run.editing.has(run.queue[menu.index]!.id)) return null;
     if (focus !== 'prompt' && menu?.index !== focus.index) return null;
     return menu;
   }
@@ -177,7 +182,11 @@ export class CodexPrompts {
     // Codex advances the menu before the transcript confirms the answer.
     run.queue = questions.filter((q) => q.status !== 'sending');
     while (run.deferredSkips.length && run.reader.caughtUp) {
-      const { count, index } = run.deferredSkips[0]!;
+      const { count, index, at } = run.deferredSkips[0]!;
+      if (run.queue.some((q, i) => i < count && q.at > at)) {
+        run.deferredSkips.shift();
+        continue;
+      }
       if (run.queue.length < count) break;
       run.deferredSkips.shift();
       const [skipped] = run.queue.splice(index, 1);
@@ -187,6 +196,12 @@ export class CodexPrompts {
       }
     }
     run.questions = questions;
+    for (const q of previous) {
+      if (run.queue.some((next) => next.id === q.id)) continue;
+      run.drafts.forget(q.id);
+      run.editing.delete(q.id);
+    }
+    if (run.queue.length) delete run.closedAtOutput;
     if (!run.queue.length) {
       delete run.navigating;
       delete run.ownerQuestion;
@@ -239,7 +254,7 @@ export class CodexPrompts {
     if (next) {
       run.ownerQuestion = next.id;
       run.navigating = true;
-    }
+    } else run.closedAtOutput = this.options.host.outputEnd(run.terminal);
   }
 
   /** True when the owner typed into the question menu rather than the main input box. */
@@ -268,11 +283,12 @@ export class CodexPrompts {
     ) {
       if (
         data === '\x1d' &&
+        run.closedAtOutput !== this.options.host.outputEnd(run.terminal) &&
         position.index >= 0 &&
         position.index < position.count &&
         position.count > run.queue.length
       ) {
-        run.deferredSkips.push(position);
+        run.deferredSkips.push({ ...position, at: Date.now() });
       }
       return true;
     }
@@ -312,14 +328,18 @@ export class CodexPrompts {
     if (focus === 'prompt') return false;
     const q = run.queue[focus.index];
     if (!q || run.queue.length !== focus.count) return true;
-    if (q.options.length && (data === '\r' || /^[1-9]$/.test(data))) {
-      const menu = run.editing !== q.id && codexMenu(screen, [q]);
+    let submitted = false;
+    if (!q.options.length || run.editing.has(q.id)) {
+      submitted = run.drafts.typed(q.id, data);
+    } else if (data === '\r' || data === KITTY_ENTER || /^[1-9]$/.test(data)) {
+      const menu = codexMenu(screen, [q]);
       if (!menu || menu.selected === null || data === String(q.options.length + 1))
-        run.editing = q.id;
-      else if (data === '\r' || Number(data) <= q.options.length) {
-        run.sent.add(q.id);
-        this.advance(run, focus.index);
-      }
+        run.editing.add(q.id);
+      else submitted = data === '\r' || data === KITTY_ENTER || Number(data) <= q.options.length;
+    }
+    if (submitted) {
+      run.sent.add(q.id);
+      this.advance(run, focus.index);
     }
     if (session) this.update(session, run);
     return true;

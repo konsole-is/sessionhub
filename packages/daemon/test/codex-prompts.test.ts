@@ -57,12 +57,12 @@ async function setup() {
   await send('UserPromptSubmit');
   const alerts: SessionAlert[] = [];
   client.on('session.alert', (alert) => alerts.push(alert));
-  const append = (item: unknown, turn = 't') =>
+  const append = (item: unknown, turn = 't', timestamp = new Date().toISOString()) =>
     appendFileSync(
       file,
       JSON.stringify({
         type: 'event_msg',
-        timestamp: new Date().toISOString(),
+        timestamp,
         payload: { type: 'item_completed', thread_id: 'thread', turn_id: turn, item },
       }) + '\n',
     );
@@ -70,7 +70,8 @@ async function setup() {
     call = 'a',
     questions: { title: string; options?: string[] }[] = [question],
     turn = 't',
-  ) => append({ type: 'AgentMessage', id: call, delivery: 'async', questions }, turn);
+    timestamp?: string,
+  ) => append({ type: 'AgentMessage', id: call, delivery: 'async', questions }, turn, timestamp);
   const reply = () =>
     append({
       type: 'UserMessage',
@@ -499,9 +500,10 @@ describe('pending Codex questions', manyGitCommands, () => {
     const { terminal, ask, shown, alerts } = await setup();
     const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
     vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const timestamp = new Date().toISOString();
     daemon.sessions.ownerTypes(terminal.id, '\x1d');
     screen.mockReturnValue(null);
-    ask();
+    ask('a', [question], 't', timestamp);
     daemon.sessions.codexPrompts.poll();
     expect(shown().pendingQuestions).toBeUndefined();
     expect(alerts).toHaveLength(0);
@@ -577,18 +579,33 @@ describe('pending Codex questions', manyGitCommands, () => {
     );
   });
 
-  it.each(['before', 'after'])(
-    'skips the next question %s redraw while the first answer is in flight',
-    async (timing) => {
+  it.each(
+    ['before', 'after'].flatMap((timing) =>
+      ['choice', 'text', 'Other'].map((answer) => ({ timing, answer })),
+    ),
+  )(
+    'skips the next question $timing redraw while the $answer answer is in flight',
+    async ({ timing, answer }) => {
       const { id, terminal, ask, shown, reply } = await setup();
       const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
         ...menu,
         lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
       });
-      vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
-      ask('a', [question, { title: 'What next?' }]);
+      const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      ask('a', [answer === 'text' ? { title: question.title } : question, { title: 'What next?' }]);
       daemon.sessions.codexPrompts.poll();
-      daemon.sessions.ownerTypes(terminal.id, '2');
+      if (answer === 'choice') daemon.sessions.ownerTypes(terminal.id, '2');
+      else {
+        if (answer === 'Other') daemon.sessions.ownerTypes(terminal.id, '3');
+        screen.mockReturnValue({
+          ...menu,
+          lines: [menu.lines[0]!, '  1 of 2', '  Pick one', '', '  › ', menu.lines.at(-1)!],
+          inverse: [],
+        });
+        daemon.sessions.ownerTypes(terminal.id, 'custom answer');
+        daemon.sessions.ownerTypes(terminal.id, '\r');
+        await vi.waitFor(() => expect(write).toHaveBeenCalledWith(terminal.id, '\r'), waitTimeout);
+      }
       if (timing === 'after')
         screen.mockReturnValue({
           ...menu,
@@ -596,6 +613,7 @@ describe('pending Codex questions', manyGitCommands, () => {
           inverse: [],
         });
       daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      await vi.waitFor(() => expect(write).toHaveBeenCalledWith(terminal.id, '\x1d'), waitTimeout);
       expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['Pick one']);
       screen.mockReturnValue(null);
       reply();
@@ -604,4 +622,44 @@ describe('pending Codex questions', manyGitCommands, () => {
       expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
     },
   );
+
+  it('never applies an extra skip of the last question to a future group', async () => {
+    const { terminal, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    screen.mockReturnValue(null);
+    daemon.sessions.codexPrompts.poll();
+    ask('b');
+    screen.mockReturnValue(menu);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toHaveLength(1);
+  });
+
+  it('resumes a queued message if a menu opens after the text but before Enter', async () => {
+    const { id, ask } = await setup();
+    daemon.sessions.setInbox(id, null);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const blocked = vi.spyOn(daemon.sessions.codexPrompts, 'blocksInput');
+    const sent = daemon.sessions.deliverToAgent(id, 'queued comment', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1), waitTimeout);
+    ask();
+    screen.mockReturnValue(menu);
+    daemon.sessions.codexPrompts.poll();
+    await vi.waitFor(
+      () => expect(blocked.mock.results.some((r) => r.value === true)).toBe(true),
+      waitTimeout,
+    );
+    expect(write).toHaveBeenCalledTimes(1);
+    screen.mockReturnValue(collapsed);
+    daemon.sessions.codexPrompts.poll();
+    expect(await sent).toBe(true);
+    expect(write.mock.calls.map(([, s]) => s)).toEqual(['queued comment', '\r']);
+  });
 });

@@ -4488,7 +4488,7 @@ export class SessionService {
     const blocked = () =>
       (prompt && !prompt.current()) ||
       changed() ||
-      this.codexPrompts.blocksInput(sessionId) ||
+      (!ready && this.codexPrompts.blocksInput(sessionId)) ||
       (native && this.gemini.blocksInput(id));
     if (blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
