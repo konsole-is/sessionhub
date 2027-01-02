@@ -178,9 +178,14 @@ test('Duo keeps the selected diff and unsent line note while Activity is pinned 
   expect(screen.getByDisplayValue('Double check')).toBe(input);
 });
 
-test.each([720, 744, 1024])(
-  'project Activity restores decision navigation and the draft at width %i',
-  async (width) => {
+test.each([
+  [680, 'Feed'],
+  [720, 'Feed'],
+  [744, 'Feed'],
+  [1024, 'Navigation'],
+] as const)(
+  'pinned Activity keeps only visible panels in the tab order and restores the draft at width %i',
+  async (width, nextTab) => {
     const { user, tab, press } = setup(width, 'Decisions');
     const search = screen.getByLabelText('Search decisions');
     await user.type(search, '014');
@@ -194,6 +199,12 @@ test.each([720, 744, 1024])(
     await press('Pin activity panel');
     expect(screen.getByRole('textbox', { name: 'Discussion comment' })).toBe(editor);
     await user.type(editor, ' draft');
+    const accept = screen.getByRole('button', { name: 'Accept with comment' });
+    accept.focus();
+    await user.tab();
+    expect(document.activeElement).toBe(screen.getByRole('tab', { name: nextTab }));
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(accept);
     await press('Close activity panel');
     expect(screen.getByRole('tab', { name: 'Navigation', selected: true })).toBeDefined();
     expect(screen.getByDisplayValue('014')).toBe(search);

@@ -289,10 +289,7 @@ export function ProjectDetail(props: Props) {
       </>
     );
     return (
-      <View
-        aria-hidden={!inDrawer && split?.covered}
-        style={!inDrawer && docked ? [styles.dock, { width: panelWidth }] : ui.fill}
-      >
+      <View style={!inDrawer && split?.covered ? styles.hidden : ui.fill}>
         {!inDrawer ? (
           <View style={styles.workspace}>{tools}</View>
         ) : (
@@ -473,7 +470,7 @@ export function ProjectDetail(props: Props) {
               )}
             </View>
           </View>
-          {docked && panel}
+          {docked && <View style={[styles.dock, { width: panelWidth }]}>{panel}</View>}
         </View>
       </View>
       {drawer && (
@@ -508,5 +505,6 @@ const useStyles = createStyles(({ colors }) =>
     },
     workspace: { flexDirection: 'row' },
     dock: { borderLeftWidth: 1, borderColor: colors.line },
+    hidden: { display: 'none' },
   }),
 );
