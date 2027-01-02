@@ -62,6 +62,7 @@ export interface PullRequestSnapshot {
   /** The host reports no body and zero comments for these reviews of the owner. */
   emptyViewerReviewIds?: string[];
   clearedReviews?: HostReview[];
+  verdictOrder?: string[];
   textlessVerdicts?: ReviewHostData['textlessVerdicts'];
 }
 

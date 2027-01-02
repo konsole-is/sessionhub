@@ -509,13 +509,19 @@ export function toSnapshot(
   // GitHub makes a review of each direct reply. It has no text and starts no thread.
   const startsThread = new Set(threads.map((thread) => thread.reviewId));
   // Many direct replies can push an older review out of `ownReviews`.
-  const everyOwn = new Map(
-    [...allReviews, ...(node.ownReviews?.nodes ?? [])]
-      // The login of the query can be the one of an earlier account.
-      .filter((review) => review.viewerDidAuthor === true)
-      .map((review) => [review.id, review]),
-  );
-  const submitted = [...everyOwn.values()]
+  const everyOwn = [...new Map(ownReviews.map((review) => [review.id, review])).values()];
+  let before = everyOwn.length;
+  for (const review of (node.ownReviews?.nodes ?? []).toReversed()) {
+    // The login of the query can be the one of an earlier account.
+    if (!review.viewerDidAuthor) continue;
+    const index = everyOwn.findIndex(({ id }) => id === review.id);
+    if (index < 0) everyOwn.splice(before, 0, review);
+    else {
+      everyOwn[index] = review;
+      before = index;
+    }
+  }
+  const submitted = everyOwn
     .filter((review) => review.state !== 'PENDING' && review.submittedAt)
     .map(toReview)
     .sort((a, b) => a.submittedAt - b.submittedAt);
@@ -589,6 +595,12 @@ export function toSnapshot(
       issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
     },
     viewerReviewIds: submitted.map(({ id }) => id),
+    verdictOrder: allReviews
+      .filter(
+        ({ viewerDidAuthor, state }) =>
+          !viewerDidAuthor && (state === 'APPROVED' || state === 'CHANGES_REQUESTED'),
+      )
+      .map(({ id }) => id),
     emptyViewerReviewIds: submitted
       .filter(({ body, commentCount }) => !body.trim() && commentCount === 0)
       .map(({ id }) => id),

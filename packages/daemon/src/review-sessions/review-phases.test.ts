@@ -2261,6 +2261,54 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['neither', 'request', 'approval', 'both'])(
+    'follows the same reviewer’s verdict order in one second with text on %s',
+    async (written) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      daemon.store.updateReview(sessionId, { isOwn: true, author: 'owner' });
+      await report();
+      await finishSelfReview(await poll([], { reviews: { nodes: [] }, reviewDecision: null }));
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () =>
+        daemon.projects.get(project.id).steps.find(({ title }) => title === 'Review changes')!;
+      const at = new Date().toISOString();
+      const verdict = (id: string, login: string, state: string, body = '') => ({
+        ...world.ownReview(id, state, repo.head, at),
+        viewerDidAuthor: false,
+        author: { login, __typename: 'User' },
+        body,
+      });
+      const request = written === 'request' || written === 'both' ? 'Keep empty rows.' : '';
+      const approval = written === 'approval' || written === 'both' ? 'Looks good.' : '';
+      const nodes = [
+        verdict('first', 'sam', 'APPROVED'),
+        verdict('request', 'sam', 'CHANGES_REQUESTED', request),
+        verdict('other', 'pat', 'CHANGES_REQUESTED'),
+      ];
+      const update = () => poll([], { reviews: { nodes }, reviewDecision: 'CHANGES_REQUESTED' });
+      await update();
+      expect(world.record().following.heard!.changeRequests!.ids).toEqual(
+        expect.arrayContaining(['request', 'other']),
+      );
+      await assess({ outcome: 'wait', reason: 'Address Sam’s request.' });
+      expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+      expect(step().state).toBe('waiting');
+      nodes.push(verdict('last', 'sam', 'APPROVED', approval));
+      await update();
+      expect(world.sends().at(-1)).toContain('review request later approved');
+      expect(world.record().following.heard!.changeRequests!.ids).toEqual(['other']);
+      expect(await phases()).toContainEqual(['Review changes', 'doing']);
+      expect(step().state).toBe('doing');
+      await assess({ outcome: 'wait', reason: 'Address Pat’s request.' });
+      await status();
+      expect(step().state).toBe('waiting');
+    },
+  );
+
   it('rechecks a request when its reviewer approves but another request remains open', async () => {
     const { daemon, repo } = world.env;
     daemon.store.updateReview(world.session.id, { isOwn: true, author: 'owner' });
@@ -3208,6 +3256,63 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(done).toBe(when === 'before');
     },
   );
+
+  it.each([
+    'approval',
+    'change request',
+    'written',
+    'assessed',
+    'inline',
+    'edited',
+    'partial owner list',
+  ])('uses the owner’s last verdict for a linked step when reviews tie (%s)', async (kind) => {
+    const { daemon, client, repo } = world.env;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: world.session.id,
+    });
+    const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+    const at = new Date(Date.now() - 1000).toISOString();
+    const approval = world.ownReview('R_1', 'APPROVED', repo.head, at);
+    const request = {
+      ...world.ownReview('R_2', 'CHANGES_REQUESTED', repo.head, at),
+      body: ['written', 'assessed', 'edited'].includes(kind) ? 'Keep empty rows.' : '',
+      ...(kind === 'edited' && { lastEditedAt: at }),
+    };
+    const nodes = kind === 'change request' ? [approval, request] : [request, approval];
+    const inline = {
+      ...thread('T_1', [{ ...asked(), createdAt: at }]),
+      reviewOf: { nodes: [{ pullRequestReview: { id: request.id } }] },
+    };
+    const threads = kind === 'inline' ? [inline] : [];
+    const snapshot = {
+      reviews: { nodes: kind === 'partial owner list' ? nodes : nodes.slice(1) },
+      ownReviews: { nodes: kind === 'partial owner list' ? [request] : nodes },
+    };
+    if (kind === 'assessed') {
+      await poll([], { reviews: { nodes: [request] } });
+      const point = {
+        text: request.body,
+        quote: request.body,
+        decision: 'waiting' as const,
+        author_asks: false,
+        answers: [],
+        commits: [],
+      };
+      await assess({ comments: [{ id: request.id, points: [point] }], concerns_only: true });
+      expect((await world.view()).concerns).toMatchObject([{ group: 'waiting' }]);
+    }
+    await poll(threads, snapshot);
+    await status();
+    expect(world.record().coveredReview).toBe(nodes[1]!.id);
+    const blocked = kind === 'change request' || kind === 'edited';
+    if (blocked) expect(step().state).not.toBe('done');
+    else expect(step().state).toBe('done');
+    await poll(threads, { ...snapshot, ...closePullRequest('CLOSED') });
+    await status();
+    expect(step().state).toBe(blocked ? 'waiting' : 'done');
+  });
 
   it.each(['author comment', 'owner comment', 'inline reply', 'separate thread', 'approval text'])(
     'checks unread feedback with the same timestamp as approval at closure (%s)',

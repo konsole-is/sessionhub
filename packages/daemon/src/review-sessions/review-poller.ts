@@ -555,6 +555,7 @@ export class ReviewPoller {
         ),
         sentReviews,
         ...(approved && { confirmedApprovalId: approved.id }),
+        ...(current.isOwn && read.verdictOrder?.length && { verdictOrder: read.verdictOrder }),
         ...(current.isOwn &&
           read.textlessVerdicts?.length && { textlessVerdicts: read.textlessVerdicts }),
         ...(current.isOwn &&

@@ -8,7 +8,9 @@ import {
   isOwnAutoreview,
   isSentReply,
   isSubmittedReview,
+  ownApproval,
   shownAt,
+  supersededRequest,
   type Following,
   type Point,
   type ReviewIdentity,
@@ -72,12 +74,17 @@ export function ownerComments(review: ReviewIdentity): OwnerComment[] {
  */
 export function unreadComments(review: ReviewIdentity) {
   const { read, points, rounds } = review.following;
+  const approval = ownApproval(review);
   const byAgent = new Set(rounds.map(({ reviewId }) => reviewId));
   const matched = new Set(
     points.flatMap(({ since }) => since.map((each) => (each.kind === 'comment' ? each.id : ''))),
   );
   return ownerComments(review).filter(
-    ({ id, key }) => read[id] !== key && !matched.has(id) && !byAgent.has(id),
+    ({ id, kind, key }) =>
+      read[id] !== key &&
+      !matched.has(id) &&
+      !byAgent.has(id) &&
+      !(kind === 'review' && supersededRequest(review.hostData.sentReviews, id, approval)),
   );
 }
 

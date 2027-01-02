@@ -84,16 +84,29 @@ function settledByOwner(review: ReviewRecord): string | null {
   return keys.length > 0 ? JSON.stringify(keys) : null;
 }
 
-function changeRequestsOf({ reviews, textlessVerdicts, changesRequested }: ReviewHostData) {
+function changeRequestsOf({
+  reviews,
+  textlessVerdicts,
+  changesRequested,
+  verdictOrder,
+}: ReviewHostData) {
   const verdicts = [...reviews, ...(textlessVerdicts ?? [])];
-  const approvedAt = new Map<string, number>();
-  for (const { state, author, submittedAt } of verdicts) {
+  const order = new Map(verdictOrder?.map((id, index) => [id, index]));
+  const approvedAt = new Map<string, { at: number; index: number }>();
+  for (const { id, state, author, submittedAt } of verdicts) {
     if (state !== 'approved' || !submittedAt || !author || author.login === 'ghost') continue;
-    approvedAt.set(author.login, Math.max(approvedAt.get(author.login) ?? 0, submittedAt));
+    const prior = approvedAt.get(author.login);
+    const index = order.get(id) ?? -1;
+    if (!prior || submittedAt > prior.at || (submittedAt === prior.at && index > prior.index))
+      approvedAt.set(author.login, { at: submittedAt, index });
   }
-  const active = ({ state, author, submittedAt }: (typeof verdicts)[number]) => {
+  const active = ({ id, state, author, submittedAt }: (typeof verdicts)[number]) => {
+    if (state !== 'changes_requested') return false;
     const approval = author && approvedAt.get(author.login);
-    return state === 'changes_requested' && (!approval || !submittedAt || approval <= submittedAt);
+    if (!approval || !submittedAt) return true;
+    if (approval.at !== submittedAt) return approval.at < submittedAt;
+    const index = order.get(id);
+    return index === undefined || index > approval.index;
   };
   const requests = reviews.filter(active);
   return {

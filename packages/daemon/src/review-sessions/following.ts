@@ -955,6 +955,24 @@ export function ownApproval({
 export const approvedAt = (review: Pick<ReviewRecord, 'hostData' | 'following'>): number | null =>
   ownApproval(review)?.submittedAt ?? null;
 
+/** Whether the owner's approval came after this unedited change request in the same second. */
+export function supersededRequest(
+  sent: HostReview[],
+  id: string | null,
+  approval: HostReview | null,
+): boolean {
+  if (!approval || !id) return false;
+  const index = sent.findIndex((entry) => entry.id === id);
+  const request = sent[index];
+  return (
+    request?.state === 'changes_requested' &&
+    request.author.login === approval.author.login &&
+    request.submittedAt === approval.submittedAt &&
+    !request.editedAt &&
+    index < sent.findIndex((entry) => entry.id === approval.id)
+  );
+}
+
 /** Whether people wrote or edited all of `comments` before the time `at`. */
 const allBefore = (comments: HostComment[], at: number) =>
   comments.every((each) => Math.max(shownAt(each), each.editedAt ?? 0) < at);
@@ -987,10 +1005,18 @@ export function isApprovedThread(thread: HostReviewThread, review: ReviewIdentit
     approval !== null &&
     // The host can date the comments of a review before its submission.
     thread.reviewId !== approval.id &&
-    allBefore(
-      published(thread).filter(({ author }) => !author.bot),
-      approval.submittedAt,
-    ) &&
+    published(thread).every((comment, index) => {
+      if (comment.author.bot) return true;
+      const at = approval.submittedAt;
+      if ((comment.editedAt ?? 0) >= at) return false;
+      const posted = shownAt(comment);
+      if (posted !== at) return posted < at;
+      const id = comment.reviewId ?? (index === 0 ? thread.reviewId : null);
+      return (
+        comment.author.login === approval.author.login &&
+        supersededRequest(review.hostData.sentReviews, id, approval)
+      );
+    }) &&
     allWideBefore(matchedAnswers(review, thread), review, approval.submittedAt)
   );
 }
@@ -1000,10 +1026,11 @@ export function isApprovedPoint(
   { commentId, since, changedAt }: Point,
   review: Pick<ReviewRecord, 'hostData' | 'following'>,
 ): boolean {
-  const at = approvedAt(review);
-  if (at === null || (changedAt ?? 0) >= at) return false;
+  const approval = ownApproval(review);
+  if (!approval || (changedAt ?? 0) >= approval.submittedAt) return false;
   const matched = since.flatMap((match) => (match.kind === 'comment' ? match.id : []));
-  return allWideBefore([commentId, ...matched], review, at);
+  if (!supersededRequest(review.hostData.sentReviews, commentId, approval)) matched.push(commentId);
+  return allWideBefore(matched, review, approval.submittedAt);
 }
 
 /** Whether an assessment that is due since `following.owedSince` can still arrive in time. */
