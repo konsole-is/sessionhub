@@ -4652,6 +4652,35 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it('allows submission on the verified new head after a thread resolution during repinning', async () => {
+    const { client, repo, host } = world.env;
+    const sessionId = world.session.id;
+    const threads = [thread('T_1', [comment('C_1', 'pat')])];
+    const reviews = { nodes: [] };
+    await poll(threads, { reviews });
+    const head = world.push({ 'added.txt': 'one\n' });
+    const fetch = vi.mocked(fetchCommits);
+    const original = fetch.getMockImplementation()!;
+    fetch.mockImplementationOnce(async (...args) => {
+      await client.request('reviews.resolveThread', { sessionId, threadId: 'T_1', resolved: true });
+      return original(...args);
+    });
+    const view = await poll(threads, { headRefOid: head, reviews });
+    expect(world.record().hostThreads[0]?.resolved).toBe(true);
+    expect(view.head).toBe(head);
+    expect(view.base).toBe(repo.mergeBase);
+    expect(view.verifyingTarget).toBeUndefined();
+    await client.request('reviews.submit', {
+      sessionId,
+      event: 'comment',
+      body: 'Keep the new file.',
+      head,
+      base: view.base,
+      baseRefName: view.pullRequest.baseRefName,
+    });
+    expect(host.submitted).toMatchObject([{ commit: head }]);
+  });
+
   it.each(['same head', 'new head'])(
     'waits for the discussion when a write races open target verification on the %s',
     async (when) => {
@@ -4694,12 +4723,19 @@ describe('the phases of a review session', manyGitCommands, () => {
       await status();
       expect(step().state).toBe('next');
       expect(world.record().head).toBe(unverified.headRefOid);
-      expect(world.record().hostData.openTarget?.mergeBase).toBeNull();
+      expect(world.record().hostData.openTarget?.mergeBase).toBe(repo.mergeBase);
+      expect((await world.view()).verifyingTarget).toBeUndefined();
+      expect(world.record().hostData.comments).toEqual([]);
+      expect(await turn()).not.toBe('approved');
       await daemon.reviewPoller.poll();
       await status();
       expect(world.record().hostData.openTarget?.mergeBase).toBe(repo.mergeBase);
       expect(world.record().hostData.comments[0]?.id).toBe(question.id);
       expect(step().state).not.toBe('done');
+      expect(world.sends().at(-1)).toContain(question.body);
+      await assess({ outcome: 'approve', reason: 'The change answers the question.' });
+      await status();
+      expect(step().state).toBe('done');
     },
   );
 

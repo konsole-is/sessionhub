@@ -29,7 +29,7 @@ import { reviewEvents } from './review-events.ts';
 
 function confirmedApproval(review: ReviewRecord, head = review.head) {
   const { hostData, following } = review;
-  if (!approvalCounts({ head, hostData })) return false;
+  if (hostData.discussionPending || !approvalCounts({ head, hostData })) return false;
   const pending = following.approvedDiff;
   if (!pending?.unconfirmed) return true;
   const counted = hostData.sentReviews.findLast(({ state }) => state === 'approved')!;
@@ -544,6 +544,7 @@ function reviewPhases(
   const advice = actions.find((call) => call.advice)?.advice;
   const checking =
     moment.prompt !== undefined ||
+    hostData.discussionPending ||
     turn === 'verifying' ||
     turn === 'agent' ||
     turn === 'stopped' ||

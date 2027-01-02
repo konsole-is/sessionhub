@@ -473,12 +473,10 @@ export class ReviewPoller {
       // A write after the read stored something that the read does not have.
       const readIsNewer = this.reviews.writes(sessionId) === start.writes;
       const sameBranch = baseRefName === current.baseRefName;
-      const verified = current.hostData.openTarget;
-      const alreadyChecked = verified?.name === baseRefName && verified.mergeBase === current.base;
       const openTarget =
-        (readIsNewer || alreadyChecked) && sameBranch && openBase === current.base
+        sameBranch && openBase === current.base
           ? { name: baseRefName, mergeBase: openBase }
-          : { ...observed, mergeBase: readIsNewer ? openBase : null };
+          : { ...observed, mergeBase: openBase };
       const target = closure
         ? {
             threadResolutionsAtClosure: snapshot.hostData.threadResolutionsAtClosure,
@@ -519,9 +517,12 @@ export class ReviewPoller {
       if (readIsNewer && JSON.stringify(hostData) !== JSON.stringify(current.hostData))
         patch.hostData = hostData;
       else if (!readIsNewer) {
-        const { baseAtClosure: _closed, openTarget: _open, ...stored } = current.hostData;
+        const { baseAtClosure: _closed, openTarget: previous, ...stored } = current.hostData;
+        const alreadyChecked =
+          previous?.name === baseRefName && previous.mergeBase === current.base;
         patch.hostData = {
           ...stored,
+          ...(open && !alreadyChecked && { discussionPending: true }),
           ...(headRefOid && { headRefOid }),
           ...target,
         };
@@ -873,7 +874,7 @@ export class ReviewPoller {
         base,
         hostData: {
           ...current.hostData,
-          openTarget: { name: baseRefName, mergeBase: baseTip && readIsNewer ? base : null },
+          openTarget: { name: baseRefName, mergeBase: baseTip ? base : null },
         },
         following: {
           ...following,
