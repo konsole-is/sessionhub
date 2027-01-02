@@ -5,7 +5,7 @@ import type { HookEventParams, PendingQuestion, Session, SessionAlert } from '@s
 import type { LiveScreen } from '../pty/scrollback.ts';
 import type { TerminalHost } from '../pty/terminal-host.ts';
 import { takesInput } from '../review/takes-input.ts';
-import { DraftTracker, KITTY_ENTER } from '../sessions/draft-tracker.ts';
+import { DraftTracker, KITTY_ENTER, terminalKeys } from '../sessions/draft-tracker.ts';
 import type { SessionRecord } from '../store/store.ts';
 import { codexFocus, codexMenu } from './codex-menu.ts';
 import { CodexQuestions } from './codex-questions.ts';
@@ -30,6 +30,7 @@ interface Run {
   ownerQuestion?: string;
   selection?: { id: string | number; index: number; movedAtOutput?: number };
   editing: Map<string | number, DraftTracker>;
+  pasting?: boolean;
   input: number;
 }
 
@@ -324,26 +325,64 @@ export class CodexPrompts {
     else this.moveTo(run, run.queue[index - 1], index - 1, count - 1);
   }
 
-  /** True when the owner typed into the question menu rather than the main input box. */
-  ownerInput(id: string, data: string): boolean {
+  /** Only main prompt input belongs in the draft. Hold it while a queued message awaits Enter. */
+  ownerInput(id: string, data: string, held?: string[]) {
     const run = this.runs.get(id);
-    if (!run) return false;
+    if (!run) return { write: data, draft: data };
     run.input++;
     const session = this.options.session(id);
-    if (!session) return false;
+    if (!session) return { write: data, draft: data };
     const live = this.options.host.liveScreen(run.terminal);
     const screen = live === 'redrawing' ? null : live;
     const displayed = codexFocus(screen);
-    if (!takesInput(session, 'now') && (!displayed || typeof displayed !== 'object')) return false;
+    if (!takesInput(session, 'now') && (!displayed || typeof displayed !== 'object'))
+      return { write: data, draft: '' };
+    if (
+      !displayed &&
+      !run.questions.length &&
+      !run.nextPosition &&
+      !run.pasting &&
+      !held &&
+      !data.includes('\x1d') &&
+      !data.includes('\x1b')
+    )
+      return { write: data, draft: data };
+    let draft = '';
+    let offset = 0;
+    for (const { key, paste, pasting } of terminalKeys(data, run.pasting)) {
+      if (!this.ownerKey(run, session, screen, displayed, key, paste)) {
+        if (held) {
+          held.push(data.slice(offset));
+          return { write: data.slice(0, offset), draft };
+        }
+        draft += key;
+      }
+      run.pasting = pasting;
+      offset += key.length;
+    }
+    return { write: data, draft };
+  }
+
+  private ownerKey(
+    run: Run,
+    session: Session,
+    screen: LiveScreen | null,
+    displayed: ReturnType<typeof codexFocus>,
+    data: string,
+    paste: boolean,
+  ): boolean {
+    const skip = !paste && data === '\x1d';
+    const next = !paste && data === '\x1b[1;2D';
+    const fold = !paste && data === '\x1b[1;2C';
     const output = this.options.host.outputEnd(run.terminal);
     const position =
       run.nextPosition && (!screen || run.nextPosition.output === output)
         ? run.nextPosition
         : displayed;
-    if (run.closedAtOutput === output) return data === '\x1d';
+    if (run.closedAtOutput === output) return skip;
     if (
-      data === '\x1d' ||
-      data === '\x1b[1;2D' ||
+      skip ||
+      next ||
       (position && typeof position === 'object' && position.count !== run.queue.length)
     ) {
       this.read(run);
@@ -352,20 +391,17 @@ export class CodexPrompts {
     let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
     if (!run.navigating && position && typeof position === 'object') {
       if (position.index < 0 || position.index >= position.count) return true;
-      if (
-        (position.index >= run.queue.length || run.deferred.length) &&
-        data !== '\x1b[1;2D' &&
-        data !== '\x1b[1;2C'
-      ) {
+      if ((position.index >= run.queue.length || run.deferred.length) && !next && !fold) {
         const { index, count } = position;
-        if (data !== '\x1d') {
+        if (!skip) {
           const choices = visibleChoices(screen);
+          if (paste && choices?.count && !run.editing.has(index)) return true;
           if (choices?.selected !== undefined && run.selection?.movedAtOutput !== output)
             run.selection = { id: index, index: choices.selected };
           if (!this.submitted(run, index, choices?.count ?? 0, data, output)) return true;
         }
         run.editing.delete(index);
-        run.deferred.push({ index, count, at: Date.now(), skip: data === '\x1d' });
+        run.deferred.push({ index, count, at: Date.now(), skip });
         if (count === 1) {
           delete run.nextPosition;
           run.closedAtOutput = output;
@@ -380,7 +416,7 @@ export class CodexPrompts {
       const index = run.queue.findIndex((q) => q.id === run.ownerQuestion);
       if (index >= 0) focus = { index, count: run.queue.length };
     }
-    if (data === '\x1d' && focus !== 'prompt' && (focus || !screen)) {
+    if (skip && focus !== 'prompt' && (focus || !screen)) {
       const position = typeof focus === 'object' && focus ? focus : { index: 0, count: 1 };
       const question = run.queue[position.index];
       // Skip removes a question locally. Codex writes no reply to the transcript.
@@ -391,11 +427,11 @@ export class CodexPrompts {
       }
       return true;
     }
-    if (!focus && !screen && run.queue.length && data === '\x1b[1;2D') focus = 'prompt';
+    if (!focus && !screen && run.queue.length && next) focus = 'prompt';
     if (!focus) return !screen && !!run.questions.length && run.opening;
     if (focus === 'unknown') return true;
-    if (data === '\x1b[1;2D' || data === '\x1b[1;2C') {
-      if (data === '\x1b[1;2C') {
+    if (next || fold) {
+      if (fold) {
         delete run.nextPosition;
         delete run.ownerQuestion;
         run.navigating = true;
@@ -414,6 +450,7 @@ export class CodexPrompts {
     if (run.deferred.length) return true;
     const q = run.queue[focus.index];
     if (!q) return true;
+    if (paste && q.options.length && !run.editing.has(q.id)) return true;
     if (this.submitted(run, q.id, q.options.length, data, output)) {
       run.sent.add(q.id);
       this.advance(run, focus.index, focus.count);

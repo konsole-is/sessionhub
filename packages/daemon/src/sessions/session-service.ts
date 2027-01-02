@@ -3642,7 +3642,12 @@ export class SessionService {
                   )
                     return;
                   launch.group ??= scanned.group ?? group;
-                  this.writeOwnerInput(terminalId, key, this.store.getSession(session.id));
+                  this.writeOwnerInput(
+                    terminalId,
+                    key,
+                    this.store.getSession(session.id),
+                    this.heldKeys.get(terminalId),
+                  );
                   if (scanned.shellControl) return;
                 }
                 launch.checkedKeys = true;
@@ -3674,16 +3679,23 @@ export class SessionService {
         });
       }
     }
-    this.writeOwnerInput(terminalId, data, session);
+    this.writeOwnerInput(terminalId, data, session, held);
   }
 
-  private writeOwnerInput(terminalId: string, data: string, session: SessionRecord | null) {
-    const menu = session && this.codexPrompts.ownerInput(session.id, data);
-    this.host.write(terminalId, data);
-    if (menu) return;
+  private writeOwnerInput(
+    terminalId: string,
+    data: string,
+    session: SessionRecord | null,
+    held?: string[],
+  ) {
+    const { write, draft } = session
+      ? this.codexPrompts.ownerInput(session.id, data, held)
+      : { write: data, draft: data };
+    if (write) this.host.write(terminalId, write);
+    if (!draft) return;
     // The keys that answer a dialog of the agent do not go into its input box.
     if (session && (takesInput(session, 'now') || session.state === 'starting')) {
-      if (this.drafts.typed(terminalId, data)) this.ownerSubmitted(terminalId);
+      if (this.drafts.typed(terminalId, draft)) this.ownerSubmitted(terminalId);
       if (!this.drafts.has(terminalId)) this.draftGone(session.id, terminalId);
     }
   }

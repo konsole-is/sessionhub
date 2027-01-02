@@ -8,6 +8,23 @@ const INPUT =
 
 const PASTE_START = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
+
+export function* terminalKeys(data: string, pasting = false) {
+  let start = 0;
+  for (const match of data.matchAll(INPUT)) {
+    const key = match[0];
+    if (pasting) {
+      if (key !== PASTE_END) continue;
+      yield { key: data.slice(start, match.index + key.length), paste: true, pasting: false };
+      pasting = false;
+    } else if (key === PASTE_START) {
+      start = match.index;
+      pasting = true;
+    } else yield { key, paste: false, pasting: false };
+  }
+  if (pasting) yield { key: data.slice(start), paste: true, pasting: true };
+}
+
 /** Enter in the keyboard protocol of kitty. */
 export const KITTY_ENTER = '\x1b[13u';
 const SOFT_NEWLINES = new Set(['\x1b\r', '\x1b[13;2u', '\n']);

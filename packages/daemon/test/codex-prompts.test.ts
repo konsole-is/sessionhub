@@ -295,7 +295,7 @@ describe('pending Codex questions', manyGitCommands, () => {
       ...collapsed,
       lines: [menu.lines[0]!, 'Just a message', ...collapsed.lines.slice(3)],
     });
-    expect(daemon.sessions.codexPrompts.ownerInput(id, 'a')).toBe(false);
+    expect(daemon.sessions.codexPrompts.ownerInput(id, 'a')).toEqual({ write: 'a', draft: 'a' });
     expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
   });
 
@@ -526,7 +526,7 @@ describe('pending Codex questions', manyGitCommands, () => {
     ask();
     daemon.sessions.codexPrompts.poll();
     expect(await choose(shown().pendingQuestions![0]!.id)).toBe(false);
-    expect(owner).toHaveBeenCalledWith(true);
+    expect(owner).toHaveBeenCalledWith({ write: '1', draft: '' });
     reply();
     ask('b');
     screen.mockReturnValue(menu);
@@ -918,7 +918,7 @@ describe('pending Codex questions', manyGitCommands, () => {
   });
 
   it.each(
-    ['skip', 'fold', 'answer'].flatMap((action) =>
+    ['skip', 'fold', 'answer', 'combined skip and draft'].flatMap((action) =>
       ['visible', 'redrawing'].map((frame) => ({ action, frame })),
     ),
   )(
@@ -940,11 +940,12 @@ describe('pending Codex questions', manyGitCommands, () => {
         () => expect(blocked.mock.results.some((r) => r.value === true)).toBe(true),
         waitTimeout,
       );
-      const key = action === 'skip' ? '\x1d' : action === 'fold' ? '\x1b[1;2C' : '2';
+      const key = action === 'fold' ? '\x1b[1;2C' : action === 'answer' ? '2' : '\x1d';
       if (frame === 'redrawing') screen.mockReturnValue('redrawing');
-      daemon.sessions.ownerTypes(terminal.id, key);
+      const combined = action === 'combined skip and draft';
+      daemon.sessions.ownerTypes(terminal.id, combined ? key + 'private draft' : key);
       expect(write).toHaveBeenLastCalledWith(terminal.id, key);
-      daemon.sessions.ownerTypes(terminal.id, 'private draft');
+      if (!combined) daemon.sessions.ownerTypes(terminal.id, 'private draft');
       if (action === 'answer') reply();
       screen.mockReturnValue(action === 'fold' ? collapsed : null);
       daemon.sessions.codexPrompts.poll();
@@ -1049,4 +1050,93 @@ describe('pending Codex questions', manyGitCommands, () => {
       );
     },
   );
+
+  it('clears both cards when two skips arrive in a single terminal write', async () => {
+    const { terminal, id, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...menu,
+      lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+    });
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [question, question]);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toHaveLength(2);
+    daemon.sessions.ownerTypes(terminal.id, '\x1d\x1d');
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '\x1d\x1d');
+    screen.mockReturnValue(null);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+    expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(false);
+  });
+
+  it('tracks a choice followed by a skip and a draft in the same write', async () => {
+    const { terminal, id, ask, reply, shown } = await setup();
+    daemon.sessions.setInbox(id, null);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...menu,
+      lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+    });
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [question, question]);
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '2\x1dprivate draft');
+    expect(shown().pendingQuestions?.map((q) => q.status)).toEqual(['sending']);
+    reply();
+    screen.mockReturnValue(null);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+    expect(daemon.sessions.takesMessage(id, 'review')).toBe(false);
+  });
+
+  it('keeps pasted keys and terminal reports intact before a real choice', async () => {
+    const { terminal, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const first = '\x1b[200~1\x1d\r';
+    const last = '\x1d\x1b[201~\x1b[1;2R\x1b]11;rgb:1/2/3\x07\x1b[M 12';
+    daemon.sessions.ownerTypes(terminal.id, first);
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    daemon.sessions.ownerTypes(terminal.id, last);
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(3), waitTimeout);
+    expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+    const choice = '\x1b[?1;2c\x1b[B\x1b[13u';
+    daemon.sessions.ownerTypes(terminal.id, choice);
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(4), waitTimeout);
+    expect(shown().pendingQuestions?.[0]?.status).toBe('sending');
+    expect(write.mock.calls.map(([, data]) => data)).toEqual([first, '\x1d', last, choice]);
+  });
+
+  it('submits pasted free text only on the following Enter and skips the next question', async () => {
+    const { terminal, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...menu,
+      lines: [menu.lines[0]!, '  1 of 2', '  Details?', '', '  › ', menu.lines.at(-1)!],
+      inverse: [],
+    });
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [{ title: 'Details?' }, question]);
+    daemon.sessions.codexPrompts.poll();
+    const input = '\x1b[200~1\r\x1d\x1b[201~\r\x1d';
+    daemon.sessions.ownerTypes(terminal.id, input);
+    await vi.waitFor(
+      () => expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, input),
+      waitTimeout,
+    );
+    expect(shown().pendingQuestions).toMatchObject([{ title: 'Details?', status: 'sending' }]);
+  });
+
+  it('reads the first question when a skip and draft arrive during redraw', async () => {
+    const { terminal, id, ask, shown } = await setup();
+    daemon.sessions.setInbox(id, null);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue('redrawing');
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.ownerTypes(terminal.id, '\x1ddraft');
+    screen.mockReturnValue(null);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+    expect(daemon.sessions.takesMessage(id, 'review')).toBe(false);
+  });
 });
