@@ -237,4 +237,47 @@ describe('CodexQuestions', () => {
     questions.interrupt(undefined, launch + 1);
     expect(ids()).toEqual([other]);
   });
+
+  it('rebuilds only unanswered items when a replacement repeats a group without its replies', () => {
+    writeFileSync(file, event(agent) + next + event(reply(first, other)));
+    questions.read();
+    expect(ids()).toEqual([second]);
+    renameSync(file, file + '.old');
+    writeFileSync(file, event(agent) + next + event(agent));
+    questions.read();
+    expect(questions.caughtUp).toBe(true);
+    expect(ids()).toEqual([second]);
+    appendFileSync(file, event(reply(second)));
+    questions.read();
+    expect(ids()).toEqual([]);
+    writeFileSync(file, event(agent) + next);
+    questions.read();
+    expect(ids()).toEqual([]);
+  });
+
+  it('keeps an unanswered group when a rewrite changes the bytes at the old offset', () => {
+    writeFileSync(file, event(agent) + next);
+    questions.read();
+    questions.interrupt('b');
+    writeFileSync(file, event({ type: 'Tool' }) + event(agent) + next);
+    questions.read();
+    expect(questions.caughtUp).toBe(true);
+    expect(ids()).toEqual([first, second]);
+  });
+
+  it('applies replies and interrupts to the visible questions during a partial reread', () => {
+    writeFileSync(file, event(agent) + next);
+    questions.read();
+    renameSync(file, file + '.old');
+    writeFileSync(file, event(reply(first)) + event(agent).slice(0, -1));
+    questions.read();
+    expect(questions.caughtUp).toBe(false);
+    expect(questions.visible.map((q) => q.id)).toEqual([second, other]);
+    questions.interrupt('b');
+    expect(questions.visible.map((q) => q.id)).toEqual([second]);
+    appendFileSync(file, '\n' + next);
+    questions.read();
+    expect(questions.caughtUp).toBe(true);
+    expect(ids()).toEqual([second]);
+  });
 });

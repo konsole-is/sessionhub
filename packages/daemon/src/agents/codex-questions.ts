@@ -31,8 +31,10 @@ export class CodexQuestions {
   private readonly file: string;
   private readonly threadId: string;
   private readonly since: number;
-  private readonly open = new Map<string, CodexQuestion>();
+  private open = new Map<string, CodexQuestion>();
+  private beforeRestart?: Map<string, CodexQuestion>;
   private readonly seen = new Set<string>();
+  private readonly answered = new Set<string>();
   private readonly interrupted = new Set<string>();
   private interruptedThrough = -Infinity;
   private source?: string;
@@ -52,6 +54,11 @@ export class CodexQuestions {
 
   get pending(): readonly CodexQuestion[] {
     return [...this.open.values()];
+  }
+
+  /** Existing cards stay visible while the reader catches up with a replacement file. */
+  get visible(): readonly CodexQuestion[] {
+    return [...(this.beforeRestart ?? this.open).values()];
   }
 
   /** True only when the last read reached the end of a readable file on a record boundary. */
@@ -89,13 +96,16 @@ export class CodexQuestions {
       this.advance(block.start, block.bytes, onGroup);
       this.current =
         this.searchEnd === undefined && this.offset === Number(after.size) && !this.skipping;
+      if (this.current) delete this.beforeRestart;
     } catch {
       // A rollout file can disappear between reads.
     }
   }
 
   private restart(size: number): void {
-    this.open.clear();
+    if (this.open.size) this.beforeRestart ??= this.open;
+    this.open = new Map();
+    this.seen.clear();
     this.skipping = false;
     this.offset = 0;
     this.suffix = Buffer.alloc(0);
@@ -168,7 +178,13 @@ export class CodexQuestions {
         const body = replyBlock.exec(part.text.trim())?.[1];
         const replies = body && parse(body);
         if (Array.isArray(replies)) {
-          for (const reply of replies) this.open.delete(reply?.questionItemId);
+          for (const reply of replies) {
+            const id = reply?.questionItemId;
+            if (!this.open.has(id) && !this.beforeRestart?.has(id)) continue;
+            this.answered.add(id);
+            this.open.delete(id);
+            this.beforeRestart?.delete(id);
+          }
         }
       }
       return;
@@ -199,21 +215,25 @@ export class CodexQuestions {
       const options = question.options ?? [];
       if (!Array.isArray(options) || !options.every((o) => typeof o === 'string')) continue;
       const id = JSON.stringify(['request_user_input_async', groupId, index]);
+      if (this.answered.has(id)) continue;
       this.open.set(id, { id, groupId, turnId, title, options, at });
     }
   }
 
   /** Without a turn ID, retire turns with questions at or before the interrupt time. */
   interrupt(turnId?: string, at = Date.now()): void {
+    const questions = [...this.open.values(), ...(this.beforeRestart?.values() ?? [])];
     if (turnId) this.interrupted.add(turnId);
     else {
       this.interruptedThrough = Math.max(this.interruptedThrough, at);
-      for (const question of this.open.values()) {
+      for (const question of questions) {
         if (question.at <= this.interruptedThrough) this.interrupted.add(question.turnId);
       }
     }
-    for (const question of this.open.values()) {
-      if (this.interrupted.has(question.turnId)) this.open.delete(question.id);
+    for (const question of questions) {
+      if (!this.interrupted.has(question.turnId)) continue;
+      this.open.delete(question.id);
+      this.beforeRestart?.delete(question.id);
     }
   }
 }

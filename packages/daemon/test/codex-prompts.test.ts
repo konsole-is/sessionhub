@@ -1,4 +1,4 @@
-import { appendFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import type { SessionAlert } from '@sessionhub/protocol';
@@ -1298,4 +1298,49 @@ describe('pending Codex questions', manyGitCommands, () => {
       );
     },
   );
+
+  it('keeps the same question and alert while reading a replacement across polls', async () => {
+    const { file, ask, reply, alerts, shown, choose } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const timestamp = new Date().toISOString();
+    ask('a', [question], 't', timestamp);
+    daemon.sessions.codexPrompts.poll();
+    await vi.waitFor(() => expect(alerts).toHaveLength(1), waitTimeout);
+    const current = shown().pendingQuestions![0]!;
+    expect(current.status).toBe('ready');
+    renameSync(file, file + '.old');
+    writeFileSync(file, 'x'.repeat(1_200_000) + '\n');
+    ask('a', [question], 't', timestamp);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toEqual([{ ...current, status: 'terminal' }]);
+    expect(await choose(current.id)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    for (let poll = 0; poll < 10; poll++) {
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions?.map((q) => q.id)).toEqual([current.id]);
+    }
+    expect(shown().pendingQuestions).toEqual([current]);
+    reply();
+    daemon.sessions.codexPrompts.poll();
+    expect((await client.request('sessions.list', {}))[0]?.pendingQuestions).toBeUndefined();
+    expect(alerts).toHaveLength(1);
+  });
+
+  it('rejects a stale choice when the replacement changes the options under the same ID', async () => {
+    const { file, ask, shown, choose } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const current = shown().pendingQuestions![0]!;
+    expect(current.status).toBe('ready');
+    renameSync(file, file + '.old');
+    ask('a', [{ ...question, options: ['B', 'A'] }]);
+    expect(await choose(current.id)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+  });
 });

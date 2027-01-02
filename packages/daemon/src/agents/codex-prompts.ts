@@ -239,7 +239,7 @@ export class CodexPrompts {
 
   private update(session: Session, run: Run) {
     const previous = run.questions;
-    const pending = run.reader.pending;
+    const pending = run.reader.visible;
     if (!previous.length && !pending.length) return;
     const known = new Set(previous.map((q) => q.groupId));
     const questions: PendingQuestion[] = [];
@@ -582,9 +582,12 @@ export class CodexPrompts {
           return false;
         this.read(run);
         const pending = run.reader.pending.filter((q) => !run.skipped.has(run.prefix + q.id));
+        const latest = pending.find((q) => run.prefix + q.id === questionId);
         if (
           !run.reader.caughtUp ||
           run.sent.has(questionId) ||
+          latest?.title !== question.title ||
+          !isDeepStrictEqual(latest.options, question.options) ||
           pending.length !== run.questions.length ||
           pending.some((q, i) => run.prefix + q.id !== run.questions[i]?.id) ||
           host.foregroundGroup(terminal, true) !== group
