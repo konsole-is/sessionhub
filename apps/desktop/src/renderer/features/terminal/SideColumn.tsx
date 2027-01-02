@@ -22,8 +22,12 @@ import { repositoryRequestCount } from './repositoryItems.ts';
 import { Repositories } from './Repositories.tsx';
 import styles from './Terminal.module.css';
 
-type Panel = Side | 'impact' | 'references' | 'plan';
+export type NavigationSide = 'navigation' | 'files' | 'review' | 'activity' | 'phases';
+type Panel = NavigationSide | Side | 'impact' | 'references' | 'plan';
 const labels: Record<Panel, string> = {
+  navigation: 'Navigation',
+  files: 'Files',
+  review: 'Your review',
   impact: 'Impact',
   references: 'References',
   plan: 'Plan',
@@ -36,7 +40,7 @@ const labels: Record<Panel, string> = {
 };
 
 /** Shows the marked tab’s name even when the tab is hidden. */
-export function SidePreview({ side }: { side: Side }) {
+export function SidePreview({ side }: { side: Side | NavigationSide }) {
   return (
     <div role="status" aria-label="Session panel" className={styles.sidePreview}>
       {labels[side]}
@@ -44,7 +48,7 @@ export function SidePreview({ side }: { side: Side }) {
   );
 }
 
-function focusContents(body: HTMLElement | null) {
+export function focusContents(body: HTMLElement | null) {
   if (!body) return;
   const first = (selector: string) =>
     [...body.querySelectorAll<HTMLElement>(selector)].find((item) => !item.closest('[hidden]'));
@@ -120,11 +124,11 @@ export function SideColumn({
 }) {
   const { data: worktrees, error } = useWorktrees(session.id, visible);
   const bar = useRef<HTMLElement>(null);
-  useFocusZone(minimized ? null : { kind: 'sideTabs' }, bar);
+  useFocusZone(!visible || minimized ? null : { kind: 'sideTabs' }, bar);
   const body = useRef<HTMLElement>(null);
   // A side can have no control, such as phases without steps or links. Then the side itself
   // takes the focus.
-  useFocusZone(minimized || side === 'shells' ? null : { kind: 'sideBody' }, body, () =>
+  useFocusZone(!visible || minimized || side === 'shells' ? null : { kind: 'sideBody' }, body, () =>
     focusContents(body.current),
   );
   const openArtifact = useArtifactOpener(
@@ -251,7 +255,7 @@ interface PanelTabs<T extends Panel> {
   sides: readonly T[];
   side: T;
   marked?: T | null;
-  counts: Partial<Record<Panel, number>>;
+  counts: Partial<Record<Panel, number | { count: number; label: string }>>;
   asked?: Partial<Record<Panel, boolean>>;
   onSide: (side: T) => void;
 }
@@ -262,6 +266,7 @@ export function SidePanel<T extends Panel>({
   minimized,
   style,
   persistent,
+  keepMounted,
   children,
   ...tabs
 }: PanelTabs<T> & {
@@ -270,6 +275,7 @@ export function SidePanel<T extends Panel>({
   minimized?: boolean;
   style?: CSSProperties | undefined;
   persistent?: ReactNode;
+  keepMounted?: boolean;
   children: ReactNode;
 }) {
   const { side, onSide } = tabs;
@@ -286,10 +292,10 @@ export function SidePanel<T extends Panel>({
       </header>
       {side !== 'shells' && (
         <section
-          data-part
-          key={side}
+          data-part={side === 'navigation' ? undefined : true}
+          key={keepMounted ? 'content' : side}
           ref={body}
-          className={styles.sideBody}
+          className={keepMounted ? styles.navigationBody : styles.sideBody}
           aria-label={labels[side]}
           tabIndex={-1}
           // The side that the owner works in stays, also when a side that goes first by
@@ -390,13 +396,20 @@ function SideTabs<T extends Panel>({
     onSide(item);
   }
   function label(item: T) {
+    const count = counts[item];
     return (
       <>
         {labels[item]}
-        {counts[item] !== undefined && (
+        {count !== undefined && (
           <>
             {' '}
-            <span className={styles.count}>{counts[item]}</span>
+            {typeof count === 'number' ? (
+              <span className={styles.count}>{count}</span>
+            ) : (
+              <span className={styles.count} role="img" aria-label={count.label}>
+                {count.count}
+              </span>
+            )}
           </>
         )}
         {asked[item] && side !== item && <AskedDot />}

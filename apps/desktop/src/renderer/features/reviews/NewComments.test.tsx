@@ -213,11 +213,26 @@ it('opens the concern of an answer whose review GitHub did not list', async () =
 it('moves between the tabs and between the filters with the arrow keys', async () => {
   const { user } = show();
   const concerns = await tab(/^Your concerns/);
+  expect(screen.getByRole('tablist', { name: 'Reviews' })).toHaveAttribute(
+    'aria-orientation',
+    'vertical',
+  );
+  expect(screen.getByRole('heading', { name: 'Your concerns' })).toBeVisible();
   concerns.focus();
-  await user.keyboard('{ArrowRight}');
+  await user.keyboard('{ArrowDown}');
   const sent = await tab(/^Reviews you sent/);
   expect(sent).toHaveFocus();
   expect(sent).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('heading', { name: 'Reviews you sent' })).toBeVisible();
+  await user.keyboard('{End}');
+  expect(await tab(/^Everyone else/)).toHaveFocus();
+  expect(screen.getByRole('heading', { name: 'Everyone else' })).toBeVisible();
+  await user.keyboard('{ArrowUp}');
+  expect(sent).toHaveFocus();
+  await user.keyboard('{Home}');
+  expect(concerns).toHaveFocus();
+  await user.keyboard('{ArrowRight}');
+  expect(sent).toHaveFocus();
   await user.keyboard('{ArrowLeft}');
   expect(concerns).toHaveFocus();
   const filters = within(screen.getByRole('radiogroup', { name: 'Show concerns' }));

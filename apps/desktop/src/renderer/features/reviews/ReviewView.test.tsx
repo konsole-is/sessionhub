@@ -20,6 +20,9 @@ import {
   reviewView,
 } from '../../test/reviews.ts';
 import { ReviewView } from './ReviewView.tsx';
+import { setWriting } from './writing.ts';
+
+afterEach(() => setWriting('s1', null));
 
 type Handlers = Parameters<typeof installBridge>[0];
 
@@ -103,21 +106,40 @@ describe('ReviewView files', () => {
     expect(screen.queryByText('Private to you')).toBeNull();
   });
 
-  it('keeps the width of the file list for the next time', async () => {
-    bridge(reviewView());
-    const { unmount } = show();
-    const user = userEvent.setup();
-    const handle = await screen.findByRole('separator', { name: 'File list width' });
-    const before = Number(handle.getAttribute('aria-valuenow'));
-    handle.focus();
-    await user.keyboard('{ArrowRight}');
-    expect(handle).toHaveAttribute('aria-valuenow', String(before + 16));
-    unmount();
+  it('keeps both tabs while loading and when a review fails to load', async () => {
+    installBridge({
+      'reviews.get': () => {
+        throw new Error('Review unavailable.');
+      },
+    });
     show();
-    expect(await screen.findByRole('separator', { name: 'File list width' })).toHaveAttribute(
-      'aria-valuenow',
-      String(before + 16),
-    );
+    const files = screen.getByRole('tab', { name: 'Files', selected: true });
+    const review = screen.getByRole('tab', { name: 'Your review' });
+    expect(await screen.findByText('Review unavailable.')).toBeVisible();
+    expect(files).toBeVisible();
+    expect(review).toBeVisible();
+  });
+
+  it('opens on Files with the review decisions in a separate tab', async () => {
+    bridge(reviewView({ comments: [reviewComment({ state: 'proposed' })] }));
+    show();
+    const files = await screen.findByRole('tab', { name: 'Files', selected: true });
+    const list = await screen.findByRole('navigation', { name: 'Changed files' });
+    const review = screen.getByRole('tab', { name: 'Your review 1 suggestion to decide' });
+    expect(screen.queryByRole('region', { name: 'Your new review' })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(review);
+    expect(list).not.toBeVisible();
+    expect(screen.getByRole('region', { name: 'Your new review' })).toBeVisible();
+    await user.click(files);
+    expect(list).toBeVisible();
+  });
+
+  it('shows when there are no open concerns after a review', async () => {
+    bridge(reviewView({ reviewedHead: 'abc' }));
+    show();
+    await userEvent.setup().click(await screen.findByRole('tab', { name: 'Your review' }));
+    expect(screen.getByText('No open concerns.')).toBeVisible();
   });
 
   it('marks every line of a comment with its kind, a suggestion before the rest', async () => {
@@ -229,6 +251,7 @@ describe('ReviewView files', () => {
         advice: { outcome: 'review_again', reason: 'The retry is new.', at: 1 },
       });
       show();
+      await userEvent.setup().click(await screen.findByRole('tab', { name: /^Your review/ }));
       expect(await screen.findByRole('region', { name: 'Review again' })).toHaveTextContent(
         'The retry is new.',
       );
@@ -279,7 +302,7 @@ describe('ReviewView files', () => {
       expect(within(region).getByRole('textbox')).toBeVisible();
     });
 
-    it('lists the ones that need the owner, folded, and opens one from there', async () => {
+    it('lists all open concerns, counts only those that need the owner and opens a thread', async () => {
       const scrolled = vi.fn();
       Element.prototype.scrollIntoView = scrolled;
       bridge(view);
@@ -288,10 +311,19 @@ describe('ReviewView files', () => {
       const region = await block('Your comment, lines 4-6');
       await user.click(toggle(region));
       expect(within(region).queryByRole('textbox')).not.toBeInTheDocument();
-      const list = screen.getByRole('button', { name: '1 concern needs you' });
-      expect(list).toHaveAttribute('aria-expanded', 'false');
-      await user.click(list);
-      await user.click(screen.getByRole('button', { name: /Add a limit.*retry.go · lines 4-6/ }));
+      const review = screen.getByRole('tab', { name: 'Your review 1 concern needs you' });
+      await user.click(review);
+      const list = within(screen.getByRole('region', { name: 'Open concerns' }));
+      expect(list.getAllByRole('button')).toHaveLength(2);
+      expect(
+        list.getByRole('button', { name: /Waiting for dana.*Name the constant/ }),
+      ).toBeVisible();
+      const item = list.getByRole('button', {
+        name: /retry.go · lines 4-6.*Needs you.*Add a limit/,
+      });
+      await user.click(item);
+      expect(review).toHaveAttribute('aria-selected', 'true');
+      expect(item).toHaveAttribute('aria-current', 'true');
       expect(within(region).getByRole('textbox')).toBeVisible();
       await waitFor(() => expect(scrolled.mock.contexts).toContain(region));
     });
@@ -307,14 +339,14 @@ describe('ReviewView files', () => {
       };
       const onOpenReviews = vi.fn();
       bridge({
-        ...view,
-        concerns: [{ id: 'P1', kind: 'point', group: 'needs_you' }, ...view.concerns!],
+        ...reviewView(),
+        concerns: [{ id: 'P1', kind: 'point', group: 'needs_you' }],
         points: [point],
       });
       renderWithQueries(<ReviewView sessionId="s1" agent="Claude" onOpenReviews={onOpenReviews} />);
       const user = userEvent.setup();
-      await user.click(await screen.findByRole('button', { name: '2 concerns need you' }));
-      await user.click(screen.getByRole('button', { name: /Move the retry.*Whole pull request/ }));
+      await user.click(await screen.findByRole('tab', { name: 'Your review 1 concern needs you' }));
+      await user.click(screen.getByRole('button', { name: /Whole pull request.*Move the retry/ }));
       expect(onOpenReviews).toHaveBeenCalledWith({ kind: 'concerns', ids: ['P1'] });
     });
 
@@ -438,6 +470,29 @@ describe('ReviewView totals', () => {
 });
 
 describe('ReviewView totals with an empty filter', () => {
+  it('reveals the file chosen by Total changes once Files is visible again', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    bridge(reviewView({ reviewedHead: 'aaaa', changedSinceReview: [] }));
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Changed since your review (0)' }));
+    const review = screen.getByRole('tab', { name: /Your review/ });
+    const files = screen.getByRole('tab', { name: 'Files' });
+    await user.click(review);
+    const totals = screen.getByRole('group', { name: 'Total changes' });
+    await user.click(within(totals).getByRole('button'));
+    const row = await screen.findByTitle('retry.go');
+    expect(row).not.toBeVisible();
+    expect(scroll.mock.contexts).not.toContain(row);
+    await user.click(files);
+    expect(scroll.mock.contexts).toContain(row);
+    scroll.mockClear();
+    await user.click(review);
+    await user.click(files);
+    expect(scroll.mock.contexts).not.toContain(row);
+  });
+
   it('shows the row of the file in a group whose files are all reviewed', async () => {
     const scrollIntoView = vi.fn();
     Element.prototype.scrollIntoView = scrollIntoView;
@@ -1291,6 +1346,20 @@ describe('ReviewView tests of a file', () => {
     });
   };
 
+  it('highlights a concern only while its code is visible', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    bridge({ ...filtered(false), ...concerns([hostThread(), 'needs_you']) });
+    show();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: /Your review/ }));
+    const concern = screen.getByRole('button', { name: /retry.go · line 20/ });
+    await user.click(concern);
+    expect(concern).toHaveAttribute('aria-current', 'true');
+    await user.click(await screen.findByRole('button', { name: 'Open the test code' }));
+    await screen.findByText('retry_test.go', { selector: 'code' });
+    expect(concern).not.toHaveAttribute('aria-current', 'true');
+  });
+
   it('closes an open unchanged test when its code file leaves the view', async () => {
     bridge(filtered(false));
     show();
@@ -1617,6 +1686,21 @@ describe('ReviewView with the keyboard', () => {
     });
     return claimed;
   };
+
+  it('moves right to the active list and left back to the file', async () => {
+    bridge(reviewView({ reviewedHead: 'abc' }));
+    show();
+    const diff = await screen.findByRole('button', { name: 'Diff' });
+    act(() => diff.focus());
+    expect(move('right')).toBe(true);
+    expect(screen.getByRole('button', { name: /retry.go/, current: true })).toHaveFocus();
+    expect(move('left')).toBe(true);
+    expect(screen.getByRole('checkbox', { name: 'Whole group reviewed' })).toHaveFocus();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Write a review' }));
+    act(() => diff.focus());
+    expect(move('right')).toBe(true);
+    expect(screen.getByRole('button', { name: /^Overall comment/ })).toHaveFocus();
+  });
 
   it('walks the drafts and the proposals with Shift Down and Shift Up', async () => {
     bridge(

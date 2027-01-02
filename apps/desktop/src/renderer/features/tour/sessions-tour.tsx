@@ -66,7 +66,7 @@ export const sessionsTour: Tour = {
       id: 'changes',
       place: inCart('changes'),
       target: 'session-changes',
-      corner: 'left',
+      corner: 'right',
       live: 'changes-file',
       title: 'Review the code',
       text: 'The changed files are in groups, and each group says why it changed. A comment on a line goes to the agent.',

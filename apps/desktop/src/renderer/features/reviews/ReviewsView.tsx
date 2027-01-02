@@ -1,10 +1,19 @@
-import { use, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  use,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react';
 import type { ReviewEntry, ReviewView as View } from '@sessionhub/protocol';
 import { useReview } from '../../api/queries.ts';
 import { Icon } from '../../components/Icon.tsx';
 import { useParts } from '../../keys/useParts.ts';
-import git from '../git/Git.module.css';
 import { step } from '../git/git.ts';
+import { NavigationLayout } from '../session/NavigationLayout.tsx';
 import { InTour } from '../tour/in-tour.ts';
 import { AutoreviewBar } from './AutoreviewBar.tsx';
 import { useConcernFilter } from './concernFilter.ts';
@@ -178,10 +187,26 @@ export function ReviewsView({
     setHandled(asked);
     open(view, asked);
   }
-  if (!view || !state) return error ? <p className={styles.empty}>{error.message}</p> : null;
+  const render = (layout: ReactNode) => (
+    <ReviewContext value={state}>
+      <div ref={body} className={styles.reviews} data-tour={view ? 'session-reviews' : undefined}>
+        {layout}
+      </div>
+    </ReviewContext>
+  );
+  if (!view || !state)
+    return render(
+      <NavigationLayout navigation={null}>
+        <p className={styles.empty} role="status">
+          {error?.message ?? 'Loading reviews…'}
+        </p>
+      </NavigationLayout>,
+    );
   const started = isUnsent(view);
   const onTabKey = (event: KeyboardEvent, index: number) => {
-    const next = step(event, index, tabs.length, 'ArrowLeft', 'ArrowRight');
+    const next =
+      step(event, index, tabs.length, 'ArrowUp', 'ArrowDown') ??
+      step(event, index, tabs.length, 'ArrowLeft', 'ArrowRight');
     if (next === null) return;
     event.preventDefault();
     show(tabs[next]![0]);
@@ -192,80 +217,89 @@ export function ReviewsView({
     sent: { count: 0, label: '' },
     others: countOf({ comments: newFromOthers(view).length }),
   };
-  return (
-    <ReviewContext value={state}>
-      <div ref={body} className={styles.reviews} data-tour="session-reviews">
+  return render(
+    <NavigationLayout
+      navigation={
         <div
-          ref={pane}
-          className={styles.pane}
-          data-tour="reviews-entry"
-          tabIndex={-1}
-          data-main-scroller
-          data-part-column
+          className={styles.tabs}
+          role="tablist"
+          aria-label="Reviews"
+          aria-orientation="vertical"
           data-part
-          data-part-self
+          data-part-start
         >
-          <div className={concernStyles.pane}>
-            <AutoreviewBar />
-            <div className={concernStyles.tabRow} data-part>
-              <div className={git.itemTabs} role="tablist" aria-label="Reviews">
-                {tabs.map(([id, label], index) => (
-                  <button
-                    key={id}
-                    id={`${prefix}-${id}`}
-                    type="button"
-                    role="tab"
-                    aria-selected={page === id}
-                    aria-controls={`${prefix}-${id}-panel`}
-                    tabIndex={page === id ? 0 : -1}
-                    onClick={() => show(id)}
-                    onKeyDown={(event) => onTabKey(event, index)}
-                  >
-                    {label}
-                    <Count {...counts[id]} />
-                  </button>
-                ))}
-              </div>
-              {!inTour && (
-                <button type="button" className={concernStyles.write} onClick={onWrite}>
-                  {!started && <Icon name="plus" size={13} />}
-                  {started ? 'Continue your review' : 'Write a review'}
-                  <Count {...countOf({ suggestions: waitingSuggestions(view) })} />
-                </button>
-              )}
-            </div>
-            {tabs
-              .filter(([id]) => opened.includes(id))
-              .map(([id]) => (
-                <div
-                  key={id}
-                  id={`${prefix}-${id}-panel`}
-                  role="tabpanel"
-                  aria-labelledby={`${prefix}-${id}`}
-                  className={concernStyles.panel}
-                  hidden={page !== id}
-                >
-                  {id === 'concerns' ? (
-                    <ConcernsPage
-                      rows={rows}
-                      filter={filter}
-                      onOpenFile={onOpenFile}
-                      onWrite={onWrite}
-                    />
-                  ) : id === 'sent' ? (
-                    <SentReviews rows={rows} onOpenFile={onOpenFile} />
-                  ) : (
-                    <OtherComments
-                      rows={rows}
-                      onOpenFile={onOpenFile}
-                      onOpenConcern={(concern) => open(view, { kind: 'concerns', ids: [concern] })}
-                    />
-                  )}
-                </div>
-              ))}
+          {tabs.map(([id, label], index) => (
+            <button
+              key={id}
+              id={`${prefix}-${id}`}
+              type="button"
+              role="tab"
+              aria-selected={page === id}
+              aria-controls={`${prefix}-${id}-panel`}
+              tabIndex={page === id ? 0 : -1}
+              onClick={() => show(id)}
+              onKeyDown={(event) => onTabKey(event, index)}
+            >
+              {label}
+              <Count {...counts[id]} />
+            </button>
+          ))}
+        </div>
+      }
+    >
+      <div
+        ref={pane}
+        className={styles.pane}
+        data-tour="reviews-entry"
+        tabIndex={-1}
+        data-main-scroller
+        data-part-column
+        data-part
+        data-part-self
+      >
+        <div className={concernStyles.pane}>
+          <AutoreviewBar />
+          <div className={styles.heading} data-part>
+            <h2>{tabs.find(([id]) => id === page)?.[1]}</h2>
+            {!inTour && (
+              <button type="button" className={concernStyles.write} onClick={onWrite}>
+                {!started && <Icon name="plus" size={13} />}
+                {started ? 'Continue your review' : 'Write a review'}
+                <Count {...countOf({ suggestions: waitingSuggestions(view) })} />
+              </button>
+            )}
           </div>
+          {tabs
+            .filter(([id]) => opened.includes(id))
+            .map(([id]) => (
+              <div
+                key={id}
+                id={`${prefix}-${id}-panel`}
+                role="tabpanel"
+                aria-labelledby={`${prefix}-${id}`}
+                className={concernStyles.panel}
+                hidden={page !== id}
+              >
+                {id === 'concerns' ? (
+                  <ConcernsPage
+                    rows={rows}
+                    filter={filter}
+                    onOpenFile={onOpenFile}
+                    onWrite={onWrite}
+                  />
+                ) : id === 'sent' ? (
+                  <SentReviews rows={rows} onOpenFile={onOpenFile} />
+                ) : (
+                  <OtherComments
+                    rows={rows}
+                    onOpenFile={onOpenFile}
+                    onOpenConcern={(concern) => open(view, { kind: 'concerns', ids: [concern] })}
+                  />
+                )}
+              </div>
+            ))}
         </div>
       </div>
-    </ReviewContext>
+    </NavigationLayout>,
   );
 }

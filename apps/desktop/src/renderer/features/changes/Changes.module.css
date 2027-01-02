@@ -1,16 +1,10 @@
 .view {
-  display: flex;
-  flex-direction: column;
   height: 100%;
 }
 
-.layout {
-  display: grid;
+.main {
   flex: 1;
   min-height: 0;
-}
-
-.main {
   min-width: 0;
   overflow: auto;
 }

@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   gitRepo,
   startScriptSession,
@@ -36,6 +36,20 @@ function giveTray(daemon: TestDaemon): void {
 const windowShown = ({ app }: TestApp) =>
   app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible()));
 
+async function clickToClose(button: Locator) {
+  const mouse = button.page().mouse;
+  await expect(button).toBeEnabled();
+  await button.hover();
+  await mouse.down();
+  // Electron can close the window before Playwright gets the reply to the mouse release.
+  try {
+    await mouse.up();
+  } catch (error) {
+    const closed = 'Target page, context or browser has been closed';
+    if (!(error instanceof Error) || !error.message.includes(closed)) throw error;
+  }
+}
+
 test('an agent works on after the app closed', async () => {
   const daemon = await startTestDaemon();
   let app: TestApp | undefined;
@@ -47,17 +61,7 @@ test('an agent works on after the app closed', async () => {
     const ended = once(app.app.process(), 'exit');
     await app.window.getByRole('button', { name: 'Close', exact: true }).click();
     const notice = app.window.getByRole('dialog', { name: 'Your agent keeps working' });
-    const close = notice.getByRole('button', { name: 'Close window' });
-    await expect(close).toBeEnabled();
-    await close.hover();
-    await app.window.mouse.down();
-    // Electron can close the window before Playwright gets the reply to the mouse release.
-    try {
-      await app.window.mouse.up();
-    } catch (error) {
-      const closed = 'Target page, context or browser has been closed';
-      if (!(error instanceof Error) || !error.message.includes(closed)) throw error;
-    }
+    await clickToClose(notice.getByRole('button', { name: 'Close window' }));
     expect(await ended).toEqual([0, null]);
     await expectAgentAnswers(daemon, session.id, 'after-the-close');
   } finally {
@@ -111,7 +115,7 @@ async function closeMain({ app }: TestApp, page: Page) {
   });
   await Promise.all([
     page.waitForEvent('close'),
-    page.getByRole('button', { name: 'Close', exact: true }).click(),
+    clickToClose(page.getByRole('button', { name: 'Close', exact: true })),
   ]);
   await expect
     .poll(() => state.jsonValue(), { message: 'Electron closed the main window' })

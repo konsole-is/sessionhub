@@ -1,4 +1,3 @@
-import type { ReviewEntry } from '@sessionhub/protocol';
 import { Icon } from '../../components/Icon.tsx';
 import type { CommentKind } from '../changes/threads.ts';
 import { SENT_REVIEW } from './demo/delivery-review.ts';
@@ -7,16 +6,16 @@ import { reviewsWorld } from './demo/reviews-world.ts';
 import type { Tour, TourPlace, TourStop } from './tour.ts';
 import styles from './TourLayer.module.css';
 
+type SessionPlace = Extract<TourPlace, { kind: 'session' }>;
 const inReview = (
-  tab: Extract<TourPlace, { kind: 'session' }>['tab'],
-  review?: ReviewEntry,
-  sessionId = GIFT_REVIEW,
+  tab: SessionPlace['tab'],
+  options: Partial<Pick<SessionPlace, 'sessionId' | 'review' | 'reviewPanel'>> = {},
 ): TourPlace => ({
   kind: 'session',
-  sessionId,
+  sessionId: GIFT_REVIEW,
   tab,
   side: 'phases',
-  ...(review && { review }),
+  ...options,
 });
 
 /** The color that a kind of comment has beside its lines. */
@@ -26,7 +25,10 @@ const Kind = ({ kind }: { kind: CommentKind }) => (
 
 const concerns: Omit<TourStop, 'text'> = {
   id: 'concerns',
-  place: inReview('reviews', { kind: 'sent', id: SENT_REVIEW }, DELIVERY_REVIEW),
+  place: inReview('reviews', {
+    review: { kind: 'sent', id: SENT_REVIEW },
+    sessionId: DELIVERY_REVIEW,
+  }),
   target: 'session-reviews',
   corner: 'right',
   title: 'Follow your concerns',
@@ -51,7 +53,7 @@ export const reviewsTour = (defaultAgent: string): Tour => ({
   stops: [
     {
       id: 'sidebar',
-      place: inReview('terminal', undefined, DELIVERY_REVIEW),
+      place: inReview('terminal', { sessionId: DELIVERY_REVIEW }),
       target: 'sidebar-reviews',
       title: 'Review pull requests of others',
       text: 'Each review has its own session and working copy. Open Phases beside the terminal to see whose turn it is.',
@@ -75,7 +77,7 @@ export const reviewsTour = (defaultAgent: string): Tour => ({
       id: 'changes',
       place: inReview('review'),
       target: 'review-changes',
-      corner: 'left',
+      corner: 'right',
       live: 'review-file',
       title: 'Ask about the code',
       text: 'Click a line to ask the agent a question, or to write a comment for your review. The color beside a line shows what is there.',
@@ -89,22 +91,23 @@ export const reviewsTour = (defaultAgent: string): Tour => ({
     },
     {
       id: 'suggestions',
-      place: inReview('review'),
+      place: inReview('review', { reviewPanel: 'review' }),
       target: 'review-changes',
       corner: 'left',
-      live: 'review-body',
+      live: 'review-changes',
+      liveParts: ['review-body', 'review-draft'],
       title: 'Decide on each suggestion',
-      text: 'The list on the left holds your new review, with the comments that the agent suggests when you ask for it. Add each one to your review, edit or reject it, or discuss it with the agent first.',
+      text: 'Your review on the right lists your drafts and the suggestions from your agent. Add, edit or reject each suggestion, or discuss it with your agent first.',
       tryIt: 'Try it: open a suggestion in the list, and decide on it.',
     },
     {
       id: 'submit',
-      place: inReview('review'),
+      place: inReview('review', { reviewPanel: 'review' }),
       target: 'review-changes',
       corner: 'left',
       live: 'review-submit',
       title: 'Send your review',
-      text: 'After you send feedback, look for “Wait for the author”. Replies and pushes can reopen “Review changes”. On your own PR, “Finish self-review” saves a clean review locally.',
+      text: 'A reply or push can move your review from “Wait for the author” to “Review changes”. On your own PR, “Finish self-review” saves a clean review locally.',
       tryIt: 'Check the target branch under Approve, then submit. The demo sends nothing.',
     },
     defaultAgent === 'claude'

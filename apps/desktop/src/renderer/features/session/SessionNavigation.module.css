@@ -1,0 +1,14 @@
+.workspace {
+  display: flex;
+  height: 100vh;
+}
+
+.sidebar {
+  flex: none;
+}
+
+@media (max-width: 1000px) {
+  .sidebar {
+    display: none;
+  }
+}

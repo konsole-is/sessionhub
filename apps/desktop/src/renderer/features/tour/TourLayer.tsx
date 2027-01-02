@@ -162,7 +162,11 @@ export function TourLayer({
     const allowed = (target: EventTarget | null) =>
       target instanceof Element &&
       (card.current!.contains(target) ||
-        !!live()?.contains(target) ||
+        (live()?.contains(target) &&
+          (!latest.current.stop.liveParts ||
+            latest.current.stop.liveParts.some((name) =>
+              target.closest(`[data-tour="${name}"]`),
+            ))) ||
         !!target.closest('[data-title-bar]'));
     const block = (event: Event) => {
       if (allowed(event.target)) return;
@@ -176,7 +180,8 @@ export function TourLayer({
       const controls = [card.current, live()].flatMap((part) =>
         part
           ? [...part.querySelectorAll<HTMLElement>(focusable)].filter(
-              (control) => control.tabIndex >= 0 && !control.closest('[hidden], [inert]'),
+              (control) =>
+                control.tabIndex >= 0 && !control.closest('[hidden], [inert]') && allowed(control),
             )
           : [],
       );

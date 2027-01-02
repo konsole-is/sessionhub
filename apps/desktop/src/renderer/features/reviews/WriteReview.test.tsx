@@ -50,8 +50,12 @@ const show = (view: View, handlers: Handlers = {}) => {
 type User = ReturnType<typeof userEvent.setup>;
 /** A comment of the review under its line. */
 const block = (name: RegExp) => screen.findByRole('group', { name });
-const list = () => screen.findByRole('region', { name: 'Your new review' });
-const entry = async (name: RegExp) => within(await list()).findByRole('button', { name });
+const openList = async () => {
+  const tab = await screen.findByRole('tab', { name: /^Your review/ });
+  if (tab.getAttribute('aria-selected') !== 'true') await userEvent.click(tab);
+  return screen.findByRole('region', { name: 'Your new review' });
+};
+const entry = async (name: RegExp) => within(await openList()).findByRole('button', { name });
 /** Opens the page of the overall comment. */
 const openOverall = async (user: User) => {
   await user.click(await entry(/^Overall comment/));
@@ -92,13 +96,14 @@ const followed = (patch: Partial<View> = {}): View => {
 describe('the two states of Changes', () => {
   it('starts with the new review while no review was sent, with nothing to go back to', async () => {
     show(reviewView());
-    expect(within(await list()).queryByRole('button', { name: 'Close' })).toBeNull();
+    expect(within(await openList()).queryByRole('button', { name: 'Close' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Submit review…' })).toBeVisible();
   });
 
   it('follows the concerns after a sent review, without the comments that wait to be sent', async () => {
     const { user } = show(followed({ comments: [suggestion(), reviewComment({ id: 3 })] }));
-    expect(await screen.findByText('No limit here.')).toBeVisible();
+    const thread = await screen.findByRole('region', { name: 'Your comment, line 6' });
+    expect(within(thread).getByText('No limit here.')).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Your new review' })).toBeNull();
     expect(screen.queryByRole('group', { name: /^Suggested comment/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Submit review…' })).toBeNull();
@@ -108,7 +113,9 @@ describe('the two states of Changes', () => {
     await user.click(screen.getByRole('button', { name: 'Continue your review' }));
     expect(await block(/^Suggested comment/)).toBeVisible();
     expect(screen.queryByRole('region', { name: /^Your comment/ })).toBeNull();
-    expect(screen.queryByText('1 concern needs you')).toBeNull();
+    expect(
+      screen.getByRole('tab', { name: 'Your review 1 suggestion to decide', selected: true }),
+    ).toBeVisible();
   });
 
   it('shows the earlier concerns beside the new review on request', async () => {
@@ -125,7 +132,7 @@ describe('the two states of Changes', () => {
     await user.type(screen.getByRole('textbox', { name: 'Comment text' }), ' More.');
     const overall = await openOverall(user);
     await user.type(within(overall).getByRole('textbox'), 'Half a sent');
-    await user.click(within(await list()).getByRole('button', { name: 'Close' }));
+    await user.click(within(await openList()).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('textbox', { name: 'Overall comment' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Continue your review' }));
     expect(screen.getByRole('textbox', { name: 'Overall comment' })).toHaveValue('Half a sent');
@@ -168,7 +175,7 @@ describe('the list of the new review', () => {
         ],
       }),
     );
-    const items = within(await list()).getAllByRole('listitem');
+    const items = within(await openList()).getAllByRole('listitem');
     expect(items.map((item) => item.textContent)).toEqual([
       'Overall commentNot written',
       'retry.go · lines 4-5To decideNo limit.',
@@ -193,8 +200,13 @@ describe('the list of the new review', () => {
     await user.click(await entry(/retry\.go/));
     const found = await block(/^Suggested comment/);
     await waitFor(() => expect(scrolled.mock.contexts).toContain(found));
+    expect(screen.getByRole('tab', { name: /^Your review/, selected: true })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Overall comment' })).toBeNull();
     expect(await entry(/retry\.go/)).toHaveAttribute('aria-current', 'true');
+    const row = screen.getByTitle('retry.go');
+    expect(scrolled.mock.contexts).not.toContain(row);
+    await user.click(screen.getByRole('tab', { name: 'Files' }));
+    expect(scrolled.mock.contexts).toContain(row);
   });
 
   it('keeps an edit and a private message while another file shows, and holds Submit', async () => {
@@ -384,51 +396,47 @@ describe('the list of the new review', () => {
     const next = await screen.findByRole('button', { name: 'Next to decide' });
     for (const name of [/^Overall/, /line 5/, /line 20/, /^Overall/]) {
       await user.click(next);
-      expect(await entry(name)).toHaveAttribute('aria-current', 'true');
+      expect(
+        screen.getByRole('tab', { name: 'Your review 3 suggestions to decide', selected: true }),
+      ).toBeVisible();
+      expect(screen.getByRole('button', { name, current: true })).toBeVisible();
     }
   });
 
-  it('folds to one line that says what waits, and stays so when the owner comes back', async () => {
-    const view = reviewView({ comments: [suggestion(), reviewComment({ id: 3 })] });
-    const { user, unmount } = show(view);
-    const heading = { name: /^Your new review/ };
-    await user.click(await screen.findByRole('button', heading));
-    const folded = within(await list());
-    expect(folded.queryAllByRole('listitem')).toEqual([]);
-    expect(folded.getAllByRole('button')).toEqual([screen.getByRole('button', heading)]);
-    expect(folded.getByText('1 to decide')).toBeVisible();
-    expect(await block(/^Suggested comment/)).toBeVisible();
-    unmount();
-    show(view);
-    const again = await screen.findByRole('button', heading);
-    expect(again).toHaveAttribute('aria-expanded', 'false');
-    await user.click(again);
-    expect(await entry(/line 5/)).toBeVisible();
-    expect(within(await list()).queryByText('1 to decide')).toBeNull();
+  it('keeps the unsaved overall comment and selection when the owner checks the files', async () => {
+    const { user } = show(reviewView({ comments: [suggestion()] }));
+    const overall = await openOverall(user);
+    await user.type(within(overall).getByRole('textbox'), 'Needs a limit.');
+    await user.click(screen.getByRole('tab', { name: 'Files' }));
+    expect(screen.getByRole('navigation', { name: 'Changed files' })).toBeVisible();
+    expect(within(overall).getByRole('textbox')).toHaveValue('Needs a limit.');
+    await user.click(screen.getByRole('tab', { name: /^Your review/ }));
+    expect(await entry(/^Overall comment/)).toHaveAttribute('aria-current', 'true');
+    expect(within(overall).getByRole('textbox')).toHaveValue('Needs a limit.');
   });
 
-  it('stays folded when the owner adds a comment on a line', async () => {
+  it('keeps Files selected when the owner adds a comment on a line', async () => {
     const { user, request } = show(reviewView({ comments: [suggestion()] }), {
       'reviews.addDraft': () => reviewComment({ id: 3 }),
     });
-    await user.click(await entry(/^Your new review/));
     await user.click(await screen.findByRole('button', { name: 'Select line 5' }));
     const field = screen.getByRole('textbox', { name: 'Comment on line 5' });
     await user.type(field, 'Too short{Enter}');
     await waitFor(() => expect(field).not.toBeInTheDocument());
     expect(request).toHaveBeenCalledWith('reviews.addDraft', expect.anything());
-    expect(await entry(/^Your new review/)).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('tab', { name: 'Files', selected: true })).toBeVisible();
   });
 
-  it('is open again when the owner continues the review', async () => {
+  it('opens the draft list again when the owner continues the review', async () => {
     const { user } = show(followed({ comments: [suggestion()] }));
     const next = async () =>
       user.click(await screen.findByRole('button', { name: 'Continue your review' }));
     await next();
-    await user.click(await entry(/^Your new review/));
     await user.click(await entry(/^Close$/));
+    expect(screen.getByRole('region', { name: 'Open concerns' })).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: 'Files' }));
     await next();
-    expect(await entry(/line 5/)).toBeVisible();
+    expect(screen.getByRole('button', { name: /retry.go.*line 5.*To decide/ })).toBeVisible();
   });
 
   it('keeps the entry that the owner goes to in view', async () => {
@@ -446,7 +454,7 @@ describe('the list of the new review', () => {
     const { user, request } = show(reviewView({ comments: [reviewComment(), suggestion()] }), {
       'reviews.discard': () => null,
     });
-    await user.click(within(await list()).getByRole('button', { name: 'Discard review' }));
+    await user.click(within(await openList()).getByRole('button', { name: 'Discard review' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Discard your review?' }));
     expect(request).not.toHaveBeenCalledWith('reviews.discard', expect.anything());
     await user.click(dialog.getByRole('button', { name: 'Discard' }));
@@ -456,7 +464,7 @@ describe('the list of the new review', () => {
 
   /** Discards the review in the app, over a daemon that then has no comment. */
   const discard = async (user: User) => {
-    await user.click(within(await list()).getByRole('button', { name: 'Discard review' }));
+    await user.click(within(await openList()).getByRole('button', { name: 'Discard review' }));
     await user.click(screen.getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   };
@@ -499,13 +507,15 @@ describe('the list of the new review', () => {
   it('says to restart a daemon that cannot discard a review', async () => {
     const { discards: _none, ...older } = reviewView({ comments: [reviewComment()] });
     show(older);
-    expect(await list()).toHaveTextContent('This version of the daemon cannot discard a review.');
+    expect(await openList()).toHaveTextContent(
+      'This version of the daemon cannot discard a review.',
+    );
     expect(screen.queryByRole('button', { name: 'Discard review' })).toBeNull();
   });
 
   it('offers nothing to discard while nothing is written', async () => {
     show(reviewView());
-    expect(within(await list()).queryByRole('button', { name: 'Discard review' })).toBeNull();
+    expect(within(await openList()).queryByRole('button', { name: 'Discard review' })).toBeNull();
   });
 });
 
@@ -547,7 +557,9 @@ describe('comments of the new review', () => {
       }),
       { 'reviews.updateComment': ({ id }) => suggestion({ id, state: 'draft' }) },
     );
-    await user.click(await screen.findByRole('button', { name: 'Add all 2 to your review' }));
+    await user.click(
+      within(await openList()).getByRole('button', { name: 'Add all 2 to your review' }),
+    );
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: /^Add all/ })).not.toBeInTheDocument(),
     );
@@ -570,7 +582,9 @@ describe('comments of the new review', () => {
         new Promise((resolve) => settle.push(() => resolve(suggestion({ id, state: 'draft' })))),
     };
     const first = show(view, answers);
-    await first.user.click(await screen.findByRole('button', { name: 'Add all 2 to your review' }));
+    await first.user.click(
+      within(await openList()).getByRole('button', { name: 'Add all 2 to your review' }),
+    );
     const submit = () => screen.getByRole('button', { name: 'Submit review…' });
     expect(submit()).toHaveAttribute('aria-disabled', 'true');
     settle[0]!();
@@ -612,6 +626,7 @@ describe('Submit of the new review', () => {
         return { submitted: 1, reviewId: null };
       },
     });
+    await openList();
     await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
     await user.click(screen.getByRole('menuitem', { name: /^Comment/ }));
     expect(await screen.findByText('Nothing to send yet.')).toBeVisible();
@@ -644,7 +659,7 @@ describe('Submit of the new review', () => {
     await user.click(screen.getByRole('menuitem', { name: /^Comment/ }));
     expect(await screen.findByText(/Your review is on GitHub/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Write a review' }));
-    const items = within(await list()).getAllByRole('listitem');
+    const items = within(await openList()).getAllByRole('listitem');
     expect(items.map((item) => item.textContent)).toEqual(['Overall commentNot written']);
     expect(request.mock.calls.filter(([method]) => method === 'reviews.submit')).toHaveLength(1);
   });
@@ -672,7 +687,7 @@ describe('Submit of the new review', () => {
     await user.click(await screen.findByRole('button', { name: 'Continue your review' }));
     expect(await openOverall(user)).toHaveTextContent('One more concern.');
     expect(screen.queryByText('Two concerns.')).not.toBeInTheDocument();
-    expect(within(await list()).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(await openList()).getAllByRole('listitem')).toHaveLength(1);
   });
 
   it('deletes an accepted suggestion on an older daemon, which cannot reject it', async () => {
@@ -1435,7 +1450,9 @@ describe('the private chat about a comment', () => {
 describe('the request for suggestions', () => {
   it('asks the agent for the first suggestions', async () => {
     const { user, request } = show(reviewView(), { 'reviews.propose': () => true });
-    await user.click(await screen.findByRole('button', { name: 'Let Claude suggest comments' }));
+    await user.click(
+      within(await openList()).getByRole('button', { name: 'Let Claude suggest comments' }),
+    );
     expect(request).toHaveBeenCalledWith('reviews.propose', { sessionId: 's1' });
   });
 
@@ -1444,13 +1461,17 @@ describe('the request for suggestions', () => {
       reviewView({ proposedOnce: true, suggestions: { state: 'done', at: 1, found } }),
       { 'reviews.propose': () => true },
     );
-    await user.click(await screen.findByRole('button', { name: 'Suggest more comments' }));
+    await user.click(
+      within(await openList()).getByRole('button', { name: 'Suggest more comments' }),
+    );
     expect(request).toHaveBeenCalledWith('reviews.propose', { sessionId: 's1' });
   });
 
   it('says so when the agent does not run', async () => {
     const { user } = show(reviewView(), { 'reviews.propose': () => false });
-    await user.click(await screen.findByRole('button', { name: 'Let Claude suggest comments' }));
+    await user.click(
+      within(await openList()).getByRole('button', { name: 'Let Claude suggest comments' }),
+    );
     expect(await screen.findByRole('alert')).toHaveTextContent('Claude is not running.');
   });
 
@@ -1459,7 +1480,7 @@ describe('the request for suggestions', () => {
     [{ state: 'done' as const, at: 1, found: 0 }, 'Claude read the changes and found nothing new.'],
   ])('says what came of the request %o', async (suggestions, text) => {
     show(reviewView({ proposedOnce: true, suggestions }));
-    expect(await list()).toHaveTextContent(text);
+    expect(await openList()).toHaveTextContent(text);
     expect(screen.queryByRole('button', { name: 'Let Claude suggest comments' })).toBeNull();
   });
 });

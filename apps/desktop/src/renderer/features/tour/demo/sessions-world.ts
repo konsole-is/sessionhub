@@ -6,6 +6,7 @@ import {
   type GitView,
   type Overview,
   type Terminal,
+  type Thread,
 } from '@sessionhub/protocol';
 import type { FakeBridge, FakeHandlers } from '../../../demo/fake-bridge.ts';
 import { cartFiles, cartWorkspace } from './cart-code.ts';
@@ -37,7 +38,7 @@ const agentTerminal: Terminal = {
 };
 
 /** The demo data of the sessions tour. An answer or a comment of the user changes it. */
-export function sessionsWorld(emit: FakeBridge['emit']): FakeHandlers {
+export function sessionsWorld(emit: FakeBridge['emit'], initial: Thread[] = []): FakeHandlers {
   const now = Date.now();
   let sessions = demoSessions(now);
   let answer: string | null = null;
@@ -50,6 +51,7 @@ export function sessionsWorld(emit: FakeBridge['emit']): FakeHandlers {
     answer:
       'This answer is part of the demo. In your own session, the agent changes the code or answers here.',
     emit,
+    initial,
   });
 
   const event = (minutes: number, text: string, kind: Activity['kind'] = 'event'): Activity => ({

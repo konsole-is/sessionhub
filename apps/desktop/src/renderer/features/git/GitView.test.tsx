@@ -66,6 +66,17 @@ const rowOf = (name: RegExp) =>
 const showAll = async () => userEvent.click(await screen.findByRole('radio', { name: 'All' }));
 
 describe('GitView', () => {
+  it('keeps the filters and empty list in Navigation when a session has no items', async () => {
+    show(view([]));
+    const empty = await screen.findByText(
+      'The pull requests and issues of the session appear here.',
+    );
+    const navigation = screen.getByRole('region', { name: 'Navigation' });
+    expect(navigation).toContainElement(empty);
+    expect(within(navigation).getAllByRole('radio')).toHaveLength(5);
+    expect(navigation).not.toContainElement(screen.getByText('Select a pull request or an issue.'));
+  });
+
   it('opens on the pull requests when the list has one', async () => {
     show(view([issueItem(7), prItem(5), prItem(9, { title: 'Fix import' })]));
     await screen.findByRole('button', { name: /#5/ });
@@ -543,15 +554,33 @@ const move = (step: Move) => {
 };
 
 describe('GitView with the keyboard', () => {
-  it('goes from a row to the item header with Shift Right, and back with Shift Left', async () => {
+  it('keeps the list on the left in a project without a plan', async () => {
+    installBridge({});
+    renderWithQueries(
+      <GitBrowser
+        sessionId=""
+        view={view([prItem(5)])}
+        error={null}
+        isFetching={false}
+        sessions={[]}
+      />,
+    );
+    expect(screen.queryByRole('tab', { name: 'Navigation' })).toBeNull();
+    expect(screen.getByRole('separator', { name: 'Item list width' })).toBeVisible();
+    act(() => rowOf(/#5/).focus());
+    expect(move('right')).toBe(true);
+    expect(screen.getByRole('link', { name: 'Add widget export' })).toHaveFocus();
+  });
+
+  it('goes from a row to the item header with Shift Left and back with Shift Right', async () => {
     show(view([prItem(5), issueItem(7)]));
     const row = await screen.findByRole('button', { name: /#5\s*Add widget export/ });
     act(() => row.focus());
-    expect(move('right')).toBe(true);
+    expect(move('left')).toBe(true);
     expect(screen.getByRole('link', { name: 'Add widget export' })).toHaveFocus();
     expect(move('down')).toBe(true);
     expect(screen.getByRole('tab', { name: 'Summary' })).toHaveFocus();
-    expect(move('left')).toBe(true);
+    expect(move('right')).toBe(true);
     expect(row).toHaveFocus();
   });
 
@@ -564,7 +593,7 @@ describe('GitView with the keyboard', () => {
     expect(move('down')).toBe(true);
     expect(screen.getByRole('link', { name: 'Add widget export' })).toHaveFocus();
     act(() => main.focus());
-    expect(move('left')).toBe(true);
+    expect(move('right')).toBe(true);
     expect(row).toHaveFocus();
   });
 
@@ -587,6 +616,17 @@ describe('GitView with the keyboard', () => {
     expect(screen.getByRole('button', { name: /#7\s*Export widgets/ })).toHaveFocus();
     expect(move('up')).toBe(true);
     expect(screen.getByRole('radio', { name: 'All' })).toHaveFocus();
+  });
+
+  it('returns to the active filter with Shift Right when the filter has no rows', async () => {
+    show(view([prItem(5)]));
+    await screen.findByRole('button', { name: /#5/ });
+    const filter = screen.getByRole('radio', { name: 'Issues' });
+    await userEvent.click(filter);
+    expect(screen.getByText('Nothing here for this filter.')).toBeVisible();
+    expect(move('left')).toBe(true);
+    expect(move('right')).toBe(true);
+    expect(filter).toHaveFocus();
   });
 
   it('reaches Group by before the Repository and Session menus with Shift Down', async () => {

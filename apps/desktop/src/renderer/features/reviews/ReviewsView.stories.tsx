@@ -100,6 +100,22 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+export const Loading: Story = {
+  parameters: { bridge: { handlers: { 'reviews.get': () => new Promise<View>(() => {}) } } },
+};
+
+export const Failed: Story = {
+  parameters: {
+    bridge: {
+      handlers: {
+        'reviews.get': () => {
+          throw new Error('The review is unavailable.');
+        },
+      },
+    },
+  },
+};
+
 /** The agent runs the review, and the owner can take over. */
 export const AgentRunsReview: Story = {
   parameters: {
@@ -447,8 +463,11 @@ export const Sent: Story = {
 
 /** What everyone else wrote on the pull request. */
 export const Others: Story = {
-  args: { asked: { kind: 'others' } },
-  parameters: { bridge: bridgeFor(answered) },
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(await canvas.findByRole('tab', { name: /^Your concerns/ }));
+    await userEvent.keyboard('{End}');
+    await canvas.findByRole('heading', { name: 'Everyone else' });
+  },
 };
 
 /** Comments that arrived since the last visit: the count in the tab, and the marks. */

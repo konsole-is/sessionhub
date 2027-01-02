@@ -14,6 +14,7 @@ export type TourPlace =
       kind: 'session';
       sessionId: string;
       tab: Tab;
+      reviewPanel?: 'files' | 'review';
       /** What the column beside the terminal shows. */
       side: Side;
       /** For the Git tab: the item and the entry that it opens. */
@@ -49,6 +50,8 @@ export interface TourStop {
   legend?: LegendRow[];
   /** The `data-tour` value of the one element that takes clicks and keys. It can be inside `target`. */
   live?: string;
+  /** Restrict clicks and keyboard focus to these parts of the live area. */
+  liveParts?: string[];
   /** The invitation to use the `live` element, such as "Try it: pick an answer." */
   tryIt?: string;
   action?: TourAction;

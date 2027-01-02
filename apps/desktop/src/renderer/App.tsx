@@ -87,16 +87,19 @@ function selectionAt(target: Element): boolean {
   return target === document.body || target.contains(selection.anchorNode);
 }
 
-/**
- * Focuses the handle next to the terminal pane in zone: the handle above a shell row below the
- * first, else the handle between the agent terminal and the side column. A header counts as
- * its pane. Nothing for a zone that is no terminal pane, header or part of the side column.
- */
 function focusPaneHandle(zone: Zone | null) {
-  const panes: Zone['kind'][] = ['agent', 'agentBar', 'shell', 'shellBar', 'sideBody', 'sideTabs'];
+  const panes: Zone['kind'][] = [
+    'panel',
+    'agent',
+    'agentBar',
+    'shell',
+    'shellBar',
+    'sideBody',
+    'sideTabs',
+  ];
   if (!zone || !panes.includes(zone.kind)) return;
   const handle = 'row' in zone && zone.row > 0 ? `row-${zone.row}` : 'side';
-  document.querySelector<HTMLElement>(`[data-pane-handle="${handle}"]`)?.focus();
+  document.querySelector<HTMLElement>(`[data-pane-handle="${handle}"]:not([hidden] *)`)?.focus();
 }
 
 /**
@@ -601,7 +604,8 @@ export function App({
       let zone = zones.zoneOf(from);
       const verticalShellMove =
         (zone?.kind === 'shell' || zone?.kind === 'shellBar') && (move === 'up' || move === 'down');
-      if (!plain && !verticalShellMove && claimMove(from, move)) return true;
+      const navigationTabs = zone?.kind === 'sideTabs' && tab !== 'overview' && tab !== 'terminal';
+      if (!plain && !verticalShellMove && !navigationTabs && claimMove(from, move)) return true;
       // With the focus on no control, a move starts from the page or the open tab.
       if (!zone) {
         if (from !== document.body || plain) return false;
@@ -693,7 +697,7 @@ export function App({
       }
       const action = backwards ? 'switchPanel' : appShortcut(input, shortcutMap);
       if (action === 'switchPanel') {
-        if (!panel || (tab !== 'terminal' && tab !== 'overview') || switchTarget) return;
+        if (!panel || switchTarget) return;
         event.preventDefault();
         event.stopPropagation();
         if (!event.repeat) panel.preview(!!backwards);
@@ -753,6 +757,7 @@ export function App({
         if (!target || target.closest('[role="menu"]')) return;
         if (!key) return;
         if ('move' in key) {
+          if (target.hasAttribute('data-pane-handle')) return;
           if (!key.plain && !input.inTerminal && selectionAt(target)) return;
           // From a terminal, a move never reaches the program, also when it goes nowhere.
           if (!moveFocus(target, key.move, key.plain) && !input.inTerminal) return;
@@ -819,8 +824,7 @@ export function App({
       } else if (action === 'phases' && selected && !selected.outside) {
         const from = zones.zoneOf(document.activeElement)?.kind;
         if (from === 'shell' || from === 'shellBar' || from === 'sideBody')
-          goToZone(tab === 'overview' ? panelZone : agentZone);
-        if (tab !== 'overview') setTab('terminal');
+          goToZone(tab === 'terminal' ? agentZone : panelZone);
         sideActions.current?.showNext();
       } else if (action === 'editor') header?.openEditor();
       else if (action === 'external') header?.openExternal();
@@ -1093,6 +1097,7 @@ export function App({
                   <SessionView
                     key={pageSession.id}
                     session={pageSession}
+                    reviewPanel={tourPlace?.kind === 'session' ? tourPlace.reviewPanel : undefined}
                     visible={!selectedStart && !reader.file}
                     autoFocusAgent={
                       !selectedStart && tab === 'terminal' && keepSidebarFor !== pageSession.id
