@@ -113,6 +113,13 @@ export class CodexPrompts {
       };
       this.runs.set(id, run);
     }
+    if (
+      session.attentionKind === 'permission' &&
+      (event.event === 'PermissionRequest' || event.event === 'Notification')
+    ) {
+      run.closedAtOutput = this.options.host.outputEnd(terminal);
+      run.input++;
+    }
     const turn = event.payload.turn_id;
     if (event.event === 'UserPromptSubmit') {
       if (typeof turn === 'string' && turn) run.activeTurn = turn;
@@ -420,7 +427,12 @@ export class CodexPrompts {
     const live = this.options.host.liveScreen(run.terminal);
     const screen = live === 'redrawing' ? null : live;
     const displayed = codexFocus(screen);
-    if (!takesInput(session, 'now') && (!displayed || typeof displayed !== 'object'))
+    if (
+      !takesInput(session, 'now') &&
+      (!displayed ||
+        typeof displayed !== 'object' ||
+        run.closedAtOutput === this.options.host.outputEnd(run.terminal))
+    )
       return { write: data, draft: '' };
     if (
       !displayed &&

@@ -911,15 +911,14 @@ describe('pending Codex questions', manyGitCommands, () => {
   });
 
   it('recognizes a skip on the visible menu before the approved tool finishes', async () => {
-    const { id, terminal, ask, shown } = await setup();
+    const { terminal, ask, shown, send } = await setup();
+    const output = vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
     vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
     vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
     ask();
-    daemon.store.updateSession(id, {
-      state: 'needs_you',
-      attentionKind: 'permission',
-      attention: 'Allow?',
-    });
+    await send('PermissionRequest');
+    expect(shown().attentionKind).toBe('permission');
+    output.mockReturnValue(20);
     daemon.sessions.codexPrompts.poll();
     expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
     daemon.sessions.ownerTypes(terminal.id, '\x1d');
@@ -1516,5 +1515,31 @@ describe('pending Codex questions', manyGitCommands, () => {
     ask('a', [question, { title: 'What next?' }], 't', timestamp);
     daemon.sessions.codexPrompts.poll();
     expect(shown().pendingQuestions).toMatchObject([{ title: question.title }]);
+  });
+
+  it('keeps an approval digit out of the unchanged question menu after a permission hook', async () => {
+    const { terminal, ask, send, shown, choose } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const output = vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const original = shown().pendingQuestions![0]!;
+    expect(original.status).toBe('ready');
+    await send('PermissionRequest');
+    expect(shown().attentionKind).toBe('permission');
+    daemon.sessions.ownerTypes(terminal.id, '1');
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '1');
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toEqual([{ ...original, status: 'terminal' }]);
+    await send('PostToolUse');
+    daemon.sessions.codexPrompts.poll();
+    expect(await choose(original.id)).toBe(false);
+    output.mockReturnValue(20);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toEqual([original]);
+    expect(await choose(original.id)).toBe(true);
+    expect(write).toHaveBeenLastCalledWith(terminal.id, '2');
   });
 });
