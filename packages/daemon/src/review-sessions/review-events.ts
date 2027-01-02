@@ -128,6 +128,9 @@ export function heardAtReview(review: ReviewRecord): Heard {
       reviews: reviews.filter(
         ({ submittedAt, editedAt }) => Math.max(submittedAt, editedAt ?? 0) <= at,
       ),
+      textlessVerdicts: hostData.textlessVerdicts?.filter(
+        ({ submittedAt }) => submittedAt !== undefined && submittedAt <= at,
+      ),
       sentReviews: sentReviews.filter(({ submittedAt }) => submittedAt <= at),
     },
   });
@@ -141,6 +144,7 @@ export function heardAtReview(review: ReviewRecord): Heard {
     answered: then.answered ?? [],
     own: then.own,
     comments: then.comments,
+    changeRequests: then.changeRequests,
     ownComments: [],
     points: [],
     settled: null,

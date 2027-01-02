@@ -1652,7 +1652,7 @@ export interface ReviewHostData {
   /** The reviews of other people that have a text, oldest first. */
   reviews: HostReview[];
   /** Other reviewers' verdicts without a body, for detecting changes during self-review. */
-  textlessVerdicts?: Pick<HostReview, 'id' | 'state'>[];
+  textlessVerdicts?: (Pick<HostReview, 'id' | 'state'> & { submittedAt?: number })[];
   /** The submitted reviews of the owner, oldest first, as `PullRequestDetail.viewerReviews`. */
   sentReviews: HostReview[];
   /** The open request for a review of the owner, as `PullRequestDetail.viewerReviewRequest`. */

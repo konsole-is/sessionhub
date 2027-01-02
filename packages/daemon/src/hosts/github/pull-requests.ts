@@ -601,6 +601,7 @@ export function toSnapshot(
           body.trim() === '' &&
           (state === 'APPROVED' || state === 'CHANGES_REQUESTED' || state === 'DISMISSED'),
       )
-      .map(({ id, state }) => ({ id, state: reviewStates[state]! })),
+      .map(toReview)
+      .map(({ id, state, submittedAt }) => ({ id, state, submittedAt })),
   };
 }

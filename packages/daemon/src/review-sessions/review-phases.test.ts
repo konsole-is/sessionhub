@@ -1485,6 +1485,53 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each(['textless', 'with a body', 'earlier only'])(
+    'follows a later change request first seen with the owner’s self-review (%s)',
+    async (kind) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      daemon.store.updateReview(sessionId, { isOwn: true, author: 'owner' });
+      await report();
+      const at = Date.now() - 2000;
+      const request = (login: string, time: number, body: string) => ({
+        ...world.ownReview(login, 'CHANGES_REQUESTED', repo.head, new Date(time).toISOString()),
+        viewerDidAuthor: false,
+        author: { login, __typename: 'User' },
+        body,
+      });
+      const nodes = [
+        request('sam', at - 1000, ''),
+        request('lee', at - 500, 'Check the old format.'),
+        {
+          ...world.ownReview('self', 'COMMENTED', repo.head, new Date(at).toISOString()),
+          body: 'Reviewed.',
+        },
+      ];
+      const later = kind !== 'earlier only';
+      if (later)
+        nodes.push(request('pat', at + 1000, kind === 'textless' ? '' : 'Keep empty rows.'));
+      const snapshot = { reviews: { nodes }, reviewDecision: 'CHANGES_REQUESTED' };
+      await poll([], snapshot);
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const step = () =>
+        daemon.projects.get(project.id).steps.find(({ title }) => title === 'Review changes')!;
+      const expected = later ? 'doing' : 'done';
+      expect(await phases()).toContainEqual(['Review changes', expected]);
+      expect(step().state).toBe(expected);
+      if (later) {
+        expect(world.sends()).toEqual([expect.stringContaining('requested changes')]);
+        await assess({ outcome: 'approve', reason: 'Empty rows already work.' });
+      }
+      await poll([], snapshot);
+      expect(await phases()).toContainEqual(['Review changes', 'done']);
+      expect(step().state).toBe('done');
+      expect(world.sends()).toHaveLength(later ? 1 : 0);
+    },
+  );
+
   it.each(['first', 'second', 'overall', 'aggregate', 'legacy'])(
     'reopens a finished self-review for a change request on the same head (%s)',
     async (kind) => {
