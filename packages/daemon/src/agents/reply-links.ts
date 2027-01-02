@@ -32,26 +32,21 @@ function trimProseUrl(url: string, parenBalance: number) {
   if (url[end] === ';' && /&(?:[a-z][a-z0-9]*|#\d+|#x[\da-f]+)$/i.test(url.slice(0, end))) {
     end++;
   }
-  const marker = url[end - 1];
-  if (marker === '*' || marker === '_') {
-    let start = end - 1;
-    while (url[start - 1] === marker) start--;
-    if (url.slice(0, start).includes(url.slice(start, end))) end = start;
-  }
   return url.slice(0, end);
 }
 
-const PROSE_URL = /(?<!\w)https?:\/\/|(?<![\w@/])www\.(?=[\p{L}\d])/iu;
+const PROSE_URL = /(?<!\w)https?:\/\/|(?<![\w@/])(?<www>www\.)(?=[\p{L}\d])/iu;
 const PROSE_EMAIL = /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
+const ADDRESS = new RegExp(`(?<email>${PROSE_EMAIL.source})|${PROSE_URL.source}`, 'iu');
 const URL_ESCAPE = /\\([|()\\])/g;
 const URL_BREAK = /[\s<>"`“”‘’]/;
 const URL_BOUNDARIES = new RegExp(`(https?://|www\\.)|${URL_BREAK.source}+`, 'gi');
 
-function* proseLinks(text: string) {
-  const pattern = new RegExp(`(?<email>${PROSE_EMAIL.source})|${PROSE_URL.source}`, 'giu');
+function* proseLinks(text: string, closingLengths?: Map<number, number>) {
+  const pattern = new RegExp(ADDRESS, 'giu');
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     if (match.groups?.email) continue;
-    const scheme = /^www/i.test(match[0]) ? 'http://' : '';
+    const scheme = match.groups?.www ? 'http://' : '';
     const before = text[match.index - 1];
     // In "(https://example.org/page(v2))." only the outer pair belongs to the sentence.
     let parenBalance = 0;
@@ -79,7 +74,9 @@ function* proseLinks(text: string) {
     }
     pattern.lastIndex = end;
     const raw = scheme + text.slice(match.index, end);
-    const trimmed = trimProseUrl(raw, parenBalance);
+    const bare = trimProseUrl(raw, parenBalance);
+    const closingLength = closingLengths?.get(match.index + bare.length - scheme.length);
+    const trimmed = closingLength ? bare.slice(0, -closingLength) : bare;
     const url = trimmed.replace(URL_ESCAPE, '$1');
     if (before === '<' && /&gt;$/i.test(url)) {
       yield { url: url.slice(0, -4) };
@@ -191,7 +188,7 @@ markdown.inline.ruler2.push('bare_url_text', ({ src, tokens }) => {
       token.level >= urlLevel &&
       (token.tag === 'em' || token.tag === 'strong')
     ) {
-      token.type = 'text';
+      token.type = token.nesting < 0 ? 'url_close' : 'text';
       token.content = token.markup;
     } else urlLevel = undefined;
   }
@@ -284,7 +281,9 @@ function* webLinks(
     if (block.type === 'table_close') inTable = false;
     if (block.type === 'html_block') inAnchor = yield* htmlLinks(block.content, inAnchor);
     let inLabel = false;
-    for (const token of block.children ?? []) {
+    const children = block.children ?? [];
+    for (let i = 0; i < children.length; i++) {
+      const token = children[i]!;
       if (token.type === 'link_open' || token.type === 'image') {
         const url = token.attrGet(token.type === 'image' ? 'src' : 'href');
         if (typeof url === 'string') yield { url };
@@ -296,11 +295,25 @@ function* webLinks(
         inAnchor = yield* htmlLinks(token.content, inAnchor);
         if (/^<\/?a(?:\s|>)/i.test(token.content)) inLabel = inAnchor;
       } else if (token.type === 'link_close') inLabel = false;
-      else if (!inLabel && !inAnchor && token.type === 'code_inline' && !/\s/.test(token.content))
-        yield { url: token.content };
-      else if (!inLabel && token.type === 'text') {
+      else if (!inLabel && !inAnchor && token.type === 'code_inline' && !/\s/.test(token.content)) {
+        const address = ADDRESS.exec(token.content);
+        if (address?.index === 0 && !address.groups?.email)
+          yield { url: address.groups?.www ? 'http://' + token.content : token.content };
+      } else if (!inLabel && token.type === 'text') {
         // The table rule removes the escape from each pipe left inside a cell.
-        yield* proseLinks(inTable ? token.content.replaceAll('|', '\\|') : token.content);
+        const content = (part: Token) =>
+          inTable ? part.content.replaceAll('|', '\\|') : part.content;
+        let text = content(token);
+        let closingLengths: Map<number, number> | undefined;
+        while (children[i + 1]?.type === 'url_close') {
+          const marker = children[++i]!.markup;
+          closingLengths ??= new Map();
+          const length = (closingLengths.get(text.length) ?? 0) + marker.length;
+          text += marker;
+          closingLengths.set(text.length, length);
+          if (children[i + 1]?.type === 'text') text += content(children[++i]!);
+        }
+        yield* proseLinks(text, closingLengths);
       }
     }
   }
@@ -333,7 +346,7 @@ export function hasMissingArtifact(
   stop: HookEventParams,
 ): boolean {
   const text = replyText(stop, store, sessionId, startedAt);
-  if (!text || text.length > MAX_REPLY_LENGTH || !/http|www\.|&#/i.test(text)) return false;
+  if (!text || text.length > MAX_REPLY_LENGTH || !/http|www|&#/i.test(text)) return false;
   const below = store.descendantsOf(sessionId).map((child) => child.id);
   const listed = new Set<string>();
   for (const { url } of store.artifactsOf([sessionId, ...below])) {

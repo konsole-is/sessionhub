@@ -640,11 +640,11 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
-    it.each(['*', '__'])(
+    it.each(['*', '__', '___', '_**'])(
       'matches the rendered link when a pipe is followed by paired %s markers',
       async (mark) => {
         const { stop } = await preview(`${saved}%7C${mark}draft`);
-        const reply = `Try ${saved}|${mark}draft${mark}.`;
+        const reply = `Try ${saved}|${mark}draft${[...mark].reverse().join('')}.`;
         expect(await stop({ last_assistant_message: reply })).toBeNull();
       },
     );
@@ -687,6 +687,31 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       const { stop } = await preview();
       const reply = 'Try **www.example.org/preview**.';
       expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each([
+      'Try www\\.example.org/preview.',
+      'Try `www.example.org/preview`.',
+      'Try `WWW.example.org/preview`.',
+    ])('checks the HTTP destination of %s', async (reply) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      const registered = await preview('http://www.example.org/preview');
+      expect(await registered.stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('skips email addresses and commands with www in code spans', async () => {
+      const { stop } = await preview();
+      const reply = '`www.team@example.org` or `me@www.example.org` or `curl www.example.org`';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('keeps literal punctuation and an @ sign in a www code span', async () => {
+      const { stop } = await preview('http://www.example.org/@team');
+      const reply = 'Try `www.example.org/@team!`.';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      const registered = await preview('http://www.example.org/@team!');
+      expect(await registered.stop({ last_assistant_message: reply })).toBeNull();
     });
 
     it('matches a www link to its HTTP destination and skips addresses in email and code', async () => {
@@ -1045,6 +1070,18 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       const reply = `${'x'.repeat(33000)} **Preview**: ${saved}*`;
       expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
     });
+
+    it.each(['foo_bar_', 'foo__bar__', '_draft_/foo_', 'foo_bar\\_'])(
+      'preserves literal trailing underscores in %s',
+      async (path) => {
+        const url = 'https://example.org/' + path.replace('\\', '');
+        const reply = `Try https://example.org/${path} now.`;
+        const { stop } = await preview(url.replace(/_+$/, ''));
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+        const registered = await preview(url);
+        expect(await registered.stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
 
     it('decodes an escaped parenthesis in a destination wrapped in angle brackets', async () => {
       const { stop } = await preview(`${saved})`);
