@@ -1670,6 +1670,33 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it('rechecks a waiting self-review when only a textless change request is dismissed', async () => {
+    const { daemon, repo } = world.env;
+    daemon.store.updateReview(world.session.id, { isOwn: true, author: 'owner' });
+    await report();
+    await finishSelfReview(await poll([], { reviews: { nodes: [] }, reviewDecision: null }));
+    const request = {
+      ...world.ownReview('R_1', 'CHANGES_REQUESTED', repo.head, new Date().toISOString()),
+      viewerDidAuthor: false,
+      author: { login: 'sam', __typename: 'User' },
+    };
+    await poll([], { reviews: { nodes: [request] }, reviewDecision: null });
+    await assess({ outcome: 'wait', reason: 'Sam requested changes.' });
+    expect(await phases()).toContainEqual(['Review changes', 'waiting']);
+    const sent = world.sends().length;
+    const dismissed = {
+      reviews: { nodes: [{ ...request, state: 'DISMISSED' }] },
+      reviewDecision: null,
+    };
+    await poll([], dismissed);
+    expect(await phases()).toContainEqual(['Review changes', 'doing']);
+    expect(world.sends().at(-1)).toContain('no longer');
+    await assess({ outcome: 'approve', reason: 'Sam withdrew the request.' });
+    await poll([], dismissed);
+    expect(await phases()).toContainEqual(['Review changes', 'done']);
+    expect(world.sends()).toHaveLength(sent + 1);
+  });
+
   it.each(['current', 'legacy'])(
     'reassesses an edited change request and its dismissal on a finished self-review (%s)',
     async (snapshot) => {
