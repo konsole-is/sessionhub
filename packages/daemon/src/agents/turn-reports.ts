@@ -319,7 +319,7 @@ export class TurnReports {
     return true;
   }
 
-  /** What the agent said with end_turn since its last turn started, or null. */
+  /** The current turn's report, or null. Approval changes a linked wait to "nothing". */
   turnEnd(sessionId: string): TurnEnd | null {
     const end = this.ends.get(sessionId);
     if (

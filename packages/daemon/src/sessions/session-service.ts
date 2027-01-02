@@ -4738,7 +4738,7 @@ export class SessionService {
    * Marks unfinished hosted sessions for reopening and returns the interrupted conversations.
    * A completed session keeps its report until the owner starts another turn.
    */
-  recoverAfterStart(): Map<string, Interrupted> {
+  recoverAfterStart(waitsForDecision?: (sessionId: string) => boolean): Map<string, Interrupted> {
     removeOldMcpLaunches(this.shellStateDir);
     this.recoverRegistrations();
     const interrupted = new Map<string, Interrupted>();
@@ -4814,7 +4814,9 @@ export class SessionService {
       if (
         keepQuestion ||
         ((session.state === 'waiting' ||
-          (native && session.state === 'needs_you' && session.attentionKind === 'question')) &&
+          (session.state === 'needs_you' &&
+            session.attentionKind === 'question' &&
+            (native || waitsForDecision?.(session.id)))) &&
           session.agentSessionId &&
           this.agentConfig(session.agent)?.resume)
       ) {

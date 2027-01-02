@@ -595,7 +595,9 @@ export class Daemon {
     this.claude.restoreOutsidePrompts();
     for (const session of this.store.listSessions()) this.turns.restoreDecisionWait(session);
     await this.drainSpool(true);
-    const interrupted = this.sessions.recoverAfterStart();
+    const interrupted = this.sessions.recoverAfterStart(
+      (id) => !!this.turns.turnEnd(id)?.decisionQuestion,
+    );
     for (const session of this.store.listSessions()) {
       if (!session.needsReopen) continue;
       if (this.sessions.isCodexSession(session))

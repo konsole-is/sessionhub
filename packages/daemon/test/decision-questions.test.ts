@@ -145,32 +145,51 @@ describe('decision approval', manyGitCommands, () => {
     },
   );
 
-  it('keeps the question for a different decision and sends the answer first', async () => {
-    const { projectId, call, ask, stop, current, accept, received } = await propose();
-    try {
-      const other = JSON.parse(
-        await call('propose_decision', {
-          title: 'Quote fields',
-          reason: 'Protect spaces',
-          alternatives: 'Escape',
-          consequences: 'Longer files',
-          global: true,
-          sections: [
-            { section_id: 'quoting', base_revision: 0, title: 'Quoting', body: 'Always quote' },
-          ],
-        }),
-      );
-      await ask();
-      await stop();
-      await accept(other.decision_id);
-      expect(current()).toMatchObject({ state: 'needs_you', attention: 'Approve the new format?' });
-      await accept();
-      await received();
-      expect(daemon.projects.updates.unread(current().id)).toHaveLength(1);
-    } finally {
-      await client.request('projects.delete', { projectId });
-    }
-  });
+  it.each(['live', 'restarted'])(
+    'keeps the question for a different decision and sends the answer first (%s)',
+    async (mode) => {
+      const { projectId, call, ask, stop, current, accept, received } = await propose();
+      try {
+        const other = JSON.parse(
+          await call('propose_decision', {
+            title: 'Quote fields',
+            reason: 'Protect spaces',
+            alternatives: 'Escape',
+            consequences: 'Longer files',
+            global: true,
+            sections: [
+              { section_id: 'quoting', base_revision: 0, title: 'Quoting', body: 'Always quote' },
+            ],
+          }),
+        );
+        await ask();
+        await stop();
+        const send = vi.fn(async (_text: string) => true).mockResolvedValueOnce(false);
+        if (mode === 'restarted') {
+          await restartDaemon();
+          await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(current().id));
+          daemon.sessions.setInbox(current().id, { open: async () => ({ send, close: () => {} }) });
+        }
+        await accept(other.decision_id);
+        expect(current()).toMatchObject({
+          state: 'needs_you',
+          attention: 'Approve the new format?',
+        });
+        await accept();
+        if (mode === 'restarted') {
+          await waitFor(() => send.mock.calls.length === 2);
+          const [changeId] = daemon.projects.updates.unread(current().id).slice(-1);
+          for (const [text] of send.mock.calls)
+            expect(text).toContain(`read_change({change_id: "${changeId}"})`);
+          return;
+        }
+        await received();
+        expect(daemon.projects.updates.unread(current().id)).toHaveLength(1);
+      } finally {
+        await client.request('projects.delete', { projectId });
+      }
+    },
+  );
 
   it.each(['question', 'permission'])('leaves a later %s open', async (kind) => {
     const { projectId, ask, call, stop, current, hook, accept } = await propose();
