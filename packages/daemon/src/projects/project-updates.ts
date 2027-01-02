@@ -5,10 +5,17 @@ function affectedSections(change: FocusedChange) {
   return [...change.sections.map((s) => s.after.id), ...(change.withdrawnSectionIds ?? [])];
 }
 
+export type DecisionAnswer = { projectId: string; changeId: string };
+
 export class ProjectUpdates {
   private readonly store: Store;
-  constructor(store: Store) {
+  private readonly answer: (sessionId: string) => DecisionAnswer | undefined;
+  constructor(
+    store: Store,
+    answer: (sessionId: string) => DecisionAnswer | undefined = () => undefined,
+  ) {
     this.store = store;
+    this.answer = answer;
   }
 
   add(projectId: string, alerts: Record<string, FocusedChange>) {
@@ -36,13 +43,24 @@ export class ProjectUpdates {
       .all(sessionId)
       .map((row) => String(row.seq));
   }
+  /** The answer to the current turn's question takes precedence over older notices. */
   next(sessionId: string): FocusedChange | undefined {
+    const answer = this.answer(sessionId);
     const row = this.store.db
       .prepare(
-        'SELECT body FROM project_updates WHERE session_id=? AND delivered=0 ORDER BY seq LIMIT 1',
+        `SELECT body FROM project_updates WHERE session_id=? AND delivered=0
+         ORDER BY (project_id=? AND seq=?) DESC, seq LIMIT 1`,
       )
-      .get(sessionId);
+      .get(sessionId, answer?.projectId ?? null, answer?.changeId ?? null);
     return row && (JSON.parse(String(row.body)) as FocusedChange);
+  }
+  /** Without a claimed change ID, checks the next notice due for the session. */
+  isAnswer(sessionId: string, projectId: string, changeId?: string): boolean {
+    const answer = this.answer(sessionId);
+    return (
+      answer?.projectId === projectId &&
+      answer.changeId === (changeId ?? this.next(sessionId)?.changeId)
+    );
   }
   setDelivered(sessionId: string, changeId: string, delivered: boolean) {
     this.store.db

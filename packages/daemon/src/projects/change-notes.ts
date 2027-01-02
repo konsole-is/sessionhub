@@ -7,18 +7,23 @@ import type { ProjectService } from './project-service.ts';
 const NOTE_PURPOSE = 'a note that the project changed';
 
 /**
- * What to do now with a due change note for `session`: type it, keep it, or drop it. It
- * follows the rule for CI results, but it also waits while a question to the owner
- * waits: the note is no reason to take the question off the screen of the owner.
+ * A notice waits while the owner has a question to answer. With autopilot on, only an
+ * answer to a settled question can wake the session, and only when a slot is free.
  */
 export function noteDelivery(
   session: SessionRecord,
   store: Store,
   queueOpen = false,
+  canWakeForAnswer = false,
 ): 'send' | 'keep' | 'drop' {
   if (session.state === 'needs_you' && session.attentionKind === 'question') return 'keep';
   const delivery = ciDelivery(session, 'idle', queueOpen);
-  if (delivery === 'send' && session.projectId && store.projectAutopilot(session.projectId).enabled)
+  if (
+    delivery === 'send' &&
+    !canWakeForAnswer &&
+    session.projectId &&
+    store.projectAutopilot(session.projectId).enabled
+  )
     return 'keep';
   return delivery;
 }
@@ -146,6 +151,7 @@ export class ChangeNotes {
       let undo: (() => void) | undefined;
       let pending = false;
       const current = () => !this.stopped && !!delivery?.current();
+      const mayType = () => this.mayType(sessionId, delivery?.changeId);
       const take = () => {
         if (delivery) return current();
         if (!sameNote()) return false;
@@ -164,13 +170,16 @@ export class ChangeNotes {
           onUnconfirmed: () => {
             pending = true;
           },
-          projectNote: () =>
-            projectId
-              ? { projectId, ...(delivery?.changeId && { changeId: delivery.changeId }) }
-              : undefined,
-          ready: () => !this.stopped && this.mayType(sessionId) && take(),
+          projectNote: () => {
+            if (!projectId) return;
+            const changeId = delivery?.changeId;
+            if (!changeId) return { projectId };
+            const decisionAnswer = projects.updates.isAnswer(sessionId, projectId, changeId);
+            return { projectId, changeId, decisionAnswer };
+          },
+          ready: () => !this.stopped && mayType() && take(),
           canSubmit: () => {
-            if (!delivery || !current() || !this.mayType(sessionId)) return false;
+            if (!delivery || !current() || !mayType()) return false;
             this.unsubmitted.delete(delivery.retry);
             return true;
           },
@@ -188,16 +197,21 @@ export class ChangeNotes {
   }
 
   /** Whether typed input can go to the session now. */
-  private mayType(sessionId: string): boolean {
-    const session = this.options.store.getSession(sessionId);
+  private mayType(sessionId: string, claimedChangeId?: string): boolean {
+    const { store, sessions, projects } = this.options;
+    const session = store.getSession(sessionId);
+    const canWakeForAnswer =
+      session?.state === 'idle' &&
+      !!session.projectId &&
+      projects.updates.isAnswer(sessionId, session.projectId, claimedChangeId) &&
+      sessions.projectWakes?.().canWake(session) !== false;
     return (
       !!session &&
       !session.outside &&
-      !(session.state === 'idle' && this.options.sessions.hasPendingPrompt(sessionId, true)) &&
+      !(session.state === 'idle' && sessions.hasPendingPrompt(sessionId, true)) &&
       !this.held.has(sessionId) &&
       !this.options.waitsForDependencies?.(sessionId) &&
-      noteDelivery(session, this.options.store, this.options.sessions.queueOpen(sessionId)) ===
-        'send'
+      noteDelivery(session, store, sessions.queueOpen(sessionId), canWakeForAnswer) === 'send'
     );
   }
 

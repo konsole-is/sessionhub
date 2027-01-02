@@ -687,6 +687,14 @@ export const toolSchemas = {
   }),
   end_turn: z.object({
     waiting_for: z.enum(['answer', 'nothing', 'external', 'done']).describe(END_TURN_CHOICES),
+    decision_id: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        'With "answer", give the decision_id of your pending proposal if it affects your session and approval alone answers the question. Accepting it in Decisions clears the question and sends you the change ID. Omit for all other questions.',
+      ),
     dependency_step_id: z
       .string()
       .trim()

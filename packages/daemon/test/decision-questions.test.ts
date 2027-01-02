@@ -1,0 +1,159 @@
+import { describe, expect, it } from 'vitest';
+import { manyGitCommands } from '../../../test/timeouts.ts';
+import {
+  client,
+  daemon,
+  home,
+  hookEvent,
+  setConfig,
+  startSession,
+  useDaemon,
+} from './daemon-suite.ts';
+import { fakeCodexAgent, waitForAgentOutput } from './review-daemon.ts';
+
+describe('decision approval', manyGitCommands, () => {
+  useDaemon();
+
+  async function propose() {
+    await setConfig({ agents: { fake: { command: fakeCodexAgent(home), resume: null } } });
+    const { session, terminal } = await startSession();
+    const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+    daemon.projects.addSession(projectId, session.id);
+    const hook = (event: string, payload = {}) =>
+      client.request(
+        'hooks.event',
+        hookEvent(
+          event,
+          { session_id: 'main', ...payload },
+          { sessionEnv: session.id, agent: 'codex' },
+        ),
+      );
+    const call = async (tool: string, args: object) =>
+      (
+        await client.request('mcp.call', {
+          caller: { sessionEnv: session.id, parentPid: 0 },
+          tool,
+          args,
+        })
+      ).text;
+    await hook('SessionStart');
+    await hook('UserPromptSubmit', { prompt: 'Export' });
+
+    await call('publish_project', {
+      request_id: 'first',
+      summary: 'Export',
+      sections: [{ id: 'format', title: 'File format', body: 'CSV' }],
+    });
+    for (const change_id of daemon.projects.updates.unread(session.id))
+      await call('read_change', { change_id });
+    const { decision_id } = JSON.parse(
+      await call('propose_decision', {
+        title: 'Export JSON',
+        reason: 'Nested data',
+        alternatives: 'CSV',
+        consequences: 'A new reader',
+        plan: [{ kind: 'summary', text: 'Export JSON' }],
+      }),
+    );
+
+    const accept = (decisionId = decision_id) =>
+      client.request('projects.review', {
+        projectId,
+        command: { kind: 'accept', decisionId, revision: 1 },
+      });
+    const ask = () =>
+      call('end_turn', {
+        waiting_for: 'answer',
+        question: 'Approve the new format?',
+        options: ['Approve', 'Wait'],
+        decision_id,
+      });
+    const stop = () => hook('Stop', { stop_hook_active: true });
+    const current = () => daemon.sessions.get(session.id);
+    const received = async () => {
+      const change_id = daemon.projects
+        .get(projectId)
+        .design!.decisions.find((d) => d.id === decision_id)!.outcome!.changeId;
+      await waitForAgentOutput(
+        () => daemon.host.buffer(terminal.id),
+        `got: Decision ${decision_id} affects your work. Call read_change({change_id: "${change_id}"})`,
+      );
+      expect(JSON.parse(await call('read_change', { change_id }))).toMatchObject({
+        decision_id,
+        summary: { after: 'Export JSON' },
+      });
+    };
+    return { projectId, current, hook, call, ask, stop, accept, received };
+  }
+
+  it.each(['before Stop', 'after Stop', 'with autopilot'])(
+    'delivers the accepted change to Codex when approval answers its question %s',
+    async (when) => {
+      const { projectId, ask, stop, current, accept, received } = await propose();
+      try {
+        if (when === 'with autopilot')
+          daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+        await ask();
+        if (when !== 'before Stop') {
+          await stop();
+          expect(current()).toMatchObject({ state: 'needs_you', attentionKind: 'question' });
+        }
+        await accept();
+        if (when === 'before Stop') await stop();
+        expect(current()).toMatchObject({
+          attention: null,
+          attentionKind: null,
+          attentionOptions: null,
+        });
+        await received();
+      } finally {
+        await client.request('projects.delete', { projectId });
+      }
+    },
+  );
+
+  it('keeps the question for a different decision and sends the answer first', async () => {
+    const { projectId, call, ask, stop, current, accept, received } = await propose();
+    try {
+      const other = JSON.parse(
+        await call('propose_decision', {
+          title: 'Quote fields',
+          reason: 'Protect spaces',
+          alternatives: 'Escape',
+          consequences: 'Longer files',
+          global: true,
+          sections: [
+            { section_id: 'quoting', base_revision: 0, title: 'Quoting', body: 'Always quote' },
+          ],
+        }),
+      );
+      await ask();
+      await stop();
+      await accept(other.decision_id);
+      expect(current()).toMatchObject({ state: 'needs_you', attention: 'Approve the new format?' });
+      await accept();
+      await received();
+      expect(daemon.projects.updates.unread(current().id)).toHaveLength(1);
+    } finally {
+      await client.request('projects.delete', { projectId });
+    }
+  });
+
+  it.each(['question', 'permission'])('leaves a later %s open', async (kind) => {
+    const { projectId, ask, call, stop, current, hook, accept } = await propose();
+    try {
+      await ask();
+      if (kind === 'permission') {
+        await hook('PermissionRequest', { tool_name: 'Bash', tool_use_id: 'cmd' });
+      } else {
+        await call('end_turn', { waiting_for: 'answer', question: 'Approve the new format?' });
+        await stop();
+      }
+      const { attention } = current();
+      await accept();
+      expect(current()).toMatchObject({ state: 'needs_you', attentionKind: kind, attention });
+    } finally {
+      await client.request('projects.delete', { projectId });
+    }
+  });
+});

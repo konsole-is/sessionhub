@@ -627,7 +627,8 @@ export interface SendOptions {
   expireOnRestart?: boolean;
   ciResult?: { key: string; version: string; foundAt: number };
   prNews?: PullRequestNews[];
-  projectNote?: () => { projectId: string; changeId?: string } | undefined;
+  projectNote?: () =>
+    { projectId: string; changeId?: string; decisionAnswer?: boolean } | undefined;
   /** Runs before returning false for a lost inbox reply or a Gemini send still pending at Stop. */
   onUnconfirmed?: () => void;
   /** Tells, just before each try to send the message, if it still has to go out. */

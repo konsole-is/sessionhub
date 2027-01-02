@@ -705,7 +705,15 @@ export class GeminiQueue {
           if (
             eligible === 'wait' ||
             (feedback && this.projectWakes?.().canWake(session, batch) === false) ||
-            (note && noteDelivery(session, this.store, true) === 'keep')
+            (note &&
+              noteDelivery(
+                session,
+                this.store,
+                true,
+                note.decisionAnswer &&
+                  session.state === 'idle' &&
+                  this.projectWakes?.().canWake(session, true) !== false,
+              ) === 'keep')
           ) {
             message.deferred = true;
             this.write(sessionId, queue);

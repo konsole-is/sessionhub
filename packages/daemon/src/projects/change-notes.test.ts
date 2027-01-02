@@ -24,6 +24,8 @@ describe('change notes', () => {
   let typed: Array<[string, string]>;
   let tracking: Set<string>;
   let dependencies: Set<string>;
+  let answerId: string | undefined;
+  let hasSlot: boolean;
   let starting: Set<string>;
   /** The sessions whose owner writes a draft. */
   let drafting: Set<string>;
@@ -49,11 +51,14 @@ describe('change notes', () => {
     typed = [];
     tracking = new Set(['a', 'b']);
     dependencies = new Set();
+    answerId = undefined;
+    hasSlot = true;
     starting = new Set();
     drafting = new Set();
     queues = new Set();
     reached = true;
     const sessions = {
+      projectWakes: () => ({ canWake: () => hasSlot, reserveWake: () => undefined }),
       tracksTurns: (id: string) => tracking.has(id),
       hasPendingPrompt: (id: string) => starting.has(id),
       agentRunning: () => true,
@@ -79,6 +84,8 @@ describe('change notes', () => {
       },
     } as unknown as SessionService;
     projects = new ProjectService({
+      decisionAnswer: (id) =>
+        id === 'b' && answerId ? { projectId, changeId: answerId } : undefined,
       store,
       identity,
       sessions,
@@ -237,6 +244,25 @@ describe('change notes', () => {
       expect(projects.takeNote('b', minutes(1))).toBe(early);
       expect(early).not.toContain('Secret');
       expect(projects.takeNote('b', minutes(2))).toBeNull();
+    });
+
+    it('keeps the answer when autopilot fills the last slot before submission', async () => {
+      decide('accept');
+      answerId = projects.updates.next('b')!.changeId;
+      vi.setSystemTime(minutes(1));
+      setState('b', { state: 'idle' });
+      projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+      beforeSubmit = () => {
+        hasSlot = false;
+      };
+      await notes.run();
+      await flush();
+      expect(typed).toEqual([]);
+      expect(projects.updates.next('b')?.changeId).toBe(answerId);
+      beforeSubmit = undefined;
+      hasSlot = true;
+      await notes.run();
+      expect(typed).toEqual([['b', expect.stringContaining(`change_id: "${answerId}"`)]]);
     });
 
     it('waits for the minute between two notes', () => {

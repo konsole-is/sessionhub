@@ -3817,6 +3817,37 @@ describe('project design across sessions', () => {
     expect(tools.canPairWithQuestion('api')).toBe(false);
   });
 
+  it('only links a decision question to a pending proposal of the affected caller', async () => {
+    const { call, projects, id } = projectSetup();
+    await call('api', 'publish_project', first);
+    const proposal = {
+      title: 'Update policy',
+      reason: 'Avoid restarts',
+      alternatives: 'Rolling',
+      consequences: 'Opt in',
+      sections: [
+        {
+          section_id: projects.get(id).design!.sections[0]!.id,
+          base_revision: 1,
+          title: 'API',
+          body: 'Manual',
+        },
+      ],
+    };
+    const ask = (session: string, decision_id: string) =>
+      call(session, 'end_turn', { waiting_for: 'answer', question: 'Approve?', decision_id });
+    const other = JSON.parse(await call('api', 'propose_decision', proposal));
+    await expect(ask('api', other.decision_id)).rejects.toMatchObject({ code: 'invalid' });
+    await expect(ask('docs', other.decision_id)).rejects.toMatchObject({ code: 'invalid' });
+    const { decision_id } = JSON.parse(await call('docs', 'propose_decision', proposal));
+    await expect(
+      call('docs', 'end_turn', { waiting_for: 'nothing', decision_id }),
+    ).rejects.toMatchObject({ code: 'invalid' });
+    await expect(ask('docs', decision_id)).resolves.toContain('Approve?');
+    const accepted = projects.review(id, { kind: 'accept', decisionId: decision_id, revision: 1 })!;
+    await expect(ask('docs', decision_id)).rejects.toThrow(accepted.outcome!.changeId);
+  });
+
   const finished = {
     waiting_for: 'done',
     delivered: [{ item: 'Guide', delivered: 'The guide' }],

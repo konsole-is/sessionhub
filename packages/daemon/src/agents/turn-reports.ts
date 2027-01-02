@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import type { ProjectDecision } from '@sessionhub/protocol';
 import { filesCommittedSince, headCommit, uncommittedFiles, withGitSignal } from '../git/git.ts';
+import type { DecisionAnswer } from '../projects/project-updates.ts';
 import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { PROJECT_UPDATE_TOOLS } from './project-skill.ts';
@@ -90,6 +92,8 @@ export { END_TURN_CHOICES };
 export interface TurnEnd {
   waitingFor: 'answer' | 'nothing' | 'external' | 'done';
   question: string | null;
+  decisionQuestion?: { projectId: string; decisionId: string };
+  decisionAnswer?: DecisionAnswer;
   waitingOn: string | null;
   /** The held step whose prerequisites alone delay this turn. */
   dependencyStepId?: string;
@@ -319,6 +323,39 @@ export class TurnReports {
     return this.ends.get(sessionId) ?? null;
   }
 
+  /** Settles the current turn's approval request. Returns the session whose visible question cleared. */
+  acceptDecision(projectId: string, decision: ProjectDecision): string | null {
+    const id = decision.sessionId;
+    if (!id || !decision.outcome || !decision.affected.includes(id)) return null;
+    const end = this.ends.get(id);
+    const { store } = this.options;
+    if (
+      !store ||
+      end?.decisionQuestion?.projectId !== projectId ||
+      end.decisionQuestion.decisionId !== decision.id
+    )
+      return null;
+    const session = store.getSession(id);
+    if (session?.projectId !== projectId) return null;
+    // An approval can arrive before Stop. In that case the agent must never show the question.
+    this.ends.set(id, {
+      waitingFor: 'nothing',
+      question: null,
+      options: null,
+      waitingOn: null,
+      decisionAnswer: { projectId, changeId: decision.outcome.changeId },
+    });
+    if (
+      session.state !== 'needs_you' ||
+      session.attentionKind !== 'question' ||
+      (session.attention !== end.question &&
+        session.attention !== end.question?.replace(/\s+/g, ' '))
+    )
+      return null;
+    store.updateSession(id, { state: 'idle', attention: null });
+    return id;
+  }
+
   /** earlierWork of the session, or an empty map when it fails or is too slow. */
   private async earlierWork(sessionId: string): Promise<Map<string, string[]>> {
     const read = this.options.earlierWork;
@@ -363,6 +400,7 @@ export class TurnReports {
         waiting_for?: unknown;
         question?: unknown;
         waiting_on?: unknown;
+        decision_id?: unknown;
         dependency_step_id?: unknown;
         options?: unknown;
       };
@@ -372,8 +410,13 @@ export class TurnReports {
         said.waiting_for === 'done'
           ? said.waiting_for
           : 'nothing';
+      const decisionId = typeof said.decision_id === 'string' && said.decision_id.trim();
+      const projectId = decisionId && this.options.store?.projectOfSession(sessionId);
       this.ends.set(sessionId, {
         waitingFor,
+        ...(projectId && decisionId && waitingFor === 'answer'
+          ? { decisionQuestion: { projectId, decisionId } }
+          : {}),
         question: typeof said.question === 'string' ? said.question.trim() : null,
         waitingOn: typeof said.waiting_on === 'string' ? said.waiting_on.trim() : null,
         ...(waitingFor === 'external' && typeof said.dependency_step_id === 'string'

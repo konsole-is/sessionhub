@@ -296,6 +296,14 @@ export class Daemon {
       geminiCallback: this.geminiCallback,
     });
     this.projects = new ProjectService({
+      decisionAnswer: (id) => this.turns.turnEnd(id)?.decisionAnswer,
+      accepted: (projectId, decision) => {
+        const id = this.turns.acceptDecision(projectId, decision);
+        if (id) {
+          this.notifier.changed('sessions', id);
+          this.sessions.statusChanged(id);
+        }
+      },
       store: this.store,
       identity: loadIdentity(this.store, this.paths.stateDir),
       stateDir: this.paths.stateDir,
