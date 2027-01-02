@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import type { ProjectAlertItem } from '@sessionhub/protocol';
+import type { ParamsOf, ProjectAlertItem } from '@sessionhub/protocol';
 import { Inbox, isCurrentPopup } from './inbox.ts';
 
 const alert = {
@@ -455,6 +455,82 @@ describe('a notice about a project', () => {
     });
     expect(inbox.list().map((n) => n.read)).toEqual([false, true]);
   });
+
+  it('recovers a review returned to the owner before reconnect without repeating a read notice', async () => {
+    const inbox = new Inbox(fileOf(), () => {});
+    const item = decision('002');
+    const read = async () => [{ projectId: 'p1', waiting: [item], returnedReviews: [about(item)] }];
+    await inbox.syncProjects(read, true);
+    expect(inbox.list()).toMatchObject([{ read: false, source: { projectId: 'p1', item } }]);
+    inbox.mark([inbox.list()[0]!.id], true);
+    await inbox.syncProjects(read, true);
+    expect(inbox.list().map((n) => n.read)).toEqual([true]);
+  });
+
+  it('clears a recovered alert when the owner decided during the read of an empty inbox', async () => {
+    const inbox = new Inbox(fileOf(), () => {});
+    const item = decision('002');
+    const recovery = Promise.withResolvers<void>();
+    const read = vi.fn(async ({ recoverReviews }: ParamsOf<'projects.waiting'>) => {
+      if (!recoverReviews) return [{ projectId: 'p1', waiting: [] }];
+      await recovery.promise;
+      return [{ projectId: 'p1', waiting: [item], returnedReviews: [about(item)] }];
+    });
+    const sync = inbox.createProjectSync(read);
+    sync(true);
+    sync();
+    sync();
+    recovery.resolve();
+    await expect.poll(() => inbox.list()).toMatchObject([{ read: true }]);
+    expect(read.mock.calls).toEqual([
+      [{ projectIds: [], recoverReviews: true }],
+      [{ projectIds: ['p1'], recoverReviews: false }],
+    ]);
+  });
+
+  it('keeps a reconnect request when another project change follows it during a failed read', async () => {
+    const inbox = new Inbox(fileOf(), () => {});
+    inbox.receive(about(change));
+    const pending = Promise.withResolvers<void>();
+    const item = decision('002');
+    const read = vi.fn(async ({ recoverReviews }: ParamsOf<'projects.waiting'>) => {
+      if (!recoverReviews) await pending.promise;
+      return [{ projectId: 'p1', waiting: [item], returnedReviews: [about(item)] }];
+    });
+    const sync = inbox.createProjectSync(read);
+    sync();
+    sync(true);
+    sync();
+    expect(read).toHaveBeenCalledTimes(1);
+    pending.reject(new Error('Disconnected'));
+    await expect.poll(() => inbox.list()).toMatchObject([{ read: false }, { read: true }]);
+    expect(read.mock.calls[1]).toEqual([{ projectIds: ['p1'], recoverReviews: true }]);
+  });
+
+  it.each(['during', 'after'])(
+    'retries recovery with an empty inbox on a project change %s a failed read',
+    async (when) => {
+      const inbox = new Inbox(fileOf(), () => {});
+      const item = decision('002');
+      const read = vi
+        .fn(async ({ recoverReviews }: ParamsOf<'projects.waiting'>) =>
+          recoverReviews
+            ? [{ projectId: 'p1', waiting: [item], returnedReviews: [about(item)] }]
+            : [],
+        )
+        .mockRejectedValueOnce(new Error('Disconnected'));
+      const sync = inbox.createProjectSync(read);
+      sync(true);
+      if (when === 'after') {
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(read).toHaveBeenCalledTimes(1);
+      }
+      sync();
+      await expect.poll(() => inbox.list()).toMatchObject([{ read: false, source: { item } }]);
+      expect(read).toHaveBeenCalledTimes(2);
+      expect(read).toHaveBeenLastCalledWith({ projectIds: [], recoverReviews: true });
+    },
+  );
 
   it('asks the daemon nothing while no notice of a project is unread', async () => {
     const inbox = new Inbox(fileOf(), () => {});

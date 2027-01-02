@@ -53,7 +53,7 @@ export function ancestors(proposal: ReviewProposal, decisions: ProjectDecision[]
   return prior;
 }
 
-/** Marks a decision that waits for the owner. */
+/** Marks a decision awaiting review and shows who is reviewing it. */
 export function DecisionTag({
   decision,
   context,

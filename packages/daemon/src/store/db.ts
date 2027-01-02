@@ -473,7 +473,7 @@ const migrations: string[] = [
   ALTER TABLE project_steps ADD COLUMN repository TEXT;`,
   // The session whose agent got the CI result, and the failed checks that it named, as JSON.
   `ALTER TABLE ci_results ADD COLUMN told TEXT;`,
-  // due is 'proposed' or 'rejected' while a note waits. told is 1 once the session got one.
+  // due holds the proposal status while a note waits. told is 1 once the session got one.
   `CREATE TABLE project_proposal_notes (
     project_id TEXT NOT NULL, session_id TEXT NOT NULL, decision_id TEXT NOT NULL,
     due TEXT, told INTEGER NOT NULL DEFAULT 0,

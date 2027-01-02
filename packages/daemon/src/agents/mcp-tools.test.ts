@@ -3657,7 +3657,7 @@ describe('project design across sessions', () => {
     cwd = stateDir,
     options: Parameters<typeof setup>[0] = {},
   ) {
-    const { store, projects, tools } = setup(options, stateDir);
+    const { store, projects, tools, sessions } = setup(options, stateDir);
     const id = projects.create({ name: 'Cache operator' }).id;
     for (const sessionId of ['api', 'docs', 'other', 'outside']) {
       store.insertSession(sessionRecord({ id: sessionId, ...(cwd && { cwd }) }));
@@ -3665,7 +3665,7 @@ describe('project design across sessions', () => {
     }
     const call = (sessionEnv: string, name: string, args: unknown = {}) =>
       tools.call({ sessionEnv, parentPid: 0 }, name, args);
-    return { store, projects, id, call, tools };
+    return { store, projects, id, call, tools, sessions };
   }
   const first = {
     request_id: 'initial',
@@ -3795,6 +3795,257 @@ describe('project design across sessions', () => {
     expect(projects.get(id).design!.sections[0]!.revision).toBe(2);
   });
 
+  it('allows only the appointed agent to read the project and return its delegated verdict', async () => {
+    const { call, projects, id, store, sessions } = projectSetup();
+    store.updateSession('api', { hooksSeen: true });
+    const create = vi
+      .spyOn(sessions, 'create')
+      .mockImplementation(async (_params, _by, options) => {
+        const reviewer = sessionRecord({ id: 'reviewer' });
+        store.insertSession(reviewer);
+        await options!.beforeLaunch!(reviewer);
+        return reviewer;
+      });
+    await call('api', 'publish_project', first);
+    projects.setAutopilot({
+      projectId: id,
+      enabled: true,
+      limit: 1,
+      prompt: null,
+      decisionMode: 'delegated',
+    });
+    const receipt = JSON.parse(
+      await call('api', 'propose_decision', {
+        title: 'Require manual upgrades',
+        reason: 'Avoid restarts',
+        alternatives: 'Rolling',
+        consequences: 'Opt in',
+        sections: [
+          {
+            section_id: projects.get(id).design!.sections[0]!.id,
+            base_revision: 1,
+            title: 'CacheCluster API',
+            body: 'Manual',
+          },
+        ],
+      }),
+    );
+    expect(receipt.reviewing).toBe(true);
+    projects.startDecisionReviews(projects.get(id), 1, () => true);
+    expect(create).toHaveBeenCalledOnce();
+    expect(create.mock.calls[0]![0].prompt).not.toContain('Require manual upgrades');
+    store.updateSession('docs', { hooksSeen: true });
+    const target = { decision_id: receipt.decision_id, revision: 1 };
+    await expect(
+      call('docs', 'end_turn', {
+        waiting_for: 'external',
+        waiting_on: 'Review',
+        delegated_decision_id: target.decision_id,
+      }),
+    ).rejects.toThrow();
+    const note = JSON.parse(
+      await call('docs', 'comment_on_decision', { ...target, text: 'The docs use this default.' }),
+    );
+    expect(note).not.toHaveProperty('next');
+    const verdict = { ...target, verdict: 'accept', reason: 'The API documents the opt-in.' };
+    expect(await call('reviewer', 'read_status')).toContain('decision reviewer');
+    expect(JSON.parse(await call('reviewer', 'read_decision', target)).proposal.title).toBe(
+      'Require manual upgrades',
+    );
+    await expect(
+      call('reviewer', 'propose_plan_change', {
+        changes: [{ kind: 'summary', text: 'Override' }],
+        reason: 'Bypass',
+      }),
+    ).rejects.toThrow();
+    await expect(
+      call('reviewer', 'review_decision', { ...verdict, reason: ' ' }),
+    ).rejects.toThrow();
+    await expect(call('api', 'review_decision', verdict)).rejects.toThrow();
+    await expect(call('docs', 'review_decision', verdict)).rejects.toThrow();
+    expect(JSON.parse(await call('reviewer', 'review_decision', verdict)).status).toBe('accepted');
+    await expect(call('reviewer', 'review_decision', verdict)).rejects.toThrow();
+    await expect(
+      call('reviewer', 'end_turn', { waiting_for: 'answer', question: 'Approve this?' }),
+    ).rejects.toThrow();
+    await expect(call('reviewer', 'name_session', { title: 'Writing code' })).rejects.toThrow();
+    const recorded = JSON.parse(await call('api', 'read_decision', target));
+    expect(recorded.outcome).toMatchObject({ mode: 'delegated', session_id: 'reviewer' });
+    expect(recorded.comments.at(-1).text).toBe(verdict.reason);
+    vi.spyOn(sessions, 'tracksTurns').mockReturnValue(true);
+    const archive = vi.spyOn(sessions, 'archive').mockResolvedValue(undefined);
+    await call('reviewer', 'end_turn', { waiting_for: 'nothing' });
+    expect(archive).toHaveBeenCalledWith('reviewer', 'archive');
+    await expect(
+      call('api', 'end_turn', {
+        waiting_for: 'external',
+        waiting_on: 'Review',
+        delegated_decision_id: target.decision_id,
+      }),
+    ).resolves.toContain('Review');
+    expect(projects.get(id).design!.sections[0]?.body).toBe('Manual');
+  });
+
+  it.each([
+    ['a manual verdict', 'manual', false, true],
+    ['immediate acceptance', 'autonomous', false, true],
+    ['an outside terminal', 'delegated', true, true],
+    ['missing turn hooks', 'delegated', false, false],
+    ['Claude print mode', 'delegated', false, true, 'claude -p "Check the plan"'],
+    ['a Claude profile', 'delegated', false, true, 'env FOO=1 claude --model opus --print'],
+    ['one-shot Claude via npx', 'delegated', false, true, 'npx @anthropic-ai/claude-code -p'],
+    ['Claude after eval', 'delegated', false, true, 'eval "$(mise activate bash)" && claude -p'],
+    ['combined Claude flags', 'delegated', false, true, 'claude -cp'],
+    ['Claude with a literal delimiter', 'delegated', false, true, 'claude --name "--" -p'],
+    ['Codex exec', 'delegated', false, true, 'codex --search -p daily exec "Review"'],
+    ['Codex exec via npx', 'delegated', false, true, 'npx -y @openai/codex@latest e -- review'],
+    ['Codex review', 'delegated', false, true, 'env FOO=1 codex review --uncommitted'],
+  ] as const)(
+    'rejects a delegated wait for %s',
+    async (_cause, decisionMode, outside, hooksSeen, command?: string) => {
+      const { call, projects, id, store, sessions } = projectSetup();
+      if (command)
+        vi.spyOn(sessions, 'launchOf').mockReturnValue({ command, hasMessageRule: true });
+      store.updateSession('api', { outside, hooksSeen });
+      await call('api', 'publish_project', first);
+      projects.setAutopilot({ projectId: id, enabled: true, limit: 1, prompt: null, decisionMode });
+      const section = projects.get(id).design!.sections[0]!;
+      const { decision_id, next } = JSON.parse(
+        await call('api', 'propose_decision', {
+          title: 'Update policy',
+          reason: 'Avoid restarts',
+          alternatives: 'Rolling',
+          consequences: 'Opt in',
+          sections: [
+            { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+          ],
+        }),
+      );
+      if (decisionMode === 'delegated') {
+        expect(next).toContain('read_decision');
+        expect(next).not.toContain('delegated_decision_id');
+      }
+      if (decisionMode === 'manual')
+        projects.review(id, { kind: 'accept', decisionId: decision_id, revision: 1 });
+      await expect(
+        call('api', 'end_turn', {
+          waiting_for: 'external',
+          waiting_on: 'Review',
+          delegated_decision_id: decision_id,
+        }),
+      ).rejects.toThrow(/delegated_decision_id/);
+    },
+  );
+
+  it('returns the decision to the owner when the reviewer switches conversations', async () => {
+    const { call, projects, id, store, sessions } = projectSetup();
+    store.updateSession('api', { hooksSeen: true });
+    await call('api', 'publish_project', first);
+    projects.setAutopilot({
+      projectId: id,
+      enabled: true,
+      limit: 2,
+      prompt: null,
+      decisionMode: 'delegated',
+    });
+    vi.spyOn(sessions, 'create').mockImplementation(async (_params, _by, options) => {
+      const reviewer = sessionRecord({ id: 'reviewer' });
+      store.insertSession(reviewer);
+      await options!.beforeLaunch!(reviewer);
+      return reviewer;
+    });
+    vi.spyOn(sessions, 'archive').mockResolvedValue(undefined);
+    const section = projects.get(id).design!.sections[0]!;
+    const { decision_id, revision } = JSON.parse(
+      await call('api', 'propose_decision', {
+        title: 'Update policy',
+        reason: 'Avoid restarts',
+        alternatives: 'Rolling',
+        consequences: 'Opt in',
+        sections: [
+          { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+        ],
+      }),
+    );
+    projects.startDecisionReviews(projects.get(id), 1, () => true);
+    store.updateSession('reviewer', { agentSessionId: 'original' });
+    await call('reviewer', 'read_decision', { decision_id, revision });
+    store.updateSession('reviewer', { agentSessionId: 'fork' });
+    await expect(
+      call('reviewer', 'review_decision', {
+        decision_id,
+        revision,
+        verdict: 'accept',
+        reason: 'Approved in another conversation.',
+      }),
+    ).rejects.toThrow();
+    expect(projects.waiting([id])[0]?.waiting).toContainEqual({
+      kind: 'decision',
+      decisionId: decision_id,
+      revision,
+    });
+  });
+
+  it('keeps Gemini working when it cannot receive a delegated verdict', async () => {
+    const { call, projects, id, store, sessions, tools } = projectSetup();
+    await call('api', 'publish_project', first);
+    projects.setAutopilot({
+      projectId: id,
+      enabled: true,
+      limit: 1,
+      prompt: null,
+      decisionMode: 'delegated',
+    });
+    store.updateSession('api', {
+      agent: 'gemini',
+      agentSessionId: 'root',
+      hooksSeen: true,
+      state: 'working',
+    });
+    vi.spyOn(sessions.gemini, 'ownsSession').mockImplementation((id) => id === 'api');
+    vi.spyOn(sessions.gemini, 'find').mockReturnValue({
+      sessionId: 'api',
+      startedAt: Date.now(),
+      generation: 1,
+      turnRevision: 1,
+      activitySinceIdle: true,
+      turn: { hooksSeen: true, start: { at: Date.now(), revision: 2 } },
+    });
+    vi.spyOn(sessions, 'geminiDeliveryStatus').mockReturnValue(undefined);
+    const caller = {
+      sessionEnv: 'api',
+      parentPid: 0,
+      gemini: { rootConversationId: 'root', conversationId: 'root' },
+    };
+    const section = projects.get(id).design!.sections[0]!;
+    const { decision_id, next } = JSON.parse(
+      await tools.call(caller, 'propose_decision', {
+        title: 'Update policy',
+        reason: 'Avoid restarts',
+        alternatives: 'Rolling',
+        consequences: 'Opt in',
+        sections: [
+          { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+        ],
+      }),
+    );
+    expect(next).toContain('read_decision');
+    expect(next).not.toContain('delegated_decision_id');
+    await expect(
+      tools.call(caller, 'end_turn', {
+        waiting_for: 'external',
+        waiting_on: 'Review',
+        delegated_decision_id: decision_id,
+      }),
+    ).rejects.toThrow(/delegated_decision_id/);
+    projects.startDecisionReviews(projects.get(id), 0, () => false);
+    expect(projects.waiting([id])[0]?.waiting).toContainEqual({
+      kind: 'decision',
+      decisionId: decision_id,
+      revision: 1,
+    });
+  });
+
   it('separates a review from a pending design decision', async () => {
     const { call, store, tools, projects, id } = projectSetup();
     await call('api', 'publish_project', first);
@@ -3815,6 +4066,32 @@ describe('project design across sessions', () => {
     expect(JSON.parse(decision).status).toBe('pending');
     await call('api', 'end_turn', { waiting_for: 'answer', question: 'Approve the policy?' });
     expect(tools.canPairWithQuestion('api')).toBe(false);
+  });
+
+  it('allows an owner question about a delegated proposal only after review returns to the owner', async () => {
+    const { call, projects, store, id } = projectSetup();
+    store.updateSession('docs', { hooksSeen: true });
+    await call('api', 'publish_project', first);
+    const settings = { projectId: id, limit: 1, prompt: null, decisionMode: 'delegated' as const };
+    projects.setAutopilot({ ...settings, enabled: true });
+    const section = projects.get(id).design!.sections[0]!;
+    const { decision_id, reviewing } = JSON.parse(
+      await call('docs', 'propose_decision', {
+        title: 'Update policy',
+        reason: 'Avoid restarts',
+        alternatives: 'Rolling',
+        consequences: 'Opt in',
+        sections: [
+          { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+        ],
+      }),
+    );
+    expect(reviewing).toBe(true);
+    const ask = () =>
+      call('docs', 'end_turn', { waiting_for: 'answer', question: 'Approve?', decision_id });
+    await expect(ask()).rejects.toThrow(/review/);
+    projects.setAutopilot({ ...settings, enabled: false });
+    await expect(ask()).resolves.toContain('Approve?');
   });
 
   it('only links a decision question to a pending proposal of the affected caller', async () => {

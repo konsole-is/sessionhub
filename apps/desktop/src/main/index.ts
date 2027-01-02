@@ -685,13 +685,9 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
           // The next connection or change of a review retries unread notices.
         });
     };
-    const syncProjects = () => {
-      void inbox
-        .syncProjects((projectIds) => connection.request('projects.waiting', { projectIds }, 0))
-        .catch(() => {
-          // The next connection or change of a project retries unread notices.
-        });
-    };
+    const syncProjects = inbox.createProjectSync((params) =>
+      connection.request('projects.waiting', params, 0),
+    );
     const syncPrompts = () => {
       void inbox
         .syncPrompts(() => connection.request('sessions.list', {}, 0))
@@ -741,7 +737,7 @@ if (needsX11Restart(process.platform, process.env, process.argv, readX11Setting(
         syncConfig();
         syncGit();
         syncReviews();
-        syncProjects();
+        syncProjects(true);
       }
     });
     connection.on('notification', (name, params) => {

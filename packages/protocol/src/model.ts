@@ -310,7 +310,12 @@ export interface PendingPlanChange {
   at: number;
 }
 
+export const decisionModes = ['manual', 'delegated', 'autonomous'] as const;
+export type DecisionMode = (typeof decisionModes)[number];
+
 export interface ProjectAutopilot {
+  /** Missing on older projects. Only new submissions while enabled use this mode. */
+  decisionMode?: DecisionMode;
   enabled: boolean;
   /** Maximum number of starting or working sessions, including manual starts. */
   limit: number;

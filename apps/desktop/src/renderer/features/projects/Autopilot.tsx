@@ -3,16 +3,30 @@ import { useQueryClient } from '@tanstack/react-query';
 import {
   autopilotRepository,
   isFreeStep,
+  decisionModes,
+  type DecisionMode,
   type ProjectAutopilot,
   type ProjectView,
 } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { keys, useConfig } from '../../api/queries.ts';
+import { keys, useConfig, useFeature } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import styles from './Autopilot.module.css';
+
+const modeLabels = {
+  manual: 'Manual',
+  delegated: 'Delegated',
+  autonomous: 'Fully autonomous',
+};
+const modeHints = {
+  manual: 'You accept or reject each proposal.',
+  delegated:
+    'A separate agent reviews each proposal when a session slot is free. You decide if the review fails.',
+  autonomous: 'The proposing agent decides immediately, without a second review.',
+};
 
 interface AutopilotProps {
   view: ProjectView;
@@ -29,26 +43,34 @@ export function Autopilot({ view, settings, open, onToggle, showStep }: Autopilo
   const client = useQueryClient();
   const config = useConfig();
   const action = useAction();
+  const canDelegate = useFeature('autopilot-decisions') ?? settings.decisionMode !== undefined;
+  const modeHint = useId();
+  const savedMode = settings.decisionMode ?? 'manual';
   const limitHint = useId();
   const promptHint = useId();
   const [draft, setDraft] = useState<{
+    decisionMode: DecisionMode;
     limit: string;
     inherited: boolean;
     override: string;
   } | null>(null);
   const form = draft ?? {
+    decisionMode: savedMode,
     limit: String(settings.limit),
     inherited: settings.prompt === null,
     override: settings.prompt ?? '',
   };
-  const { limit, inherited, override } = form;
+  const { decisionMode, limit, inherited, override } = form;
   const prompt = inherited ? null : override;
   const valid = Number.isSafeInteger(Number(limit)) && Number(limit) > 0;
-  const changed = Number(limit) !== settings.limit || prompt !== settings.prompt;
+  const changed =
+    decisionMode !== savedMode || Number(limit) !== settings.limit || prompt !== settings.prompt;
 
   const save = (next: boolean, applyDraft = false) => {
     void action.run(async () => {
+      const mode = applyDraft ? decisionMode : savedMode;
       const updated = await request('projects.setAutopilot', {
+        ...(canDelegate && (mode !== 'manual' || settings.decisionMode) && { decisionMode: mode }),
         projectId: project.id,
         enabled: next,
         limit: applyDraft ? Number(limit) : settings.limit,
@@ -80,6 +102,7 @@ export function Autopilot({ view, settings, open, onToggle, showStep }: Autopilo
           {' · '}Limit {settings.limit} ·{' '}
           {settings.prompt === null ? 'Default prompt' : 'Project prompt'}
           {settings.prompt === '' && ' (empty)'}
+          {canDelegate && ' · Decisions: ' + modeLabels[savedMode]}
           {!open && changed && ' · Unsaved changes'}
         </span>
         <Button
@@ -117,6 +140,31 @@ export function Autopilot({ view, settings, open, onToggle, showStep }: Autopilo
                 : 'Enter a whole number of 1 or more.'}
             </span>
           </div>
+          {canDelegate && (
+            <div className={styles.row}>
+              <label>
+                Project decisions
+                <select
+                  aria-describedby={modeHint}
+                  disabled={action.busy}
+                  value={decisionMode}
+                  onChange={(event) =>
+                    setDraft({ ...form, decisionMode: event.target.value as DecisionMode })
+                  }
+                >
+                  {decisionModes.map((mode) => (
+                    <option key={mode} value={mode}>
+                      {modeLabels[mode]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <span id={modeHint}>
+                {modeHints[decisionMode]} Applies to new proposals and revisions while autopilot is
+                on.
+              </span>
+            </div>
+          )}
           <div className={styles.row}>
             <span>{inherited ? 'Default prompt' : 'Project prompt'}</span>
             <label>

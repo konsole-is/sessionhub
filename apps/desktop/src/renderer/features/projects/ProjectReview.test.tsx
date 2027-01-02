@@ -1051,6 +1051,31 @@ describe('Project review', () => {
     const waiting = async () =>
       within(await screen.findByRole('region', { name: 'Pending reviews' }));
 
+    it('shows an agent review without counting it as an owner request', async () => {
+      const { user } = show({}, { ...pending, reviewing: true });
+      await user.click(await screen.findByRole('tab', { name: 'Decisions' }));
+      expect(row()).toHaveTextContent('Agent reviewing');
+      expect(button('Accept')).toBeEnabled();
+    });
+
+    it.each([
+      ['delegated', 'delegated reviewer'],
+      ['autonomous', 'proposing agent'],
+    ] as const)('attributes a %s decision to its agent', async (mode, label) => {
+      const { user } = show(
+        {},
+        {
+          ...pending,
+          status: 'accepted',
+          outcome: { at: 2000, memberId: 'owner', changeId: '42', sessionId: 'writer', mode },
+        },
+      );
+      await user.click(await screen.findByRole('tab', { name: 'Decisions' }));
+      expect(
+        screen.getByText(new RegExp('accepted by ' + label + ' .*Guide writer')),
+      ).toBeVisible();
+    });
+
     it('shows how many wait on the tab', async () => {
       show();
       expect(

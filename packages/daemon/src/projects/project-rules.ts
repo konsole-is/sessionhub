@@ -1,4 +1,5 @@
 import {
+  decisionModes,
   isPlanAdvice,
   type PhaseLink,
   type PhaseState,
@@ -65,6 +66,11 @@ export function decide(state: ProjectState, request: ProjectRequest, actor: Acto
     case 'setAutopilot':
       if (actor.sessionId !== null)
         return refuse('not_owner', 'Only the owner can change autopilot.');
+      if (request.decisionMode !== undefined && !decisionModes.includes(request.decisionMode))
+        return refuse(
+          'invalid',
+          'Choose Manual, Delegated or Fully autonomous for project decisions.',
+        );
       if (
         typeof request.enabled !== 'boolean' ||
         !Number.isSafeInteger(request.limit) ||

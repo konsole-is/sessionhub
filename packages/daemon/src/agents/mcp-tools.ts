@@ -289,6 +289,28 @@ export class McpTools {
         'waiting_for "external" needs waiting_on, and only it takes one',
         'invalid',
       );
+    if (this.projects.reviews.isReviewer(session.id) && args.waiting_for !== 'nothing')
+      throw new RpcError('A decision reviewer must end its turn with "nothing".', 'invalid');
+    if (args.delegated_decision_id !== undefined) {
+      if (!this.projects.reviews.canWait(session))
+        throw new RpcError(
+          'Sessionhub cannot resume this session automatically. Omit delegated_decision_id and check read_decision for the verdict.',
+          'invalid',
+        );
+      const decision = this.projects
+        .get(this.projectIdOf(session))
+        .design?.decisions.find((d) => d.id === args.delegated_decision_id);
+      if (
+        args.waiting_for !== 'external' ||
+        args.dependency_step_id ||
+        decision?.sessionId !== session.id ||
+        (!decision.reviewing && decision.outcome?.mode !== 'delegated')
+      )
+        throw new RpcError(
+          'Read the decision again. Use delegated_decision_id only to wait for a delegated review of your own proposal.',
+          'invalid',
+        );
+    }
     if (args.decision_id !== undefined) {
       const decision = this.store
         .projectDesign(this.projectIdOf(session))
@@ -300,6 +322,11 @@ export class McpTools {
       )
         throw new RpcError(
           'Use decision_id only with "answer" for your own proposal that affects this session.',
+          'invalid',
+        );
+      if (decision.reviewing)
+        throw new RpcError(
+          'An agent is reviewing this proposal. Follow the proposal receipt or check read_decision for the verdict.',
           'invalid',
         );
       if (decision.status !== 'pending')
@@ -710,6 +737,24 @@ export class McpTools {
     const parsed = toolSchemas[name].safeParse(rawArgs ?? {});
     if (!parsed.success) throw new RpcError(parsed.error.message, 'invalid');
     const session = this.resolveCaller(caller);
+    this.projects.reviews.observeConversation(session.id, session.agentSessionId);
+    if (
+      this.projects.reviews.isReviewer(session.id) &&
+      ![
+        'read_status',
+        'read_project',
+        'read_step',
+        'read_design',
+        'read_decision',
+        'search_project',
+        'review_decision',
+        'end_turn',
+      ].includes(name)
+    )
+      throw new RpcError(
+        'A decision reviewer can only read the project and return its verdict.',
+        'invalid',
+      );
     if (Object.hasOwn(designTools, name)) {
       const data = await this.designTool(
         session,
@@ -728,6 +773,12 @@ export class McpTools {
       session,
       parsed.data as never,
     );
+    if (
+      name === 'end_turn' &&
+      this.projects.reviews.isReviewer(session.id) &&
+      (!session.hooksSeen || !this.sessions.tracksTurns(session.id))
+    )
+      this.projects.reviews.end(session.id);
     // read_project reads the change itself, and clears the mark.
     if (name === 'read_project') return result;
     const note = this.takeProjectNote(session.id);
@@ -767,13 +818,23 @@ export class McpTools {
         );
       default: {
         const result = this.projects.review(id, designCommand(name, args), session.id);
-        if (result?.status === 'pending') this.clearArtifactFollowUp(session.id);
+        if (result?.status === 'pending' || result?.outcome?.mode === 'autonomous')
+          this.clearArtifactFollowUp(session.id);
         if (result)
           return {
             decisionId: result.id,
             revision: result.revision,
             status: result.status,
             affected: result.affected,
+            ...(result.reviewing && {
+              reviewing: true,
+              ...(result.sessionId === session.id && {
+                next: !this.projects.reviews.canWait(session)
+                  ? 'Sessionhub cannot resume this session automatically. Keep to the current design and check read_decision for the verdict.'
+                  : 'Keep to the current design. If blocked, call end_turn with waiting_for "external", waiting_on and this decision ID in delegated_decision_id. Autopilot resumes you after the verdict.',
+              }),
+            }),
+            ...(result.outcome?.mode && { outcome: result.outcome }),
           };
         const published = name === 'publish_project' && view.design?.publicationId;
         return new DesignReader(
@@ -789,8 +850,13 @@ export class McpTools {
     args: never,
   ): Promise<string> {
     switch (name) {
-      case 'read_status':
+      case 'read_status': {
+        const review = this.projects.reviews.of(session.id);
+        if (review)
+          return `You are the decision reviewer for ${review.decisionId}, revision ${review.revision}. Read the proposal and return a verdict with review_decision. You have no project step to report.`;
+        if (this.projects.reviews.isReviewer(session.id)) return 'This decision review has ended.';
         return this.readStatus(session);
+      }
       case 'report_status':
         return this.reportStatus(session, args);
       case 'read_project':
@@ -1005,6 +1071,7 @@ export class McpTools {
     return JSON.stringify(
       {
         project: { name: view.project.name, summary: view.project.summary },
+        ...(view.autopilot?.enabled && { decision_mode: view.autopilot.decisionMode ?? 'manual' }),
         ...(wireKeys(new DesignReader(view).overview()) as object),
         ...(view.design &&
           (this.projects.mirror?.searchLocation(projectId) ?? { directory_status: 'unavailable' })),
@@ -1080,6 +1147,7 @@ export class McpTools {
     if (session.state === 'archived') return null;
     return (
       this.projects.projectOf(session.id) ??
+      this.projects.reviews.of(session.id)?.projectId ??
       this.projects.discussions.of(session.id)?.projectId ??
       null
     );

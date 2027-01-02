@@ -62,7 +62,7 @@ export function waitingItems(
 ): ProjectAlertItem[] {
   return [
     ...decisions.flatMap((decision) => [
-      ...(decision.status === 'pending' ? [decisionItem(decision)] : []),
+      ...(decision.status === 'pending' && !decision.reviewing ? [decisionItem(decision)] : []),
       ...openAnswers(decision),
     ]),
     ...pending
@@ -74,7 +74,7 @@ export function waitingItems(
 function openAnswers({ id, comments, outcome }: ProjectDecision): ProjectAlertItem[] {
   // The id of a comment and the change id of an outcome are both seqs of the project log.
   const lastOfOwner = Math.max(
-    Number(outcome?.changeId ?? 0),
+    outcome?.sessionId ? 0 : Number(outcome?.changeId ?? 0),
     ...comments
       .filter((comment) => comment.sessionId === null)
       .map((comment) => Number(comment.id)),

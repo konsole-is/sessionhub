@@ -1,5 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { PlanChange, ProjectAlert, ReviewProposal } from '@sessionhub/protocol';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  ProjectAutopilot,
+  PlanChange,
+  ProjectAlert,
+  ReviewProposal,
+} from '@sessionhub/protocol';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
@@ -18,6 +23,7 @@ describe('project alerts', () => {
   beforeEach(() => {
     store = memoryStore();
     alerts = [];
+    let reviewers = 0;
     const sessions = {
       // Plays the agent of a discussion: its session starts and stays at work.
       create: async (
@@ -25,11 +31,12 @@ describe('project alerts', () => {
         _source: string,
         options: { beforeLaunch: (record: { id: string }) => Promise<void> },
       ) => {
-        const agent = sessionRecord({ id: 'private', hooksSeen: true });
+        const agent = sessionRecord({ id: reviewers++ ? 'another' : 'private', hooksSeen: true });
         store.insertSession(agent);
         await options.beforeLaunch(agent);
         return agent;
       },
+      archive: async () => {},
       refreshAgents: async () => {},
       agentRunning: () => true,
       tracksTurns: () => true,
@@ -62,7 +69,8 @@ describe('project alerts', () => {
   });
 
   afterEach(async () => {
-    await service.discussions.stop();
+    vi.useRealTimers();
+    await service.stop();
     store.db.close();
   });
 
@@ -78,14 +86,248 @@ describe('project alerts', () => {
     links: [],
   });
 
-  const propose = (title = 'Manual upgrades') =>
-    service.review(projectId, { kind: 'propose', proposal: proposal(title) }, 'a')!;
+  const propose = (title = 'Manual upgrades') => {
+    const decision = service.review(
+      projectId,
+      { kind: 'propose', proposal: proposal(title) },
+      'a',
+    )!;
+    service.startDecisionReviews(service.get(projectId), 1, () => true);
+    return decision;
+  };
+
+  const mode = (decisionMode: ProjectAutopilot['decisionMode'], enabled = true) =>
+    service.setAutopilot({ projectId, enabled, limit: 1, prompt: null, decisionMode });
+
+  describe('autopilot decisions', () => {
+    it('saves the mode, accepts new proposals immediately and keeps their author on replay', () => {
+      const earlier = propose();
+      mode('autonomous');
+      alerts.length = 0;
+      const decision = propose('Change default');
+      expect(decision).toMatchObject({
+        status: 'accepted',
+        outcome: { mode: 'autonomous', sessionId: 'a' },
+      });
+      expect(alerts).toEqual([]);
+      service.rebuild(projectId);
+      const view = service.get(projectId);
+      expect(view.autopilot?.decisionMode).toBe('autonomous');
+      expect(view.design?.sections[0]?.body).toBe('Manual');
+      expect(view.design?.decisions[1]).toEqual(decision);
+      expect(waiting()).toEqual([{ kind: 'decision', decisionId: earlier.id, revision: 1 }]);
+    });
+
+    it('keeps proposals manual when paused and rejects unknown modes', () => {
+      expect(() => mode('other' as never)).toThrow();
+      mode('autonomous', false);
+      expect(propose().status).toBe('pending');
+      expect(alerts).toHaveLength(1);
+    });
+
+    it('accepts dependent steps introduced in a single proposal', () => {
+      mode('autonomous');
+      const decision = service.review(
+        projectId,
+        {
+          kind: 'propose',
+          proposal: {
+            ...proposal('Add steps'),
+            plan: [
+              { kind: 'add', id: 'writer', title: 'Write', sessionId: null, after: null },
+              { kind: 'add', id: 'proof', title: 'Proofread', sessionId: null, after: 'writer' },
+            ],
+          },
+        },
+        'a',
+      )!;
+      expect(decision.status).toBe('accepted');
+      expect(service.get(projectId).steps.map((s) => s.title)).toEqual([
+        'Write',
+        'Proofread',
+        'Parser',
+      ]);
+    });
+    it('leaves a reserved step for the session that is starting', () => {
+      planChange([{ kind: 'add', title: 'Client', after: null, sessionId: null }]);
+      const free = service.get(projectId).steps[0]!.id;
+      mode('autonomous');
+      const reservation = service.reserveSteps(projectId, [free], false);
+      try {
+        const decision = service.review(
+          projectId,
+          {
+            kind: 'propose',
+            proposal: {
+              ...proposal('Take client'),
+              plan: [{ kind: 'assign', stepId: free, sessionId: 'a' }],
+            },
+          },
+          'a',
+        )!;
+        expect(decision.status).toBe('pending');
+        expect(service.get(projectId).steps[0]?.sessionId).toBeNull();
+      } finally {
+        reservation.cancel();
+      }
+    });
+
+    it('leaves edits to another session’s step for the owner', () => {
+      mode('autonomous');
+      const decision = service.review(
+        projectId,
+        {
+          kind: 'propose',
+          proposal: {
+            ...proposal('Update parser'),
+            plan: [{ kind: 'rename', stepId, title: 'Read cache' }],
+          },
+        },
+        'a',
+      )!;
+      expect(decision.status).toBe('pending');
+      expect(service.get(projectId).steps[0]?.title).toBe('Parser');
+      expect(alerts).toHaveLength(1);
+    });
+
+    it.each(['direct', 'phase'])(
+      'leaves %s links on another session’s step for the owner',
+      (scope) => {
+        mode('autonomous');
+        const links = { sectionIds: [sectionId], decisionIds: [], files: [] };
+        const reason = 'Parser must follow the API.';
+        const change = proposal('Link parser to API');
+        change.sections = [];
+        if (scope === 'direct') change.links = [{ stepId, links, reason }];
+        else change.phases = [{ id: 'parse', title: 'Parsing', stepIds: [stepId], links, reason }];
+        const decision = service.review(projectId, { kind: 'propose', proposal: change }, 'a')!;
+        expect(decision.status).toBe('pending');
+        expect(waiting()).toEqual([{ kind: 'decision', decisionId: decision.id, revision: 1 }]);
+      },
+    );
+
+    const verdict = (decisionId: string, revision = 1) => ({
+      kind: 'reject' as const,
+      decisionId,
+      revision,
+      text: 'Keep rolling upgrades.',
+    });
+
+    it('refuses a reviewer that reports the proposing conversation', () => {
+      mode('delegated');
+      store.updateSession('a', { agentSessionId: 'original' });
+      const { id } = propose();
+      store.updateSession('private', { agent: 'another-profile', agentSessionId: 'original' });
+      expect(() => service.review(projectId, verdict(id), 'private')).toThrow(/conversation/i);
+      service.discussionEnded('private');
+      expect(waiting()).toEqual([{ kind: 'decision', decisionId: id, revision: 1 }]);
+    });
+
+    it('accepts a verdict only from the reviewer of that revision, with no owner alert', () => {
+      mode('delegated');
+      const { id } = propose();
+      expect(waiting()).toEqual([]);
+      expect(alerts).toEqual([]);
+      for (const agent of ['a', 'b'])
+        expect(() => service.review(projectId, verdict(id), agent)).toThrow();
+      service.review(
+        projectId,
+        { kind: 'revise', decisionId: id, revision: 1, proposal: proposal('Revised') },
+        'a',
+      );
+      expect(() => service.review(projectId, verdict(id, 2), 'private')).toThrow();
+      service.discussionEnded('private');
+      service.startDecisionReviews(service.get(projectId), 1, () => true);
+      expect(() => service.review(projectId, verdict(id), 'another')).toThrow();
+      const rejected = service.review(projectId, verdict(id, 2), 'another')!;
+      expect(rejected).toMatchObject({
+        status: 'rejected',
+        outcome: { mode: 'delegated', sessionId: 'another' },
+        comments: [{ sessionId: 'another', text: 'Keep rolling upgrades.' }],
+      });
+      expect(() => service.review(projectId, verdict(id, 2), 'another')).toThrow();
+      expect(alerts).toEqual([]);
+      expect(service.get(projectId).design?.sections[0]?.body).toBe('Rolling');
+    });
+
+    it.each(['pause', 'mode change', 'end', 'timeout', 'restart'])(
+      'returns the review to the owner on %s',
+      (cause) => {
+        vi.useFakeTimers();
+        mode('delegated');
+        const { id } = propose();
+        expect(waiting()).toEqual([]);
+        if (cause === 'pause') mode('delegated', false);
+        if (cause === 'mode change') mode('autonomous');
+        if (cause === 'end') service.discussionEnded('private');
+        if (cause === 'timeout') vi.advanceTimersByTime(10 * 60_000);
+        if (cause === 'restart') service.start();
+        mode('delegated');
+        expect(() => service.review(projectId, verdict(id), 'private')).toThrow();
+        expect(waiting()).toEqual([{ kind: 'decision', decisionId: id, revision: 1 }]);
+        expect(alerts).toHaveLength(1);
+        expect(service.review(projectId, verdict(id))?.status).toBe('rejected');
+      },
+    );
+
+    it('returns queued reviews to the owner when their authors cannot release any slot', () => {
+      service.setAutopilot({
+        projectId,
+        enabled: true,
+        limit: 2,
+        prompt: null,
+        decisionMode: 'delegated',
+      });
+      const pending = ['a', 'b'].map((author) => {
+        store.updateSession(author, { state: 'starting', hooksSeen: false });
+        return service.review(
+          projectId,
+          { kind: 'propose', proposal: proposal('Choice ' + author) },
+          author,
+        )!.id;
+      });
+      service.startDecisionReviews(service.get(projectId), 0, () => false);
+      expect(waiting()).toEqual(
+        pending.map((decisionId) => ({ kind: 'decision', decisionId, revision: 1 })),
+      );
+    });
+
+    it('includes a missed review alert on reconnect until the owner decides', () => {
+      mode('delegated');
+      const { id } = propose();
+      service.start();
+      expect(service.waiting([], true)).toMatchObject([{ projectId, returnedReviews: alerts }]);
+      service.review(projectId, verdict(id));
+      expect(service.waiting([], true).flatMap((found) => found.returnedReviews ?? [])).toEqual([]);
+    });
+
+    it('keeps an unread discussion answer after an agent decides', async () => {
+      mode('delegated');
+      const { id } = propose();
+      const commentId = await answerQuestion(id, 'Because of compatibility.', 'another');
+      service.review(projectId, verdict(id), 'private');
+      expect(waiting()).toEqual([{ kind: 'answer', decisionId: id, commentId }]);
+    });
+
+    it('lets the owner decide while the reviewer is working', () => {
+      mode('delegated');
+      const { id } = propose();
+      expect(waiting()).toEqual([]);
+      service.review(projectId, { kind: 'accept', decisionId: id, revision: 1 });
+      expect(() => service.review(projectId, verdict(id), 'private')).toThrow();
+      expect(alerts).toEqual([]);
+    });
+  });
 
   const planChange = (changes: PlanChange[], sessionId?: string, reason = 'Out of scope') =>
     service.changePlan({ projectId, changes, reason, sessionId });
 
   /** The owner asks the agent about the decision, and the agent answers. */
-  async function answerQuestion(decisionId: string, text: string): Promise<string> {
+  async function answerQuestion(
+    decisionId: string,
+    text: string,
+    agent = 'private',
+  ): Promise<string> {
     const question = service
       .review(projectId, { kind: 'comment', decisionId, revision: 1, text: '@agent why?' })!
       .comments.at(-1)!;
@@ -94,7 +336,7 @@ describe('project alerts', () => {
       .review(
         projectId,
         { kind: 'comment', decisionId, revision: 1, text, replyTo: question.id },
-        'private',
+        agent,
       )!
       .comments.at(-1)!.id;
   }

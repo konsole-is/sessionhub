@@ -451,7 +451,8 @@ export class Daemon {
         ]),
       linkedTests: (sessionId, root) =>
         new Set(this.store.testLinksOf(sessionId, root).map((link) => link.testPath)),
-      readsOnly: (sessionId) => isReviewSession(this.store, sessionId),
+      readsOnly: (sessionId) =>
+        isReviewSession(this.store, sessionId) || this.projects.reviews.isReviewer(sessionId),
       sharedDocuments: (sessionId) => this.projects.sharedDocuments(sessionId),
     });
     this.checkoutWatch = new MainCheckoutWatch({
@@ -1152,6 +1153,7 @@ export class Daemon {
     }
     const session = this.claude.handle(event, spooled, recovering);
     if (session && !session.outside) {
+      this.projects.reviews.observeConversation(session.id, session.agentSessionId);
       if (
         event.event === 'Notification' &&
         event.payload.notification_type === 'idle_prompt' &&
@@ -1491,7 +1493,11 @@ export class Daemon {
       'projects.list': () => this.projects.list(),
       'projects.get': ({ projectId }) => this.projects.get(projectId),
       'projects.setAutopilot': (params) => this.projects.setAutopilot(params),
-      'projects.waiting': ({ projectIds }) => this.projects.waiting(projectIds),
+      'projects.waiting': ({ projectIds, recoverReviews }) =>
+        this.projects.waiting(
+          projectIds,
+          recoverReviews && this.config.reviews.notifications.enabled,
+        ),
       'projects.create': (params) => this.projects.create(params),
       'projects.rename': ({ projectId, name }) => (this.projects.rename(projectId, name), null),
       'projects.changePlan': (params) => this.projects.changePlan(params),
@@ -1604,6 +1610,8 @@ export class Daemon {
         const previous = this.sessions.geminiStatus(sessionId)?.transcriptPath;
         const status = await this.sessions.gemini.report(params, this.resetGeminiTurn);
         if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
+        if (this.projects.reviews.reconnected(sessionId, status.conversationId)) return null;
+        this.projects.reviews.observeConversation(sessionId, status.conversationId);
         if (this.turns.restoreDependencyWait(sessionId, status.conversationId))
           this.autopilot.wake();
         if (status.transcriptPath && status.transcriptPath !== previous)

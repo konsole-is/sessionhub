@@ -220,6 +220,54 @@ const claudeSubcommands = new Set([
   'upgrade',
 ]);
 
+const codexValueOptions = new Set([
+  '-C',
+  '--cd',
+  '-a',
+  '--ask-for-approval',
+  '-c',
+  '--config',
+  '-i',
+  '--image',
+  '-m',
+  '--model',
+  '-p',
+  '--profile',
+  '-s',
+  '--sandbox',
+  '--add-dir',
+  '--disable',
+  '--enable',
+  '--env',
+  '--local-provider',
+  '--remote',
+  '--remote-auth-token-env',
+]);
+
+/** Flags and positional arguments before `--`, excluding the values of known options. */
+export function* agentArguments(agent: 'claude' | 'codex', args: string[]) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--') break;
+    yield arg;
+    if (agent === 'claude') {
+      if (claudeHyphenValues.has(arg)) i++;
+      else if (claudeVariadicOptions.has(arg))
+        while (i + 1 < args.length && !args[i + 1]!.startsWith('-')) i++;
+    } else if (codexValueOptions.has(arg) && !args[i + 1]?.startsWith('-')) i++;
+  }
+}
+
+/** Whether the agent exits after the task. Pass only the arguments after the program name. */
+export function isOneShotAgent(agent: 'claude' | 'codex', args: string[]): boolean {
+  for (const arg of agentArguments(agent, args)) {
+    if (agent === 'claude') {
+      if (arg === '--print' || /^-c*p/.test(arg)) return true;
+    } else if (!arg.startsWith('-')) return arg === 'exec' || arg === 'e' || arg === 'review';
+  }
+  return false;
+}
+
 /**
  * Whether Codex starts with a prompt, including one the shell expands. Without a leading
  * `--`, a single literal word can be a subcommand.

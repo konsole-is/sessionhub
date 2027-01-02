@@ -93,6 +93,7 @@
 
 .edit input[type='number'],
 .edit textarea,
+.edit select,
 .details select {
   max-width: 100%;
   padding: 3px 6px;

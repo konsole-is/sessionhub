@@ -6,6 +6,7 @@ import { ProjectMirror } from './project-mirror.ts';
 import { answerAlert, decisionAlert, planChangeAlert, waitingItems } from './project-alerts.ts';
 import { ProjectUpdates } from './project-updates.ts';
 import { ProposalNotes } from './proposal-notes.ts';
+import { DecisionReviews } from './decision-reviews.ts';
 import { asksAgent, DiscussionAgent } from './discussion-agent.ts';
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
@@ -102,7 +103,11 @@ export class ProjectService {
   readonly updates: ProjectUpdates;
   private readonly proposals: ProposalNotes;
   readonly discussions: DiscussionAgent;
+  readonly reviews: DecisionReviews;
   constructor(options: ProjectServiceOptions) {
+    this.reviews = new DecisionReviews(options.store, options.sessions, (id, d, r) =>
+      this.returnToOwner(id, d, r),
+    );
     this.updates = new ProjectUpdates(options.store);
     this.prepareDecisionAnswer = options.prepareDecisionAnswer;
     this.proposals = new ProposalNotes(options.store);
@@ -123,6 +128,7 @@ export class ProjectService {
     this.mirror?.start();
     for (const project of this.list()) {
       for (const decision of this.store.projectDesign(project.id)?.decisions ?? []) {
+        if (decision.reviewing) this.returnToOwner(project.id, decision.id, decision.revision);
         for (const c of decision.comments) {
           if (c.agentStatus === 'pending')
             this.agentStatus(project.id, decision.id, c.id, 'failed');
@@ -132,10 +138,12 @@ export class ProjectService {
   }
 
   discussionEnded(sessionId: string, stopped = false) {
+    this.reviews.end(sessionId);
     this.discussions.end(sessionId, stopped);
   }
 
   async stop() {
+    await this.reviews.stop();
     await this.discussions.stop();
     await this.mirror?.stop();
   }
@@ -197,6 +205,24 @@ export class ProjectService {
     if (status === 'pending' && decision && question) this.discussions.ask(id, decision, question);
   }
 
+  private returnToOwner(id: string, decisionId: string, revision: number) {
+    const state = this.loadState(id);
+    const decision = state.design?.decisions.find((d) => d.id === decisionId);
+    if (!decision?.reviewing || decision.revision !== revision) return;
+    this.reviews.cancel(id, decisionId);
+    const pending = { ...decision, reviewing: false };
+    this.store.transaction(() =>
+      this.append(
+        state,
+        id,
+        { kind: 'design.changed', patch: { decisions: [pending] }, changes: [] },
+        null,
+      ),
+    );
+    this.notify('projects');
+    this.alert(decisionAlert(state.project, pending));
+  }
+
   review(
     id: string,
     input: ParamsOf<'projects.review'>['command'] | DesignCommand,
@@ -216,11 +242,29 @@ export class ProjectService {
     let afterCommit: (() => void) | undefined;
     const result = this.store.transaction(() => {
       const view = this.owner(id);
+      const assignment = sessionId === null ? undefined : this.reviews.of(sessionId);
       const discussion = sessionId === null ? undefined : this.discussions.of(sessionId);
       if (sessionId !== null) {
-        if (this.store.getSession(sessionId)?.state === 'archived')
-          throw new RpcError('Session was archived', 'invalid');
-        if (discussion) {
+        const session = this.store.getSession(sessionId);
+        if (session?.state === 'archived') throw new RpcError('Session was archived', 'invalid');
+        if (assignment) {
+          if (
+            assignment.projectId !== id ||
+            (command.kind !== 'accept' && command.kind !== 'reject') ||
+            command.decisionId !== assignment.decisionId ||
+            command.revision !== assignment.revision
+          )
+            throw new RpcError('Review only the assigned decision revision.', 'invalid');
+          const proposer = view.design?.decisions.find(
+            (d) => d.id === assignment.decisionId,
+          )?.sessionId;
+          if (
+            session?.agentSessionId &&
+            proposer &&
+            this.store.getSession(proposer)?.agentSessionId === session.agentSessionId
+          )
+            throw new RpcError('A decision reviewer must use a separate conversation.', 'invalid');
+        } else if (discussion) {
           if (
             discussion.projectId !== id ||
             command.kind !== 'comment' ||
@@ -249,6 +293,7 @@ export class ProjectService {
       } = applyDesignCommand(view, design, command, {
         memberId: this.identity.memberId,
         sessionId,
+        assignedReviewer: !!assignment,
         at: this.now(),
         changeId: String(seq),
       });
@@ -279,17 +324,19 @@ export class ProjectService {
       this.append(this.loadState(id), id, { kind: 'design.changed', patch, changes }, sessionId);
       this.updates.add(id, alerts);
       if (concerned) this.proposals.proposed(id, decisions[0]!.id, concerned);
-      if (command.kind === 'accept') {
-        this.proposals.accepted(id, command.decisionId);
-        if (decisions[0]) afterCommit = this.prepareDecisionAnswer?.(id, decisions[0]);
-        if (afterCommit && decisions[0]?.sessionId)
-          this.updates.markAnswer(decisions[0].sessionId, id, String(seq));
+      const decision = decisions[0];
+      if (decision && decision.status !== 'pending')
+        this.proposals.settled(id, decision.id, decision.status, Object.keys(alerts));
+      if (decision?.status === 'accepted') {
+        afterCommit = this.prepareDecisionAnswer?.(id, decision);
+        if (afterCommit && decision.sessionId)
+          this.updates.markAnswer(decision.sessionId, id, String(seq));
       }
-      if (command.kind === 'reject') this.proposals.rejected(id, command.decisionId);
-      return decisions[0];
+      return decision;
     });
     afterCommit?.();
     this.notify('projects');
+    if (result && command.kind !== 'comment') this.reviews.cancel(id, result.id);
     if (result && sessionId !== null) this.alertDecision(id, result, command);
     if (result && askAgent) this.discussions.ask(id, result, result.comments.at(-1)!);
     if (result && command.kind === 'comment' && command.replyTo && sessionId)
@@ -300,7 +347,11 @@ export class ProjectService {
   /** Alerts the owner about what the command of an agent left on the decision, if anything. */
   private alertDecision(id: string, decision: ProjectDecision, command: DesignCommand): void {
     const project = this.store.project(id)!;
-    if (command.kind === 'propose' || command.kind === 'correct' || command.kind === 'revise')
+    if (
+      decision.status === 'pending' &&
+      !decision.reviewing &&
+      (command.kind === 'propose' || command.kind === 'correct' || command.kind === 'revise')
+    )
       this.alert(decisionAlert(project, decision));
     else if (command.kind === 'comment' && command.replyTo)
       this.alert(answerAlert(project, decision, decision.comments.at(-1)!));
@@ -343,8 +394,11 @@ export class ProjectService {
     enabled,
     limit,
     prompt,
+    decisionMode,
   }: ParamsOf<'projects.setAutopilot'>): ProjectView {
-    allowed(this.request(projectId, { kind: 'setAutopilot', enabled, limit, prompt }, APP));
+    allowed(
+      this.request(projectId, { kind: 'setAutopilot', enabled, limit, prompt, decisionMode }, APP),
+    );
     return this.get(projectId);
   }
 
@@ -393,6 +447,36 @@ export class ProjectService {
       else this.reservations.delete(projectId);
       this.notify('projects');
     };
+  }
+
+  startDecisionReviews(view: ProjectView, slots: number, canStart: () => boolean): number {
+    if (!view.autopilot?.enabled || view.autopilot.decisionMode !== 'delegated') return slots;
+    const id = view.project.id;
+    const queued = (view.design?.decisions ?? []).filter(
+      (d) => d.reviewing && !this.reviews.has(id, d.id, d.revision),
+    );
+    if (slots <= 0 && queued.length >= view.autopilot.limit) {
+      const blocked = new Set<string>();
+      for (const { sessionId } of queued) {
+        if (!sessionId || !view.sessionIds.includes(sessionId)) continue;
+        const author = this.store.getSession(sessionId);
+        if (
+          author &&
+          !this.reviews.canWait(author) &&
+          (author.state === 'working' || author.state === 'starting')
+        )
+          blocked.add(sessionId);
+      }
+      if (blocked.size >= view.autopilot.limit) {
+        for (const decision of queued) this.returnToOwner(id, decision.id, decision.revision);
+      }
+    }
+    for (const decision of queued) {
+      if (slots <= 0) break;
+      this.reviews.start(id, decision, this.reserveStart(id), canStart);
+      slots--;
+    }
+    return slots;
   }
 
   startingSessions(projectId: string): number {
@@ -474,14 +558,28 @@ export class ProjectService {
     };
   }
 
-  /** What waits for the owner in each project. Nothing waits in a project that does not exist. */
-  waiting(projectIds: string[]): ResultOf<'projects.waiting'> {
-    return projectIds.map((projectId) => ({
+  /** Missing projects return no items. Recovery also includes projects with returned reviews. */
+  waiting(projectIds: string[], recoverReviews = false): ResultOf<'projects.waiting'> {
+    const ids = [...projectIds];
+    const returned = new Map<string, ProjectAlert[]>();
+    if (recoverReviews) {
+      for (const project of this.list()) {
+        const alerts = (this.store.projectDesign(project.id)?.decisions ?? [])
+          .filter((d) => d.status === 'pending' && d.reviewing === false)
+          .map((d) => decisionAlert(project, d));
+        if (alerts.length) {
+          if (!ids.includes(project.id)) ids.push(project.id);
+          returned.set(project.id, alerts);
+        }
+      }
+    }
+    return ids.map((projectId) => ({
       projectId,
       waiting: waitingItems(
         this.store.projectDesign(projectId)?.decisions ?? [],
         this.store.pendingChanges(projectId),
       ),
+      ...(returned.has(projectId) && { returnedReviews: returned.get(projectId) }),
     }));
   }
 
@@ -580,7 +678,10 @@ export class ProjectService {
    * `in_other_project`. Fails with `not_found` for an unknown project.
    */
   request(projectId: string, request: ProjectRequest, actor: Omit<Actor, 'memberId'>): Decision {
-    if (request.kind === 'joinSession' && this.discussions.of(request.sessionId))
+    if (
+      request.kind === 'joinSession' &&
+      (this.discussions.of(request.sessionId) || this.reviews.isReviewer(request.sessionId))
+    )
       throw new RpcError('A discussion session cannot own project work.', 'invalid');
     const decision = this.store.transaction(() => {
       const state = this.loadState(projectId);
@@ -593,6 +694,13 @@ export class ProjectService {
       return decision;
     });
     if (decision.kind === 'allow') {
+      if (
+        request.kind === 'setAutopilot' &&
+        (!request.enabled || request.decisionMode !== 'delegated')
+      ) {
+        for (const decision of this.store.projectDesign(projectId)?.decisions ?? [])
+          if (decision.reviewing) this.returnToOwner(projectId, decision.id, decision.revision);
+      }
       if (request.kind === 'changePlan') this.markChanged(projectId, actor.sessionId);
       // A session outside the project cannot read it, and must not carry the mark to another.
       if (request.kind === 'leaveSession') {
@@ -634,6 +742,7 @@ export class ProjectService {
       this.mirror?.markRemoved(projectId);
       this.store.deleteProject(projectId);
     });
+    this.reviews.cancel(projectId);
     this.discussions.forget(projectId);
     for (const id of sessionIds) {
       this.changed.delete(id);
@@ -1020,8 +1129,11 @@ function eventBody(request: ProjectRequest): ProjectEventBody {
         failure: { stepIds: request.stepIds, message: request.message },
       };
     case 'setAutopilot': {
-      const { enabled, limit, prompt } = request;
-      return { kind: 'autopilot.changed', settings: { enabled, limit, prompt } };
+      const { enabled, limit, prompt, decisionMode } = request;
+      return {
+        kind: 'autopilot.changed',
+        settings: { enabled, limit, prompt, ...(decisionMode && { decisionMode }) },
+      };
     }
     case 'changePlan':
       return {

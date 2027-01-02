@@ -25,6 +25,7 @@ import type {
   SessionState,
 } from '@sessionhub/protocol';
 import {
+  agentArguments,
   agentInstructionsText,
   agentPrompt,
   addAgentArguments,
@@ -35,6 +36,7 @@ import {
   isAgyCheck,
   isAgyCommand,
   isAgyExecutableName,
+  isOneShotAgent,
   modelTemplate,
   profileCommands,
   RpcError,
@@ -330,6 +332,40 @@ function programName(path: string): string {
 
 const shellProgram = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
 
+function profileAgent(program: string, args: string[]) {
+  if (program === 'claude' || program === 'codex') return { agent: program, args } as const;
+  for (const [index, arg] of args.entries()) {
+    const match = /(?:^|\/)(claude(?:-code)?|codex)(?:@[^/]*)?$/.exec(arg);
+    if (match)
+      return {
+        agent: match[1] === 'codex' ? 'codex' : 'claude',
+        args: args.slice(index + 1),
+      } as const;
+  }
+}
+
+function mayReuseConversation(command: string) {
+  const commands = profileCommands(command);
+  if (!commands?.length) return true;
+  return commands.some(({ program, args }) => {
+    if (args.some((arg) => /\$\{?[@*0-9]/.test(arg))) return true;
+    const launch = profileAgent(program, args);
+    const options = launch ? agentArguments(launch.agent, launch.args) : args;
+    for (const arg of options) {
+      if (
+        arg === 'resume' ||
+        arg === 'fork' ||
+        /^(?:--continue|--resume|--fork-session|--session-id|--from-pr|--conversation)(?:=|$)/.test(
+          arg,
+        ) ||
+        (launch?.agent === 'claude' && /^-p*[cr]/.test(arg))
+      )
+        return true;
+    }
+    return false;
+  });
+}
+
 function otherProfileCommand(
   command: string,
   names: (string | null | undefined)[],
@@ -603,6 +639,7 @@ export interface InternalCreateOptions {
    * is archived and the start rejects with its error.
    */
   beforeLaunch?: (session: SessionRecord) => Promise<void>;
+  decisionReview?: { current: () => boolean; onFailure: () => void };
   /** The project steps that the session takes when it joins `projectId`. */
   steps?: StepReservation;
   /** Check again just before placement and launch. Only the daemon can authorize an automatic start. */
@@ -996,6 +1033,7 @@ export class SessionService {
   }
 
   private startNotice(session: Session, start: UnreportedStart): string | undefined {
+    if (this.projects?.reviews.isReviewer(session.id)) return;
     if (this.awaitingShellPrompt(session, start) && session.attention === null)
       return SHELL_PROMPT_NOTICE;
     if (!start.restoredPrompt) return awaitsReport(session) ? START_NOTICE : undefined;
@@ -1171,7 +1209,7 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
-    if (internal.autopilot) {
+    if (internal.autopilot || internal.decisionReview) {
       const task = agentPrompt(agentConfig.command, this.shellName());
       if (task !== undefined)
         throw new RpcError(
@@ -1198,6 +1236,18 @@ export class SessionService {
       usesCodex,
       params.projectId !== undefined,
     );
+    const modelArguments = model !== null && template !== undefined ? modelArgs(template) : '';
+    const promptArguments = prompt ? promptArgs(agentConfig.prompt) : '';
+    if (
+      internal.decisionReview &&
+      mayReuseConversation(
+        addAgentArguments(agentConfig.command, modelArguments + promptArguments, this.shellName()),
+      )
+    )
+      throw new RpcError(
+        'Decision reviews need a fresh conversation. Use a direct agent command without resume, continue or fork options.',
+        'invalid',
+      );
     if (this.stopping) throw new RpcError('sessionhub is stopping', 'unavailable');
     const parentId = params.parentId ?? null;
     const { siblingOf } = internal;
@@ -1437,7 +1487,8 @@ export class SessionService {
       const sibling = this.startingSiblings.get(record.id);
       const projectId = params.projectId ?? null;
       const mayStart = () => {
-        if (!this.mayLaunch(record.id)) return false;
+        if (!this.mayLaunch(record.id) || internal.decisionReview?.current() === false)
+          return false;
         if (internal.autopilot && !internal.autopilot.current(record.id)) return false;
         if (!sibling) return unchanged();
         return (
@@ -1448,9 +1499,9 @@ export class SessionService {
       };
       const cancelled = async () => {
         if (
-          internal.autopilot &&
           this.mayLaunch(record.id) &&
-          !internal.autopilot.current(record.id)
+          (internal.decisionReview?.current() === false ||
+            internal.autopilot?.current(record.id) === false)
         ) {
           await this.archiveNow(record.id, 'failedStart');
           throw new RpcError('Autopilot cancelled this start.', 'cancelled');
@@ -1479,8 +1530,8 @@ export class SessionService {
       const command = this.launchCommand(
         record.id,
         agentConfig.command,
-        model !== null && template !== undefined ? modelArgs(template) : '',
-        prompt ? promptArgs(agentConfig.prompt) : '',
+        modelArguments,
+        promptArguments,
       );
       const { autopilot, steps } = internal;
       const launched = await this.startAgentTerminal(
@@ -1497,7 +1548,7 @@ export class SessionService {
               steps.cancel();
               autopilot.onFailure(message);
             }
-          : autopilot?.onFailure,
+          : (autopilot?.onFailure ?? internal.decisionReview?.onFailure),
       ).catch(async (error: unknown) => {
         // The owner sees the failure where they started the session. The start of an agent has
         // no such place, so its ended session stays in the list.
@@ -1940,6 +1991,7 @@ export class SessionService {
         ? { state: 'idle', attention: null }
         : {}),
     });
+    if (!this.stopping) this.projects?.reviews.detached(session);
     this.store.addActivity(id, 'Detached from Antigravity. Reconnect to check the conversation.');
     this.notifier.changed('sessions');
   }
@@ -3349,6 +3401,19 @@ export class SessionService {
     return this.geminiMessageTarget(sessionId);
   }
 
+  supportsFollowUp(session: SessionRecord): boolean {
+    if (session.agent === 'gemini' && this.gemini.ownsSession(session.id))
+      return !!this.geminiDeliveryStatus(session.id);
+    const command = this.launchOf(session.id)?.command ?? this.agentConfig(session.agent)?.command;
+    if (!command) return true;
+    const commands = profileCommands(command);
+    if (!commands?.length) return false;
+    return !commands.some(({ program, args }) => {
+      const launch = profileAgent(program, args);
+      return launch && isOneShotAgent(launch.agent, launch.args);
+    });
+  }
+
   supportsGeminiAnswers(sessionId: string): boolean {
     return !!this.geminiMessageTarget(sessionId);
   }
@@ -4744,6 +4809,27 @@ export class SessionService {
     const interrupted = new Map<string, Interrupted>();
     for (const stored of this.store.listSessions()) {
       const session = stored.agent === 'gemini' ? this.gemini.recoverQuestion(stored) : stored;
+      const reviewProject = this.projects?.reviews.projectOf(session.id);
+      if (reviewProject && this.projects) {
+        if (session.state !== 'archived' && this.geminiConversation(session) === 'active') {
+          this.clearInitialPrompt(session.id);
+          this.store.updateSession(session.id, {
+            needsReopen: true,
+            state: 'idle',
+            attention: null,
+          });
+          if (session.agentSessionId)
+            this.projects.reviews.retireOnReconnect(
+              session.id,
+              session.agentSessionId,
+              this.projects.reserveStart(reviewProject),
+            );
+          continue;
+        }
+        if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
+        if (session.state !== 'archived') this.projects.reviews.retire(session.id);
+        continue;
+      }
       if (this.store.value(pendingLaunchKey(session.id)) === '1') {
         this.endPendingLaunch(session.id);
         continue;

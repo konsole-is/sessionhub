@@ -211,18 +211,10 @@ export function editedStepIds(proposal: ReviewProposal): Set<string> {
   return touched;
 }
 
-export function reviewLinks(
-  plan: ProjectDesign,
-  steps: ProjectStep[],
-  proposal: ReviewProposal,
-  decisionId?: string,
-): StepLinks[] {
-  const links = new Map(plan.links.map((link) => [link.stepId, link]));
-  for (const link of proposal.links) links.set(link.stepId, link);
-  if (!decisionId) return [...links.values()];
+export function affectedStepIds(phases: ProjectDesign['phases'], proposal: ReviewProposal) {
   const affected = editedStepIds(proposal);
   for (const phase of proposal.phases ?? []) {
-    const previous = plan.phases.find((p) => p.id === phase.id);
+    const previous = phases.find((p) => p.id === phase.id);
     for (const id of phase.stepIds) {
       if (
         !previous?.stepIds.includes(id) ||
@@ -233,6 +225,19 @@ export function reviewLinks(
         affected.add(id);
     }
   }
+  return affected;
+}
+
+export function reviewLinks(
+  plan: ProjectDesign,
+  steps: ProjectStep[],
+  proposal: ReviewProposal,
+  decisionId?: string,
+): StepLinks[] {
+  const links = new Map(plan.links.map((link) => [link.stepId, link]));
+  for (const link of proposal.links) links.set(link.stepId, link);
+  if (!decisionId) return [...links.values()];
+  const affected = affectedStepIds(plan.phases, proposal);
   for (const stepId of affected) {
     if (!steps.some((step) => step.id === stepId)) continue;
     const link = links.get(stepId) ?? { stepId, reason: proposal.reason, links: emptyLinks() };

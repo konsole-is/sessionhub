@@ -99,6 +99,7 @@ export interface TurnEnd {
   waitingOn: string | null;
   /** The held step whose prerequisites alone delay this turn. */
   dependencyStepId?: string;
+  delegatedDecision?: { projectId: string; id: string; revision: number };
   dependencyWait?: { conversationId: string; waitingSince: number };
   resumeSubmitted?: true;
   /** The short answers that the owner can pick with a button, or null for none. */
@@ -252,7 +253,7 @@ export class TurnReports {
   /** Only a Stop that ends the turn can establish a wait across restarts. */
   saveDependencyWait(sessionId: string): void {
     const end = this.ends.get(sessionId);
-    if (!end?.dependencyStepId || end.dependencyWait) return;
+    if ((!end?.dependencyStepId && !end?.delegatedDecision) || end.dependencyWait) return;
     const session = this.options.store?.getSession(sessionId);
     if (session?.state !== 'waiting' || !session.agentSessionId || session.waitingSince == null)
       return;
@@ -294,7 +295,8 @@ export class TurnReports {
   }
 
   waitsForDependencies(sessionId: string): boolean {
-    return !!this.dependencyWait(sessionId)?.dependencyStepId;
+    const end = this.dependencyWait(sessionId);
+    return !!(end?.dependencyStepId || end?.delegatedDecision);
   }
 
   hasSubmittedResume(sessionId: string): boolean {
@@ -448,6 +450,7 @@ export class TurnReports {
         waiting_on?: unknown;
         decision_id?: unknown;
         dependency_step_id?: unknown;
+        delegated_decision_id?: unknown;
         options?: unknown;
       };
       const waitingFor =
@@ -478,6 +481,15 @@ export class TurnReports {
             ? said.options.map((option) => String(option).trim())
             : null,
       };
+      if (waitingFor === 'external' && typeof said.delegated_decision_id === 'string') {
+        const { store } = this.options;
+        const projectId = store?.projectOfSession(sessionId);
+        const id = said.delegated_decision_id.trim();
+        const decision =
+          projectId && store?.projectDesign(projectId)?.decisions.find((d) => d.id === id);
+        if (projectId && decision)
+          end.delegatedDecision = { projectId, id, revision: decision.revision };
+      }
       if (end.decisionConversationId || end.decisionTerminalId)
         this.options.store?.setValue(decisionWaitKey(sessionId), JSON.stringify(end));
       this.ends.set(sessionId, end);

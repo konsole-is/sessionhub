@@ -22,9 +22,10 @@ const settle = async () => {
 function setup() {
   const store = memoryStore();
   const notifier = quietNotifier();
+  const profile = { command: fakeAgentCommand, resume: null };
   const config = () => ({
     ...defaultConfig(),
-    agents: { fake: { command: fakeAgentCommand, resume: null } },
+    agents: { fake: profile },
     defaultAgent: 'fake',
   });
   const host = new TerminalHost();
@@ -88,6 +89,7 @@ function setup() {
     retryNotes,
   });
   return {
+    profile,
     autopilot,
     retryNotes,
     host,
@@ -119,7 +121,10 @@ describe('project autopilot', () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
+    context.sessions.beginStop();
     await context.autopilot.stop();
+    await context.projects.stop();
     context.store.db.close();
   });
 
@@ -135,6 +140,311 @@ describe('project autopilot', () => {
     repo('/a');
     await settle();
     expect(starts).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { command: 'codex -- "Check the parser."' },
+    { command: 'codex resume --last' },
+    { command: 'codex fork 123' },
+    { command: 'codex -p fork resume --last' },
+    { command: 'codex exec --json resume --last' },
+    { command: 'claude --name resume --continue' },
+    { command: 'claude -cp' },
+    { command: `bash -lc 'exec codex "$@"' -- fork --last` },
+    { command: 'eval "$(mise activate bash)" && codex fork --last' },
+    { command: 'claude --continue' },
+    { command: 'npx -y @anthropic-ai/claude-code --continue --fork-session' },
+    { command: 'npx -y @openai/codex fork --last' },
+    { command: 'npx -y @anthropic-ai/claude-code@latest -r previous' },
+    { command: 'claude -r previous' },
+    { command: 'agy --server --conversation previous' },
+    { command: 'claude', prompt: '--continue --fork-session -- {prompt}' },
+    { command: 'codex', defaultModel: 'test', model: 'resume --last --model {model}' },
+  ])('requires a fresh task and conversation for a reviewer using %o', async (settings) => {
+    const { profile, sessions } = context;
+    Object.assign(profile, settings);
+    await expect(
+      sessions.create(
+        { cwd: '/missing-review-checkout', prompt: 'Review decision 001.' },
+        'owner',
+        { decisionReview: { current: () => true, onFailure: () => {} } },
+      ),
+    ).rejects.toThrow(/remove the task|fresh conversation/i);
+  });
+
+  it.each([
+    'claude --name resume',
+    'codex -p fork',
+    'codex --profile resume --search',
+    'npx -y @anthropic-ai/claude-code --name fork',
+    'npx -y @openai/codex -p resume',
+  ])(
+    'starts a fresh reviewer when an option value looks like a subcommand in %s',
+    async (command) => {
+      const { host, sessions, profile } = context;
+      profile.command = command;
+      vi.spyOn(host, 'spawn').mockImplementation(() => {});
+      vi.spyOn(host, 'waitForOutput').mockResolvedValue(undefined);
+      vi.spyOn(host, 'isAlive').mockReturnValue(true);
+      const write = vi.spyOn(host, 'write');
+      await sessions.create({ cwd: tmpdir(), prompt: 'Review decision 001.' }, 'owner', {
+        decisionReview: { current: () => true, onFailure: () => {} },
+      });
+      expect(write).toHaveBeenCalledWith(expect.any(String), expect.stringContaining(command));
+    },
+  );
+
+  it.each([
+    'claude -- "--print"',
+    'claude "Explain -p"',
+    'claude --append-system-prompt "-p"',
+    'codex -p daily',
+    'codex -p review',
+    'codex -- exec',
+    'codex resume --last review',
+  ])('offers a delegated wait for an interactive launch using %s', (command) => {
+    const { projects, sessions } = context;
+    vi.spyOn(sessions, 'launchOf').mockReturnValue({ command, hasMessageRule: true });
+    expect(projects.reviews.canWait(sessionRecord({ hooksSeen: true }))).toBe(true);
+  });
+
+  it.each([
+    'owner verdict',
+    'timeout',
+    'manual start',
+    'failed launch',
+    'missing hooks',
+    'one-shot Claude',
+    'archive retry',
+    'end turn before archive',
+  ])('respects a single session slot during decision review after %s', async (cause) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { projects, projectId, store, autopilot, sessions, profile } = context;
+    if (cause === 'one-shot Claude') profile.command = 'claude -p';
+    store.insertSession(
+      sessionRecord({
+        id: 'writer',
+        agent: 'fake',
+        state: 'working',
+        hooksSeen: cause !== 'missing hooks',
+      }),
+    );
+    projects.addSession(projectId, 'writer');
+    projects.review(projectId, {
+      kind: 'publish',
+      requestId: 'begin',
+      summary: 'API',
+      sections: [{ id: 'api', title: 'API', notes: '', body: 'v1', global: true }],
+      links: [],
+      steps: [],
+      phases: [],
+    });
+    const sectionId = projects.get(projectId).design!.sections[0]!.id;
+    const create = vi
+      .spyOn(sessions, 'create')
+      .mockImplementation(async (_params, _by, options) => {
+        const agent = sessionRecord({ id: 'reviewer', state: 'working', hooksSeen: true });
+        store.insertSession(agent);
+        await options!.beforeLaunch!(agent);
+        return agent;
+      });
+    autopilot.start();
+    projects.setAutopilot({
+      projectId,
+      enabled: true,
+      limit: 1,
+      prompt: null,
+      decisionMode: 'delegated',
+    });
+    const { id } = projects.review(
+      projectId,
+      {
+        kind: 'propose',
+        proposal: {
+          title: 'Upgrade',
+          reason: 'Add fields',
+          alternatives: 'v1',
+          consequences: 'Update callers',
+          plan: [],
+          links: [],
+          sections: [
+            { sectionId, baseRevision: 1, title: 'API', notes: '', body: 'v2', global: true },
+          ],
+        },
+      },
+      'writer',
+    )!;
+    await settle();
+    expect(create).not.toHaveBeenCalled();
+    if (cause === 'missing hooks' || cause === 'one-shot Claude') {
+      expect(projects.waiting([projectId])[0]?.waiting).toEqual([
+        { kind: 'decision', decisionId: id, revision: 1 },
+      ]);
+      return;
+    }
+    store.updateSession('writer', { state: 'idle' });
+    autopilot.wake();
+    await settle();
+    expect(create).toHaveBeenCalledOnce();
+    const archive = vi.spyOn(sessions, 'archive').mockResolvedValue(undefined);
+    const launch = create.mock.calls[0]![2]!;
+    expect(launch.decisionReview?.current()).toBe(true);
+    if (cause === 'failed launch') {
+      launch.decisionReview?.onFailure();
+      expect(projects.startingSessions(projectId)).toBe(0);
+      expect(projects.waiting([projectId])[0]?.waiting).toEqual([
+        { kind: 'decision', decisionId: id, revision: 1 },
+      ]);
+      return;
+    }
+    if (cause === 'archive retry' || cause === 'end turn before archive') {
+      archive.mockRejectedValueOnce(new Error('Cannot confirm stop'));
+      if (cause === 'end turn before archive') {
+        projects.reviews.end('reviewer');
+        await settle();
+      } else await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(projects.startingSessions(projectId)).toBe(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(archive).toHaveBeenCalledTimes(2);
+      expect(projects.startingSessions(projectId)).toBe(0);
+      return;
+    }
+    if (cause === 'manual start') {
+      store.updateSession('writer', { state: 'working' });
+      expect(launch.decisionReview?.current()).toBe(false);
+      expect(projects.get(projectId).design?.decisions[0]?.reviewing).toBe(true);
+      expect(projects.startingSessions(projectId)).toBe(0);
+      return;
+    }
+    if (cause === 'timeout') vi.advanceTimersByTime(10 * 60_000);
+    else projects.review(projectId, { kind: 'reject', decisionId: id, revision: 1 });
+    expect(launch.decisionReview?.current()).toBe(false);
+    expect(projects.reviews.of('reviewer')).toBeUndefined();
+    expect(autopilot.canWake(store.getSession('writer')!)).toBe(false);
+    projects.discussionEnded('reviewer');
+    await settle();
+    expect(autopilot.canWake(store.getSession('writer')!)).toBe(true);
+  });
+
+  it('keeps a delegated wait tied to the original project when two decisions share a number', async () => {
+    const { store, projects, projectId, turns, autopilot, sessions } = context;
+    store.insertSession(
+      sessionRecord({ id: 'writer', state: 'waiting', hooksSeen: true, attention: 'Review' }),
+    );
+    const submit = (id: string, decisionMode: 'delegated' | 'autonomous') => {
+      projects.addSession(id, 'writer');
+      projects.review(id, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'API',
+        sections: [{ id: 'api', title: 'API', body: 'v1', global: true, notes: '' }],
+        links: [],
+        steps: [],
+        phases: [],
+      });
+      projects.setAutopilot({ projectId: id, enabled: true, limit: 1, decisionMode, prompt: null });
+      const sectionId = projects.get(id).design!.sections[0]!.id;
+      return projects.review(
+        id,
+        {
+          kind: 'propose',
+          proposal: {
+            title: 'Upgrade',
+            reason: 'Add fields',
+            alternatives: 'v1',
+            consequences: 'Update callers',
+            plan: [],
+            links: [],
+            sections: [
+              { sectionId, baseRevision: 1, title: 'API', notes: '', body: 'v2', global: true },
+            ],
+          },
+        },
+        'writer',
+      )!.id;
+    };
+    const number = submit(projectId, 'delegated');
+    turns.noteCall('writer', 'end_turn', {
+      waiting_for: 'external',
+      waiting_on: 'Review',
+      delegated_decision_id: number,
+    });
+    await projects.removeSession('writer');
+    projects.setAutopilot({ projectId, enabled: false, limit: 1, prompt: null });
+    expect(submit(projects.create({ name: 'Other' }).id, 'autonomous')).toBe(number);
+    vi.spyOn(sessions, 'refreshAgents').mockResolvedValue(undefined);
+    vi.spyOn(sessions, 'agentRunning').mockReturnValue(true);
+    vi.spyOn(sessions, 'takesMessage').mockReturnValue(true);
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(true);
+    autopilot.start();
+    await settle();
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it('archives an interrupted reviewer instead of reopening it on restart', async () => {
+    const { store, sessions } = context;
+    store.insertSession(sessionRecord({ id: 'reviewer', state: 'working', needsReopen: true }));
+    store.setValue('decision-reviewer:reviewer', context.projectId);
+    const archive = vi.spyOn(sessions, 'archive').mockResolvedValue(undefined);
+    expect(sessions.recoverAfterStart().has('reviewer')).toBe(false);
+    expect(store.getSession('reviewer')?.needsReopen).toBe(false);
+    expect(archive).toHaveBeenCalledWith('reviewer', 'archive');
+  });
+
+  it.each(['retry', 'stop', 'switch'])(
+    'handles a failed Gemini reviewer reconnect followed by a %s',
+    async (action) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { store, sessions, projects, projectId } = context;
+      const reviewer = sessionRecord({
+        id: 'reviewer',
+        agent: 'gemini',
+        agentSessionId: 'original',
+        state: 'idle',
+        needsReopen: true,
+      });
+      store.insertSession(reviewer);
+      store.setValue('decision-reviewer:reviewer', projectId);
+      store.setValue('gemini-conversation:reviewer', 'active');
+      sessions.recoverAfterStart();
+      const reopen = vi
+        .spyOn(sessions, 'reopen')
+        .mockRejectedValueOnce(new Error('Client unavailable'))
+        .mockResolvedValue(reviewer);
+      projects.reviews.detached(reviewer);
+      projects.reviews.detached(reviewer);
+      await vi.advanceTimersToNextTimerAsync();
+      expect(reopen).toHaveBeenCalledTimes(1);
+      expect(projects.startingSessions(projectId)).toBe(1);
+      if (action === 'stop') {
+        store.updateSession(reviewer.id, { state: 'ended' });
+        projects.reviews.end(reviewer.id);
+      }
+      if (action === 'switch') store.updateSession(reviewer.id, { agentSessionId: 'other' });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(reopen).toHaveBeenCalledTimes(action === 'retry' ? 2 : 1);
+      expect(projects.startingSessions(projectId)).toBe(action === 'stop' ? 0 : 1);
+    },
+  );
+
+  it('does not reserve a slot again after a Gemini reviewer failed before check-in', () => {
+    const { store, sessions, projects, projectId } = context;
+    store.insertSession(
+      sessionRecord({
+        id: 'reviewer',
+        agent: 'gemini',
+        agentSessionId: null,
+        state: 'idle',
+        needsReopen: true,
+        hooksSeen: false,
+      }),
+    );
+    store.setValue('decision-reviewer:reviewer', projectId);
+    store.setValue('gemini-conversation:reviewer', 'active');
+    expect(sessions.recoverAfterStart().has('reviewer')).toBe(false);
+    expect(projects.startingSessions(projectId)).toBe(0);
+    expect(projects.reviews.of('reviewer')).toBeUndefined();
+    expect(store.getSession('reviewer')?.needsReopen).toBe(true);
   });
 
   it('counts a reservation for several steps once against the project limit', async () => {

@@ -490,7 +490,11 @@ describe('Overview', () => {
         projectView({
           design: {
             ...emptyProjectDesign(),
-            decisions: [projectDecision({ id: '001', status: 'accepted' }), waits],
+            decisions: [
+              projectDecision({ id: '001', status: 'accepted' }),
+              waits,
+              projectDecision({ id: '003', status: 'pending', reviewing: true }),
+            ],
           },
         }),
       'overview.get': () =>
@@ -515,6 +519,12 @@ describe('Overview', () => {
                     answer: 'updated',
                     note: 'No limit',
                     decisionId: '001',
+                  },
+                  {
+                    item: 'Section "Storage"',
+                    answer: 'updated',
+                    note: 'On disk',
+                    decisionId: '003',
                   },
                   { item: 'Step "Guide"', answer: 'unchanged', note: 'Same command' },
                 ],

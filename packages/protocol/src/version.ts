@@ -13,6 +13,7 @@ export const FEATURES = [
   'review-approval',
   'start-steps',
   'project-autopilot',
+  'autopilot-decisions',
   'parakeet-ultra',
   'autoreview',
   'clear-ended-reviews',

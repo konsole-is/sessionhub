@@ -97,7 +97,15 @@ export interface ProjectDecision extends DecisionRevision {
   id: string;
   kind: 'decision' | 'correction';
   status: 'pending' | 'accepted' | 'rejected';
-  outcome?: { memberId: string; at: number; changeId: string };
+  /** False when an unfinished agent review has returned to the owner. */
+  reviewing?: boolean;
+  outcome?: {
+    memberId: string;
+    at: number;
+    changeId: string;
+    mode?: 'delegated' | 'autonomous';
+    sessionId?: string;
+  };
   memberId: string;
   sessionId: string | null;
   history: DecisionRevision[];

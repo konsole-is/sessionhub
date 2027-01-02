@@ -300,6 +300,7 @@ export function ProjectView({
   const decision = decisions.find((d) => d.id === review?.id);
   if (tab === 'Decisions' && !opening && !decision && decisions.length) {
     const first =
+      decisions.findLast((d) => d.status === 'pending' && !d.reviewing) ??
       decisions.findLast((d) => d.status === 'pending') ??
       decisions.findLast((d) => d.status === 'accepted') ??
       decisions.at(-1)!;
@@ -358,7 +359,7 @@ export function ProjectView({
       showTab('Overview');
     },
   };
-  const waiting = design.decisions.filter((d) => d.status === 'pending');
+  const waiting = design.decisions.filter((d) => d.status === 'pending' && !d.reviewing);
   return (
     <section ref={page} data-section="projects" className={styles.view} aria-label={project.name}>
       {file && (
