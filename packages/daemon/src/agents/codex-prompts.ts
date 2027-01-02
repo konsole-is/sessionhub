@@ -135,14 +135,20 @@ export class CodexPrompts {
     return run?.questions.length && this.current(session, run) ? run.questions : undefined;
   }
 
+  private active(id: string) {
+    const run = this.runs.get(id);
+    if (!run) return;
+    const session = this.options.session(id);
+    if (session && this.current(session, run)) return { session, run };
+    this.runs.delete(id);
+    if (session && run.questions.length) this.options.changed(id);
+  }
+
   poll() {
-    for (const [id, run] of this.runs) {
-      const session = this.options.session(id);
-      if (!session || !this.current(session, run)) {
-        this.runs.delete(id);
-        if (session && run.questions.length) this.options.changed(id);
-        continue;
-      }
+    for (const id of this.runs.keys()) {
+      const active = this.active(id);
+      if (!active) continue;
+      const { session, run } = active;
       this.read(run);
       this.update(session, run);
       if (run.waitingForPrompt && !this.blocksInput(id)) {
@@ -284,12 +290,12 @@ export class CodexPrompts {
   }
 
   redrawing(id: string) {
-    const run = this.runs.get(id);
+    const run = this.active(id)?.run;
     return !!run && this.options.host.liveScreen(run.terminal) === 'redrawing';
   }
 
   blocksInput(id: string, source: 'owner' | 'automation' = 'automation') {
-    const run = this.runs.get(id);
+    const run = this.active(id)?.run;
     if (!run) return false;
     const screen = this.options.host.liveScreen(run.terminal);
     if (source === 'owner') {
@@ -327,11 +333,10 @@ export class CodexPrompts {
 
   /** Only main prompt input belongs in the draft. Hold it while a queued message awaits Enter. */
   ownerInput(id: string, data: string, held?: string[]) {
-    const run = this.runs.get(id);
-    if (!run) return { write: data, draft: data };
+    const active = this.active(id);
+    if (!active) return { write: data, draft: data };
+    const { run, session } = active;
     run.input++;
-    const session = this.options.session(id);
-    if (!session) return { write: data, draft: data };
     const live = this.options.host.liveScreen(run.terminal);
     const screen = live === 'redrawing' ? null : live;
     const displayed = codexFocus(screen);

@@ -1139,4 +1139,21 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(shown().pendingQuestions).toBeUndefined();
     expect(daemon.sessions.takesMessage(id, 'review')).toBe(false);
   });
+
+  it('protects a draft typed on a replacement terminal before its first hook or poll', async () => {
+    const { id, terminal, ask } = await setup();
+    daemon.sessions.setInbox(id, null);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const generation = daemon.host.generationOf(terminal.id)!;
+    vi.spyOn(daemon.host, 'generationOf').mockReturnValue(generation + 1);
+    screen.mockReturnValue(null);
+    daemon.store.updateSession(id, { state: 'starting' });
+    daemon.sessions.ownerTypes(terminal.id, 'private draft');
+    daemon.store.updateSession(id, { state: 'working' });
+    daemon.sessions.codexPrompts.poll();
+    expect(daemon.sessions.takesMessage(id, 'review')).toBe(false);
+  });
 });
