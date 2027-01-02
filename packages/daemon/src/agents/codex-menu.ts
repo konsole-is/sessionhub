@@ -62,8 +62,13 @@ function clippedEditor(
     return false;
   };
   const index = questions.findIndex(matches);
-  if (index >= 0 && questions.findLastIndex(matches) === index)
-    return { row, focus: { index, count: questions.length } };
+  if (index >= 0) {
+    const title = compact(questions[index]!.title);
+    const ambiguous = questions.some(
+      (q, i) => i !== index && (compact(q.title).startsWith(title) || matches(q)),
+    );
+    if (!ambiguous) return { row, focus: { index, count: questions.length } };
+  }
   if (index >= 0 || (cursorX === 2 && field.trim() === 'Type your answer'))
     return { row, focus: 'unknown' as const };
   return null;

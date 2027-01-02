@@ -325,6 +325,29 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['First?']);
   });
 
+  it('skips the active question after a resize shows only the shared title prefix', async () => {
+    const { terminal, ask, shown } = await setup();
+    const longer = 'Pick one of these sites';
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...clippedEditor,
+      lines: [
+        menu.lines[0]!,
+        '  2 of 2',
+        '  ' + longer,
+        '  Type your answer',
+        secondMenu.lines.at(-1)!,
+      ],
+      cursorY: 3,
+    });
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [{ title: 'Pick one' }, { title: longer }]);
+    daemon.sessions.codexPrompts.poll();
+    screen.mockReturnValue(clippedEditor);
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['Pick one']);
+  });
+
   it('remembers the skip when a clipped editor redraws before its question record arrives', async () => {
     const { terminal, ask, shown } = await setup();
     const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(collapsed);

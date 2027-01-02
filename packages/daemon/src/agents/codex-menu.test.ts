@@ -54,6 +54,23 @@ describe('Codex question menu', () => {
     expect(codexFocus({ ...view, lines: [...lines, '› Main prompt'] }, questions)).toBeNull();
   });
 
+  it('treats a clipped title shared by two questions as ambiguous in either order', async () => {
+    const short = { title: 'Which site', options: [] };
+    const long = { title: 'Which site should we use?', options: [] };
+    const view = await screen(['', '  Which site', '  Type your answer', ''], '\x1b[3;3H');
+    if (!view || view === 'redrawing') throw Error('Missing terminal screen');
+    expect(codexFocus(view, [short, long])).toBe('unknown');
+    expect(codexFocus(view, [long, short])).toBe('unknown');
+    const wrapped = {
+      ...view,
+      lines: ['', '  Which site', '  should we use?', '  draft', ''],
+      cursorY: 3,
+    };
+    expect(codexFocus(wrapped, [long, short])).toBe('unknown');
+    const full = { ...view, lines: ['', '  Which site should we use?', '  Type your answer', ''] };
+    expect(codexFocus(full, [short, long])).toEqual({ index: 1, count: 2 });
+  });
+
   it('does not infer an editor from quoted text or a draft alone', async () => {
     const active = { title: 'Which site?', options: [] };
     const view = await screen(
