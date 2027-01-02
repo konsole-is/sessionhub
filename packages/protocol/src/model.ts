@@ -884,6 +884,8 @@ export interface HostItem {
   /** One key per item, such as "github:acme/widgets#5". */
   key: string;
   url: string;
+  /** The link registered in this session tree, which can point to a specific comment. */
+  registeredUrl?: string;
   /** The id of its code host, such as "github". */
   host: string;
   /** The name of its code host that people read, such as "GitHub". */

@@ -1072,9 +1072,7 @@ export class Store {
       id: row.id as number,
       sessionId: row.session_id as string,
       kind: row.kind as ArtifactKind,
-      ...(row.url && row.kind !== 'pr' && row.kind !== 'issue' && !(row.kind === 'file' && row.path)
-        ? { listed: row.shown === 1 }
-        : {}),
+      ...(row.url && !(row.kind === 'file' && row.path) ? { listed: row.shown === 1 } : {}),
       title: row.title as string,
       url: str(row.url),
       path: str(row.path),

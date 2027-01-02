@@ -84,7 +84,7 @@ export function repositoryItems(
     return {
       key,
       gitKey: original,
-      url: artifact?.url ?? item.url,
+      url: artifact?.url ?? item.registeredUrl ?? item.url,
       title: (key !== original && artifact?.title) || item.title || artifact?.title || item.url,
       kind: item.kind,
       number: item.number,

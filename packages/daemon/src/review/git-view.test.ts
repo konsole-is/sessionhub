@@ -56,9 +56,15 @@ describe('ReviewService items', () => {
 
   it('keeps the registered title of a child issue before the first host read', () => {
     const { store, reviews } = setup(false);
-    store.addArtifact('other', { kind: 'issue', title: 'Other title', url: ISSUE });
+    store.addArtifact('other', {
+      kind: 'issue',
+      title: 'Other title',
+      url: ISSUE + '#issuecomment-456',
+    });
     store.addArtifact('child', { kind: 'issue', title: 'Fix login', url: ISSUE });
-    expect(reviews.gitView('parent').items).toMatchObject([{ title: 'Fix login', url: ISSUE }]);
+    expect(reviews.gitView('parent').items).toMatchObject([
+      { title: 'Fix login', registeredUrl: ISSUE },
+    ]);
   });
 
   it('lists the items of a session and of its child sessions, with their full state', async () => {

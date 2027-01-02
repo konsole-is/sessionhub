@@ -63,6 +63,22 @@ describe('Repositories', () => {
     expect(onOpenThreads).toHaveBeenCalledWith(child.url);
   });
 
+  it('opens a child issue in Git even when another session registered a comment first', async () => {
+    const registeredUrl = 'https://github.com/acme/widgets/issues/12';
+    const child = issueItem(12, {
+      ownerSessionId: 's2',
+      sessionIds: ['s2'],
+      url: registeredUrl + '#issuecomment-456',
+      registeredUrl,
+    });
+    const open = vi.fn();
+    const user = show({ items: [child], sessionId: 's1', open });
+    const link = screen.getByRole('link', { name: /Issue #12/ });
+    expect(link).toHaveAttribute('href', registeredUrl);
+    await user.click(link);
+    expect(open).toHaveBeenCalledWith(child.url);
+  });
+
   it('opens the repositories with open work and closes the others', async () => {
     const user = show({
       items: [merged('acme/alpha', 1), open('acme/web', 2), merged('acme/web', 1)],

@@ -704,6 +704,7 @@ export class ReviewService {
       items.push({
         key: member.key,
         url: member.url,
+        ...(registered && { registeredUrl: registered.url }),
         host: member.ref.host,
         hostName: this.hosts.get(member.ref)?.displayName ?? member.ref.host,
         repo: `${member.ref.owner}/${member.ref.repo}`,

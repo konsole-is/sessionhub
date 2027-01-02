@@ -521,6 +521,9 @@ describe('McpTools.call', () => {
     const url = 'https://github.com/acme/app/issues/3';
     await tools.call(caller, 'add_artifact', { kind: 'issue', title: 'Fix login', url });
     expect(store.trackedItems()).toMatchObject([{ kind: 'issue', sessionId: 'a', url }]);
+    expect(store.artifactsOf(['a'])).toMatchObject([{ url, listed: false }]);
+    await tools.call(caller, 'show_artifacts', { artifacts: [url] });
+    expect(store.artifactsOf(['a'])).toMatchObject([{ url, listed: true }]);
   });
 
   it('stores the path of an artifact relative to the folder of the session', async () => {

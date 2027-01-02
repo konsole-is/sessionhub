@@ -448,6 +448,7 @@ export interface PhaseLinkContext {
   onOpenFile?: (path: string) => void;
   /** Shows an artifact in the side panel. */
   onShowArtifact?: (id: number) => void;
+  onOpenArtifactSession?: () => void;
 }
 
 /**
@@ -615,7 +616,9 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       href = artifact.url ?? undefined;
       state = (artifact.url && context.states?.get(artifact.url)) || artifact.pr?.state;
       const onShow = context.onShowArtifact;
-      inApp = onShow && artifact.listed !== false ? () => onShow(artifact.id) : undefined;
+      inApp =
+        context.onOpenArtifactSession ??
+        (onShow && artifact.listed !== false ? () => onShow(artifact.id) : undefined);
       outside =
         artifact.url || artifact.path ? () => openArtifact(artifact, context.sessionId) : undefined;
       title = artifact.path ?? artifact.title;
