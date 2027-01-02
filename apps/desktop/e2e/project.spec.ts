@@ -586,6 +586,72 @@ test('Shift+Backspace retraces a project step and the original session tab', asy
   await expect(overview).toHaveAttribute('aria-selected', 'true');
 });
 
+test('keeps a plan step readable when it waits for several other steps', async () => {
+  const { client } = daemon;
+  const { id: projectId } = await client.request('projects.create', { name: 'Export' });
+  const title = 'Verify the export in every supported format';
+  const prerequisites = [
+    'Write customer records as comma-separated values for the reporting dashboard',
+    'Create a spreadsheet of customer records',
+    'Export customer records in plain text',
+  ];
+  await client.request('projects.changePlan', {
+    projectId,
+    changes: [...prerequisites, title].map((title) => ({
+      kind: 'add' as const,
+      title,
+      after: null,
+      sessionId: null,
+    })),
+  });
+  const [review, ...formats] = (await client.request('projects.get', { projectId })).steps;
+  await client.request('projects.changePlan', {
+    projectId,
+    changes: formats.map((step) => ({
+      kind: 'wait' as const,
+      stepId: review!.id,
+      on: step.id,
+      reason: 'The format must be available.',
+    })),
+  });
+
+  app = await launchApp(daemon);
+  const { window } = app;
+  const plan = (await openProject(window, 'Export')).getByRole('region', { name: 'Plan' });
+  const row = plan.locator(`[data-step-id="${review!.id}"]`);
+  const heading = row.getByText(title);
+  const actions = row.getByRole('button', { name: /^Remove the wait/ });
+  await expect(actions).toHaveCount(3);
+  const expectReadable = async () => {
+    await expect(heading).toBeVisible();
+    const lines = await heading.evaluate((element) =>
+      Math.round(element.clientHeight / parseFloat(getComputedStyle(element).lineHeight)),
+    );
+    expect(lines).toBeLessThanOrEqual(2);
+    expect(await row.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  };
+  const expectControls = async () => {
+    await expectReadable();
+    expect(
+      await actions.evaluateAll((buttons) =>
+        buttons.every((button) => button.checkVisibility({ opacityProperty: true })),
+      ),
+    ).toBe(true);
+  };
+  for (const width of [1600, 720]) {
+    await window.setViewportSize({ width, height: 900 });
+    await window.mouse.move(0, 0);
+    await window.getByRole('tab', { name: 'Overview' }).focus();
+    await expectReadable();
+    await row.hover();
+    await expectControls();
+    await window.mouse.move(0, 0);
+    await actions.last().focus();
+    await expect(actions.last()).toBeFocused();
+    await expectControls();
+  }
+});
+
 test('starts a session on a step from the plan and stays on the project page', async () => {
   const { client } = daemon;
   const repo = gitRepo(daemon, 'widgets');
