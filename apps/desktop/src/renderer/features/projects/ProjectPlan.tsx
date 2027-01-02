@@ -393,12 +393,7 @@ function HolderArtifactLinks({
   return (
     <PhaseLinkRows
       links={links}
-      context={{
-        ...git,
-        artifacts: data?.artifacts ?? [],
-        onOpenFile: open,
-        onOpenArtifactSession: open,
-      }}
+      context={{ ...git, artifacts: data?.artifacts ?? [], onOpenFile: open, onShowArtifact: open }}
     />
   );
 }

@@ -456,6 +456,7 @@ export function TerminalView({
     }
     choose(side);
   };
+  const canShowArtifact = (id: number) => gitIds.has(id) || artifacts.some((a) => a.id === id);
   const showArtifact = (id: number) => {
     onMinimized?.(false);
     const destination = gitIds.has(id) ? 'repositories' : 'artifacts';
@@ -845,6 +846,7 @@ export function TerminalView({
               onResult={overviewPanel.onResult}
               onShowSession={overviewPanel.onShowSession}
               onShowArtifact={showArtifact}
+              canShowArtifact={canShowArtifact}
               {...(onOpenGit ? { onOpenGit } : {})}
               {...(onOpenFile ? { onOpenFile } : {})}
               onOpenProject={onOpenProject}
@@ -900,6 +902,7 @@ export function TerminalView({
               onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
               onOpenFile,
               onShowArtifact: showArtifact,
+              canShowArtifact,
             })}
             sides={sides}
             side={sideShown}

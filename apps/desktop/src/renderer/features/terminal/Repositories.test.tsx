@@ -124,7 +124,7 @@ describe('Repositories', () => {
     expect(screen.getByRole('button', { name: '1 unresolved thread' })).toBeVisible();
   });
 
-  it('opens the pull request in Git when only a child registered its files link', async () => {
+  it('opens the pull request in Git when another session registered it before a child linked to Files', async () => {
     const child = prItem(5, {
       ownerSessionId: 's2',
       sessionIds: ['s2'],
