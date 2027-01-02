@@ -117,7 +117,13 @@ function navigates(event: KeyboardEvent, moving = false) {
   if (nonNavigation.has(event)) return false;
   const { key, target } = event;
   if (event.defaultPrevented) return true;
-  if (moving && (event.eventPhase !== Event.NONE || key === 'Tab' || key.startsWith('Arrow')))
+  if (moving && (event.eventPhase !== Event.NONE || key === 'Tab')) return true;
+  if (
+    moving &&
+    target instanceof HTMLInputElement &&
+    target.type === 'radio' &&
+    key.startsWith('Arrow')
+  )
     return true;
   if (target instanceof HTMLButtonElement) return key === 'Enter' || key === ' ';
   if (target instanceof HTMLAnchorElement) return key === 'Enter';

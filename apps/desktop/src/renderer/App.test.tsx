@@ -6859,25 +6859,26 @@ describe('App: starting a session', () => {
     expect(sidebar.getAllByText('widgets-api')).toHaveLength(1);
   });
 
-  it.each(['typing', 'resetting the sidebar width', 'holding Right on the divider'])(
-    'keeps the zone ring hidden when %s before automatic terminal focus',
-    async (action) => {
-      const { refresh, request } = startSetup(async () =>
-        session({ id: 's9', title: 'widgets-api' }),
-      );
-      const user = userEvent.setup();
-      await user.click(await screen.findByRole('button', { name: /Open a repo/ }));
-      await user.click(await screen.findByRole('option', { name: /widgets-api/ }));
-      await refresh();
-      await screen.findByText('Session ready');
-      if (action !== 'typing') {
-        await user.click(screen.getByRole('separator', { name: 'Sidebar width' }));
-        await user.keyboard(action.startsWith('holding') ? '{ArrowRight>}' : '{Enter}');
-      } else await user.keyboard('git status{Shift}');
-      await expectTerminal(request, 2000);
-      expect(zoneRing()).toHaveLength(0);
-    },
-  );
+  it.each([
+    ['typing', 'git status{Shift}'],
+    ['resetting the sidebar width', '{Enter}'],
+    ['holding Right on the divider', '{ArrowRight>}'],
+    ['holding Down on the divider', '{ArrowDown>}'],
+  ])('keeps the zone ring hidden when %s before automatic terminal focus', async (action, keys) => {
+    const { refresh, request } = startSetup(async () =>
+      session({ id: 's9', title: 'widgets-api' }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Open a repo/ }));
+    await user.click(await screen.findByRole('option', { name: /widgets-api/ }));
+    await refresh();
+    await screen.findByText('Session ready');
+    if (action !== 'typing')
+      await user.click(screen.getByRole('separator', { name: 'Sidebar width' }));
+    await user.keyboard(keys);
+    await expectTerminal(request, 2000);
+    expect(zoneRing()).toHaveLength(0);
+  });
 
   it('keeps the session the owner chose during the logo animation', async () => {
     const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
