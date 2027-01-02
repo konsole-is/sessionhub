@@ -184,6 +184,7 @@ export class CodexPrompts {
   private focus(run: Run, screen: LiveScreen | null) {
     const focus = codexFocus(screen);
     if (!focus || focus === 'unknown') return run.navigating ? 'unknown' : focus;
+    if (run.closedAtOutput === this.options.host.outputEnd(run.terminal)) return 'unknown';
     if (run.nextPosition) {
       if (run.nextPosition.output === this.options.host.outputEnd(run.terminal)) return 'unknown';
       delete run.nextPosition;
@@ -278,7 +279,6 @@ export class CodexPrompts {
         run.editing.delete(index);
       }
     }
-    if (run.queue.length) delete run.closedAtOutput;
     if (!run.queue.length) {
       delete run.navigating;
       delete run.ownerQuestion;
@@ -318,6 +318,7 @@ export class CodexPrompts {
   }
 
   private menuVisible(run: Run) {
+    if (run.closedAtOutput === this.options.host.outputEnd(run.terminal)) return false;
     const screen = this.options.host.liveScreen(run.terminal);
     const focus = screen !== 'redrawing' && codexFocus(screen);
     return !!focus && typeof focus === 'object';
