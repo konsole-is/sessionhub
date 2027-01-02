@@ -26,6 +26,7 @@ interface Run {
   deferred: { index: number; count: number; at: number; skip: boolean }[];
   nextPosition?: { index: number; count: number; output: number };
   closedAtOutput?: number;
+  choiceAfterOutput?: number;
   opening: boolean;
   waitingForPrompt?: boolean;
   heldInput?: { held: string[]; controls: string; pasting: boolean };
@@ -229,6 +230,8 @@ export class CodexPrompts {
   private menu(run: Run) {
     const screen = this.options.host.liveScreen(run.terminal);
     if (screen === 'redrawing' || run.deferred.length) return null;
+    if (run.choiceAfterOutput !== undefined && !menuDrawnAfter(screen, run.choiceAfterOutput))
+      return null;
     const focus = this.focus(run, screen);
     if (!focus || focus === 'unknown') return null;
     const menu = codexMenu(screen, run.queue);
@@ -419,9 +422,10 @@ export class CodexPrompts {
   }
 
   private advance(run: Run, index: number, count = run.queue.length) {
+    run.choiceAfterOutput = this.options.host.outputEnd(run.terminal);
     if (count === 1) {
       delete run.nextPosition;
-      run.closedAtOutput = this.options.host.outputEnd(run.terminal);
+      run.closedAtOutput = run.choiceAfterOutput;
     } else if (index + 1 < count) this.moveTo(run, run.queue[index + 1], index, count - 1);
     else this.moveTo(run, run.queue[index - 1], index - 1, count - 1);
   }
@@ -512,6 +516,7 @@ export class CodexPrompts {
         run.editing.delete(index);
         if (run.selection?.id === index) delete run.selection;
         run.deferred.push({ index, count, at: Date.now(), skip });
+        run.choiceAfterOutput = output;
         if (count === 1) {
           delete run.nextPosition;
           run.closedAtOutput = output;

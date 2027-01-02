@@ -335,6 +335,7 @@ describe('pending Codex questions', manyGitCommands, () => {
   it('skips the new question when the owner advances and skips before the next frame', async () => {
     const { terminal, ask, shown } = await setup();
     vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
     const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
       ...menu,
       lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
@@ -345,7 +346,7 @@ describe('pending Codex questions', manyGitCommands, () => {
     const [first] = shown().pendingQuestions!;
     daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2D');
     daemon.sessions.ownerTypes(terminal.id, '\x1d');
-    screen.mockReturnValue(menu);
+    screen.mockReturnValue(redrawn);
     daemon.sessions.codexPrompts.poll();
     expect(shown().pendingQuestions).toEqual([{ ...first, status: 'ready' }]);
   });
@@ -783,9 +784,11 @@ describe('pending Codex questions', manyGitCommands, () => {
   );
 
   it('skips the visible question if another record arrives ahead of the redraw', async () => {
-    const { terminal, ask, shown } = await setup();
-    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
-    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const { terminal, ask, shown, choose } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
     ask();
     daemon.sessions.codexPrompts.poll();
     const first = shown().pendingQuestions![0]!.id;
@@ -793,7 +796,15 @@ describe('pending Codex questions', manyGitCommands, () => {
     daemon.sessions.ownerTypes(terminal.id, '\x1d');
     daemon.sessions.codexPrompts.poll();
     expect(shown().pendingQuestions).toHaveLength(1);
-    expect(shown().pendingQuestions![0]?.id).not.toBe(first);
+    const second = shown().pendingQuestions![0]!;
+    expect(second.id).not.toBe(first);
+    expect(await choose(second.id)).toBe(false);
+    expect(second.status).toBe('terminal');
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '\x1d');
+    screen.mockReturnValue(redrawn);
+    daemon.sessions.codexPrompts.poll();
+    expect(await choose(second.id)).toBe(true);
+    expect(write).toHaveBeenLastCalledWith(terminal.id, '2');
   });
 
   it('keeps focus on Other when Down and Enter arrive before the next frame', async () => {
