@@ -289,6 +289,40 @@ export class McpTools {
         'waiting_for "external" needs waiting_on, and only it takes one',
         'invalid',
       );
+    if (args.decision_id !== undefined) {
+      const decision = this.store
+        .projectDesign(this.projectIdOf(session))
+        ?.decisions.find((d) => d.id === args.decision_id);
+      if (
+        args.waiting_for !== 'answer' ||
+        decision?.sessionId !== session.id ||
+        !decision.affected.includes(session.id)
+      )
+        throw new RpcError(
+          'Use decision_id only with "answer" for your own proposal that affects this session.',
+          'invalid',
+        );
+      if (decision.status !== 'pending')
+        throw new RpcError(
+          decision.status === 'accepted'
+            ? `Already accepted. Call read_change({change_id: "${decision.outcome!.changeId}"}) before continuing.`
+            : 'Already rejected. The current design stays.',
+          'invalid',
+        );
+      if (session.outside)
+        throw new RpcError(
+          'This session started outside sessionhub and cannot receive approval notices. Omit decision_id and ask the owner to reply after approval.',
+          'invalid',
+        );
+      if (
+        !this.sessions.tracksTurns(session.id) ||
+        (nativeGemini && !this.sessions.supportsGeminiAnswers(session.id))
+      )
+        throw new RpcError(
+          'This agent cannot receive approval notices. Omit decision_id and ask the owner to reply after approval.',
+          'invalid',
+        );
+    }
     if (args.dependency_step_id !== undefined) {
       const step = this.projects
         .get(this.projectIdOf(session))
@@ -1190,7 +1224,7 @@ export class McpTools {
     overviewChanged(this.notifier, this.store, session.id);
     if (args.kind === 'pr' || args.kind === 'issue')
       gitChanged(this.notifier, this.store, session.id);
-    const reply = created ? 'Artifact added.' : 'The artifact was already listed.';
+    const reply = created ? 'Artifact added.' : 'The artifact is already registered.';
     return args.kind === 'pr' ? `${reply}${this.titleQuestion(session.id)}` : reply;
   }
 
@@ -1215,11 +1249,10 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.show_artifacts>,
   ): string {
-    const below = this.store.descendantsOf(session.id).map((child) => child.id);
-    const listed = this.store.artifactsOf([session.id, ...below]);
+    const registered = this.store.artifactsOf([session.id]);
     const find = (name: string) =>
-      listed.find(({ url }) => url === name) ??
-      listed.find(({ path }) => path !== null && path === resolve(session.cwd, name));
+      registered.find(({ url }) => url === name) ??
+      registered.find(({ path }) => path !== null && path === resolve(session.cwd, name));
     const unknown = args.artifacts.filter((name) => !find(name));
     if (unknown.length > 0)
       throw new RpcError(

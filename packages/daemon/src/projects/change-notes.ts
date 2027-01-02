@@ -7,18 +7,23 @@ import type { ProjectService } from './project-service.ts';
 const NOTE_PURPOSE = 'a note that the project changed';
 
 /**
- * What to do now with a due change note for `session`: type it, keep it, or drop it. It
- * follows the rule for CI results, but it also waits while a question to the owner
- * waits: the note is no reason to take the question off the screen of the owner.
+ * A notice waits while the owner has a question to answer. With autopilot on, only an
+ * answer to a settled question can wake the session, and only when a slot is free.
  */
 export function noteDelivery(
   session: SessionRecord,
   store: Store,
   queueOpen = false,
+  canWakeForAnswer = false,
 ): 'send' | 'keep' | 'drop' {
   if (session.state === 'needs_you' && session.attentionKind === 'question') return 'keep';
   const delivery = ciDelivery(session, 'idle', queueOpen);
-  if (delivery === 'send' && session.projectId && store.projectAutopilot(session.projectId).enabled)
+  if (
+    delivery === 'send' &&
+    !canWakeForAnswer &&
+    session.projectId &&
+    store.projectAutopilot(session.projectId).enabled
+  )
     return 'keep';
   return delivery;
 }
@@ -40,6 +45,7 @@ export interface ChangeNotesOptions {
 export class ChangeNotes {
   private readonly options: ChangeNotesOptions;
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  private readonly refused = new Map<string, { delay: number; retryAt: number }>();
   private readonly held = new Set<string>();
   private readonly sending = new Set<string>();
   private readonly unsubmitted = new Set<() => void>();
@@ -66,6 +72,7 @@ export class ChangeNotes {
     this.options.notifier.off('changed', this.onChanged);
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    this.refused.clear();
     for (const retry of this.unsubmitted) retry();
     this.unsubmitted.clear();
   }
@@ -83,7 +90,7 @@ export class ChangeNotes {
     this.schedule();
   }
 
-  private schedule(): void {
+  schedule(): void {
     if (this.stopped || this.scheduled) return;
     this.scheduled = true;
     setImmediate(() => {
@@ -129,7 +136,10 @@ export class ChangeNotes {
       // The session can change while the agents are read.
       if (!this.mayType(sessionId) || !sessions.agentRunning(sessionId)) continue;
       const now = Date.now();
-      const dueAt = projects.noteDueAt(sessionId);
+      const dueAt = Math.max(
+        projects.noteDueAt(sessionId),
+        this.refused.get(sessionId)?.retryAt ?? 0,
+      );
       if (now < dueAt) {
         this.wake(sessionId, dueAt - now);
         continue;
@@ -140,12 +150,18 @@ export class ChangeNotes {
       const note = projects.peekNote(sessionId);
       if (!note) continue;
       const projectId = projects.projectOf(sessionId);
+      // A resumed Codex needs a queued message to start its first hook.
+      const queueAnswer =
+        sessions.queueOpen(sessionId) &&
+        !!projectId &&
+        projects.updates.isAnswer(sessionId, projectId);
       const sameNote = () =>
         projects.projectOf(sessionId) === projectId && projects.peekNote(sessionId) === note;
       let delivery: ReturnType<ProjectService['claimNote']> = null;
       let undo: (() => void) | undefined;
       let pending = false;
       const current = () => !this.stopped && !!delivery?.current();
+      const mayType = () => this.mayType(sessionId, delivery?.changeId, !!undo);
       const take = () => {
         if (delivery) return current();
         if (!sameNote()) return false;
@@ -157,25 +173,44 @@ export class ChangeNotes {
       void sessions
         .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
-          beforeSubmit: () => {
+          returnOnInboxRejection: queueAnswer,
+          beforeSubmit: (viaInbox) => {
             undo = sessions.projectWakes?.().reserveWake(sessionId);
+            if (viaInbox && delivery) this.unsubmitted.delete(delivery.retry);
           },
-          onInboxRejected: () => undo?.(),
+          onSubmitted: () => this.refused.delete(sessionId),
+          onInboxRejected: () => {
+            undo?.();
+            undo = undefined;
+            if (delivery) {
+              if (this.stopped) delivery.retry();
+              else this.unsubmitted.add(delivery.retry);
+            }
+            if (queueAnswer && !this.stopped) {
+              const delay = Math.min(60_000, (this.refused.get(sessionId)?.delay ?? 250) * 2);
+              this.refused.set(sessionId, { delay, retryAt: Date.now() + delay });
+              this.wake(sessionId, delay);
+            }
+          },
           onUnconfirmed: () => {
             pending = true;
           },
-          projectNote: () =>
-            projectId
-              ? { projectId, ...(delivery?.changeId && { changeId: delivery.changeId }) }
-              : undefined,
-          ready: () => !this.stopped && this.mayType(sessionId) && take(),
+          projectNote: () => {
+            if (!projectId) return;
+            const changeId = delivery?.changeId;
+            if (!changeId) return { projectId };
+            const decisionAnswer = projects.updates.isAnswer(sessionId, projectId, changeId);
+            return { projectId, changeId, decisionAnswer };
+          },
+          ready: () => !this.stopped && mayType() && take(),
           canSubmit: () => {
-            if (!delivery || !current() || !this.mayType(sessionId)) return false;
+            if (!delivery || !current() || !mayType()) return false;
             this.unsubmitted.delete(delivery.retry);
             return true;
           },
         })
         .then((sent) => {
+          if (pending) this.refused.delete(sessionId);
           if ((delivery && (sent || !current())) || !sameNote()) this.schedule();
           if (!delivery) return;
           this.unsubmitted.delete(delivery.retry);
@@ -188,16 +223,21 @@ export class ChangeNotes {
   }
 
   /** Whether typed input can go to the session now. */
-  private mayType(sessionId: string): boolean {
-    const session = this.options.store.getSession(sessionId);
+  private mayType(sessionId: string, claimedChangeId?: string, retry = false): boolean {
+    const { store, sessions, projects } = this.options;
+    const session = store.getSession(sessionId);
+    const canWakeForAnswer =
+      session?.state === 'idle' &&
+      !!session.projectId &&
+      projects.updates.isAnswer(sessionId, session.projectId, claimedChangeId) &&
+      sessions.projectWakes?.().canWake(session, retry) !== false;
     return (
       !!session &&
       !session.outside &&
-      !(session.state === 'idle' && this.options.sessions.hasPendingPrompt(sessionId, true)) &&
+      !(session.state === 'idle' && sessions.hasPendingPrompt(sessionId, true)) &&
       !this.held.has(sessionId) &&
       !this.options.waitsForDependencies?.(sessionId) &&
-      noteDelivery(session, this.options.store, this.options.sessions.queueOpen(sessionId)) ===
-        'send'
+      noteDelivery(session, store, sessions.queueOpen(sessionId), canWakeForAnswer) === 'send'
     );
   }
 

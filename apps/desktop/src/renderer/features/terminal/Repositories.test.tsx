@@ -1,7 +1,8 @@
 import type { ComponentProps } from 'react';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { artifact, pullRequest } from '../../stories/fixtures.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { session } from '../../test/fixtures.ts';
 import { issueItem, prItem, pullRequestDetail } from '../../test/git.ts';
@@ -44,6 +45,117 @@ const heading = (name: string) => screen.getByRole('button', { name: new RegExp(
 const links = () => screen.queryAllByRole('link').map((link) => link.getAttribute('aria-label'));
 
 describe('Repositories', () => {
+  it('shows checks and opens threads for a child pull request without a parent artifact', async () => {
+    const registeredUrl = 'https://github.com/acme/widgets/pull/5';
+    const child = prItem(5, {
+      ownerSessionId: 's2',
+      sessionIds: ['s2'],
+      url: registeredUrl + '#issuecomment-456',
+      registration: { url: registeredUrl, title: 'Fix login' },
+      pullRequestStatus: pullRequest({
+        reviewDecision: 'changes_requested',
+        checks: { total: 1, passed: 0, failed: 1, running: 0, failing: ['lint'] },
+        unresolvedThreads: 1,
+      }),
+    });
+    const onOpenThreads = vi.fn();
+    const user = show({ items: [child], sessionId: 's1', onOpenThreads });
+    expect(screen.getByText('lint failed')).toBeVisible();
+    expect(screen.getByText('Changes requested')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '1 unresolved thread' }));
+    expect(onOpenThreads).toHaveBeenCalledWith(child.url);
+  });
+
+  it.each(['parent', 'child'])(
+    'keeps the in-app pull request alongside Files when the %s registers first',
+    async (first) => {
+      const url = 'https://github.com/acme/widgets/pull/5';
+      const files = url + '/files';
+      const item = prItem(5, {
+        url: first === 'parent' ? files : url,
+        registration: { url, title: 'Fix login' },
+        sessionIds: ['s1', 's2'],
+      });
+      const open = vi.fn();
+      const user = show({
+        items: [item],
+        sessionId: 's1',
+        artifacts: [artifact({ id: 8, kind: 'pr', url: files, title: 'Review target' })],
+        open,
+      });
+      expect(screen.getByRole('link', { name: /Review target/ })).toHaveAttribute('href', files);
+      const pull = screen.getByRole('link', { name: /Add widget export/ });
+      expect(pull).toHaveAttribute('href', url);
+      await user.click(pull);
+      expect(open).toHaveBeenCalledWith(item.url);
+    },
+  );
+
+  it('opens a child issue in Git even when another session registered a comment first', async () => {
+    const registeredUrl = 'https://github.com/acme/widgets/issues/12';
+    const child = issueItem(12, {
+      ownerSessionId: 's2',
+      sessionIds: ['s2'],
+      url: registeredUrl + '#issuecomment-456',
+      registration: { url: registeredUrl, title: 'Fix login' },
+      fetchedAt: null,
+      issue: null,
+      title: '',
+    });
+    const open = vi.fn();
+    const user = show({ items: [child], sessionId: 's1', open });
+    const link = screen.getByRole('link', { name: /Issue #12, Fix login/ });
+    expect(link).toHaveAttribute('href', registeredUrl);
+    await user.click(link);
+    expect(open).toHaveBeenCalledWith(child.url);
+  });
+
+  it('keeps child status when the parent registers the same pull request before a poll', () => {
+    const child = prItem(5, {
+      ownerSessionId: 's2',
+      sessionIds: ['s1', 's2'],
+      pullRequestStatus: pullRequest({ unresolvedThreads: 1 }),
+    });
+    show({
+      items: [child],
+      sessionId: 's1',
+      artifacts: [artifact({ id: 8, kind: 'pr', url: child.url, title: 'Review target' })],
+    });
+    expect(screen.getByRole('button', { name: '1 unresolved thread' })).toBeVisible();
+  });
+
+  it('opens the pull request in Git when another session registered it before a child linked to Files', async () => {
+    const child = prItem(5, {
+      ownerSessionId: 's2',
+      sessionIds: ['s2'],
+      registration: { url: 'https://github.com/acme/widgets/pull/5/files', title: 'Files' },
+    });
+    const open = vi.fn();
+    const user = show({ items: [child], sessionId: 's1', open });
+    const link = screen.getByRole('link', { name: /PR #5/ });
+    expect(link).toHaveAttribute('href', child.url);
+    await user.click(link);
+    expect(open).toHaveBeenCalledWith(child.url);
+  });
+
+  it('labels only the files link with its registered title before the first read', () => {
+    const url = 'https://github.com/acme/widgets/pull/5';
+    const files = url + '/files';
+    const item = prItem(5, {
+      title: '',
+      fetchedAt: null,
+      pullRequest: null,
+      registration: { url: files, title: 'Review files' },
+    });
+    show({
+      items: [item],
+      sessionId: 's1',
+      artifacts: [artifact({ id: 8, kind: 'pr', url: files, title: 'Review files' })],
+    });
+    expect(screen.getByRole('link', { name: /Review files/ })).toHaveAttribute('href', files);
+    expect(screen.getByRole('link', { name: /github.com/ })).toHaveAttribute('href', url);
+  });
+
   it('opens the repositories with open work and closes the others', async () => {
     const user = show({
       items: [merged('acme/alpha', 1), open('acme/web', 2), merged('acme/web', 1)],

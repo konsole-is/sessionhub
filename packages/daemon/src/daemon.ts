@@ -296,6 +296,18 @@ export class Daemon {
       geminiCallback: this.geminiCallback,
     });
     this.projects = new ProjectService({
+      prepareDecisionAnswer: (projectId, decision) => {
+        const answer = this.turns.prepareDecisionAnswer(projectId, decision);
+        if (!answer) return;
+        const { id } = answer;
+        const clearQuestion = this.sessions.gemini.prepareDecisionAnswer(id);
+        return () => {
+          answer.commit();
+          clearQuestion?.();
+          this.notifier.changed('sessions', id);
+          this.sessions.statusChanged(id);
+        };
+      },
       store: this.store,
       identity: loadIdentity(this.store, this.paths.stateDir),
       stateDir: this.paths.stateDir,
@@ -448,6 +460,7 @@ export class Daemon {
       ...(options.readMainCheckout ? { readMainCheckout: options.readMainCheckout } : {}),
     });
     this.autopilot = new Autopilot({
+      retryNotes: () => this.changeNotes.schedule(),
       sessions: this.sessions,
       projects: this.projects,
       store: this.store,
@@ -580,8 +593,11 @@ export class Daemon {
     await this.hostedMcp.listen();
     this.startedAt = Date.now();
     this.claude.restoreOutsidePrompts();
+    for (const session of this.store.listSessions()) this.turns.restoreDecisionWait(session);
     await this.drainSpool(true);
-    const interrupted = this.sessions.recoverAfterStart();
+    const interrupted = this.sessions.recoverAfterStart(
+      (id) => !!this.turns.turnEnd(id)?.decisionQuestion,
+    );
     for (const session of this.store.listSessions()) {
       if (!session.needsReopen) continue;
       if (this.sessions.isCodexSession(session))
@@ -718,9 +734,8 @@ export class Daemon {
   overview(sessionId: string, pagedActivity = false): Overview {
     const session = this.sessions.get(sessionId);
     const children = this.store.childrenOf(sessionId);
-    const below = this.store.descendantsOf(sessionId).map((child) => child.id);
     const status = this.store.getStatus(sessionId);
-    const artifacts = this.store.artifactsOf([sessionId, ...below]);
+    const artifacts = this.store.artifactsOf([sessionId]);
     const artifactRequest = this.store.artifactRequest(sessionId);
     if (artifactRequest)
       artifactRequest.canPairWithQuestion = this.mcp.canPairWithQuestion(sessionId);
@@ -758,7 +773,12 @@ export class Daemon {
       artifactRequest,
       ...(pagedActivity
         ? { activity: [], activitySummary: this.store.activitySummary(sessionId, shown.attention) }
-        : { activity: this.store.activityShown(sessionId, below) }),
+        : {
+            activity: this.store.activityShown(
+              sessionId,
+              this.store.descendantsOf(sessionId).map((child) => child.id),
+            ),
+          }),
     };
   }
 
@@ -920,7 +940,13 @@ export class Daemon {
         return null;
       }
     }
-    if (event.event === 'SessionStart') await this.sessions.refreshAgents();
+    if (
+      event.event === 'SessionStart' ||
+      (event.agent === 'claude' &&
+        event.sessionEnv &&
+        this.store.getSession(event.sessionEnv)?.hooksSeen === false)
+    )
+      await this.sessions.refreshAgents();
     const shell = this.missingShell(event);
     if (shell !== null) {
       const processes = await processesByPid();

@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { Phase } from '@sessionhub/protocol';
 import { activity, artifacts, now, session } from '../../stories/fixtures.ts';
 import { phaseLinkContext } from '../overview/Phases.tsx';
+import { DEFAULT_PANEL_WIDTH } from '../session/panelWidth.ts';
 import { SideColumn } from './SideColumn.tsx';
 
 const phases: Phase[] = [
@@ -12,7 +13,10 @@ const phases: Phase[] = [
 ];
 
 /** The column in the place and width that it has beside the agent terminal. */
-function Beside({ width = 460, ...args }: ComponentProps<typeof SideColumn> & { width?: number }) {
+function Beside({
+  width = DEFAULT_PANEL_WIDTH,
+  ...args
+}: ComponentProps<typeof SideColumn> & { width?: number }) {
   const [side, setSide] = useState(args.side);
   return (
     <div

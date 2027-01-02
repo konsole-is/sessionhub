@@ -48,6 +48,7 @@ import {
 } from './Repositories.tsx';
 import { SideColumn, SidePreview } from './SideColumn.tsx';
 import { TerminalPane, type TerminalHandle, type TerminalPaneProps } from './TerminalPane.tsx';
+import { usePanelWidth } from '../session/panelWidth.ts';
 import { equalSizes, moveHandle, useSavedSizes } from './sizes.ts';
 import { useFileLinks } from './useFileLinks.tsx';
 import styles from './Terminal.module.css';
@@ -57,18 +58,10 @@ type Settings = Pick<
   'fontSize' | 'scrollback' | 'rightClick' | 'connectionEpoch' | 'fileLinks'
 >;
 
-/** The smallest width, in pixels, that a drag or a key leaves to the agent terminal or the strip. */
-const MIN_PANE_WIDTH = 160;
 /** The smallest height, in pixels, that a drag or a key leaves to a shell row. */
 const MIN_ROW_HEIGHT = 100;
-/**
- * Where the widths of the agent terminal and the strip are saved. Not
- * `sessionhub.terminalWidths`, which holds the widths of the shell columns of older versions.
- */
-const WIDTHS_KEY = 'sessionhub.shellStripWidths';
 /** The saved heights of the shell rows, by the number of rows. */
 const HEIGHTS_KEY = 'sessionhub.shellRowHeights';
-const DEFAULT_WIDTHS = [0.6, 0.4];
 
 /**
  * One row of shells, with a tab strip when it holds more than one. Ctrl+Page Down and
@@ -375,7 +368,7 @@ export function TerminalView({
     ? []
     : allArtifacts.filter((a) => a.kind === 'pr' || a.kind === 'issue');
   const gitIds = new Set(gitArtifacts.map((a) => a.id));
-  const artifacts = allArtifacts.filter((a) => !gitIds.has(a.id));
+  const artifacts = allArtifacts.filter((a) => a.listed !== false && !gitIds.has(a.id));
   const artifactRequest = overview.data?.artifactRequest;
   const firstRequested = artifactRequest?.artifactIds[0];
   const requestedSide =
@@ -456,6 +449,7 @@ export function TerminalView({
     }
     choose(side);
   };
+  const canShowArtifact = (id: number) => gitIds.has(id) || artifacts.some((a) => a.id === id);
   const showArtifact = (id: number) => {
     onMinimized?.(false);
     const destination = gitIds.has(id) ? 'repositories' : 'artifacts';
@@ -607,12 +601,8 @@ export function TerminalView({
   const inactive = useRef<HTMLDivElement>(null);
   useParts(overviewPanel ? layout : inactive);
   const strip = useRef<HTMLDivElement>(null);
-  const [widths, setWidths] = useSavedSizes(WIDTHS_KEY, 2, DEFAULT_WIDTHS);
+  const { widths, moveWidth, resetWidth } = usePanelWidth(layout);
   const [heights, setHeights] = useSavedSizes(HEIGHTS_KEY, shown.length, equalSizes(shown.length));
-  const moveWidth = (start: number[], delta: number) => {
-    const total = layout.current?.clientWidth ?? 0;
-    if (total > 0) setWidths(moveHandle(start, 0, delta, total, MIN_PANE_WIDTH));
-  };
   const moveHeight = (handle: number) => (start: number[], delta: number) => {
     const total = strip.current?.clientHeight ?? 0;
     if (total > 0) setHeights(moveHandle(start, handle, delta, total, MIN_ROW_HEIGHT));
@@ -845,6 +835,7 @@ export function TerminalView({
               onResult={overviewPanel.onResult}
               onShowSession={overviewPanel.onShowSession}
               onShowArtifact={showArtifact}
+              canShowArtifact={canShowArtifact}
               {...(onOpenGit ? { onOpenGit } : {})}
               {...(onOpenFile ? { onOpenFile } : {})}
               onOpenProject={onOpenProject}
@@ -862,7 +853,7 @@ export function TerminalView({
               sizes={widths}
               value={widths[0]! * 100}
               onMove={moveWidth}
-              onReset={() => setWidths(equalSizes(2))}
+              onReset={resetWidth}
             />
           )}
           {marked && <SidePreview side={marked} />}
@@ -900,6 +891,7 @@ export function TerminalView({
               onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
               onOpenFile,
               onShowArtifact: showArtifact,
+              canShowArtifact,
             })}
             sides={sides}
             side={sideShown}

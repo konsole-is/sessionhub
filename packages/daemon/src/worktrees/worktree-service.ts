@@ -13,7 +13,13 @@ import {
 } from '../hosts/code-host.ts';
 import { matchRemote } from '../hosts/links.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
-import { changesChanged, overviewChanged, worktreesChanged, type Notifier } from '../notifier.ts';
+import {
+  changesChanged,
+  gitChanged,
+  overviewChanged,
+  worktreesChanged,
+  type Notifier,
+} from '../notifier.ts';
 import { spawnDetached } from '../sessions/child-process.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { ReviewRecord, SessionRecord, Store } from '../store/store.ts';
@@ -532,6 +538,7 @@ export class WorktreeService {
         )
           this.notifier.changed('sessions');
         overviewChanged(this.notifier, this.store, entry.sessionId);
+        gitChanged(this.notifier, this.store, entry.sessionId);
         this.pollPullRequests(entry.sessionId);
       }
     }

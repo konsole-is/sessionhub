@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import type { HookEventParams } from '@sessionhub/protocol';
+import type { HookEventParams, ProjectDecision } from '@sessionhub/protocol';
 import { filesCommittedSince, headCommit, uncommittedFiles, withGitSignal } from '../git/git.ts';
+import { ProjectUpdates } from '../projects/project-updates.ts';
 import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { PROJECT_UPDATE_TOOLS } from './project-skill.ts';
@@ -19,6 +20,7 @@ const NAMED_FILES = 5;
 const EARLIER_WORK_MS = 1200;
 
 const dependencyWaitKey = (sessionId: string) => 'dependency-wait:' + sessionId;
+const decisionWaitKey = (sessionId: string) => 'decision-wait:' + sessionId;
 const wakeKey = (sessionId: string) => 'project-wake:' + sessionId;
 
 /** Test files by the usual names: `x.test.ts`, `x.spec.js`, `x_test.go`, `test_x.py`, `x_test.py`. */
@@ -92,6 +94,9 @@ export { END_TURN_CHOICES };
 export interface TurnEnd {
   waitingFor: 'answer' | 'nothing' | 'external' | 'done';
   question: string | null;
+  decisionConversationId?: string;
+  decisionTerminalId?: string;
+  decisionQuestion?: { projectId: string; decisionId: string };
   waitingOn: string | null;
   /** The held step whose prerequisites alone delay this turn. */
   dependencyStepId?: string;
@@ -192,6 +197,7 @@ export class TurnReports {
 
   clearEnd(sessionId: string, keepNextTurn = false): void {
     this.options.store?.setValue(dependencyWaitKey(sessionId), null);
+    this.options.store?.setValue(decisionWaitKey(sessionId), null);
     const wake = keepNextTurn && this.options.store?.value(wakeKey(sessionId));
     if (!wake || !JSON.parse(wake).nextTurn) this.options.store?.setValue(wakeKey(sessionId), null);
     this.ends.delete(sessionId);
@@ -316,9 +322,85 @@ export class TurnReports {
     return true;
   }
 
-  /** What the agent said with end_turn since its last turn started, or null. */
+  private matchesDecisionWait(end: TurnEnd, session: SessionRecord | null) {
+    if (!session || session.projectId !== end.decisionQuestion?.projectId) return false;
+    if (end.decisionConversationId) return end.decisionConversationId === session.agentSessionId;
+    return (
+      !session.agentSessionId &&
+      !!end.decisionTerminalId &&
+      end.decisionTerminalId === this.options.store?.agentTerminal(session.id)?.id
+    );
+  }
+
+  /** The current turn's report, or null. Approval changes a linked wait to "nothing". */
   turnEnd(sessionId: string): TurnEnd | null {
-    return this.ends.get(sessionId) ?? null;
+    const end = this.ends.get(sessionId);
+    if (
+      end?.decisionQuestion &&
+      !this.matchesDecisionWait(end, this.options.store?.getSession(sessionId) ?? null)
+    )
+      return null;
+    return end ?? null;
+  }
+
+  /** Bind the launch's waits and approvals with its first hook. Apply the result after commit. */
+  bindDecisionConversation(sessionId: string, conversationId: string) {
+    const { store } = this.options;
+    const terminalId = store?.agentTerminal(sessionId)?.id;
+    if (!store || !terminalId) return;
+    new ProjectUpdates(store).bindAnswers(sessionId, terminalId, conversationId);
+    const end = this.ends.get(sessionId);
+    if (end?.decisionTerminalId !== terminalId) return;
+    const bound = { ...end, decisionConversationId: conversationId };
+    delete bound.decisionTerminalId;
+    store.setValue(decisionWaitKey(sessionId), JSON.stringify(bound));
+    return () => this.ends.set(sessionId, bound);
+  }
+
+  restoreDecisionWait(session: SessionRecord): void {
+    const key = decisionWaitKey(session.id);
+    const saved = this.options.store?.value(key);
+    if (!saved) return;
+    const end: TurnEnd = JSON.parse(saved);
+    if (
+      this.matchesDecisionWait(end, session) &&
+      session.state !== 'ended' &&
+      session.state !== 'archived'
+    )
+      this.ends.set(session.id, end);
+    else this.options.store?.setValue(key, null);
+  }
+
+  /** Save the answer with the decision. Apply it to the live turn only after commit. */
+  prepareDecisionAnswer(projectId: string, decision: ProjectDecision) {
+    const id = decision.sessionId;
+    if (!id || !decision.outcome || !decision.affected.includes(id)) return null;
+    const end = this.turnEnd(id);
+    const { store } = this.options;
+    if (
+      !store ||
+      end?.decisionQuestion?.projectId !== projectId ||
+      end.decisionQuestion.decisionId !== decision.id
+    )
+      return null;
+    const session = store.getSession(id);
+    if (session?.projectId !== projectId) return null;
+    // An approval can arrive before Stop. In that case the agent must never show the question.
+    const answer: TurnEnd = {
+      waitingFor: 'nothing',
+      question: null,
+      options: null,
+      waitingOn: null,
+    };
+    store.setValue(decisionWaitKey(id), null);
+    if (
+      session.state === 'needs_you' &&
+      session.attentionKind === 'question' &&
+      (session.attention === end.question ||
+        session.attention === end.question?.replace(/\s+/g, ' '))
+    )
+      store.updateSession(id, { state: 'idle', attention: null });
+    return { id, commit: () => this.ends.set(id, answer) };
   }
 
   /** earlierWork of the session, or an empty map when it fails or is too slow. */
@@ -365,6 +447,7 @@ export class TurnReports {
         waiting_for?: unknown;
         question?: unknown;
         waiting_on?: unknown;
+        decision_id?: unknown;
         dependency_step_id?: unknown;
         options?: unknown;
       };
@@ -374,8 +457,18 @@ export class TurnReports {
         said.waiting_for === 'done'
           ? said.waiting_for
           : 'nothing';
-      this.ends.set(sessionId, {
+      const decisionId = typeof said.decision_id === 'string' && said.decision_id.trim();
+      const session = decisionId ? this.options.store?.getSession(sessionId) : null;
+      const end: TurnEnd = {
         waitingFor,
+        ...(session?.projectId && decisionId && waitingFor === 'answer'
+          ? {
+              decisionQuestion: { projectId: session.projectId, decisionId },
+              ...(session.agentSessionId
+                ? { decisionConversationId: session.agentSessionId }
+                : { decisionTerminalId: this.options.store?.agentTerminal(sessionId)?.id }),
+            }
+          : {}),
         question: typeof said.question === 'string' ? said.question.trim() : null,
         waitingOn: typeof said.waiting_on === 'string' ? said.waiting_on.trim() : null,
         ...(waitingFor === 'external' && typeof said.dependency_step_id === 'string'
@@ -385,7 +478,10 @@ export class TurnReports {
           Array.isArray(said.options) && said.options.length > 0
             ? said.options.map((option) => String(option).trim())
             : null,
-      });
+      };
+      if (end.decisionConversationId || end.decisionTerminalId)
+        this.options.store?.setValue(decisionWaitKey(sessionId), JSON.stringify(end));
+      this.ends.set(sessionId, end);
     }
     if (PROJECT_UPDATE_TOOLS.has(tool)) this.answered.delete(sessionId);
     // After a reminder, the agent goes on in a turn that already ended here.

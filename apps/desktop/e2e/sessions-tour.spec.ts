@@ -45,6 +45,11 @@ test('the sessions tour shows demo data only, and gives the app back as it was',
       await page.getByRole('button', { name: 'Next', exact: true }).click();
       await expect(page.getByRole('dialog', { name: title })).toBeVisible();
       await page.screenshot({ path: test.info().outputPath(`${title}.png`) });
+      if (title === 'Review the code') {
+        await page
+          .getByRole('button', { name: 'Select line 16', exact: true })
+          .click({ trial: true });
+      }
       if (title !== 'Answer your agent') continue;
       await page.getByRole('button', { name: '30 days' }).click();
       await expect(page.getByRole('button', { name: '30 days' })).toHaveCount(0);

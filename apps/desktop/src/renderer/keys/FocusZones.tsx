@@ -64,7 +64,7 @@ function focusFirst(element: HTMLElement): boolean {
  */
 export function focusFirstInOrder(element: HTMLElement | null, skip?: Element): boolean {
   const target = [...(element?.querySelectorAll<HTMLElement>(focusable) ?? [])].find(
-    (item) => !item.closest('[hidden]') && !skip?.contains(item),
+    (item) => item.tabIndex >= 0 && !item.closest('[hidden]') && !skip?.contains(item),
   );
   target?.focus();
   return !!target;
@@ -106,9 +106,32 @@ const items = (element: HTMLElement) =>
     (item) => !item.closest('[hidden]'),
   );
 
+const nonNavigation = new WeakSet<KeyboardEvent>();
+
+/** Call when a control consumes a key without navigating. */
+export function ignoreFocusKey(event: KeyboardEvent) {
+  nonNavigation.add(event);
+}
+
+function navigates(event: KeyboardEvent, moving = false) {
+  if (nonNavigation.has(event)) return false;
+  const { key, target } = event;
+  if (event.defaultPrevented) return true;
+  if (key === 'ContextMenu' || (key === 'F10' && event.shiftKey)) return true;
+  if (moving) {
+    if (event.eventPhase !== Event.NONE || key === 'Tab') return true;
+    if (target instanceof HTMLSelectElement || target instanceof HTMLOptionElement) return true;
+    if (target instanceof HTMLInputElement && target.type === 'radio' && key.startsWith('Arrow'))
+      return true;
+  }
+  if (target instanceof HTMLButtonElement) return key === 'Enter' || key === ' ';
+  if (target instanceof HTMLAnchorElement) return key === 'Enter';
+  return key === 'Enter' && target instanceof HTMLInputElement && !!target.form;
+}
+
 /**
- * Makes the registry of the zones on the screen. It marks the zone that holds the focus with a
- * `data-zone-focused` attribute, for the focus ring.
+ * When the keyboard moves focus, the registry marks the innermost zone with
+ * `data-zone-focused` for the focus ring. A pointer press hides the ring even if focus stays put.
  */
 export function useZoneRegistry(): ZoneRegistry {
   const entries = useRef(new Map<string, { zone: Zone; entry: Entry }>());
@@ -164,7 +187,10 @@ export function useZoneRegistry(): ZoneRegistry {
     };
   }, []);
 
-  useEffect(() => {
+  // The session switcher stops Ctrl+Tab in a window capture listener it adds in useEffect.
+  useLayoutEffect(() => {
+    let keyboard = false;
+    let pressed: KeyboardEvent | null = null;
     let marked: HTMLElement | null = null;
     const mark = (element: HTMLElement | null) => {
       if (marked === element) return;
@@ -172,10 +198,28 @@ export function useZoneRegistry(): ZoneRegistry {
       element?.setAttribute('data-zone-focused', '');
       marked = element;
     };
+    const finishKey = () => {
+      // The session switcher consumes the key but opens the session on release of a modifier.
+      if (pressed && navigates(pressed)) keyboard = true;
+      pressed = null;
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      finishKey();
+      if (!keyboard && !event.isComposing) pressed = event;
+    };
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (pressed?.code === event.code) finishKey();
+    };
+    const hideRing = () => {
+      pressed = null;
+      keyboard = false;
+      mark(null);
+    };
     const find = (target: Element | null) => {
-      if (!target) return null;
+      if (pressed && navigates(pressed, true)) keyboard = true;
+      if (!keyboard || !target) return null;
       const zone = registry.zoneOf(target);
-      return zone ? (entries.current.get(keyOf(zone))?.entry.ref.current ?? null) : null;
+      return zone ? registry.elementOf(zone) : null;
     };
     const onFocusIn = (event: FocusEvent) => mark(find(event.target as Element));
     // On the way out, because a terminal can take the focus before its row registers.
@@ -185,12 +229,20 @@ export function useZoneRegistry(): ZoneRegistry {
         lastShell.current = registry.elementOf({ kind: 'shell', row: left.row });
       mark(find(event.relatedTarget as Element | null));
     };
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keyup', onKeyUp, true);
+    window.addEventListener('pointerdown', hideRing, true);
+    window.addEventListener('blur', hideRing);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
     return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('pointerdown', hideRing, true);
+      window.removeEventListener('blur', hideRing);
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
-      mark(null);
+      hideRing();
     };
   }, [registry]);
 

@@ -18,6 +18,7 @@ import type {
 import {
   DEFAULT_AGENTS,
   isAutoFixNote,
+  isGitItemUrl,
   REVIEW_QUESTION_NOTICE,
   RpcError,
 } from '@sessionhub/protocol';
@@ -684,7 +685,7 @@ export class ReviewService {
     const tree = new Set([sessionId, ...this.store.descendantsOf(sessionId).map((s) => s.id)]);
     const rows = this.store.hostItems();
     const stored = this.storedFeedback();
-    const { members } = archived
+    const { members, entriesOf } = archived
       ? this.archivedMembers(rows)
       : itemMembers(this.store.trackedItems(), rows, (url) => this.hosts.parseItemUrl(url));
     const items: HostItem[] = [];
@@ -694,12 +695,19 @@ export class ReviewService {
       const row = rows.get(member.key);
       if (row?.kind === 'pr' && member.linkedOnly) continue;
       const kind = row?.kind ?? (member.ref.kind === 'pr' ? 'pr' : 'issue');
+      const entries = (entriesOf.get(member.key) ?? []).filter((entry) =>
+        tree.has(entry.sessionId),
+      );
+      const main = entries.filter((entry) => isGitItemUrl(entry.url));
+      const candidates = main.length ? main : entries;
+      const registered = candidates.find((entry) => entry.sessionId === sessionId) ?? candidates[0];
       const { waiting, withAgent } = archived
         ? { waiting: [], withAgent: [] }
         : this.openEntries(member, row, stored);
       items.push({
         key: member.key,
         url: member.url,
+        ...(registered && { registration: { url: registered.url, title: registered.title } }),
         host: member.ref.host,
         hostName: this.hosts.get(member.ref)?.displayName ?? member.ref.host,
         repo: `${member.ref.owner}/${member.ref.repo}`,
@@ -712,6 +720,9 @@ export class ReviewService {
         fetchedAt: row?.fetchedAt ?? null,
         error: row?.error ?? null,
         pullRequest: kind === 'pr' ? ((row?.detail as PullRequestDetail | null) ?? null) : null,
+        pullRequestStatus: archived
+          ? null
+          : (member.artifacts.find((a) => tree.has(a.sessionId) && a.pr)?.pr ?? null),
         issue: kind === 'issue' ? ((row?.detail as IssueDetail | null) ?? null) : null,
         waiting,
         withAgent,

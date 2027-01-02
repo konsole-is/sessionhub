@@ -51,10 +51,7 @@ export function reviewedChanged(
     notifier.changed('changes', id, root);
 }
 
-/**
- * Tells the overview of a session and of each session above it, which shows its artifacts
- * and activity.
- */
+/** The overview of each session above the caller includes the caller's activity. */
 export function overviewChanged(
   notifier: Notifier,
   store: { ancestorsOf(id: string): string[] },
