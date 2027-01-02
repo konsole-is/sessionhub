@@ -13,6 +13,7 @@ const levels = [
 export function VoicePreview() {
   const { colors, ui, styles } = useStyles();
   const [reducedMotion, setReducedMotion] = useState<boolean>();
+  const [startedAt] = useState(Date.now);
   const [elapsed, setElapsed] = useState(0);
 
   useEffect(() => {
@@ -26,13 +27,12 @@ export function VoicePreview() {
 
   useEffect(() => {
     if (reducedMotion === undefined) return;
-    const start = Date.now();
     const timer = setInterval(
-      () => setElapsed(Date.now() - start),
+      () => setElapsed(Date.now() - startedAt),
       reducedMotion ? 1000 : sampleMs,
     );
     return () => clearInterval(timer);
-  }, [reducedMotion]);
+  }, [reducedMotion, startedAt]);
 
   const seconds = Math.floor(elapsed / 1000);
   const end = reducedMotion ? barCount : Math.floor(elapsed / sampleMs);
