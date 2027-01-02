@@ -1374,7 +1374,7 @@ describe('pending Codex questions', manyGitCommands, () => {
     },
   );
 
-  it.each(['redrawing', 'visible'])(
+  it.each(['redrawing', 'visible', 'permission'])(
     'interrupts a %s question and withdraws the queued message before releasing the draft',
     async (frame) => {
       const { id, terminal, ask, send } = await setup();
@@ -1392,7 +1392,8 @@ describe('pending Codex questions', manyGitCommands, () => {
       screen.mockReturnValue(frame === 'visible' ? menu : 'redrawing');
       ask();
       daemon.sessions.codexPrompts.poll();
-      daemon.sessions.ownerTypes(terminal.id, frame === 'visible' ? '\x03' : '\x1d\x03 draft');
+      if (frame === 'permission') await send('PermissionRequest');
+      daemon.sessions.ownerTypes(terminal.id, frame === 'redrawing' ? '\x1d\x03 draft' : '\x03');
       await vi.waitFor(() => expect(inputs()).toEqual(['queued comment', '\x03']), waitTimeout);
       screen.mockReturnValue(menu);
       daemon.sessions.codexPrompts.poll();
@@ -1404,7 +1405,7 @@ describe('pending Codex questions', manyGitCommands, () => {
       await vi.waitFor(
         () =>
           expect(inputs().join('')).toBe(
-            'queued comment\x03\x15private' + (frame === 'visible' ? '' : ' draft'),
+            'queued comment\x03\x15private' + (frame === 'redrawing' ? ' draft' : ''),
           ),
         waitTimeout,
       );
@@ -1727,6 +1728,103 @@ describe('pending Codex questions', manyGitCommands, () => {
     ask('a', [question, { title: 'What next?' }], 't', timestamp);
     daemon.sessions.codexPrompts.poll();
     expect(shown().pendingQuestions).toMatchObject([{ title: question.title }]);
+  });
+
+  it('recognizes a real skip after a paste ends in the permission dialog', async () => {
+    const { terminal, ask, send, shown } = await setup();
+    vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[200~draft');
+    await send('PermissionRequest');
+    screen.mockReturnValue(null);
+    daemon.sessions.ownerTypes(terminal.id, '\x1d\x1b[201~1');
+    await send('PostToolUse');
+    screen.mockReturnValue(redrawn);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toHaveLength(1);
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    expect(shown().pendingQuestions).toBeUndefined();
+  });
+
+  it('finishes the free-text paste when its last chunk goes through a permission dialog', async () => {
+    const { terminal, ask, send, shown } = await setup();
+    vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
+    const editor = { ...clippedEditor, printed: [0, 20, 20] };
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(editor);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [{ title: 'Pick one' }]);
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[200~draft');
+    await send('PermissionRequest');
+    screen.mockReturnValue(null);
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[201~1');
+    await send('PostToolUse');
+    screen.mockReturnValue(editor);
+    daemon.sessions.ownerTypes(terminal.id, '\r');
+    await vi.waitFor(
+      () => expect(shown().pendingQuestions?.[0]?.status).toBe('sending'),
+      waitTimeout,
+    );
+  });
+
+  it('can clear the main draft when a permission dialog receives the end of its paste', async () => {
+    const { id, terminal, send } = await setup();
+    daemon.sessions.setInbox(id, null);
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[200~private');
+    await send('PermissionRequest');
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[201~1');
+    await send('PostToolUse');
+    expect(daemon.sessions.takesMessage(id, 'review')).toBe(false);
+    daemon.sessions.ownerTypes(terminal.id, '\x15');
+    expect(daemon.sessions.takesMessage(id, 'review')).toBe(true);
+  });
+
+  it('keeps a private paste together when a permission dialog opens before the paste ends', async () => {
+    const { id, terminal, send } = await setup();
+    daemon.sessions.setInbox(id, null);
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const keys = () => write.mock.calls.map(([, key]) => key);
+    const sent = daemon.sessions.deliverToAgent(id, 'queued comment', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await vi.waitFor(() => expect(keys()).toEqual(['queued comment']), waitTimeout);
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[200~private');
+    await send('PermissionRequest');
+    daemon.sessions.ownerTypes(terminal.id, ' draft\x03\x1b[201~1');
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(2), waitTimeout);
+    expect(keys()).toEqual(['queued comment', '1']);
+    await send('PostToolUse');
+    expect(await sent).toBe(true);
+    await vi.waitFor(
+      () => expect(keys().slice(2).join('')).toBe('\r\x1b[200~private draft\x03\x1b[201~'),
+      waitTimeout,
+    );
+  });
+
+  it('waits for a paste started in a permission dialog before sending the queued Enter', async () => {
+    const { id, terminal, send } = await setup();
+    daemon.sessions.setInbox(id, null);
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const keys = () => write.mock.calls.map(([, key]) => key);
+    const sent = daemon.sessions.deliverToAgent(id, 'queued comment', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await vi.waitFor(() => expect(keys()).toEqual(['queued comment']), waitTimeout);
+    await send('PermissionRequest');
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[200~text');
+    await send('PostToolUse');
+    expect(daemon.sessions.codexPrompts.blocksInput(id)).toBe(true);
+    daemon.sessions.ownerTypes(terminal.id, '\x03\x1b[201~');
+    daemon.sessions.codexPrompts.poll();
+    expect(await sent).toBe(true);
+    expect(keys()).toEqual(['queued comment', '\x1b[200~text', '\x03\x1b[201~', '\r']);
   });
 
   it('keeps an approval digit out of the unchanged question menu after a permission hook', async () => {

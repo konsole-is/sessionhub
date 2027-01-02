@@ -125,7 +125,7 @@ import {
   type McpLaunch,
 } from '../agents/mcp-launch.ts';
 import { CodexInbox } from '../agents/codex-inbox.ts';
-import { CodexPrompts, type HeldKeys } from '../agents/codex-prompts.ts';
+import { CodexPrompts, type HeldKeys, type InputSource } from '../agents/codex-prompts.ts';
 import { codexLaunchArgs } from '../agents/codex-launch.ts';
 import { labelled, messageRule, type MessageLabel } from '../agents/message-label.ts';
 import {
@@ -884,6 +884,7 @@ export class SessionService {
     this.notifier = options.notifier;
     this.codexPrompts = new CodexPrompts({
       host: this.host,
+      drafts: this.drafts,
       session: (id) => (this.stopping ? null : this.store.getSession(id)),
       available: (id, terminal) => {
         const session = this.store.getSession(id);
@@ -3721,7 +3722,7 @@ export class SessionService {
       // A fork can close its dialog without sending a session change to wake us.
       if (!(await canWrite()) || changed() || this.gemini.blocksInput(terminalId)) break;
       this.codexPrompts.sendHeldControls(sessionId, this.heldKeys.get(terminalId));
-      if (this.dialogOpen(sessionId)) {
+      if (this.dialogOpen(sessionId, 'release')) {
         await this.nextChange();
         continue;
       }
@@ -3803,7 +3804,7 @@ export class SessionService {
   }
 
   /** True while a dialog of the agent takes each key as its answer. */
-  private dialogOpen(sessionId: string, source: 'owner' | 'automation' = 'automation'): boolean {
+  private dialogOpen(sessionId: string, source: InputSource = 'automation'): boolean {
     const session = this.store.getSession(sessionId);
     return (
       this.codexPrompts.blocksInput(sessionId, source) ||

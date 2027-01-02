@@ -10,6 +10,8 @@ import type { SessionRecord } from '../store/store.ts';
 import { codexFocus, codexMenu, foldedQuestionCount, menuDrawnAfter } from './codex-menu.ts';
 import { CodexQuestions } from './codex-questions.ts';
 
+export type InputSource = 'owner' | 'automation' | 'release';
+
 export interface HeldKeys {
   keys: string[];
   cancelled?: boolean;
@@ -40,12 +42,13 @@ interface Run {
   ownerQuestion?: string;
   selection?: { id: string | number; index: number; movedAtOutput?: number };
   editing: Map<string | number, DraftTracker>;
-  pasting?: boolean;
+  pasteTarget?: 'dialog' | DraftTracker;
   input: number;
 }
 
 interface Options {
   host: TerminalHost;
+  drafts: DraftTracker;
   session(id: string): SessionRecord | null;
   available(id: string, terminal: string): boolean;
   changed(id: string): void;
@@ -235,7 +238,7 @@ export class CodexPrompts {
 
   private menu(run: Run) {
     const screen = this.options.host.liveScreen(run.terminal);
-    if (screen === 'redrawing' || run.deferred.length) return null;
+    if (screen === 'redrawing' || run.deferred.length || run.pasteTarget) return null;
     if (run.choiceAfterOutput !== undefined && !menuDrawnAfter(screen, run.choiceAfterOutput))
       return null;
     const focus = this.focus(run, screen);
@@ -350,6 +353,7 @@ export class CodexPrompts {
   }
 
   private menuVisible(run: Run) {
+    if (run.pasteTarget) return false;
     const screen = this.options.host.liveScreen(run.terminal);
     if (this.consumed(run, screen)) return false;
     const focus = screen !== 'redrawing' && codexFocus(screen, run.queue);
@@ -385,7 +389,7 @@ export class CodexPrompts {
   }
 
   sendHeldControls(id: string, held?: HeldKeys) {
-    if (!held?.controls) return;
+    if (!held?.controls || held.pasting) return;
     const run = this.active(id)?.run;
     if (!run || run.heldInput !== held || !this.menuVisible(run)) return;
     const { controls } = held;
@@ -399,11 +403,12 @@ export class CodexPrompts {
     if (run && run.heldInput === held) delete run.heldInput;
   }
 
-  blocksInput(id: string, source: 'owner' | 'automation' = 'automation') {
+  blocksInput(id: string, source: InputSource = 'automation') {
     const run = this.active(id)?.run;
     if (!run) return false;
     const screen = this.options.host.liveScreen(run.terminal);
     if (source === 'owner') {
+      if (run.pasteTarget) return true;
       if (run.heldInput?.pasting || run.heldInput?.controls) return false;
       if (this.consumed(run, screen)) return false;
       if (run.navigating && !run.ownerQuestion) return false;
@@ -412,7 +417,10 @@ export class CodexPrompts {
       return !!menu && menu !== 'prompt';
     }
     const focus = screen === 'redrawing' ? 'unknown' : this.focus(run, screen);
-    const blocked = run.opening || (focus !== 'prompt' && (!!focus || !!run.questions.length));
+    const releasingPaste = source === 'release' && run.pasteTarget === this.options.drafts;
+    const pasting = !!run.pasteTarget && !releasingPaste;
+    const blocked =
+      pasting || run.opening || (focus !== 'prompt' && (!!focus || !!run.questions.length));
     if (blocked) run.waitingForPrompt = true;
     else if (run.heldInput) run.heldInput.controls = '';
     return blocked;
@@ -448,16 +456,15 @@ export class CodexPrompts {
     const live = this.options.host.liveScreen(run.terminal);
     const screen = live === 'redrawing' ? null : live;
     const displayed = codexFocus(screen, run.queue);
-    if (
+    const dialog =
       !takesInput(session, 'now') &&
-      (!displayed || typeof displayed !== 'object' || this.consumed(run, screen))
-    )
-      return { write: data, draft: '' };
+      (!displayed || typeof displayed !== 'object' || this.consumed(run, screen));
     if (
+      !dialog &&
       !displayed &&
       !run.questions.length &&
       !run.nextPosition &&
-      !run.pasting &&
+      !run.pasteTarget &&
       !held &&
       !data.includes(INTERRUPT) &&
       !data.includes(SKIP) &&
@@ -466,18 +473,35 @@ export class CodexPrompts {
       return { write: data, draft: data };
     let draft = '';
     let offset = 0;
-    for (const { key, paste, pasting } of terminalKeys(data, run.pasting)) {
+    if (held?.pasting) {
+      const [part] = terminalKeys(data, true);
+      if (!part) return { write: '', draft };
+      held.keys.push(part.key);
+      held.pasting = part.pasting;
+      data = data.slice(part.key.length);
+    }
+    for (const { key, paste, pasting } of terminalKeys(data, !!run.pasteTarget)) {
+      if (run.pasteTarget) {
+        if (run.pasteTarget !== 'dialog') run.pasteTarget.typed(run.terminal, key);
+        if (!pasting) delete run.pasteTarget;
+        offset += key.length;
+        continue;
+      }
       const interrupt = !paste && key === INTERRUPT;
       if (interrupt) run.choiceAfterOutput = this.options.host.outputEnd(run.terminal);
-      if (held && interrupt) held.cancelled = true;
-      else if (!this.ownerKey(run, session, screen, displayed, key, paste)) {
+      if (pasting) run.pasteTarget = 'dialog';
+      if (held && interrupt) {
+        held.cancelled = true;
+        held.controls = '';
+      } else if (!dialog && !this.ownerKey(run, session, screen, displayed, key, paste)) {
         if (held) {
+          delete run.pasteTarget;
           const immediate = this.holdInput(id, held, data.slice(offset));
           return { write: data.slice(0, offset) + immediate, draft };
         }
+        if (pasting) run.pasteTarget = this.options.drafts;
         draft += key;
       }
-      run.pasting = pasting;
       offset += key.length;
     }
     return { write: data, draft };
@@ -590,6 +614,7 @@ export class CodexPrompts {
     if (!options || run.editing.has(id)) {
       const draft = run.editing.get(id) ?? new DraftTracker();
       run.editing.set(id, draft);
+      if (run.pasteTarget) run.pasteTarget = draft;
       return draft.typed(run.terminal, data);
     }
     if (data === '\x1b[A' || data === '\x1b[B') {
