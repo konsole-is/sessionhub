@@ -3797,6 +3797,7 @@ describe('project design across sessions', () => {
 
   it('allows only the appointed agent to read the project and return its delegated verdict', async () => {
     const { call, projects, id, store, sessions } = projectSetup();
+    store.updateSession('api', { hooksSeen: true });
     const create = vi
       .spyOn(sessions, 'create')
       .mockImplementation(async (_params, _by, options) => {
@@ -3833,6 +3834,7 @@ describe('project design across sessions', () => {
     projects.startDecisionReviews(projects.get(id), 1, () => true);
     expect(create).toHaveBeenCalledOnce();
     expect(create.mock.calls[0]![0].prompt).not.toContain('Require manual upgrades');
+    store.updateSession('docs', { hooksSeen: true });
     const target = { decision_id: receipt.decision_id, revision: 1 };
     await expect(
       call('docs', 'end_turn', {
@@ -3880,11 +3882,16 @@ describe('project design across sessions', () => {
     expect(projects.get(id).design!.sections[0]?.body).toBe('Manual');
   });
 
-  it.each(['manual', 'autonomous', 'delegated'] as const)(
-    'rejects a wait on a %s decision when already decided manually, accepted on submission or proposed outside Sessionhub',
-    async (decisionMode) => {
+  it.each([
+    ['a manual verdict', 'manual', false, true],
+    ['immediate acceptance', 'autonomous', false, true],
+    ['an outside terminal', 'delegated', true, true],
+    ['missing turn hooks', 'delegated', false, false],
+  ] as const)(
+    'rejects a delegated wait for %s',
+    async (_cause, decisionMode, outside, hooksSeen) => {
       const { call, projects, id, store } = projectSetup();
-      if (decisionMode === 'delegated') store.updateSession('api', { outside: true });
+      store.updateSession('api', { outside, hooksSeen });
       await call('api', 'publish_project', first);
       projects.setAutopilot({ projectId: id, enabled: true, limit: 1, prompt: null, decisionMode });
       const section = projects.get(id).design!.sections[0]!;

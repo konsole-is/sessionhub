@@ -145,87 +145,116 @@ describe('project autopilot', () => {
       sessions.create(
         { cwd: '/missing-review-checkout', prompt: 'Review decision 001.' },
         'owner',
-        { decisionReviewCurrent: () => true },
+        { decisionReview: { current: () => true, onFailure: () => {} } },
       ),
     ).rejects.toThrow(/remove the task/i);
   });
 
-  it.each(['owner verdict', 'timeout', 'manual start'])(
-    'counts the decision reviewer until its turn ends after %s',
-    async (cause) => {
-      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-      const { projects, projectId, store, autopilot, sessions } = context;
-      store.insertSession(sessionRecord({ id: 'writer', state: 'working' }));
-      projects.addSession(projectId, 'writer');
-      projects.review(projectId, {
-        kind: 'publish',
-        requestId: 'begin',
-        summary: 'API',
-        sections: [{ id: 'api', title: 'API', notes: '', body: 'v1', global: true }],
-        links: [],
-        steps: [],
-        phases: [],
+  it.each([
+    'owner verdict',
+    'timeout',
+    'manual start',
+    'failed launch',
+    'missing hooks',
+    'archive retry',
+  ])('respects a single session slot during decision review after %s', async (cause) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { projects, projectId, store, autopilot, sessions } = context;
+    store.insertSession(
+      sessionRecord({ id: 'writer', state: 'working', hooksSeen: cause !== 'missing hooks' }),
+    );
+    projects.addSession(projectId, 'writer');
+    projects.review(projectId, {
+      kind: 'publish',
+      requestId: 'begin',
+      summary: 'API',
+      sections: [{ id: 'api', title: 'API', notes: '', body: 'v1', global: true }],
+      links: [],
+      steps: [],
+      phases: [],
+    });
+    const sectionId = projects.get(projectId).design!.sections[0]!.id;
+    const create = vi
+      .spyOn(sessions, 'create')
+      .mockImplementation(async (_params, _by, options) => {
+        const agent = sessionRecord({ id: 'reviewer', state: 'working', hooksSeen: true });
+        store.insertSession(agent);
+        await options!.beforeLaunch!(agent);
+        return agent;
       });
-      const sectionId = projects.get(projectId).design!.sections[0]!.id;
-      const create = vi
-        .spyOn(sessions, 'create')
-        .mockImplementation(async (_params, _by, options) => {
-          const agent = sessionRecord({ id: 'reviewer', state: 'working', hooksSeen: true });
-          store.insertSession(agent);
-          await options!.beforeLaunch!(agent);
-          return agent;
-        });
-      autopilot.start();
-      projects.setAutopilot({
-        projectId,
-        enabled: true,
-        limit: 1,
-        prompt: null,
-        decisionMode: 'delegated',
-      });
-      const { id } = projects.review(
-        projectId,
-        {
-          kind: 'propose',
-          proposal: {
-            title: 'Upgrade',
-            reason: 'Add fields',
-            alternatives: 'v1',
-            consequences: 'Update callers',
-            plan: [],
-            links: [],
-            sections: [
-              { sectionId, baseRevision: 1, title: 'API', notes: '', body: 'v2', global: true },
-            ],
-          },
+    autopilot.start();
+    projects.setAutopilot({
+      projectId,
+      enabled: true,
+      limit: 1,
+      prompt: null,
+      decisionMode: 'delegated',
+    });
+    const { id } = projects.review(
+      projectId,
+      {
+        kind: 'propose',
+        proposal: {
+          title: 'Upgrade',
+          reason: 'Add fields',
+          alternatives: 'v1',
+          consequences: 'Update callers',
+          plan: [],
+          links: [],
+          sections: [
+            { sectionId, baseRevision: 1, title: 'API', notes: '', body: 'v2', global: true },
+          ],
         },
-        'writer',
-      )!;
-      await settle();
-      expect(create).not.toHaveBeenCalled();
-      store.updateSession('writer', { state: 'idle' });
-      autopilot.wake();
-      await settle();
-      expect(create).toHaveBeenCalledOnce();
-      vi.spyOn(sessions, 'archive').mockResolvedValue(undefined);
-      const launch = create.mock.calls[0]![2]!;
-      expect(launch.decisionReviewCurrent?.()).toBe(true);
-      if (cause === 'manual start') {
-        store.updateSession('writer', { state: 'working' });
-        expect(launch.decisionReviewCurrent?.()).toBe(false);
-        expect(projects.get(projectId).design?.decisions[0]?.reviewing).toBe(true);
-        expect(projects.startingSessions(projectId)).toBe(0);
-        return;
-      }
-      if (cause === 'timeout') vi.advanceTimersByTime(10 * 60_000);
-      else projects.review(projectId, { kind: 'reject', decisionId: id, revision: 1 });
-      expect(launch.decisionReviewCurrent?.()).toBe(false);
-      expect(projects.reviews.of('reviewer')).toBeUndefined();
-      expect(autopilot.canWake(store.getSession('writer')!)).toBe(false);
-      projects.discussionEnded('reviewer');
-      expect(autopilot.canWake(store.getSession('writer')!)).toBe(true);
-    },
-  );
+      },
+      'writer',
+    )!;
+    await settle();
+    expect(create).not.toHaveBeenCalled();
+    if (cause === 'missing hooks') {
+      expect(projects.waiting([projectId])[0]?.waiting).toEqual([
+        { kind: 'decision', decisionId: id, revision: 1 },
+      ]);
+      return;
+    }
+    store.updateSession('writer', { state: 'idle' });
+    autopilot.wake();
+    await settle();
+    expect(create).toHaveBeenCalledOnce();
+    const archive = vi.spyOn(sessions, 'archive').mockResolvedValue(undefined);
+    const launch = create.mock.calls[0]![2]!;
+    expect(launch.decisionReview?.current()).toBe(true);
+    if (cause === 'failed launch') {
+      launch.decisionReview?.onFailure();
+      expect(projects.startingSessions(projectId)).toBe(0);
+      expect(projects.waiting([projectId])[0]?.waiting).toEqual([
+        { kind: 'decision', decisionId: id, revision: 1 },
+      ]);
+      return;
+    }
+    if (cause === 'archive retry') {
+      archive.mockRejectedValueOnce(new Error('Cannot confirm stop'));
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(projects.startingSessions(projectId)).toBe(1);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(archive).toHaveBeenCalledTimes(2);
+      expect(projects.startingSessions(projectId)).toBe(0);
+      return;
+    }
+    if (cause === 'manual start') {
+      store.updateSession('writer', { state: 'working' });
+      expect(launch.decisionReview?.current()).toBe(false);
+      expect(projects.get(projectId).design?.decisions[0]?.reviewing).toBe(true);
+      expect(projects.startingSessions(projectId)).toBe(0);
+      return;
+    }
+    if (cause === 'timeout') vi.advanceTimersByTime(10 * 60_000);
+    else projects.review(projectId, { kind: 'reject', decisionId: id, revision: 1 });
+    expect(launch.decisionReview?.current()).toBe(false);
+    expect(projects.reviews.of('reviewer')).toBeUndefined();
+    expect(autopilot.canWake(store.getSession('writer')!)).toBe(false);
+    projects.discussionEnded('reviewer');
+    expect(autopilot.canWake(store.getSession('writer')!)).toBe(true);
+  });
 
   it('keeps a delegated wait tied to the original project when two decisions share a number', async () => {
     const { store, projects, projectId, turns, autopilot, sessions } = context;

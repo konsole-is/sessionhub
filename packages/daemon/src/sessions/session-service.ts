@@ -603,7 +603,7 @@ export interface InternalCreateOptions {
    * is archived and the start rejects with its error.
    */
   beforeLaunch?: (session: SessionRecord) => Promise<void>;
-  decisionReviewCurrent?: () => boolean;
+  decisionReview?: { current: () => boolean; onFailure: () => void };
   /** The project steps that the session takes when it joins `projectId`. */
   steps?: StepReservation;
   /** Check again just before placement and launch. Only the daemon can authorize an automatic start. */
@@ -1167,7 +1167,7 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
-    if (internal.autopilot || internal.decisionReviewCurrent) {
+    if (internal.autopilot || internal.decisionReview) {
       const task = agentPrompt(agentConfig.command, this.shellName());
       if (task !== undefined)
         throw new RpcError(
@@ -1433,7 +1433,7 @@ export class SessionService {
       const sibling = this.startingSiblings.get(record.id);
       const projectId = params.projectId ?? null;
       const mayStart = () => {
-        if (!this.mayLaunch(record.id) || internal.decisionReviewCurrent?.() === false)
+        if (!this.mayLaunch(record.id) || internal.decisionReview?.current() === false)
           return false;
         if (internal.autopilot && !internal.autopilot.current(record.id)) return false;
         if (!sibling) return unchanged();
@@ -1446,7 +1446,7 @@ export class SessionService {
       const cancelled = async () => {
         if (
           this.mayLaunch(record.id) &&
-          (internal.decisionReviewCurrent?.() === false ||
+          (internal.decisionReview?.current() === false ||
             internal.autopilot?.current(record.id) === false)
         ) {
           await this.archiveNow(record.id, 'failedStart');
@@ -1494,7 +1494,7 @@ export class SessionService {
               steps.cancel();
               autopilot.onFailure(message);
             }
-          : autopilot?.onFailure,
+          : (autopilot?.onFailure ?? internal.decisionReview?.onFailure),
       ).catch(async (error: unknown) => {
         // The owner sees the failure where they started the session. The start of an agent has
         // no such place, so its ended session stays in the list.

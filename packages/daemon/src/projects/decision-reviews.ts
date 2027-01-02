@@ -88,11 +88,14 @@ export class DecisionReviews {
         },
         'owner',
         {
-          decisionReviewCurrent: () => {
-            if (!this.active.has(review) || review.revoked) return false;
-            if (canStart()) return true;
-            this.remove(review);
-            return false;
+          decisionReview: {
+            onFailure: () => this.fail(review),
+            current: () => {
+              if (!this.active.has(review) || review.revoked) return false;
+              if (canStart()) return true;
+              this.remove(review);
+              return false;
+            },
           },
           beforeLaunch: async (session) => {
             if (!this.active.has(review) || session.id === decision.sessionId)
@@ -131,6 +134,11 @@ export class DecisionReviews {
           if (review) this.remove(review);
         },
         (error: unknown) => {
+          const review = [...this.active].find((r) => r.sessionId === sessionId);
+          if (review) {
+            clearTimeout(review.timer);
+            review.timer = setTimeout(() => this.retire(sessionId), 60_000).unref();
+          }
           process.stderr.write(
             `Could not archive decision reviewer ${sessionId}: ${String(error)}\n`,
           );

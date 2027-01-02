@@ -430,8 +430,19 @@ export class ProjectService {
     if (!view.autopilot?.enabled || view.autopilot.decisionMode !== 'delegated') return slots;
     const id = view.project.id;
     for (const decision of view.design?.decisions ?? []) {
-      if (slots <= 0) break;
       if (!decision.reviewing || this.reviews.has(id, decision.id, decision.revision)) continue;
+      if (slots <= 0) {
+        const author = decision.sessionId && this.store.getSession(decision.sessionId);
+        if (
+          view.autopilot.limit === 1 &&
+          author &&
+          view.sessionIds.includes(author.id) &&
+          (author.outside || !author.hooksSeen) &&
+          (author.state === 'working' || author.state === 'starting')
+        )
+          this.returnToOwner(id, decision.id, decision.revision);
+        continue;
+      }
       this.reviews.start(id, decision, this.reserveStart(id), canStart);
       slots--;
     }
