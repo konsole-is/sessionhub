@@ -1026,7 +1026,7 @@ export class Daemon {
       const [warning, reminder] = await Promise.all([
         this.checkoutWatch.check(session, this.reminderTimeoutMs),
         Promise.race([
-          this.turns.end(session.id, skipReminder),
+          this.turns.end(session.id, skipReminder, event),
           new Promise<null>((done) => setTimeout(done, this.reminderTimeoutMs, null).unref()),
         ]).catch(() => null),
       ]);

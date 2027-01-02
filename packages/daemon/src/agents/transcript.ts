@@ -208,15 +208,34 @@ function rolloutMessage(entry: RawEntry): TranscriptEntry | null {
   return null;
 }
 
+function invalidatesReply(entry: RawEntry, agent: string): boolean {
+  if (agent === 'gemini')
+    return (
+      entry.type === 'TOOL_RESULT' ||
+      entry.type === 'TOOL_CALL' ||
+      (entry.type === 'PLANNER_RESPONSE' && entry.status !== 'DONE')
+    );
+  if (agent === 'codex')
+    return entry.type === 'response_item' && /_call(_output)?$/.test(entry.payload?.type ?? '');
+  const content = entry.message?.content;
+  return (
+    Array.isArray(content) &&
+    content.some((part) => part?.type === 'tool_use' || part?.type === 'tool_result')
+  );
+}
+
 /**
  * Lists the text messages of the user and the agent in a transcript (JSON
  * lines), in the order of the file, without entries marked `isMeta`, except the messages that
  * another process sent to the session. Only the end of the file is read.
+ * With `reply`, tool calls and malformed JSON records can exclude earlier messages.
+ * The caller still checks the last message's role and time against the current turn.
  */
 export function transcriptEntries(
   file: string,
   tailBytes = 512_000,
   agent = 'claude',
+  scope: 'all' | 'reply' = 'all',
 ): TranscriptEntry[] {
   const raw = readTail(file, tailBytes);
   if (raw === null) return [];
@@ -224,10 +243,15 @@ export function transcriptEntries(
   const seen = new Set<string>();
   for (const line of raw.split('\n')) {
     if (!line.trim()) continue;
-    let entry: RawEntry;
+    let entry: RawEntry | null;
     try {
       entry = JSON.parse(line) as RawEntry;
     } catch {
+      entry = null;
+    }
+    if (scope === 'reply' && (!entry || invalidatesReply(entry, agent))) {
+      entries.length = 0;
+      seen.clear();
       continue;
     }
     if (!entry || typeof entry !== 'object') continue;

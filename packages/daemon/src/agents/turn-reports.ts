@@ -1,12 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
-import type { ProjectDecision } from '@sessionhub/protocol';
+import type { HookEventParams, ProjectDecision } from '@sessionhub/protocol';
 import { filesCommittedSince, headCommit, uncommittedFiles, withGitSignal } from '../git/git.ts';
 import { ProjectUpdates } from '../projects/project-updates.ts';
 import { changedDocuments, type SharedDocument } from '../projects/shared-documents.ts';
 import type { SessionRecord, Store } from '../store/store.ts';
 import { PROJECT_UPDATE_TOOLS } from './project-skill.ts';
+import { hasMissingArtifact } from './reply-links.ts';
 import { END_TURN_CHOICES } from './skill.ts';
 
 /** Tools of Claude Code that write the file that their `file_path` or `notebook_path` names. */
@@ -115,8 +116,8 @@ async function uncommittedNow(root: string): Promise<Map<string, number | null>>
  * Follows each turn of the sessions, to remind an agent at the end of a turn when it
  * changed files that no explanation covers, opened a pull request without explaining it,
  * changed test files that no test link holds, changed or linked tests without a coverage
- * report, changed files without a status report, or did not call end_turn. It also keeps
- * what the agent said with end_turn until its next turn starts.
+ * report, changed files without a status report, shared an unlisted link or skipped end_turn.
+ * It also keeps what the agent said with end_turn until its next turn starts.
  */
 export class TurnReports {
   private readonly turns = new Map<string, Turn>();
@@ -502,9 +503,9 @@ export class TurnReports {
    * stops, or null when nothing is missing. It also names the files of earlier turns that
    * earlierWork lists, each file once in the life of the session. `again` is true when the
    * agent stops a second time after a reminder; then it is null, so a turn gets at most one
-   * reminder.
+   * reminder. When the Stop event is available, the reminder also covers missing web links.
    */
-  async end(sessionId: string, again: boolean): Promise<string | null> {
+  async end(sessionId: string, again: boolean, stop?: HookEventParams): Promise<string | null> {
     const turn = this.turns.get(sessionId);
     this.turns.delete(sessionId);
     if (!turn || again) return null;
@@ -601,6 +602,11 @@ export class TurnReports {
     )
       reasons.push('Call report_status with a recap of the session.');
     reasons.push(...(await this.projectReasons(sessionId, turn, changedPaths)));
+    const { store } = this.options;
+    if (stop && store && hasMissingArtifact(store, sessionId, turn.startedAt, stop))
+      reasons.push(
+        'Your reply contains links missing from Artifacts. Use add_artifact for each result you want the owner to see. Skip incidental references. If you want review now, call show_artifacts once with up to ten items. Wait for a reply before showing more.',
+      );
     if (!this.ends.has(sessionId)) reasons.push(`Call end_turn last: ${END_TURN_CHOICES}`);
     if (reasons.length === 0) return null;
     return `sessionhub: ${reasons.join(' ')} Then end your reply.`;

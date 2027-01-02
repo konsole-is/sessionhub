@@ -67,6 +67,59 @@ describe('codexReviewsItself', () => {
 });
 
 describe('transcriptEntries', () => {
+  it.each(['running', 'partial'])('ignores Gemini progress before a %s answer', (state) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
+    const progress = {
+      created_at: '2026-12-13T10:01:00Z',
+      source: 'MODEL',
+      type: 'PLANNER_RESPONSE',
+      status: 'DONE',
+      content: 'Checking https://example.org/preview',
+    };
+    const pending = JSON.stringify({
+      ...progress,
+      status: 'RUNNING',
+      content: 'Preparing the report',
+    });
+    writeFileSync(
+      file,
+      JSON.stringify(progress) + '\n' + (state === 'partial' ? pending.slice(0, 5) : pending),
+    );
+    expect(transcriptEntries(file, undefined, 'gemini', 'reply')).toEqual([]);
+  });
+
+  it.each(['codex', 'gemini'])('keeps only replies after the last %s tool for Stop', (agent) => {
+    const file = join(mkdtempSync(join(tmpdir(), 'transcript-')), 'session.jsonl');
+    const timestamp = '2026-12-13T10:01:00Z';
+    const reply = (message: string) =>
+      agent === 'codex'
+        ? { timestamp, type: 'event_msg', payload: { type: 'agent_message', message } }
+        : {
+            created_at: timestamp,
+            source: 'MODEL',
+            type: 'PLANNER_RESPONSE',
+            status: 'DONE',
+            content: message,
+          };
+    const tool =
+      agent === 'codex'
+        ? {
+            timestamp,
+            type: 'response_item',
+            payload: { type: 'function_call_output', output: 'ok' },
+          }
+        : { created_at: timestamp, type: 'TOOL_RESULT', content: 'ok' };
+    const messages = [reply('Checking'), tool, reply('Ready')];
+    writeFileSync(file, messages.map((message) => JSON.stringify(message)).join('\n'));
+    expect(transcriptEntries(file, undefined, agent, 'reply').map((entry) => entry.text)).toEqual([
+      'Ready',
+    ]);
+    expect(transcriptEntries(file, undefined, agent).map((entry) => entry.text)).toEqual([
+      'Checking',
+      'Ready',
+    ]);
+  });
+
   it('reads a Codex rollout once across duplicate records and an incomplete tail', () => {
     const file = join(mkdtempSync(join(tmpdir(), 'rollout-')), 'session.jsonl');
     const timestamp = '2026-12-13T10:01:00Z';

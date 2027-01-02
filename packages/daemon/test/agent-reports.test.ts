@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { PROJECT_CHANGED_NOTE, proposalNote, type SessionAlert } from '@sessionhub/protocol';
 import { FIRST_SNAPSHOT_WAIT_MS } from '../src/daemon.ts';
+import * as transcripts from '../src/agents/transcript.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { MARKER_FILE } from '../src/worktrees/hooks.ts';
 import { readMainCheckout } from '../src/worktrees/main-checkout-watch.ts';
@@ -541,6 +542,879 @@ describe('hooks and reports of agents', manyGitCommands, () => {
     expect(output.reason).toContain('backup.sh');
     // The reminder keeps the turn going.
     expect(daemon.sessions.get(session.id).state).toBe('working');
+  });
+
+  describe('artifact reminders at Stop', () => {
+    const saved = 'http://localhost:6006/?path=/story/list--full';
+    const missing = 'http://localhost:6006/?path=/story/list--empty';
+
+    async function preview(url = saved) {
+      const { session } = await startSession();
+      const sessionId = session.id;
+      const hook = (event: string, payload: Record<string, unknown>) =>
+        client.request('hooks.event', hookEvent(event, payload, { sessionEnv: sessionId }));
+      const call = (tool: string, args: Record<string, unknown>) =>
+        client.request('mcp.call', { caller: { sessionEnv: sessionId, parentPid: 0 }, tool, args });
+      await hook('UserPromptSubmit', { prompt: 'Compare the previews' });
+      await call('add_artifact', { kind: 'other', title: 'Full list', url });
+      await call('end_turn', { waiting_for: 'nothing' });
+      return { sessionId, stop: (payload: Record<string, unknown>) => hook('Stop', payload) };
+    }
+
+    it('asks once about a missing preview even after the agent saved another and called end_turn', async () => {
+      const { sessionId, stop } = await preview();
+      const reply = { last_assistant_message: `Compare [full](${saved}) and [empty](${missing}).` };
+      const answer = await stop(reply);
+      expect(answer).not.toBeNull();
+      const { decision, reason } = JSON.parse(answer!.stdout);
+      expect(decision).toBe('block');
+      expect(reason).toContain('add_artifact');
+      expect(reason).toContain('show_artifacts');
+      expect(reason).toContain('up to ten');
+      expect(reason).not.toContain(missing);
+      const overview = await client.request('overview.get', { sessionId });
+      expect(overview.artifacts.map((item) => item.url)).toEqual([saved]);
+      expect(overview.artifactRequest).toBeNull();
+      expect(await stop({ ...reply, stop_hook_active: true })).toBeNull();
+    });
+
+    it('recognizes saved links from the session and its children and skips code blocks', async () => {
+      const { sessionId, stop } = await preview();
+      daemon.store.insertSession(sessionRecord({ id: 'child', parentId: sessionId }));
+      const child = 'https://example.org/preview(v2)';
+      daemon.store.addArtifact('child', { kind: 'other', title: 'Preview', url: child });
+      const reply = `[Full](${saved}) or (${child}).\n\n~~~\n${missing}\n~~~`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('checks a referenced preview and ignores an unused link definition', async () => {
+      const { stop } = await preview();
+      const reply = `Try [the list][full] or \`${saved}\`.\n\n[full]: ${saved}\n[unused]: ${missing}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each([
+      `See the list[^demo].\n\n[^demo]: [Preview](${missing})`,
+      `See the list[^demo].\n\n[^demo]: More details.\n\n    Try ${missing}.`,
+      `See the list[^DEMO].\n\n[^demo]: [Preview](${missing})`,
+      `See the list[^first].\n\n[^first]: See [^second].\n\n[^second]: [Preview](${missing})`,
+    ])('checks previews in a referenced footnote (%s)', async (reply) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each([
+      `See the list[^demo].\n\n[^demo]: [Preview](${saved})\n[^unused]: Try ${missing}.`,
+      `See the list.\n\n[^unused]: See [^second].\n\n[^second]: Try ${missing}.`,
+      `See the list[^demo].\n\n[^demo]:\n    ~~~\n    ${missing}\n    ~~~`,
+      `Example \`[^demo]\`.\n\n[^demo]: Try ${missing}.`,
+    ])('skips unused footnotes and examples in a footnote (%s)', async (reply) => {
+      const { stop } = await preview();
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['a}b', 'a}', '{draft}', 'a}b{c}'])(
+      'matches braces in a bare URL against the saved encoded path %s',
+      async (part) => {
+        const base = 'https://example.org/items/';
+        const { stop } = await preview(base + encodeURIComponent(part));
+        expect(await stop({ last_assistant_message: `Try ${base}${part}.` })).toBeNull();
+      },
+    );
+
+    it('checks the rest of the URL when only the prefix before a brace is saved', async () => {
+      const { stop } = await preview();
+      const reply = `Try ${saved}}draft.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('recognizes saved URLs surrounded by quotes, brackets and table cells', async () => {
+      const { stop } = await preview();
+      const reply = `Try '${saved}' or [${saved}]. (See ${saved}.)\n\n|Page|URL|\n|---|---|\n|Full|${saved}|`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['|', '%7c'])('matches a pipe in a bare URL to a saved %s', async (pipe) => {
+      const { stop } = await preview(`${saved}${pipe}draft&amp;tab=*full*view`);
+      const reply = `Try ${saved}|draft&amp;tab=*full*view.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['*', '__', '___', '_**'])(
+      'matches the rendered link when a pipe is followed by paired %s markers',
+      async (mark) => {
+        const { stop } = await preview(`${saved}%7C${mark}draft`);
+        const reply = `Try ${saved}|${mark}draft${[...mark].reverse().join('')}.`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('asks about a bare URL when only the prefix before a pipe is saved', async () => {
+      const { stop } = await preview();
+      const reply = `Try ${saved}|draft.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('keeps a trailing pipe in a bare URL outside a table', async () => {
+      const { stop } = await preview('https://example.org/items/draft%7C');
+      const reply = 'Try https://example.org/items/draft|.';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['|', '%5C%7C'])(
+      'recognizes an escaped pipe saved as %s in prose and a table cell',
+      async (pipe) => {
+        const { stop } = await preview(`${saved}${pipe}draft`);
+        const url = `${saved}\\|draft`;
+        const reply = `Try ${url}.\n\n|URL|Page|\n|---|---|\n|${url}|Full|`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('distinguishes an ordinary pipe from an encoded backslash and pipe', async () => {
+      const { stop } = await preview(`${saved}%5C%7Cdraft`);
+      const reply = `Try ${saved}|draft.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('checks the links on both sides of a table separator', async () => {
+      const { stop } = await preview();
+      const reply = `Full|Empty\n---|---\n${saved}|${missing}`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('checks a bare www link when the reply contains no scheme', async () => {
+      const { stop } = await preview();
+      const reply = 'Try **www.example.org/preview**.';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each([
+      'Try www\\.example.org/preview.',
+      'Try `www.example.org/preview`.',
+      'Try `WWW.example.org/preview`.',
+    ])('checks the HTTP destination of %s', async (reply) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      const registered = await preview('http://www.example.org/preview');
+      expect(await registered.stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('skips email addresses and commands with www in code spans', async () => {
+      const { stop } = await preview();
+      const reply = '`www.team@example.org` or `me@www.example.org` or `curl www.example.org`';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('keeps literal punctuation and an @ sign in a www code span', async () => {
+      const { stop } = await preview('http://www.example.org/@team');
+      const reply = 'Try `www.example.org/@team!`.';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      const registered = await preview('http://www.example.org/@team!');
+      expect(await registered.stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('matches a www link to its HTTP destination and skips addresses in email and code', async () => {
+      const { stop } = await preview('http://www.example.org/list?q=1&amp;tab=edit');
+      const reply =
+        'Try WWW.example.org/list?q=1&amp;tab=edit. Send to me@www.other.org.\n\n~~~\nwww.other.org\n~~~';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each([
+      'www.team@example.org',
+      'WWW.Name+notifications@example.org',
+      'team+www.preview@example.org',
+      'team@sub.www.example.org',
+      'team@dept-www.example.org',
+      'mailto:www.team@example.org',
+    ])('ignores www inside the email address %s', async (address) => {
+      const { stop } = await preview();
+      expect(await stop({ last_assistant_message: `Contact ${address}.` })).toBeNull();
+    });
+
+    it('skips an email address at the end of an emphasized sentence', async () => {
+      const { stop } = await preview();
+      const reply = '_Contact www.team@example.org_';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('checks a www preview immediately after an email address', async () => {
+      const reply = 'Contact www.team@example.org,www.example.org/preview';
+      const savedPreview = await preview('http://www.example.org/preview');
+      expect(await savedPreview.stop({ last_assistant_message: reply })).toBeNull();
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each([
+      'www.example.org/@team',
+      'www.example.org/?contact=user@example.org',
+      'https://www.name@example.org/preview',
+    ])('still checks a web address containing an @ sign (%s)', async (url) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: `Try ${url}.` }))?.stdout).toContain(
+        'add_artifact',
+      );
+    });
+
+    it('distinguishes www links with different paths', async () => {
+      const { stop } = await preview('http://www.example.org/items');
+      const reply = 'Compare www.example.org/items and www.example.org/items/new.';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('keeps a closing bracket inside a URL when more path text follows', async () => {
+      const { stop } = await preview('https://example.org/items/a%5Db');
+      expect(
+        await stop({ last_assistant_message: 'Try https://example.org/items/a]b.' }),
+      ).toBeNull();
+    });
+
+    it('does not match only the prefix before an internal bracket', async () => {
+      const { stop } = await preview('https://example.org/items/a');
+      const reply = 'Try https://example.org/items/a]b.';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('accepts the destination the desktop renders for a bare URL ending in a bracket', async () => {
+      const { stop } = await preview('https://example.org/items/%5Bdraft');
+      const reply = 'Try https://example.org/items/[draft].';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['[draft](v2)', '[draft][ref]'])(
+      'recognizes both the typed and rendered bracketed path %s',
+      async (path) => {
+        const base = 'https://example.org/items/';
+        const reply = `Try ${base}${path}.`;
+        for (const url of [base + path, base + '%5Bdraft']) {
+          const { stop } = await preview(url);
+          expect(await stop({ last_assistant_message: reply })).toBeNull();
+        }
+      },
+    );
+
+    it.each([
+      ['[team]/[draft](v2)', '%5Bteam%5D/%5Bdraft'],
+      ['[team][draft](v2)', '%5Bteam'],
+      ['[team]/[project]/[draft](v2)', '%5Bteam%5D/%5Bproject%5D/%5Bdraft'],
+    ])(
+      'recognizes the typed and rendered paths with multiple brackets in %s',
+      async (path, rendered) => {
+        const base = 'https://example.org/items/';
+        for (const suffix of [path, rendered]) {
+          const { stop } = await preview(base + suffix);
+          expect(await stop({ last_assistant_message: `Try ${base}${path}.` })).toBeNull();
+        }
+      },
+    );
+
+    it('still checks the segment after a saved bracketed prefix', async () => {
+      const { stop } = await preview('https://example.org/items/[team]/');
+      const reply = 'Try https://example.org/items/[team]/[draft](v2).';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('checks a second destination after multiple bracketed segments', async () => {
+      const { stop } = await preview('https://example.org/items/[team]/[draft');
+      const reply = `Try https://example.org/items/[team]/[draft](${missing})`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('still finds a second web link immediately after a bracketed path', async () => {
+      const { stop } = await preview('https://example.org/items/%5Bdraft');
+      const reply = `Try https://example.org/items/[draft](${missing})`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('preserves the final bracket in an explicit Markdown destination', async () => {
+      const { stop } = await preview('https://example.org/items/%5Bdraft');
+      const reply = '[Try](https://example.org/items/[draft])';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each(['[::1]', '[2001:db8::]'])(
+      'keeps the closing bracket on bare IPv6 host %s',
+      async (host) => {
+        const { stop } = await preview();
+        expect((await stop({ last_assistant_message: `Try http://${host}.` }))?.stdout).toContain(
+          'add_artifact',
+        );
+      },
+    );
+
+    it.each(['https://example.org/items/[draft]', 'http://[::1]:6006/?item[]=1#view[2]'])(
+      'recognizes a saved bracketed URL in Markdown and prose (%s)',
+      async (url) => {
+        const { stop } = await preview(url);
+        const reply = `[Preview](${url}) or ${url}.`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('matches a saved bracketed URL with lowercase escapes to a plain URL', async () => {
+      const { stop } = await preview('https://example.org/items/%5bdraft%5d!');
+      const reply = 'Try https://example.org/items/[draft]!.';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('distinguishes different bracketed URLs', async () => {
+      const { stop } = await preview('https://example.org/items/[draft]');
+      const reply = '[Preview](https://example.org/items/[final])';
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each([
+      'Try <a href="http://localhost:6006/">preview</a>.',
+      'Try <a href="https&#58;//example.org/preview">preview</a>.',
+      `Open <A title="List > preview" HREF='${missing}'>the list</A>.`,
+      '<details>\n<a href=https://example.org/preview>preview</a>\n</details>',
+      `Try <a href="${saved}">the list</a> or ${missing}.`,
+    ])('asks for an unsaved preview in a reply with HTML (%s)', async (reply) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('checks the decoded HTML destination and skips the label and other attributes', async () => {
+      const { stop } = await preview(`${saved}&view=full`);
+      const reply = `Try <a data-href="${missing}" href="${saved}&amp;view=full">${missing}</a>.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['Try ', '', '<div>'])(
+      'keeps a code span in an HTML anchor label across paragraphs after %j',
+      async (prefix) => {
+        const { stop } = await preview();
+        const reply = `${prefix}<a href="${saved}">\n\n\`${missing}\`\n\n</a>`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it.each([
+      `Try <a href="${saved}">the list\n\n${missing}</a>`,
+      `<a href="${saved}">\n\n[Preview](${missing})\n\n</a>`,
+      `<a href="${saved}">\n\nthe list\n\n</a>\n\n\`${missing}\``,
+      `Try <a href="${saved}">the list\n\nmore</a> or \`${missing}\``,
+    ])('checks a separate destination across HTML anchor blocks (%s)', async (reply) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('ignores HTML examples, comments and non-web destinations', async () => {
+      const { stop } = await preview();
+      const link = `<a href="${missing}">preview</a>`;
+      const reply = `Example: \`${link}\` <!-- ${link} --> <a href="#section">Section</a>\n\n~~~html\n${link}\n~~~`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each([
+      '[Preview](https&#58;//example.org/draft)',
+      '[Preview](https&colon;&sol;&sol;example.org/draft)',
+      '[Preview][draft]\n\n[draft]: &#104;ttps://example.org/draft',
+      'Try https\\://example.org/draft.',
+      'Try http&colon;//localhost:6006/preview.',
+      '[Preview](https:\\/\\/example.org/draft)',
+    ])('finds a missing preview when Markdown encodes the URL scheme (%s)', async (reply) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('skips saved encoded destinations and examples with encoded schemes', async () => {
+      const { stop } = await preview('https://example.org/draft');
+      const reply =
+        '[Preview](https&#58;//example.org/draft) or `[example](https&colon;//example.org/other)`';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('decodes query entities when the scheme is escaped', async () => {
+      const { stop } = await preview('https://example.org/draft?a=1&b=2');
+      const reply = 'Try https\\://example.org/draft?a=1&amp;b=2.';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('keeps literal entities inside a saved bare URL', async () => {
+      const url = `${saved}&amp;view=edit`;
+      const { stop } = await preview(url);
+      expect(await stop({ last_assistant_message: `Try ${url}.` })).toBeNull();
+    });
+
+    it('distinguishes a bare URL from an encoded Markdown destination', async () => {
+      const { stop } = await preview(`${saved}&view=edit`);
+      const url = `${saved}&amp;view=edit`;
+      const reply = `[Saved](${url}) or ${url}.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each(['&amp;', '&copy;', '&gt;'])(
+      'asks about a terminal entity %s when only the base URL is saved',
+      async (entity) => {
+        const base = 'https://example.org/preview';
+        const { stop } = await preview(base);
+        const reply = `Try ${base}${entity} now.`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it.each(['&amp;', '&frac12;', '&#38;', '&#x26;'])(
+      'keeps the semicolon of a terminal entity %s',
+      async (entity) => {
+        const { stop } = await preview(saved + entity.slice(0, -1));
+        const reply = `Try ${saved}${entity}.`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it('recognizes a saved terminal entity before sentence punctuation', async () => {
+      const url = `${saved}&amp;`;
+      const { stop } = await preview(url);
+      expect(await stop({ last_assistant_message: `Try ${url}.` })).toBeNull();
+    });
+
+    it('ignores a closing entity after a saved bare link', async () => {
+      const { stop } = await preview();
+      const reply = `Try &lt;${saved}&gt;.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['~', '~~'])('recognizes saved previews inside %s strikethrough', async (mark) => {
+      const { stop } = await preview();
+      const reply = `See ${mark}old preview ${saved}${mark}.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('preserves a literal tilde in a Markdown destination', async () => {
+      const { stop } = await preview();
+      const reply = `[Preview](${saved}~)`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('preserves punctuation in saved Markdown destinations in long replies', async () => {
+      const url = `${saved}?!`;
+      const { stop } = await preview(url);
+      const reply = `${'report\n'.repeat(6000)}[Full](${url}), <${url}> or \`${url}\`.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each([`[Full](${saved}!)`, `<${saved}?>`, `\`${saved}.\``])(
+      'distinguishes an unsaved destination from a saved one without punctuation in %s',
+      async (link) => {
+        const { stop } = await preview();
+        const reply = `${'report\n'.repeat(6000)}${link}`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it.each(['short', 'long'])(
+      'keeps URL punctuation before a sentence ends in a %s reply',
+      async (size) => {
+        const url = `${saved}?!`;
+        const { stop } = await preview(url);
+        const prefix = size === 'long' ? 'report\n'.repeat(6000) : '';
+        const reply = `${prefix}Try ${url} now. See **${url}.** Or ${url}.`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('still finds a preview next to a long report', async () => {
+      const { stop } = await preview();
+      const reply = `[Preview](${missing})\n\n~~~\n${'report\n'.repeat(6000)}~~~`;
+      const answer = await stop({ last_assistant_message: reply });
+      expect(answer?.stdout).toContain('add_artifact');
+    });
+
+    it.each(['long', 'dense', 'repeated'])(
+      'recognizes escaped URLs and emphasis around saved previews in a %s reply',
+      async (kind) => {
+        const prefix = kind === 'long' ? 'report\n'.repeat(6000) : '*'.repeat(600) + ' ';
+        const url = `${saved}(v2)_full`;
+        const { stop } = await preview(url);
+        const escaped = `${saved}\\(v2\\)\\_full`;
+        const links = `[Full](${escaped}) or **Preview: ${url}**. Try **_${escaped}_**.`;
+        const reply = kind === 'repeated' ? (links + '\n').repeat(100) : prefix + links;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('keeps literal Markdown characters in saved destinations and code spans', async () => {
+      const url = `${saved}*_&amp;`;
+      const { stop } = await preview(url);
+      const reply = `${'x'.repeat(33000)} [Preview](${saved}*_&amp;amp;) or \`${url}\`.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('still detects a missing escaped preview next to a saved link in a long line', async () => {
+      const { stop } = await preview();
+      const reply = `${'x'.repeat(33000)} **Preview: ${saved}** or [Other](${saved}\\)).`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each(['*item*', '**item**', '_item_', '__item__'])(
+      'recognizes a saved URL containing %s inside outer emphasis',
+      async (part) => {
+        const url = `${saved}/${part}/preview`;
+        const { stop } = await preview(url);
+        const reply = `**Try ${url}** or ${url}.`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('finds a missing URL when only the prefix before emphasis markers is saved', async () => {
+      const { stop } = await preview();
+      const reply = `Try ${saved}*draft*view.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('does not drop a literal suffix after earlier emphasis closes', async () => {
+      const { stop } = await preview();
+      const reply = `${'x'.repeat(33000)} **Preview**: ${saved}*`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each(['foo_bar_', 'foo__bar__', '_draft_/foo_', 'foo_bar\\_'])(
+      'preserves literal trailing underscores in %s',
+      async (path) => {
+        const url = 'https://example.org/' + path.replace('\\', '');
+        const reply = `Try https://example.org/${path} now.`;
+        const { stop } = await preview(url.replace(/_+$/, ''));
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+        const registered = await preview(url);
+        expect(await registered.stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('decodes an escaped parenthesis in a destination wrapped in angle brackets', async () => {
+      const { stop } = await preview(`${saved})`);
+      const reply = `${'x'.repeat(33000)} [Preview](<${saved}\\)>) or <${saved})>.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each([
+      `**Try\n${saved}**`,
+      `> **Try\r\n> ${saved}**`,
+      `- *Try\n  ${saved}*`,
+      `[Compare with\n${missing}](\n${saved}\n)`,
+      `Try [the list][full].\n\n[full]:\n  ${saved}\n[unused]: ${missing}`,
+      `Example: \`curl\n${missing}\`. Try ${saved}.`,
+    ])('skips saved links and examples in multiline Markdown (%s)', async (sample) => {
+      const { stop } = await preview();
+      const reply = `${'report\n'.repeat(6000)}\n${sample}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each([
+      `[Try](\n  ${saved}!\n)`,
+      `[Try][preview]\n\n[preview]:\n  ${saved}!`,
+      `\`\n${saved}!\n\``,
+    ])('keeps punctuation in a missing multiline destination (%s)', async (sample) => {
+      const { stop } = await preview();
+      const reply = `${'report\n'.repeat(6000)}\n${sample}`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each(['a)b', 'a))b', 'a)/preview', 'a).html', 'a)?tab=full', 'a)#view', 'a(v2))b'])(
+      'keeps an internal closing parenthesis in a saved bare link (%s)',
+      async (part) => {
+        const url = `https://example.org/items/${part}`;
+        const { stop } = await preview(url);
+        const reply = `Try ${url}. See (${url}) or **${url}**.`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it.each(['a)b', 'a%5C)b'])(
+      'recognizes an escaped internal parenthesis saved as %s',
+      async (part) => {
+        const { stop } = await preview(`https://example.org/items/${part}`);
+        const reply = 'Try https://example.org/items/a\\)b.';
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('checks the part after a closing parenthesis when only the prefix is saved', async () => {
+      const { stop } = await preview();
+      const reply = `Try ${saved})draft.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('keeps balanced parentheses and excludes outer punctuation', async () => {
+      const url = 'https://example.org/items/a(v2)';
+      const { stop } = await preview(url);
+      expect(await stop({ last_assistant_message: `See ((${url})).` })).toBeNull();
+    });
+
+    it('recognizes two saved links in a compact comparison', async () => {
+      const { stop } = await preview();
+      expect(await stop({ last_assistant_message: `(${saved})/(${saved})` })).toBeNull();
+    });
+
+    it('checks both links in a compact comparison', async () => {
+      const { stop } = await preview();
+      const answer = await stop({ last_assistant_message: `(${saved})/(${missing})` });
+      expect(answer?.stdout).toContain('add_artifact');
+    });
+
+    it.each([`![Preview](${missing})`, '![Preview][image]'])(
+      'checks a preview inside a saved link (%s)',
+      async (image) => {
+        const { stop } = await preview();
+        const reply = `[${image}](${saved})\n\n[image]: ${missing}`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it('skips links inside the code block of a long reply', async () => {
+      const { stop } = await preview();
+      const reply = `~~~text\n${'report\n'.repeat(6000)}${missing}\n~~~\n**${saved}**`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('finds a preview after a long code block in a list', async () => {
+      const { stop } = await preview();
+      const reply = `- ~~~text\n${'  report\n'.repeat(4000)}  ~~~\n\n[Preview](${missing})`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each([
+      ['', ''],
+      ['- ', '  '],
+      ['10. ', '    '],
+      ['-\t', '\t'],
+      ['> - ', '>   '],
+    ])('keeps a four-space marker inside a fence following %j', async (list, indent) => {
+      const { stop } = await preview();
+      const sample = `${list}~~~text\n${indent}    ~~~\n${indent}${missing}\n${indent}~~~`;
+      const reply = `${'report\n'.repeat(6000)}\n${sample}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each([
+      ['10. Example', '    '],
+      ['- Example\n  - Sample', '    '],
+      ['> 10. Example', '>     '],
+    ])('ignores code-only URLs in a list continuation after %j', async (opening, indent) => {
+      const { stop } = await preview();
+      const sample = `${opening}\n${indent}~~~text\n${indent.trimEnd()}\n${indent}${missing}\n${indent}~~~`;
+      const reply = `${'report\n'.repeat(6000)}\n${sample}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['Try ', '- Try ', '  ~~~\n  Try ', '     ~~~\n  Try '])(
+      'finds a preview when a list fence ends before %j',
+      async (boundary) => {
+        const { stop } = await preview();
+        const reply = `${'report\n'.repeat(6000)}\n- ~~~text\n  example\n\n${boundary}${missing}`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it('ignores code-only URLs in a blockquote in a long reply', async () => {
+      const { stop } = await preview();
+      const reply = `${'report\n'.repeat(6000)}> ~~~text\n> ${missing}\n> ~~~\n${saved}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('keeps a deeper quote marker inside a quoted code block', async () => {
+      const { stop } = await preview();
+      const reply = `> ~~~\r\n> > ~~~\r\n> ${missing}\r\n> ~~~\r\n${'report\n'.repeat(6000)}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['> > ~~~\n> > ', '> ', '', '\n> > '])(
+      'finds a preview after a quoted code block ends with %j',
+      async (boundary) => {
+        const { stop } = await preview();
+        const reply = `${'report\n'.repeat(6000)}> > ~~~text\n> > example\n${boundary}${missing}`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it('keeps the end_turn reminder when a reply exceeds the Markdown size limit', async () => {
+      const { session } = await startSession();
+      const env = { sessionEnv: session.id };
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Try it' }, env));
+      const reply = { last_assistant_message: `${missing}\n${'x'.repeat(512_000)}` };
+      const answer = await client.request('hooks.event', hookEvent('Stop', reply, env));
+      expect(answer?.stdout).toContain('end_turn');
+      expect(answer?.stdout).not.toContain('add_artifact');
+    });
+
+    it.each(['> ', '- ', '1. ', '> - '])(
+      'skips fenced code and unused definitions past the nesting limit (%s)',
+      async (marker) => {
+        const { stop } = await preview();
+        const prefix = marker.repeat(80);
+        const indent = prefix.replace(/[-1.]/g, ' ');
+        const fence = `${prefix}~~~text\n${indent}${missing}\n${indent}~~~`;
+        const reply = `${fence}\n\n${prefix}[unused]: ${missing}\n\n${saved}`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it.each(['1. ', '* ', '> '])(
+      'finds a missing link in a different deep container after a list (%j)',
+      async (marker) => {
+        const { stop } = await preview();
+        const reply = `${'- '.repeat(80)}First\n\n${marker.repeat(80)}${missing}`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it('keeps links when nested quotes change spacing or depth', async () => {
+      const { stop } = await preview();
+      const reply = `${'> '.repeat(80)}First\n${'>'.repeat(160)} ${missing}`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('checks a list nested across lines beyond the parser limit', async () => {
+      const { stop } = await preview();
+      const reply = Array.from(
+        { length: 200 },
+        (_, i) => `${'  '.repeat(i)}- ${i === 199 ? missing : 'Next'}`,
+      ).join('\n');
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('keeps a deep reference available after a list with different markers', async () => {
+      const { stop } = await preview();
+      const reply = `${'- '.repeat(80)}First\n\n${'1. '.repeat(80)}[ref]: ${missing}\n\nSee [preview][ref].`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('finds a link back in a parent list item after a deeply nested fence', async () => {
+      const { stop } = await preview();
+      const reply = `${'- '.repeat(80)}~~~\n${'  '.repeat(60)}${missing}`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('keeps deeply nested markers inside fenced and indented code', async () => {
+      const { stop } = await preview();
+      const list = '- '.repeat(80);
+      const indent = '  '.repeat(80);
+      const fence = `${list}~~~\n${indent}${list}~~~\n${indent}${missing}\n${indent}~~~`;
+      const reply = `${fence}\n\n${indent}    ${list}${missing}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('checks a deeply nested reference when the reply uses it', async () => {
+      const { stop } = await preview();
+      const reply = `Try [the list][deep].\n\n${'>'.repeat(100)} [deep]: ${missing}`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('ignores a deeply nested unused definition and inline code example', async () => {
+      const { stop } = await preview();
+      const quote = '>'.repeat(8000);
+      const reply = `${quote} [unused]: ${missing}\n\n${quote} \`curl ${missing}\``;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['>', '- ', '1. '])(
+      'keeps the end_turn reminder alongside a deeply nested link (%s)',
+      async (marker) => {
+        const { session } = await startSession();
+        const env = { sessionEnv: session.id };
+        await client.request(
+          'hooks.event',
+          hookEvent('UserPromptSubmit', { prompt: 'Try it' }, env),
+        );
+        const reply = { last_assistant_message: marker.repeat(8000) + missing };
+        const answer = await client.request('hooks.event', hookEvent('Stop', reply, env));
+        expect(answer?.stdout).toContain('end_turn');
+        expect(answer?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it('respects the setting that turns off reporting reminders', async () => {
+      await setConfig({ remindToReport: false });
+      const { stop } = await preview();
+      expect(await stop({ last_assistant_message: missing })).toBeNull();
+    });
+
+    function transcript(...messages: unknown[]) {
+      const file = join(home, 'preview.jsonl');
+      writeFileSync(file, messages.map((message) => JSON.stringify(message)).join('\n'));
+      return file;
+    }
+
+    const row = (role: string, content: unknown, timestamp = new Date()) => ({
+      type: role,
+      timestamp,
+      message: { role, content },
+    });
+
+    it('uses the last reply of this turn if the Stop has no reply text', async () => {
+      const { stop } = await preview();
+      const file = transcript(row('assistant', `Try ${missing}.`));
+      const answer = await stop({ transcript_path: file });
+      expect(answer).not.toBeNull();
+      expect(JSON.parse(answer!.stdout).reason).toContain('add_artifact');
+    });
+
+    it('finds a missing preview in a large UTF-8 transcript record within the reply limit', async () => {
+      const { stop } = await preview();
+      const file = transcript(
+        row('user', 'Compare'),
+        row('assistant', `${'界'.repeat(510_000)} ${missing}`),
+      );
+      expect((await stop({ transcript_path: file }))?.stdout).toContain('add_artifact');
+    });
+
+    it('still skips an oversized reply read from a UTF-8 transcript', async () => {
+      const { stop } = await preview();
+      const file = transcript(row('assistant', `${'界'.repeat(512_000)} ${missing}`));
+      expect(await stop({ transcript_path: file })).toBeNull();
+    });
+
+    it('prefers the Stop reply over an earlier message in this turn', async () => {
+      const { stop } = await preview();
+      const file = transcript(row('assistant', missing));
+      expect(await stop({ transcript_path: file, last_assistant_message: 'Ready.' })).toBeNull();
+    });
+
+    it('does not reuse the previous turn when the transcript ends before the new prompt', async () => {
+      const { stop } = await preview();
+      const file = transcript(row('assistant', missing, new Date(1)));
+      expect(await stop({ transcript_path: file })).toBeNull();
+    });
+
+    it('does not mistake progress before a tool result for the final reply', async () => {
+      const { stop } = await preview();
+      const file = transcript(
+        row('assistant', `Checking ${missing}`),
+        row('assistant', [{ type: 'tool_use', name: 'Bash' }]),
+        row('user', [{ type: 'tool_result', content: 'ok' }]),
+      );
+      expect(await stop({ transcript_path: file })).toBeNull();
+    });
+
+    it('ignores a previous reply, a prompt and tool output when no reply is available', async () => {
+      const { stop } = await preview();
+      const file = transcript(
+        row('assistant', missing, new Date(1)),
+        row('user', missing),
+        row('user', [{ type: 'tool_result', content: missing }]),
+      );
+      expect(await stop({ transcript_path: file })).toBeNull();
+    });
+
+    it('still asks for end_turn when the transcript read fails', async () => {
+      const { session } = await startSession();
+      const env = { sessionEnv: session.id };
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Try it' }, env));
+      const read = vi.spyOn(transcripts, 'transcriptEntries').mockImplementationOnce(() => {
+        throw new Error('read failed');
+      });
+      try {
+        const reply = { transcript_path: transcript(row('assistant', missing)) };
+        const answer = await client.request('hooks.event', hookEvent('Stop', reply, env));
+        expect(read).toHaveBeenCalled();
+        expect(answer?.stdout).toContain('end_turn');
+        expect(answer?.stdout).not.toContain('add_artifact');
+      } finally {
+        read.mockRestore();
+      }
+    });
   });
 
   describe('CI results in hook answers', () => {
