@@ -289,6 +289,23 @@ export class McpTools {
         'waiting_for "external" needs waiting_on, and only it takes one',
         'invalid',
       );
+    if (this.projects.reviews.isReviewer(session.id) && args.waiting_for !== 'nothing')
+      throw new RpcError('A decision reviewer must end its turn with "nothing".', 'invalid');
+    if (args.delegated_decision_id !== undefined) {
+      const decision = this.projects
+        .get(this.projectIdOf(session))
+        .design?.decisions.find((d) => d.id === args.delegated_decision_id);
+      if (
+        args.waiting_for !== 'external' ||
+        args.dependency_step_id ||
+        decision?.sessionId !== session.id ||
+        (decision.status === 'pending' && !decision.reviewing)
+      )
+        throw new RpcError(
+          'Use delegated_decision_id only when waiting for a verdict on your own proposal.',
+          'invalid',
+        );
+    }
     if (args.dependency_step_id !== undefined) {
       const step = this.projects
         .get(this.projectIdOf(session))
@@ -764,7 +781,10 @@ export class McpTools {
             revision: result.revision,
             status: result.status,
             affected: result.affected,
-            ...(result.reviewing && { reviewing: true }),
+            ...(result.reviewing && {
+              reviewing: true,
+              next: 'Keep to the current design. If blocked, call end_turn with waiting_for "external", waiting_on and this decision ID in delegated_decision_id. Autopilot resumes you after the verdict.',
+            }),
             ...(result.outcome?.mode && { outcome: result.outcome }),
           };
         const published = name === 'publish_project' && view.design?.publicationId;

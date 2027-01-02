@@ -93,6 +93,7 @@ export interface TurnEnd {
   waitingOn: string | null;
   /** The held step whose prerequisites alone delay this turn. */
   dependencyStepId?: string;
+  delegatedDecisionId?: string;
   dependencyWait?: { conversationId: string; waitingSince: number };
   resumeSubmitted?: true;
   /** The short answers that the owner can pick with a button, or null for none. */
@@ -245,7 +246,7 @@ export class TurnReports {
   /** Only a Stop that ends the turn can establish a wait across restarts. */
   saveDependencyWait(sessionId: string): void {
     const end = this.ends.get(sessionId);
-    if (!end?.dependencyStepId || end.dependencyWait) return;
+    if ((!end?.dependencyStepId && !end?.delegatedDecisionId) || end.dependencyWait) return;
     const session = this.options.store?.getSession(sessionId);
     if (session?.state !== 'waiting' || !session.agentSessionId || session.waitingSince == null)
       return;
@@ -287,7 +288,8 @@ export class TurnReports {
   }
 
   waitsForDependencies(sessionId: string): boolean {
-    return !!this.dependencyWait(sessionId)?.dependencyStepId;
+    const end = this.dependencyWait(sessionId);
+    return !!(end?.dependencyStepId || end?.delegatedDecisionId);
   }
 
   hasSubmittedResume(sessionId: string): boolean {
@@ -364,6 +366,7 @@ export class TurnReports {
         question?: unknown;
         waiting_on?: unknown;
         dependency_step_id?: unknown;
+        delegated_decision_id?: unknown;
         options?: unknown;
       };
       const waitingFor =
@@ -376,6 +379,9 @@ export class TurnReports {
         waitingFor,
         question: typeof said.question === 'string' ? said.question.trim() : null,
         waitingOn: typeof said.waiting_on === 'string' ? said.waiting_on.trim() : null,
+        ...(waitingFor === 'external' && typeof said.delegated_decision_id === 'string'
+          ? { delegatedDecisionId: said.delegated_decision_id.trim() }
+          : {}),
         ...(waitingFor === 'external' && typeof said.dependency_step_id === 'string'
           ? { dependencyStepId: said.dependency_step_id.trim() }
           : {}),

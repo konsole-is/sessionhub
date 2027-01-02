@@ -687,6 +687,14 @@ export const toolSchemas = {
   }),
   end_turn: z.object({
     waiting_for: z.enum(['answer', 'nothing', 'external', 'done']).describe(END_TURN_CHOICES),
+    delegated_decision_id: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe(
+        'With "external" only, give the ID of your proposal if you need its delegated verdict before continuing. Autopilot resumes your session after the decision.',
+      ),
     dependency_step_id: z
       .string()
       .trim()

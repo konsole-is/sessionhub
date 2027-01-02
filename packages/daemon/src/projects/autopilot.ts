@@ -4,7 +4,6 @@ import {
   isReadyForAutopilot,
   RpcError,
   type Config,
-  type ProjectStep,
   type ProjectView,
 } from '@sessionhub/protocol';
 import type { TurnEnd, TurnReports } from '../agents/turn-reports.ts';
@@ -176,17 +175,15 @@ export class Autopilot {
 
   private reconcile(view: ProjectView, tried = new Set<TurnEnd>()): void {
     let slots = this.options.projects.startDecisionReviews(view, this.capacity(view));
-    for (const step of view.steps) {
+    for (const sessionId of view.sessionIds) {
       if (slots <= 0) return;
-      const sessionId = step.sessionId;
-      if (!sessionId) continue;
       const end = this.options.turns.turnEnd(sessionId);
       if (
         !end ||
         tried.has(end) ||
         this.resuming.has(end) ||
         end.resumeSubmitted ||
-        !this.canResume(view, step, sessionId, end)
+        !this.canResume(view, sessionId, end)
       )
         continue;
       this.resuming.add(end);
@@ -250,20 +247,20 @@ export class Autopilot {
     }
   }
 
-  private canResume(
-    view: ProjectView,
-    step: ProjectStep,
-    sessionId: string,
-    end: TurnEnd,
-  ): boolean {
-    if (
-      end.waitingFor !== 'external' ||
-      end.dependencyStepId !== step.id ||
-      step.sessionId !== sessionId ||
-      step.state === 'done' ||
-      !view.sessionIds.includes(sessionId)
-    )
-      return false;
+  private canResume(view: ProjectView, sessionId: string, end: TurnEnd): boolean {
+    if (end.waitingFor !== 'external' || !view.sessionIds.includes(sessionId)) return false;
+    if (end.delegatedDecisionId) {
+      const decision = view.design?.decisions.find((d) => d.id === end.delegatedDecisionId);
+      if (decision?.sessionId !== sessionId || decision.status === 'pending') return false;
+    } else {
+      const step = view.steps.find((s) => s.id === end.dependencyStepId);
+      if (
+        step?.sessionId !== sessionId ||
+        step.state === 'done' ||
+        !hasCompletedDependencies(step, view.steps)
+      )
+        return false;
+    }
     const { pendingStop, store } = this.options;
     const session = store.getSession(sessionId);
     return (
@@ -279,8 +276,7 @@ export class Autopilot {
         session.attention === end.waitingOn.replace(/\s+/g, ' ')) &&
       !pendingStop(sessionId) &&
       !store.pendingQuestions(sessionId).length &&
-      !view.pending.some((pending) => pending.requestedBy === sessionId) &&
-      hasCompletedDependencies(step, view.steps)
+      !view.pending.some((pending) => pending.requestedBy === sessionId)
     );
   }
 
@@ -293,13 +289,11 @@ export class Autopilot {
     const { sessions, turns } = this.options;
     const current = () => {
       const now = this.enabled(projectId);
-      const step = now?.steps.find((one) => one.id === end.dependencyStepId);
       return (
         !!now &&
-        !!step &&
         this.capacity(now) >= 0 &&
         turns.turnEnd(sessionId) === end &&
-        this.canResume(now, step, sessionId, end)
+        this.canResume(now, sessionId, end)
       );
     };
     const submitted = () => {
@@ -314,7 +308,9 @@ export class Autopilot {
         !sessions.takesMessage(sessionId, purpose)
       )
         return;
-      const message = `[sessionhub project] The prerequisites of your step ${end.dependencyStepId} no longer block it. Call read_project and read_step, then continue your work on that step.`;
+      const message = end.delegatedDecisionId
+        ? `[sessionhub project] Decision ${end.delegatedDecisionId} has a verdict. Call read_decision and read_project, then continue under the published design.`
+        : `[sessionhub project] The prerequisites of your step ${end.dependencyStepId} no longer block it. Call read_project and read_step, then continue your work on that step.`;
       const sent = await sessions.deliverToAgent(sessionId, message, {
         label: { from: 'sessionhub', purpose },
         signal: this.stopping.signal,

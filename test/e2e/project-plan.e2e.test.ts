@@ -80,65 +80,113 @@ describe('the plan of a project, with script agents', () => {
     return step.id;
   }
 
-  it('lets a separate reviewer decide, then lets the proposer decide without another review', async () => {
-    const projectId = project.id;
-    const mode = (decisionMode: 'delegated' | 'autonomous') =>
-      daemon.client.request('projects.setAutopilot', {
-        projectId,
-        enabled: true,
-        limit: 3,
-        prompt: null,
-        decisionMode,
-      });
-    try {
-      await agentA.call('publish_project', {
-        request_id: 'first',
-        summary: 'Export files',
-        sections: [{ id: 'format', title: 'Format', body: 'Text' }],
-      });
-      const section_id = (await view()).design!.sections[0]!.id;
-      const change = (body: string, base_revision: number) =>
-        agentA.call('propose_decision', {
-          title: 'Export ' + body,
-          reason: 'Support readers',
-          alternatives: 'Plain text',
-          consequences: 'Update the guide',
-          sections: [{ section_id, base_revision, title: 'Format', body }],
+  it.each(['accept', 'reject'])(
+    'resumes the proposer after the reviewer returns %s with one slot, then lets it decide directly',
+    async (verdict) => {
+      const projectId = project.id;
+      const mode = (decisionMode: 'delegated' | 'autonomous') =>
+        daemon.client.request('projects.setAutopilot', {
+          projectId,
+          enabled: true,
+          limit: 1,
+          prompt: null,
+          decisionMode,
         });
-      await mode('delegated');
-      const { decision_id, revision } = JSON.parse(await change('JSON', 1));
-      expect((await view()).design!.sections[0]!.body).toBe('Text');
-      const reviewer = async () =>
-        (await daemon.client.request('sessions.list', {})).find(
-          (s) => s.id !== a.id && s.id !== b.id && s.state === 'working',
+      try {
+        const { client } = daemon;
+        for (const sessionId of [a.id, b.id])
+          await client.request('projects.removeSession', { sessionId });
+        const state = async (sessionId: string) =>
+          (await client.request('overview.get', { sessionId })).session.state;
+        const finish = async (sessionId: string) => {
+          const terminals = await client.request('terminals.list', { sessionId });
+          const terminalId = terminals.find((t) => t.kind === 'agent')!.id;
+          await client.request('terminals.write', { terminalId, data: 'stop\r' });
+        };
+        const writer = await client.request('sessions.create', {
+          cwd: a.cwd,
+          projectId,
+          prompt: 'Plan the export.',
+        });
+        await waitFor(
+          async () => (await state(writer.id)) === 'working',
+          'the author did not start',
         );
-      await waitFor(async () => !!(await reviewer()), 'the decision reviewer did not start');
-      const session = (await reviewer())!;
-      const agent = await agentScript(daemon, session.id);
-      started.agents.push(agent);
-      const target = { decision_id, revision };
-      expect(JSON.parse(await agent.call('read_decision', target)).proposal.title).toBe(
-        'Export JSON',
-      );
-      await agent.call('review_decision', {
-        ...target,
-        verdict: 'accept',
-        reason: 'The reader supports JSON.',
-      });
-      const approved = (await view()).design!;
-      expect(approved.sections[0]!.body).toBe('JSON');
-      expect(approved.decisions[0]!.outcome?.sessionId).toBe(session.id);
+        const author = await agentScript(daemon, writer.id);
+        started.agents.push(author);
+        await author.call('publish_project', {
+          request_id: 'first',
+          summary: 'Export files',
+          sections: [{ id: 'format', title: 'Format', body: 'Text' }],
+        });
+        const section_id = (await view()).design!.sections[0]!.id;
+        const change = (body: string, base_revision: number) =>
+          author.call('propose_decision', {
+            title: 'Export ' + body,
+            reason: 'Support readers',
+            alternatives: 'Plain text',
+            consequences: 'Update the guide',
+            sections: [{ section_id, base_revision, title: 'Format', body }],
+          });
+        await mode('delegated');
+        const { decision_id, revision } = JSON.parse(await change('JSON', 1));
+        expect((await view()).design!.sections[0]!.body).toBe('Text');
+        await author.call('end_turn', {
+          waiting_for: 'external',
+          waiting_on: 'Format review',
+          delegated_decision_id: decision_id,
+        });
+        await finish(writer.id);
+        await waitFor(
+          async () => (await state(writer.id)) === 'waiting',
+          'the author did not free its slot',
+        );
+        const reviewer = async () =>
+          (await daemon.client.request('sessions.list', {})).find(
+            (s) => s.id !== writer.id && s.id !== a.id && s.id !== b.id && s.state === 'working',
+          );
+        await waitFor(async () => !!(await reviewer()), 'the decision reviewer did not start');
+        const session = (await reviewer())!;
+        const agent = await agentScript(daemon, session.id);
+        started.agents.push(agent);
+        const target = { decision_id, revision };
+        expect(JSON.parse(await agent.call('read_decision', target)).proposal.title).toBe(
+          'Export JSON',
+        );
+        await agent.call('review_decision', {
+          ...target,
+          verdict,
+          reason: verdict === 'accept' ? 'The reader supports JSON.' : 'The reader requires text.',
+        });
+        const reviewed = (await view()).design!;
+        expect(reviewed.sections[0]!.body).toBe(verdict === 'accept' ? 'JSON' : 'Text');
+        expect(reviewed.decisions[0]!.outcome?.sessionId).toBe(session.id);
 
-      await mode('autonomous');
-      expect(JSON.parse(await change('CSV', 2)).status).toBe('accepted');
-      const immediate = (await view()).design!;
-      expect(immediate.sections[0]!.body).toBe('CSV');
-      expect(immediate.decisions[1]!.outcome?.sessionId).toBe(a.id);
-      expect(await daemon.client.request('sessions.list', {})).toHaveLength(3);
-    } finally {
-      await daemon.client.request('projects.delete', { projectId });
-    }
-  });
+        await agent.call('end_turn', { waiting_for: 'nothing' });
+        await finish(session.id);
+        await waitFor(
+          async () => (await state(writer.id)) === 'working',
+          'the author did not resume',
+        );
+        await waitFor(
+          async () => (await state(session.id)) === 'archived',
+          'the reviewer did not retire',
+        );
+        await mode('autonomous');
+        expect(JSON.parse(await change('CSV', reviewed.sections[0]!.revision)).status).toBe(
+          'accepted',
+        );
+        const immediate = (await view()).design!;
+        expect(immediate.sections[0]!.body).toBe('CSV');
+        expect(immediate.decisions[1]!.outcome?.sessionId).toBe(writer.id);
+        expect(
+          (await client.request('sessions.list', {})).filter((s) => s.state !== 'archived'),
+        ).toHaveLength(3);
+      } finally {
+        await daemon.client.request('projects.delete', { projectId });
+      }
+    },
+  );
 
   it('lets a session take a free step: the step shows doing, held by that session', async () => {
     const stepId = await takeParserStep();

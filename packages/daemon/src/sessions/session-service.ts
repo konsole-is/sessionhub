@@ -603,6 +603,7 @@ export interface InternalCreateOptions {
    * is archived and the start rejects with its error.
    */
   beforeLaunch?: (session: SessionRecord) => Promise<void>;
+  mayStart?: () => boolean;
   /** The project steps that the session takes when it joins `projectId`. */
   steps?: StepReservation;
   /** Check again just before placement and launch. Only the daemon can authorize an automatic start. */
@@ -1432,7 +1433,7 @@ export class SessionService {
       const sibling = this.startingSiblings.get(record.id);
       const projectId = params.projectId ?? null;
       const mayStart = () => {
-        if (!this.mayLaunch(record.id)) return false;
+        if (!this.mayLaunch(record.id) || internal.mayStart?.() === false) return false;
         if (internal.autopilot && !internal.autopilot.current(record.id)) return false;
         if (!sibling) return unchanged();
         return (
@@ -1443,9 +1444,8 @@ export class SessionService {
       };
       const cancelled = async () => {
         if (
-          internal.autopilot &&
           this.mayLaunch(record.id) &&
-          !internal.autopilot.current(record.id)
+          (internal.mayStart?.() === false || internal.autopilot?.current(record.id) === false)
         ) {
           await this.archiveNow(record.id, 'failedStart');
           throw new RpcError('Autopilot cancelled this start.', 'cancelled');
@@ -4739,6 +4739,11 @@ export class SessionService {
     const interrupted = new Map<string, Interrupted>();
     for (const stored of this.store.listSessions()) {
       const session = stored.agent === 'gemini' ? this.gemini.recoverQuestion(stored) : stored;
+      if (this.projects?.reviews.isReviewer(session.id)) {
+        if (session.needsReopen) this.store.updateSession(session.id, { needsReopen: false });
+        if (session.state !== 'archived') this.projects.reviews.retire(session.id);
+        continue;
+      }
       if (this.store.value(pendingLaunchKey(session.id)) === '1') {
         this.endPendingLaunch(session.id);
         continue;

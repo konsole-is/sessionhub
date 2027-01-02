@@ -59,7 +59,10 @@ export class DecisionReviews {
       decisionId,
       revision,
       release,
-      timer: setTimeout(() => this.fail(review), REVIEW_TIMEOUT).unref(),
+      timer: setTimeout(() => {
+        if (!review.revoked) this.fallback(projectId, decisionId, revision);
+        if (review.sessionId) this.retire(review.sessionId);
+      }, REVIEW_TIMEOUT).unref(),
     };
     this.active.add(review);
     const prompt = [
@@ -80,6 +83,7 @@ export class DecisionReviews {
         },
         'owner',
         {
+          mayStart: () => this.active.has(review) && !review.revoked,
           beforeLaunch: async (session) => {
             if (!this.active.has(review) || session.id === decision.sessionId)
               throw new RpcError('Decision review expired', 'stale');
@@ -98,7 +102,35 @@ export class DecisionReviews {
 
   end(sessionId: string) {
     const review = [...this.active].find((r) => r.sessionId === sessionId);
-    if (review) this.fail(review);
+    if (!review) return;
+    this.fail(review);
+    this.retire(sessionId);
+  }
+
+  private readonly retiring = new Set<string>();
+
+  retire(sessionId: string) {
+    if (this.retiring.has(sessionId) || this.store.getSession(sessionId)?.state === 'archived')
+      return;
+    this.retiring.add(sessionId);
+    const task = this.sessions
+      .archive(sessionId, 'archive')
+      .then(
+        () => {
+          const review = [...this.active].find((r) => r.sessionId === sessionId);
+          if (review) this.remove(review);
+        },
+        (error: unknown) => {
+          process.stderr.write(
+            `Could not archive decision reviewer ${sessionId}: ${String(error)}\n`,
+          );
+        },
+      )
+      .finally(() => {
+        this.retiring.delete(sessionId);
+        this.launches.delete(task);
+      });
+    this.launches.add(task);
   }
 
   cancel(projectId: string, decisionId?: string) {
@@ -107,14 +139,8 @@ export class DecisionReviews {
         continue;
       review.revoked = true;
       const session = review.sessionId && this.store.getSession(review.sessionId);
-      if (
-        !decisionId ||
-        !session ||
-        (session.state !== 'working' &&
-          session.state !== 'starting' &&
-          (!session.hooksSeen || !this.sessions.tracksTurns(session.id)))
-      )
-        this.remove(review);
+      if (!session) this.remove(review);
+      else if (!decisionId) this.retire(session.id);
     }
   }
 

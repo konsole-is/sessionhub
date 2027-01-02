@@ -36,6 +36,7 @@ describe('project alerts', () => {
         await options.beforeLaunch(agent);
         return agent;
       },
+      archive: async () => {},
       refreshAgents: async () => {},
       agentRunning: () => true,
       tracksTurns: () => true,
