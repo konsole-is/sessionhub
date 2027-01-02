@@ -274,6 +274,7 @@ describe('the phases of a review session', manyGitCommands, () => {
       if (outcome === 'wait') {
         expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
         expect(await turn()).toBe('author');
+        expect((await world.view()).approval?.waitsOn).toBe('confirming');
         return;
       }
       expect(await phases()).toContainEqual(['Approve the pull request', 'doing']);
@@ -1046,6 +1047,7 @@ describe('the phases of a review session', manyGitCommands, () => {
     await poll([], { reviews, comments: { totalCount: 1, nodes: [promise] } });
     await assess({ outcome: 'wait', reason: 'The author is preparing one more fix.' });
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
+    expect((await world.view()).approval?.waitsOn).toBe('author');
   });
 
   it('waits for the author again when the owner reopens an approved concern', async () => {
@@ -1071,9 +1073,11 @@ describe('the phases of a review session', manyGitCommands, () => {
     await decide(false);
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
     expect(await turn()).toBe('author');
+    expect((await world.view()).approval?.waitsOn).toBe('author');
     await decide(true);
     expect((await phases()).at(-1)).toEqual(['Approve the pull request', 'done']);
     expect(await turn()).toBe('approved');
+    expect((await world.view()).approval?.waitsOn).toBe('approved');
   });
 
   it.each(['APPROVED', 'DISMISSED'])(
@@ -5004,7 +5008,7 @@ describe('the phases of autoreview', manyGitCommands, () => {
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
     await pr.settle();
     expect(await phases()).toContainEqual(['Wait for the author', 'doing']);
-    expect((await pr.world.view()).approval?.waitsOn).toBe('approved');
+    expect((await pr.world.view()).approval?.waitsOn).toBe('author');
   });
 
   it('updates the phase if the agent starts after the terminal opens', async () => {

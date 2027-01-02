@@ -1,7 +1,7 @@
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
+import { RpcError, type Feature, type ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import {
@@ -28,8 +28,11 @@ const show = (
   view: View,
   handlers: Handlers = { 'reviews.submit': () => ({ submitted: 0, reviewId: 'PRR_1' }) },
   writing = true,
+  features?: Feature[],
 ) => {
   const { request } = installBridge(handlers);
+  if (features)
+    window.sessionhub!.daemonInfo = async () => ({ app: '0.2.0', daemon: '0.1.0', features });
   const on = { onWrite: vi.fn(), onNext: vi.fn(), onSent: vi.fn(), onOpenConcerns: vi.fn() };
   const bar = (shown: View) => <SubmitBar view={shown} agent="Claude" writing={writing} {...on} />;
   const { client, rerender } = renderWithQueries(bar(view));
@@ -139,6 +142,15 @@ describe('SubmitBar', () => {
       undecided: [],
     });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('uses a generic approval hint when the daemon cannot validate the branch', async () => {
+    const pullRequest = reviewPullRequest({ baseRefName: 'release' });
+    const { user } = show(reviewView({ pullRequest }), undefined, true, ['review-approval']);
+    const menu = await openMenu(user);
+    expect(within(menu).getByRole('menuitem', { name: /^Approve/ })).toHaveAccessibleName(
+      /^Approve\s*The pull request can merge\.$/,
+    );
   });
 
   it('returns focus to Submit review when only the target branch changes', async () => {

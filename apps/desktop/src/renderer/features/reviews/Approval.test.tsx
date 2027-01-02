@@ -295,6 +295,13 @@ describe('the advice', () => {
     at: 1,
   });
 
+  it('uses a generic approval shortcut hint when the daemon cannot validate the branch', async () => {
+    const pullRequest = reviewPullRequest({ baseRefName: 'release' });
+    show(reviewView({ host, advice: advice('approve'), pullRequest }), {}, ['review-approval']);
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    expect(approve).toHaveAccessibleDescription('The pull request can merge.');
+  });
+
   it('disables the approval shortcut while verifying the target', async () => {
     const view = reviewView({ host, advice: advice('approve'), verifyingTarget: true });
     const { request, user, client } = show(view);
@@ -315,7 +322,7 @@ describe('the advice', () => {
       const pullRequest = reviewPullRequest({ baseRefName: 'release' });
       const { request, user } = show(reviewView({ host, advice: advice(outcome), pullRequest }));
       const approve = await screen.findByRole('button', { name: 'Approve' });
-      expect(approve).toHaveAccessibleDescription('Target branch release');
+      await waitFor(() => expect(approve).toHaveAccessibleDescription('Target branch release'));
       await user.click(approve);
       expect(request).toHaveBeenCalledWith('reviews.submit', {
         sessionId: 's1',

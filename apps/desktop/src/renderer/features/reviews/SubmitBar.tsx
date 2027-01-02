@@ -2,7 +2,7 @@ import { use, useCallback, useEffect, useId, useRef, useState, type KeyboardEven
 import { useQueryClient } from '@tanstack/react-query';
 import { RpcError, type ResultOf, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { keys, useReview } from '../../api/queries.ts';
+import { keys, useFeature, useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -14,6 +14,7 @@ import { InTour } from '../tour/in-tour.ts';
 import {
   afterSubmit,
   droppedCount,
+  genericApprovalHint,
   isCurrent,
   isUnsent,
   overallOf,
@@ -28,9 +29,13 @@ import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import changes from '../changes/Changes.module.css';
 import styles from './SubmitBar.module.css';
 
-const verdicts = (target: string): Array<{ event: ReviewEvent; label: string; hint: string }> => [
+const verdicts = (target?: string): Array<{ event: ReviewEvent; label: string; hint: string }> => [
   { event: 'comment', label: 'Comment', hint: 'Feedback without a decision.' },
-  { event: 'approve', label: 'Approve', hint: `Ready to merge into ${target}.` },
+  {
+    event: 'approve',
+    label: 'Approve',
+    hint: target ? `Ready to merge into ${target}.` : genericApprovalHint,
+  },
   {
     event: 'request_changes',
     label: 'Request changes',
@@ -74,6 +79,7 @@ export function SubmitBar({
   const inTour = use(InTour);
   const submit = useAction();
   const pr = view.pullRequest;
+  const validatesTarget = useFeature('review-target-validation');
   const target = reviewTargetKey(view);
   const [menuTarget, setMenuTarget] = useState<string | null>(null);
   const open = menuTarget !== null;
@@ -418,7 +424,7 @@ export function SubmitBar({
               aria-label="Submit as"
               className={styles.verdicts}
             >
-              {verdicts(pr.baseRefName)
+              {verdicts(validatesTarget ? pr.baseRefName : undefined)
                 .filter(({ event }) => event === 'comment' || !pr.isOwn)
                 .map(({ event, label, hint }) => {
                   // GitHub takes an approval without text, but no other empty review.

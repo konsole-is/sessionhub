@@ -69,6 +69,7 @@ export function approvalStatus(review: ReviewRecord, moment: Moment) {
   if (needsTargetCheck(review)) return 'verifying';
   if (submitted === 'approve' || (wait === 'approved' && !confirmedApproval(review)))
     return 'confirming';
+  if (wait === 'approved' && feedbackAfterApproval(review, moment)) return 'author';
   return wait;
 }
 

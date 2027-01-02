@@ -18,6 +18,7 @@ import {
 } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
 
+export const genericApprovalHint = 'The pull request can merge.';
 export const verifyingTargetHint =
   'While Sessionhub verifies the pull request target, you can only send replies to existing threads.';
 

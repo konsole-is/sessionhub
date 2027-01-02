@@ -1,12 +1,13 @@
 import { useId } from 'react';
 import type { Message, ReviewConcern, ReviewReplyTarget, ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { useReview } from '../../api/queries.ts';
+import { useFeature, useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
 import {
   adviceTitle,
+  genericApprovalHint,
   isUnsent,
   linesText,
   reviewTargetKey,
@@ -93,6 +94,7 @@ export function Advice({
 }) {
   const action = useAction();
   const targetId = useId();
+  const validatesTarget = useFeature('review-target-validation');
   const unsaved = useHasUnsaved(view.sessionId);
   const held = useSubmitHeld(view.sessionId);
   // After a failed read, the view can show a review that changed.
@@ -144,10 +146,12 @@ export function Advice({
             <span id={targetId} className={`${styles.dim} ${styles.wrap}`}>
               {view.verifyingTarget ? (
                 verifyingTargetHint
-              ) : (
+              ) : validatesTarget ? (
                 <>
                   Target branch <code>{pullRequest.baseRefName}</code>
                 </>
+              ) : (
+                genericApprovalHint
               )}
             </span>
           </div>
