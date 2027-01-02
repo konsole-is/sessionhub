@@ -18,7 +18,7 @@ function replyText(stop: HookEventParams, store: Store, sessionId: string, start
 }
 
 function punctuationStart(text: string, end: number) {
-  while (end > 0 && ".,;:!?'".includes(text[end - 1]!)) end--;
+  while (end > 0 && ".,;:!?'~".includes(text[end - 1]!)) end--;
   return end;
 }
 
@@ -38,8 +38,9 @@ function* proseLinks(text: string) {
     }
     pattern.lastIndex = end;
     const bare = punctuationStart(text, end);
+    const url = text.slice(match.index, bare);
     yield {
-      url: text.slice(match.index, bare),
+      url: text[bare] === ';' ? url.replace(/&[a-z]+$/i, '') : url,
       punctuated: bare < end ? text.slice(match.index, end) : undefined,
     };
   }
@@ -48,6 +49,21 @@ function* proseLinks(text: string) {
 // Parsing runs on the shared daemon thread within the Stop hook's deadline.
 const MAX_REPLY_LENGTH = 512_000;
 const markdown = new MarkdownIt('commonmark', { maxNesting: 64 });
+
+// The desktop keeps character references inside bare URLs only when the scheme is literal.
+markdown.inline.ruler2.push('bare_url_entities', ({ src, tokens }) => {
+  if (!src.includes('&')) return;
+  let inUrl = false;
+  for (const token of tokens) {
+    if (token.type === 'text') {
+      for (const match of token.content.matchAll(/(https?:\/\/)|[\s<>"`|“”‘’]+/gi)) {
+        inUrl = !!match[1];
+      }
+    } else if (token.type === 'text_special') {
+      if (inUrl && token.info === 'entity') token.content = token.markup;
+    } else inUrl = false;
+  }
+});
 
 function* htmlLinks(html: string) {
   if (!/<a\s/i.test(html)) return;
@@ -132,7 +148,7 @@ export function hasMissingArtifact(
   stop: HookEventParams,
 ): boolean {
   const text = replyText(stop, store, sessionId, startedAt);
-  if (!text || text.length > MAX_REPLY_LENGTH || !/https?:\/\/|<a\s/i.test(text)) return false;
+  if (!text || text.length > MAX_REPLY_LENGTH || !/http|&#/i.test(text)) return false;
   const below = store.descendantsOf(sessionId).map((child) => child.id);
   const listed = new Set<string>();
   for (const { url } of store.artifactsOf([sessionId, ...below])) {

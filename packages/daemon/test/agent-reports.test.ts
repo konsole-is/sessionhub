@@ -622,6 +622,62 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
+    it.each([
+      '[Preview](https&#58;//example.org/draft)',
+      '[Preview](https&colon;&sol;&sol;example.org/draft)',
+      '[Preview][draft]\n\n[draft]: &#104;ttps://example.org/draft',
+      'Try https\\://example.org/draft.',
+      'Try http&colon;//localhost:6006/preview.',
+      '[Preview](https:\\/\\/example.org/draft)',
+    ])('finds a missing preview when Markdown encodes the URL scheme (%s)', async (reply) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('skips saved encoded destinations and examples with encoded schemes', async () => {
+      const { stop } = await preview('https://example.org/draft');
+      const reply =
+        '[Preview](https&#58;//example.org/draft) or `[example](https&colon;//example.org/other)`';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('decodes query entities when the scheme is escaped', async () => {
+      const { stop } = await preview('https://example.org/draft?a=1&b=2');
+      const reply = 'Try https\\://example.org/draft?a=1&amp;b=2.';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('keeps literal entities inside a saved bare URL', async () => {
+      const url = `${saved}&amp;view=edit`;
+      const { stop } = await preview(url);
+      expect(await stop({ last_assistant_message: `Try ${url}.` })).toBeNull();
+    });
+
+    it('distinguishes a bare URL from an encoded Markdown destination', async () => {
+      const { stop } = await preview(`${saved}&view=edit`);
+      const url = `${saved}&amp;view=edit`;
+      const reply = `[Saved](${url}) or ${url}.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('ignores a closing entity after a saved bare link', async () => {
+      const { stop } = await preview();
+      const reply = `Try &lt;${saved}&gt;.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['~', '~~'])('recognizes saved previews inside %s strikethrough', async (mark) => {
+      const { stop } = await preview();
+      const reply = `See ${mark}old preview ${saved}${mark}.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('preserves a literal tilde in a Markdown destination', async () => {
+      const { stop } = await preview();
+      const reply = `[Preview](${saved}~)`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
     it('preserves punctuation in saved Markdown destinations in long replies', async () => {
       const url = `${saved}?!`;
       const { stop } = await preview(url);
