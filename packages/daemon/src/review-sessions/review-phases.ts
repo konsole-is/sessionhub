@@ -10,7 +10,7 @@ import {
 import type { PullRequestSnapshot } from '../hosts/code-host.ts';
 import type { ReviewRecord } from '../store/store.ts';
 import { approvalWait, pendingSubmission, type Moment } from './approval.ts';
-import { ADVICE_TEXT, attentionOf, type Attention } from './attention.ts';
+import { ADVICE_TEXT, attentionOf, commentsForOwner, type Attention } from './attention.ts';
 import { concernsOf, concernThreads } from './concerns.ts';
 import {
   allWideBefore,
@@ -48,41 +48,42 @@ function confirmedApproval(review: ReviewRecord, head = review.head) {
 }
 
 function submissionStatus(review: ReviewRecord, moment: Moment) {
-  const submitted = pendingSubmission(review);
-  const wait = approvalWait(review, moment);
-  if (wait === 'approved' && submitted && submitted !== 'approve')
-    return { submitted, wait: 'author' as const };
-  return { submitted, wait };
+  const pending = pendingSubmission(review);
+  let wait = approvalWait(review, moment);
+  if (wait === 'approved' && pending && pending !== 'approve') wait = 'author';
+  const confirmed = wait === 'approved' && confirmedApproval(review);
+  const comments = confirmed && !pending ? commentsForOwner(review, moment).length : 0;
+  return { pending, wait, confirmed, comments };
 }
 
 export function approvalStatus(review: ReviewRecord, moment: ReviewMoment) {
-  const { submitted, wait } = submissionStatus(review, moment);
+  const status = submissionStatus(review, moment);
+  const { pending, wait, confirmed, comments } = status;
   if (wait === 'ended' || wait === 'own') return wait;
   if (needsTargetCheck(review)) return 'verifying';
-  if (submitted === 'approve' || (wait === 'approved' && !confirmedApproval(review)))
-    return 'confirming';
+  if (pending === 'approve' || (wait === 'approved' && !confirmed)) return 'confirming';
   if (moment.prompt) return 'decision';
   if (review.pendingReview) return 'pending';
   if (wait === 'approved') {
-    const turn = reviewTurn(review, moment, { wait, pending: submitted });
+    const turn = reviewTurn(review, moment, status);
     if (turn === 'agent' || turn === 'stopped') return turn;
     if (moment.writing || moment.unsent.suggestions) return 'unfinished';
     const calls = attentionOf(review, moment);
     if (calls.some(({ advice }) => advice?.outcome === 'review_again')) return 'review_again';
-    if (calls.length > 0) return 'decision';
+    if (calls.length > 0 || comments > 0) return 'decision';
     if (feedbackAfterApproval(review, moment)) return 'author';
   }
   return wait;
 }
 
 function reviewDecision(review: ReviewRecord, moment: Moment) {
-  const { submitted, wait } = submissionStatus(review, moment);
+  const status = submissionStatus(review, moment);
   const { assessment } = review.following;
-  const pending =
-    submitted === 'approve' && assessment && assessment.outcome !== 'approve' ? null : submitted;
-  if (wait === 'approved' && !pending && feedbackAfterApproval(review, moment))
-    return { pending, wait: 'author' as const };
-  return { pending, wait };
+  if (status.pending === 'approve' && assessment && assessment.outcome !== 'approve')
+    status.pending = null;
+  if (status.wait === 'approved' && !status.pending && feedbackAfterApproval(review, moment))
+    status.wait = 'author';
+  return status;
 }
 
 export function needsTargetCheck(review: ReviewRecord): boolean {
@@ -98,7 +99,7 @@ export function needsTargetCheck(review: ReviewRecord): boolean {
 export function reviewTurn(
   review: ReviewRecord,
   moment: ReviewMoment,
-  { wait, pending } = reviewDecision(review, moment),
+  { wait, pending, confirmed, comments } = reviewDecision(review, moment),
 ): ReviewTurn | undefined {
   if (moment.prompt) return undefined;
   if (review.endedAt === null && needsTargetCheck(review)) return 'verifying';
@@ -113,8 +114,9 @@ export function reviewTurn(
       reviewEvents(review.following.heard, review).length > 0)
   )
     return moment.agentRuns ? 'agent' : 'stopped';
-  if (moment.writing || pending === 'approve' || wait === 'own' || wait === null) return undefined;
-  if (wait === 'approved') return confirmedApproval(review) ? 'approved' : undefined;
+  if (comments > 0 || moment.writing || pending === 'approve' || wait === 'own' || wait === null)
+    return undefined;
+  if (wait === 'approved') return confirmed ? 'approved' : undefined;
   return followed ? 'author' : undefined;
 }
 
@@ -538,7 +540,7 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
 function reviewPhases(
   review: ReviewRecord,
   moment: ReviewMoment,
-  { wait, pending }: ReturnType<typeof reviewDecision>,
+  { wait, pending, confirmed, comments }: ReturnType<typeof reviewDecision>,
   turn: ReviewTurn | undefined,
   calls: Attention[],
   steps: Map<string, string>,
@@ -600,7 +602,8 @@ function reviewPhases(
     turn === 'stopped' ||
     moment.sendsRound ||
     (moment.agentRuns && review.suggestions?.state === 'asked');
-  const needsOwner = actions.length > 0 || moment.unsent.suggestions > 0;
+  const unread = comments > 0 && !checking;
+  const needsOwner = actions.length > 0 || moment.unsent.suggestions > 0 || unread;
   const phases = [first, author, changes, approve];
   const { writing } = moment;
   const ready = !needsOwner && (wait === 'approved' || wait === null);
@@ -609,7 +612,7 @@ function reviewPhases(
     : ready || advice?.outcome === 'approve';
   if (!review.isOwn && !checking && !review.pendingReview && !writing && approving) {
     if (pending === 'approve') approve.state = 'doing';
-    else if (wait === 'approved') approve.state = confirmedApproval(review) ? 'done' : 'doing';
+    else if (wait === 'approved') approve.state = confirmed ? 'done' : 'doing';
     else approve.state = wait === null ? 'doing' : 'waiting';
     if (wait === 'failed') approve.note = 'Approval failed.';
     if (!showFollowUp) return [first, approve];
@@ -644,6 +647,9 @@ function reviewPhases(
     current.state = 'waiting';
     if (advice) current.note = ADVICE_TEXT[advice.outcome];
     else if (turn === 'stopped') current.note = 'Restart the agent to check the changes.';
+    else if (unread)
+      current.note =
+        comments === 1 ? 'Read the new comment in Reviews.' : 'Read the new comments in Reviews.';
     else if (handoff === 'restart') current.note = 'Restart the agent to review the pull request.';
     else if (manual || handoff === 'submit')
       current.note = review.isOwn

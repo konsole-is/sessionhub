@@ -837,6 +837,60 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
   });
 
+  it.each([true, false])(
+    'waits for the owner to read a thread the author starts after approval (agent running %s)',
+    async (runs) => {
+      const { client, daemon, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const approval = world.ownReview(
+        'R_2',
+        'APPROVED',
+        repo.head,
+        comment('ok', 'owner').createdAt,
+      );
+      const reviews = { nodes: [approval] };
+      const other = { ...thread('T_2', [comment('other', 'teammate')]), reviewOf: { nodes: [] } };
+      await poll([other], { reviews });
+      daemon.store.updateSession(sessionId, { state: runs ? 'waiting' : 'idle' });
+      const running = vi.spyOn(daemon.sessions, 'agentRunning').mockReturnValue(runs);
+      try {
+        expect(await turn()).toBe('approved');
+        const question = comment('question', world.author, 'Can we drop the fallback?');
+        const view = await poll([other, thread('T_1', [question])], { reviews });
+        const attention = {
+          state: 'needs_you',
+          attentionKind: 'review',
+          attention: '1 new comment',
+        };
+        const listed = (await client.request('sessions.list', {})).find(
+          ({ id }) => id === sessionId,
+        );
+        expect(listed).toMatchObject(attention);
+        expect((await client.request('overview.get', { sessionId })).session).toMatchObject(
+          attention,
+        );
+        const waiting = expect.objectContaining({
+          title: 'Review changes',
+          state: 'waiting',
+          note: 'Read the new comment in Reviews.',
+        });
+        expect((await status()).phases).toContainEqual(waiting);
+        expect((await read()).phases).toContainEqual(waiting);
+        expect(listed?.review?.turn).toBeUndefined();
+        expect(view.approval?.waitsOn).toBe('decision');
+        expect(world.sends()).toEqual([]);
+
+        await client.request('reviews.markSeen', { sessionId, ids: [question.id] });
+        expect(await phases()).toContainEqual(['Approve the pull request', 'done']);
+        expect(await turn()).toBe('approved');
+        expect((await world.view()).approval?.waitsOn).toBe('approved');
+      } finally {
+        running.mockRestore();
+      }
+    },
+  );
+
   it.each(['thread', 'pull request'])(
     'sends the agent a new author reply on the %s when the approval commit is unknown',
     async (where) => {
