@@ -42,13 +42,15 @@ function trimProseUrl(url: string, parenBalance: number) {
 }
 
 const PROSE_URL = /(?<!\w)https?:\/\/|(?<![\w@/])www\.(?=[\p{L}\d])/iu;
+const PROSE_EMAIL = /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
 const URL_ESCAPE = /\\([|()\\])/g;
 const URL_BREAK = /[\s<>"`“”‘’]/;
 const URL_BOUNDARIES = new RegExp(`(https?://|www\\.)|${URL_BREAK.source}+`, 'gi');
 
 function* proseLinks(text: string) {
-  const pattern = new RegExp(PROSE_URL, 'giu');
+  const pattern = new RegExp(`(?<email>${PROSE_EMAIL.source})|${PROSE_URL.source}`, 'giu');
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    if (match.groups?.email) continue;
     const scheme = /^www/i.test(match[0]) ? 'http://' : '';
     const before = text[match.index - 1];
     // In "(https://example.org/page(v2))." only the outer pair belongs to the sentence.

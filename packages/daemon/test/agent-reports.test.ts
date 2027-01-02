@@ -674,6 +674,43 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
+    it.each([
+      'www.team@example.org',
+      'WWW.Name+notifications@example.org',
+      'team+www.preview@example.org',
+      'team@sub.www.example.org',
+      'team@dept-www.example.org',
+      'mailto:www.team@example.org',
+    ])('ignores www inside the email address %s', async (address) => {
+      const { stop } = await preview();
+      expect(await stop({ last_assistant_message: `Contact ${address}.` })).toBeNull();
+    });
+
+    it('skips an email address at the end of an emphasized sentence', async () => {
+      const { stop } = await preview();
+      const reply = '_Contact www.team@example.org_';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('checks a www preview immediately after an email address', async () => {
+      const reply = 'Contact www.team@example.org,www.example.org/preview';
+      const savedPreview = await preview('http://www.example.org/preview');
+      expect(await savedPreview.stop({ last_assistant_message: reply })).toBeNull();
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it.each([
+      'www.example.org/@team',
+      'www.example.org/?contact=user@example.org',
+      'https://www.name@example.org/preview',
+    ])('still checks a web address containing an @ sign (%s)', async (url) => {
+      const { stop } = await preview();
+      expect((await stop({ last_assistant_message: `Try ${url}.` }))?.stdout).toContain(
+        'add_artifact',
+      );
+    });
+
     it('distinguishes www links with different paths', async () => {
       const { stop } = await preview('http://www.example.org/items');
       const reply = 'Compare www.example.org/items and www.example.org/items/new.';
