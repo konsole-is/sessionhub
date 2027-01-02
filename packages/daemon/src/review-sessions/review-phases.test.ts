@@ -4363,6 +4363,51 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect((await status()).phases.at(-1)?.items).toEqual(items);
   });
 
+  it('remembers decisions answered while closed when the PR reopens', async () => {
+    const { daemon, client } = world.env;
+    const sessionId = world.session.id;
+    const decision = { title: 'Keep retries?', state: 'waiting' as const };
+    const items = ['Allow empty rows?', 'Keep the fallback?'].map((title) => ({
+      title,
+      state: 'waiting' as const,
+    }));
+    const title = 'Export options';
+    const summary = 'Export changes.';
+    daemon.store.setStatus(
+      sessionId,
+      summary,
+      [decision, { title, state: 'waiting', items }],
+      null,
+    );
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: sessionId,
+    });
+    const reviews = { nodes: [] };
+    await poll([], { ...closePullRequest('CLOSED'), reviews });
+    expect(await phases()).toContainEqual([decision.title, 'done']);
+    await daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'report_status', {
+      summary,
+      phases: [
+        { title: decision.title, state: 'done' },
+        { title, state: 'waiting', items: [{ title: items[0]!.title, state: 'done' }] },
+      ],
+    });
+    await report();
+    world.answer([], { state: 'OPEN', closedAt: null, reviews });
+    await daemon.reviewPoller.read(sessionId);
+    const current = (await status()).phases;
+    expect(current.find((phase) => phase.title === decision.title)?.state).toBe('done');
+    expect(current.find((phase) => phase.title === title)?.items).toEqual([
+      { ...items[0], state: 'done' },
+      items[1],
+    ]);
+    expect(daemon.projects.get(project.id).steps.map(({ state }) => state)).toEqual([
+      'done',
+      'waiting',
+    ]);
+  });
+
   it('resumes only unfinished linked items when an approved PR reopens with changes', async () => {
     const { daemon, client, repo } = world.env;
     const sessionId = world.session.id;
@@ -5899,6 +5944,71 @@ describe('the phases of a review session', manyGitCommands, () => {
       when === 'different tip' ? 'waiting' : 'done',
     );
   });
+
+  it.each(['open', 'closed', 'closed without the old step'])(
+    'keeps PR and artifact links when the approval moves to a new step while %s',
+    async (state) => {
+      const { daemon, client } = world.env;
+      const sessionId = world.session.id;
+      const preview = daemon.store.addArtifact(sessionId, {
+        kind: 'other',
+        title: 'Preview',
+        path: null,
+        url: 'https://example.com/export',
+      });
+      const links = [
+        { kind: 'pr' as const, url: world.record().url, number: 1 },
+        { kind: 'artifact' as const, artifactId: preview.id },
+      ];
+      const title = 'Approve the pull request';
+      const summary = 'Export changes.';
+      daemon.store.setStatus(sessionId, summary, [{ title, state: 'waiting', links }], null);
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: sessionId,
+      });
+      const steps = () => daemon.projects.get(project.id).steps;
+      await report();
+      expect(steps()[0]!.links).toEqual(links);
+      await client.request('projects.changePlan', {
+        projectId: project.id,
+        changes: [{ kind: 'add', title: 'Approve export', after: steps()[0]!.id, sessionId: null }],
+      });
+      const stepId = steps()[1]!.id;
+      const reviews = { nodes: [] };
+      if (state !== 'open') await poll([], { ...closePullRequest('CLOSED'), reviews });
+      if (state === 'closed without the old step') {
+        await client.request('projects.changePlan', {
+          projectId: project.id,
+          sessionId,
+          changes: [{ kind: 'remove', stepId: steps()[0]!.id }],
+        });
+        await report();
+      }
+      const closed = {
+        title: 'Pull request closed',
+        state: 'done',
+        items: [{ title: 'Approval skipped', state: 'waiting', step_id: stepId }],
+      };
+      await daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'report_status', {
+        summary,
+        phases: [state === 'open' ? { title, state: 'next', step_id: stepId } : closed],
+      });
+      await report();
+      expect(steps().at(-1)).toMatchObject({
+        sessionId,
+        links,
+        state: state === 'open' ? 'next' : 'waiting',
+      });
+      world.answer([], { state: 'OPEN', closedAt: null, reviews });
+      await daemon.reviewPoller.read(sessionId);
+      expect((await status()).phases.find((phase) => phase.title === title)).toMatchObject({
+        stepId,
+        links,
+        pullRequest: world.record().url,
+      });
+    },
+  );
 
   it.each(['phase', 'item'])(
     'keeps the PR and file links when a report first links an earlier approval %s',

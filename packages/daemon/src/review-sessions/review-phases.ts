@@ -4,6 +4,7 @@ import {
   type HostComment,
   type Phase,
   type PhaseItem,
+  type PhaseLink,
   type PhaseState,
   type ReviewTurn,
 } from '@sessionhub/protocol';
@@ -156,16 +157,19 @@ export function reviewProgress(
   const turn = reviewTurn(review, moment, decision);
   const calls = attentionOf(review, moment);
   const steps = new Map<string, string>();
+  const approvalLinks: PhaseLink[] = [];
   const automatic = previous.filter((phase) => phase.reviewPhase === 'automatic');
   for (const phase of [...automatic, ...reported]) {
+    if (phase.title === approval) approvalLinks.push(...phaseLinks(phase));
     if (phase.stepId)
       steps.set(phase.title === waitForClosure ? 'Pull request closed' : phase.title, phase.stepId);
     const closure = phase.items?.find((item) => item.title === reopened)?.stepId;
     if (closure) steps.set('Pull request closed', closure);
     if (!isEnd(phase)) continue;
     for (const [title, label] of skipped) {
-      const stepId = phase.items?.find((item) => item.title === label)?.stepId;
-      if (stepId) steps.set(title, stepId);
+      const item = phase.items?.find((item) => item.title === label);
+      if (item?.stepId) steps.set(title, item.stepId);
+      if (item && title === approval) approvalLinks.push(...phaseLinks(item));
     }
   }
   const phases = reviewPhases(review, moment, decision, turn, calls, steps, automatic);
@@ -174,10 +178,11 @@ export function reviewProgress(
   if (end) {
     for (const [title, label] of skipped) {
       const stepId = steps.get(title);
-      if (stepId && !phases.some((phase) => phase.title === title)) {
+      const hasLinks = title === approval && !review.isOwn && approvalLinks.length > 0;
+      if ((stepId || hasLinks) && !phases.some((phase) => phase.title === title)) {
         (end.items ??= []).push({
           title: label,
-          stepId,
+          ...(stepId && { stepId }),
           state: title === approval ? 'waiting' : 'done',
           ...(title === firstReview && { links: end.links }),
         });
@@ -209,7 +214,6 @@ export function reviewProgress(
     }
   }
   const skippedApproval = skipped.get(approval)!;
-  const movedApprovals: PhaseItem[] = [];
   let target =
     phases.find(({ title }) => title === approval) ??
     end?.items?.find(({ title }) => title === skippedApproval);
@@ -227,7 +231,7 @@ export function reviewProgress(
     if (!target) return false;
     target.stepId ??= entry.stepId;
     if (entry.stepId === target.stepId) {
-      movedApprovals.push(entry);
+      approvalLinks.push(...phaseLinks(entry));
       delete entry.stepId;
       entry.state = 'done';
     } else entry.state = target.state;
@@ -271,7 +275,9 @@ export function reviewProgress(
       )
         continue;
     } else if (before === 'waiting' && !old.reviewPhase) {
-      if (!end && update?.state !== 'done') saved.state = 'waiting';
+      if (update?.state === 'done') {
+        if (saved.reviewBeforeClose) saved.reviewBeforeClose.state = 'done';
+      } else if (!end) saved.state = 'waiting';
     } else if (saved.stepId && (before !== 'done' || old.reviewPhase === 'linked')) {
       saved.reviewPhase = 'linked';
       saved.state = active?.state ?? 'done';
@@ -281,7 +287,8 @@ export function reviewProgress(
       saved.items = old.items.map((item, index) => {
         const change = update?.items?.find(({ title }) => title === item.title);
         const state = reviewBeforeClose?.items[index] ?? item.state;
-        const resolved = change?.state === 'done' && item.state !== 'done';
+        const resolved = change?.state === 'done' && (item.state !== 'done' || state === 'waiting');
+        if (resolved && saved.reviewBeforeClose) saved.reviewBeforeClose.items[index] = 'done';
         const unanswered =
           !end &&
           state === 'waiting' &&
@@ -317,21 +324,10 @@ export function reviewProgress(
     }
     phases.push(saved);
   }
-  if (target?.stepId) {
-    const stepId = target.stepId;
-    const links = previous
-      .flatMap((phase) => [phase, ...(phase.items ?? [])])
-      .filter(
-        (entry) =>
-          entry.stepId === stepId &&
-          [approval, earlierApproval, skippedApproval].includes(entry.title),
-      )
-      .concat(movedApprovals)
-      .flatMap(phaseLinks);
-    if (links.length) {
-      target.links = [...new Map(links.map((link) => [JSON.stringify(link), link])).values()];
-      target.pullRequest = firstPullRequest(target.links);
-    }
+  if (target && approvalLinks.length) {
+    target.links = [...new Map(approvalLinks.map((link) => [JSON.stringify(link), link])).values()];
+    const url = firstPullRequest(target.links);
+    if (url) target.pullRequest = url;
   }
   return { turn, calls, phases };
 }
