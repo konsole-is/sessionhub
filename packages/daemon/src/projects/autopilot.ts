@@ -174,7 +174,12 @@ export class Autopilot {
   }
 
   private reconcile(view: ProjectView, tried = new Set<TurnEnd>()): void {
-    let slots = this.options.projects.startDecisionReviews(view, this.capacity(view));
+    let slots = this.options.projects.startDecisionReviews(view, this.capacity(view), () => {
+      const current = this.enabled(view.project.id);
+      return (
+        !!current && current.autopilot?.decisionMode === 'delegated' && this.capacity(current) >= 0
+      );
+    });
     for (const sessionId of view.sessionIds) {
       if (slots <= 0) return;
       const end = this.options.turns.turnEnd(sessionId);
@@ -249,9 +254,16 @@ export class Autopilot {
 
   private canResume(view: ProjectView, sessionId: string, end: TurnEnd): boolean {
     if (end.waitingFor !== 'external' || !view.sessionIds.includes(sessionId)) return false;
-    if (end.delegatedDecisionId) {
-      const decision = view.design?.decisions.find((d) => d.id === end.delegatedDecisionId);
-      if (decision?.sessionId !== sessionId || decision.status === 'pending') return false;
+    if (end.delegatedDecision) {
+      const { id, projectId, revision } = end.delegatedDecision;
+      const decision = view.design?.decisions.find((d) => d.id === id);
+      if (
+        view.project.id !== projectId ||
+        decision?.sessionId !== sessionId ||
+        decision.revision !== revision ||
+        decision.status === 'pending'
+      )
+        return false;
     } else {
       const step = view.steps.find((s) => s.id === end.dependencyStepId);
       if (
@@ -308,8 +320,8 @@ export class Autopilot {
         !sessions.takesMessage(sessionId, purpose)
       )
         return;
-      const message = end.delegatedDecisionId
-        ? `[sessionhub project] Decision ${end.delegatedDecisionId} has a verdict. Call read_decision and read_project, then continue under the published design.`
+      const message = end.delegatedDecision
+        ? `[sessionhub project] Decision ${end.delegatedDecision.id} has a verdict. Call read_decision and read_project, then continue under the published design.`
         : `[sessionhub project] The prerequisites of your step ${end.dependencyStepId} no longer block it. Call read_project and read_step, then continue your work on that step.`;
       const sent = await sessions.deliverToAgent(sessionId, message, {
         label: { from: 'sessionhub', purpose },

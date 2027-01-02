@@ -299,10 +299,10 @@ export class McpTools {
         args.waiting_for !== 'external' ||
         args.dependency_step_id ||
         decision?.sessionId !== session.id ||
-        (decision.status === 'pending' && !decision.reviewing)
+        (!decision.reviewing && decision.outcome?.mode !== 'delegated')
       )
         throw new RpcError(
-          'Use delegated_decision_id only when waiting for a verdict on your own proposal.',
+          'Read the decision again. Use delegated_decision_id only to wait for a delegated review of your own proposal.',
           'invalid',
         );
     }
@@ -783,7 +783,9 @@ export class McpTools {
             affected: result.affected,
             ...(result.reviewing && {
               reviewing: true,
-              next: 'Keep to the current design. If blocked, call end_turn with waiting_for "external", waiting_on and this decision ID in delegated_decision_id. Autopilot resumes you after the verdict.',
+              ...(result.sessionId === session.id && {
+                next: 'Keep to the current design. If blocked, call end_turn with waiting_for "external", waiting_on and this decision ID in delegated_decision_id. Autopilot resumes you after the verdict.',
+              }),
             }),
             ...(result.outcome?.mode && { outcome: result.outcome }),
           };

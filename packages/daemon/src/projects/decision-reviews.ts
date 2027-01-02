@@ -46,7 +46,12 @@ export class DecisionReviews {
     );
   }
 
-  start(projectId: string, decision: ProjectDecision, release: () => void) {
+  start(
+    projectId: string,
+    decision: ProjectDecision,
+    release: () => void,
+    canStart: () => boolean,
+  ) {
     const author = decision.sessionId && this.store.getSession(decision.sessionId);
     if (!author) {
       release();
@@ -83,7 +88,12 @@ export class DecisionReviews {
         },
         'owner',
         {
-          mayStart: () => this.active.has(review) && !review.revoked,
+          decisionReviewCurrent: () => {
+            if (!this.active.has(review) || review.revoked) return false;
+            if (canStart()) return true;
+            this.remove(review);
+            return false;
+          },
           beforeLaunch: async (session) => {
             if (!this.active.has(review) || session.id === decision.sessionId)
               throw new RpcError('Decision review expired', 'stale');

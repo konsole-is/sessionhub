@@ -92,7 +92,7 @@ describe('project alerts', () => {
       { kind: 'propose', proposal: proposal(title) },
       'a',
     )!;
-    service.startDecisionReviews(service.get(projectId), 1);
+    service.startDecisionReviews(service.get(projectId), 1, () => true);
     return decision;
   };
 
@@ -211,7 +211,7 @@ describe('project alerts', () => {
       );
       expect(() => service.review(projectId, verdict(id, 2), 'private')).toThrow();
       service.discussionEnded('private');
-      service.startDecisionReviews(service.get(projectId), 1);
+      service.startDecisionReviews(service.get(projectId), 1, () => true);
       expect(() => service.review(projectId, verdict(id), 'another')).toThrow();
       const rejected = service.review(projectId, verdict(id, 2), 'another')!;
       expect(rejected).toMatchObject({

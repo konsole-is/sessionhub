@@ -3830,7 +3830,7 @@ describe('project design across sessions', () => {
       }),
     );
     expect(receipt.reviewing).toBe(true);
-    projects.startDecisionReviews(projects.get(id), 1);
+    projects.startDecisionReviews(projects.get(id), 1, () => true);
     expect(create).toHaveBeenCalledOnce();
     expect(create.mock.calls[0]![0].prompt).not.toContain('Require manual upgrades');
     const target = { decision_id: receipt.decision_id, revision: 1 };
@@ -3841,6 +3841,10 @@ describe('project design across sessions', () => {
         delegated_decision_id: target.decision_id,
       }),
     ).rejects.toThrow();
+    const note = JSON.parse(
+      await call('docs', 'comment_on_decision', { ...target, text: 'The docs use this default.' }),
+    );
+    expect(note).not.toHaveProperty('next');
     const verdict = { ...target, verdict: 'accept', reason: 'The API documents the opt-in.' };
     expect(await call('reviewer', 'read_status')).toContain('decision reviewer');
     expect(JSON.parse(await call('reviewer', 'read_decision', target)).proposal.title).toBe(
@@ -3865,9 +3869,46 @@ describe('project design across sessions', () => {
     await expect(call('reviewer', 'name_session', { title: 'Writing code' })).rejects.toThrow();
     const recorded = JSON.parse(await call('api', 'read_decision', target));
     expect(recorded.outcome).toMatchObject({ mode: 'delegated', session_id: 'reviewer' });
-    expect(recorded.comments[0].text).toBe(verdict.reason);
+    expect(recorded.comments.at(-1).text).toBe(verdict.reason);
+    await expect(
+      call('api', 'end_turn', {
+        waiting_for: 'external',
+        waiting_on: 'Review',
+        delegated_decision_id: target.decision_id,
+      }),
+    ).resolves.toContain('Review');
     expect(projects.get(id).design!.sections[0]?.body).toBe('Manual');
   });
+
+  it.each(['manual', 'autonomous'] as const)(
+    'rejects delegated waits on an old %s decision',
+    async (decisionMode) => {
+      const { call, projects, id } = projectSetup();
+      await call('api', 'publish_project', first);
+      projects.setAutopilot({ projectId: id, enabled: true, limit: 1, prompt: null, decisionMode });
+      const section = projects.get(id).design!.sections[0]!;
+      const { decision_id } = JSON.parse(
+        await call('api', 'propose_decision', {
+          title: 'Update policy',
+          reason: 'Avoid restarts',
+          alternatives: 'Rolling',
+          consequences: 'Opt in',
+          sections: [
+            { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+          ],
+        }),
+      );
+      if (decisionMode === 'manual')
+        projects.review(id, { kind: 'accept', decisionId: decision_id, revision: 1 });
+      await expect(
+        call('api', 'end_turn', {
+          waiting_for: 'external',
+          waiting_on: 'Review',
+          delegated_decision_id: decision_id,
+        }),
+      ).rejects.toThrow(/delegated_decision_id/);
+    },
+  );
 
   it('separates a review from a pending design decision', async () => {
     const { call, store, tools, projects, id } = projectSetup();

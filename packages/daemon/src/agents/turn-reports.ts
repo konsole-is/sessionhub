@@ -93,7 +93,7 @@ export interface TurnEnd {
   waitingOn: string | null;
   /** The held step whose prerequisites alone delay this turn. */
   dependencyStepId?: string;
-  delegatedDecisionId?: string;
+  delegatedDecision?: { projectId: string; id: string; revision: number };
   dependencyWait?: { conversationId: string; waitingSince: number };
   resumeSubmitted?: true;
   /** The short answers that the owner can pick with a button, or null for none. */
@@ -246,7 +246,7 @@ export class TurnReports {
   /** Only a Stop that ends the turn can establish a wait across restarts. */
   saveDependencyWait(sessionId: string): void {
     const end = this.ends.get(sessionId);
-    if ((!end?.dependencyStepId && !end?.delegatedDecisionId) || end.dependencyWait) return;
+    if ((!end?.dependencyStepId && !end?.delegatedDecision) || end.dependencyWait) return;
     const session = this.options.store?.getSession(sessionId);
     if (session?.state !== 'waiting' || !session.agentSessionId || session.waitingSince == null)
       return;
@@ -289,7 +289,7 @@ export class TurnReports {
 
   waitsForDependencies(sessionId: string): boolean {
     const end = this.dependencyWait(sessionId);
-    return !!(end?.dependencyStepId || end?.delegatedDecisionId);
+    return !!(end?.dependencyStepId || end?.delegatedDecision);
   }
 
   hasSubmittedResume(sessionId: string): boolean {
@@ -375,13 +375,10 @@ export class TurnReports {
         said.waiting_for === 'done'
           ? said.waiting_for
           : 'nothing';
-      this.ends.set(sessionId, {
+      const end: TurnEnd = {
         waitingFor,
         question: typeof said.question === 'string' ? said.question.trim() : null,
         waitingOn: typeof said.waiting_on === 'string' ? said.waiting_on.trim() : null,
-        ...(waitingFor === 'external' && typeof said.delegated_decision_id === 'string'
-          ? { delegatedDecisionId: said.delegated_decision_id.trim() }
-          : {}),
         ...(waitingFor === 'external' && typeof said.dependency_step_id === 'string'
           ? { dependencyStepId: said.dependency_step_id.trim() }
           : {}),
@@ -389,7 +386,17 @@ export class TurnReports {
           Array.isArray(said.options) && said.options.length > 0
             ? said.options.map((option) => String(option).trim())
             : null,
-      });
+      };
+      if (waitingFor === 'external' && typeof said.delegated_decision_id === 'string') {
+        const { store } = this.options;
+        const projectId = store?.projectOfSession(sessionId);
+        const id = said.delegated_decision_id.trim();
+        const decision =
+          projectId && store?.projectDesign(projectId)?.decisions.find((d) => d.id === id);
+        if (projectId && decision)
+          end.delegatedDecision = { projectId, id, revision: decision.revision };
+      }
+      this.ends.set(sessionId, end);
     }
     if (PROJECT_UPDATE_TOOLS.has(tool)) this.answered.delete(sessionId);
     // After a reminder, the agent goes on in a turn that already ended here.

@@ -22,9 +22,10 @@ const settle = async () => {
 function setup() {
   const store = memoryStore();
   const notifier = quietNotifier();
+  const profile = { command: fakeAgentCommand, resume: null };
   const config = () => ({
     ...defaultConfig(),
-    agents: { fake: { command: fakeAgentCommand, resume: null } },
+    agents: { fake: profile },
     defaultAgent: 'fake',
   });
   const host = new TerminalHost();
@@ -86,6 +87,7 @@ function setup() {
     pendingStop: (id) => stopping.has(id),
   });
   return {
+    profile,
     autopilot,
     host,
     store,
@@ -136,7 +138,19 @@ describe('project autopilot', () => {
     expect(starts).not.toHaveBeenCalled();
   });
 
-  it.each(['owner verdict', 'timeout'])(
+  it('refuses to combine the reviewer assignment with a task from the default agent command', async () => {
+    const { profile, sessions } = context;
+    profile.command = 'codex -- "Check the parser."';
+    await expect(
+      sessions.create(
+        { cwd: '/missing-review-checkout', prompt: 'Review decision 001.' },
+        'owner',
+        { decisionReviewCurrent: () => true },
+      ),
+    ).rejects.toThrow(/remove the task/i);
+  });
+
+  it.each(['owner verdict', 'timeout', 'manual start'])(
     'counts the decision reviewer until its turn ends after %s',
     async (cause) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -195,16 +209,78 @@ describe('project autopilot', () => {
       expect(create).toHaveBeenCalledOnce();
       vi.spyOn(sessions, 'archive').mockResolvedValue(undefined);
       const launch = create.mock.calls[0]![2]!;
-      expect(launch.mayStart?.()).toBe(true);
+      expect(launch.decisionReviewCurrent?.()).toBe(true);
+      if (cause === 'manual start') {
+        store.updateSession('writer', { state: 'working' });
+        expect(launch.decisionReviewCurrent?.()).toBe(false);
+        expect(projects.get(projectId).design?.decisions[0]?.reviewing).toBe(true);
+        expect(projects.startingSessions(projectId)).toBe(0);
+        return;
+      }
       if (cause === 'timeout') vi.advanceTimersByTime(10 * 60_000);
       else projects.review(projectId, { kind: 'reject', decisionId: id, revision: 1 });
-      expect(launch.mayStart?.()).toBe(false);
+      expect(launch.decisionReviewCurrent?.()).toBe(false);
       expect(projects.reviews.of('reviewer')).toBeUndefined();
       expect(autopilot.canWake(store.getSession('writer')!)).toBe(false);
       projects.discussionEnded('reviewer');
       expect(autopilot.canWake(store.getSession('writer')!)).toBe(true);
     },
   );
+
+  it('keeps a delegated wait tied to the original project when two decisions share a number', async () => {
+    const { store, projects, projectId, turns, autopilot, sessions } = context;
+    store.insertSession(
+      sessionRecord({ id: 'writer', state: 'waiting', hooksSeen: true, attention: 'Review' }),
+    );
+    const submit = (id: string, decisionMode: 'delegated' | 'autonomous') => {
+      projects.addSession(id, 'writer');
+      projects.review(id, {
+        kind: 'publish',
+        requestId: 'first',
+        summary: 'API',
+        sections: [{ id: 'api', title: 'API', body: 'v1', global: true, notes: '' }],
+        links: [],
+        steps: [],
+        phases: [],
+      });
+      projects.setAutopilot({ projectId: id, enabled: true, limit: 1, decisionMode, prompt: null });
+      const sectionId = projects.get(id).design!.sections[0]!.id;
+      return projects.review(
+        id,
+        {
+          kind: 'propose',
+          proposal: {
+            title: 'Upgrade',
+            reason: 'Add fields',
+            alternatives: 'v1',
+            consequences: 'Update callers',
+            plan: [],
+            links: [],
+            sections: [
+              { sectionId, baseRevision: 1, title: 'API', notes: '', body: 'v2', global: true },
+            ],
+          },
+        },
+        'writer',
+      )!.id;
+    };
+    const number = submit(projectId, 'delegated');
+    turns.noteCall('writer', 'end_turn', {
+      waiting_for: 'external',
+      waiting_on: 'Review',
+      delegated_decision_id: number,
+    });
+    await projects.removeSession('writer');
+    projects.setAutopilot({ projectId, enabled: false, limit: 1, prompt: null });
+    expect(submit(projects.create({ name: 'Other' }).id, 'autonomous')).toBe(number);
+    vi.spyOn(sessions, 'refreshAgents').mockResolvedValue(undefined);
+    vi.spyOn(sessions, 'agentRunning').mockReturnValue(true);
+    vi.spyOn(sessions, 'takesMessage').mockReturnValue(true);
+    const deliver = vi.spyOn(sessions, 'deliverToAgent').mockResolvedValue(true);
+    autopilot.start();
+    await settle();
+    expect(deliver).not.toHaveBeenCalled();
+  });
 
   it('archives an interrupted reviewer instead of reopening it on restart', async () => {
     const { store, sessions } = context;

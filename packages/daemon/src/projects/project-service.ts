@@ -427,13 +427,13 @@ export class ProjectService {
     };
   }
 
-  startDecisionReviews(view: ProjectView, slots: number): number {
+  startDecisionReviews(view: ProjectView, slots: number, canStart: () => boolean): number {
     if (!view.autopilot?.enabled || view.autopilot.decisionMode !== 'delegated') return slots;
     const id = view.project.id;
     for (const decision of view.design?.decisions ?? []) {
       if (slots <= 0) break;
       if (!decision.reviewing || this.reviews.has(id, decision.id, decision.revision)) continue;
-      this.reviews.start(id, decision, this.reserveStart(id));
+      this.reviews.start(id, decision, this.reserveStart(id), canStart);
       slots--;
     }
     return slots;
