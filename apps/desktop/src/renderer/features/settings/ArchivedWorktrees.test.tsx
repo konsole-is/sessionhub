@@ -5,6 +5,7 @@ import type { ArchivedWorktree } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import { ArchivedWorktrees } from './ArchivedWorktrees.tsx';
+import { openSettings } from './settingsTestSetup.tsx';
 
 const row = (sessionId: string): ArchivedWorktree => ({
   sessionId,
@@ -16,6 +17,17 @@ const row = (sessionId: string): ArchivedWorktree => ({
   eligible: true,
   removed: false,
   reason: 'Merged pull request.',
+});
+
+it('hides the scan and its navigation link on an older daemon', async () => {
+  await openSettings('repositories', {}, []);
+  expect(screen.queryByText('Scan archived sessions')).toBeNull();
+  expect(screen.queryAllByText('Archived worktrees')).toHaveLength(0);
+});
+
+it('offers the scan when the daemon supports cleanup', async () => {
+  await openSettings('repositories');
+  expect(await screen.findByRole('button', { name: 'Scan archived sessions' })).toBeVisible();
 });
 
 it('scans on demand and confirms only the selected eligible folders', async () => {

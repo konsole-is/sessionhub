@@ -47,7 +47,12 @@ function parentFolder(path: string) {
  * This section edits global worktree settings and per-repository overrides for starting
  * sessions in a worktree and copying ignored files.
  */
-export function RepositoriesSection({ config, save, errors }: SectionProps) {
+export function RepositoriesSection({
+  config,
+  save,
+  errors,
+  canCleanWorktrees,
+}: SectionProps & { canCleanWorktrees: boolean }) {
   const repositories = useRepositories();
   const { worktrees } = config;
   const setWorktrees = <K extends keyof Worktrees>(field: K, value: Worktrees[K]) =>
@@ -103,9 +108,11 @@ export function RepositoriesSection({ config, save, errors }: SectionProps) {
           onSave={(text) => setWorktrees('copyFiles', patternsList(text))}
         />
       </SettingsGroup>
-      <SettingsGroup id="archived-worktrees">
-        <ArchivedWorktrees />
-      </SettingsGroup>
+      {canCleanWorktrees && (
+        <SettingsGroup id="archived-worktrees">
+          <ArchivedWorktrees />
+        </SettingsGroup>
+      )}
       <SettingsGroup id="each-repository" card={rows.length === 0}>
         {repositories.error && <ErrorText error={repositories.error.message} />}
         {repositories.isPending && (

@@ -4,10 +4,19 @@ import { isDeepStrictEqual } from 'node:util';
 import type { ArchivedWorktree, Artifact, CreatedWorktree } from '@sessionhub/protocol';
 import { RpcError } from '@sessionhub/protocol';
 import { folderIdentity, isWithin, realPathOrNull } from '../fs/folders.ts';
-import { git, ignoredFiles, remoteUrl, repoRoot, tryGit, withoutRepoFilters } from '../git/git.ts';
+import {
+  git,
+  ignoredFiles,
+  isSeparateMainCheckout,
+  remoteUrl,
+  repoRoot,
+  tryGit,
+  withoutRepoFilters,
+} from '../git/git.ts';
 import { itemKey, slugOf } from '../hosts/code-host.ts';
 import { matchFetchUrl, parsePullRequestUrl } from '../hosts/links.ts';
 import { changesChanged, overviewChanged, worktreesChanged } from '../notifier.ts';
+import type { ReviewService } from '../review/review-service.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import { isHeldOpen, processFolders, sessionUsesFolder } from './folders-in-use.ts';
 import { linkedWorktrees } from './git-worktrees.ts';
@@ -16,10 +25,8 @@ import { captureCheckoutForRemoval } from './session-worktree.ts';
 import { SESSION_BRANCH_PREFIX } from './session-worktree-names.ts';
 import type { WorktreeServiceOptions } from './worktree-service.ts';
 
-type Options = Pick<
-  WorktreeServiceOptions,
-  'store' | 'notifier' | 'config' | 'hosts' | 'processFolders'
-> & {
+type Options = Pick<WorktreeServiceOptions, 'store' | 'notifier' | 'processFolders'> & {
+  reviews: Pick<ReviewService, 'readPullRequestHeads'>;
   sessions: Pick<
     SessionService,
     'checkGeminiUse' | 'isWorktreeReserved' | 'holdForRemoval' | 'canCleanArchivedWorktree'
@@ -49,6 +56,12 @@ async function localWork(path: string, env: NodeJS.ProcessEnv) {
   if (status) return 'There are uncommitted files.';
   const unknown = (await ignoredFiles(path)).find((file) => !generated.test(file));
   return unknown ? `Review ignored files such as ${unknown}.` : null;
+}
+
+async function sharesSeparateGitDir(main: string, path: string) {
+  if ((await repoRoot(main)) !== main || !(await isSeparateMainCheckout(main))) return false;
+  const common = ['rev-parse', '--path-format=absolute', '--git-common-dir'];
+  return (await git(main, common)) === (await git(path, common));
 }
 
 function gitBusy(gitDir: string) {
@@ -144,17 +157,26 @@ export class ArchivedWorktrees {
     const artifact = tracked[0];
     row.pullRequest = artifact?.url ?? null;
     const ref = artifact?.url && parsePullRequestUrl(artifact.url);
-    if (!artifact?.pr || !ref || tracked.length !== 1)
+    if (
+      !artifact?.pr ||
+      !ref ||
+      tracked.slice(1).some((other) => {
+        const link = other.url && parsePullRequestUrl(other.url);
+        return (
+          !link ||
+          itemKey(link) !== itemKey(ref) ||
+          other.pr?.state !== artifact.pr?.state ||
+          other.pr?.headRefOid !== artifact.pr?.headRefOid
+        );
+      })
+    )
       return 'No unique pull request matches this branch.';
     const repo = origin && matchFetchUrl(origin);
     if (!repo || repo.host !== ref.host || repo.slug !== slugOf(ref))
       return 'The pull request does not match the repository.';
     let pr = artifact.pr;
     if (refresh && (pr.state === 'open' || pr.state === 'draft')) {
-      const { config, hosts } = this.options;
-      const host = config().hosts.github.enabled && hosts?.get(ref);
-      const fresh =
-        host && (await host.pullRequestStates([ref]).catch(() => null))?.get(itemKey(ref));
+      const fresh = (await this.options.reviews.readPullRequestHeads([ref])).get(itemKey(ref));
       if (!fresh || fresh.headRefName !== row.branch) return 'The host could not confirm a merge.';
       pr = { ...pr, ...fresh };
     }
@@ -179,7 +201,7 @@ export class ArchivedWorktrees {
     const tree = listing?.worktrees.find((item) => item.path === path);
     if (
       !tree ||
-      listing?.main !== main ||
+      (listing?.main !== main && !(await sharesSeparateGitDir(main, path))) ||
       tree.madeBy !== sessionId ||
       (await repoRoot(path)) !== path
     )
@@ -236,12 +258,13 @@ export class ArchivedWorktrees {
     const local = await localWork(path, env);
     if (local) return local;
     const current = (await linkedWorktrees(main))?.worktrees.find((item) => item.path === path);
+    if (await inUse()) return busy;
     if (
       !isDeepStrictEqual(current, tree) ||
       (unused ? !!(await upstream()) : origin !== (await remoteUrl(main)))
     )
       return changed;
-    if ((await inUse()) || !available() || gemini.inUse()) return busy;
+    if (!available() || gemini.inUse()) return busy;
     if (
       !isDeepStrictEqual(created, store.getSession(sessionId)?.createdWorktree) ||
       !isDeepStrictEqual(tracked, this.tracked(sessionId, branch)) ||

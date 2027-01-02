@@ -163,7 +163,7 @@ export function ArchivedWorktrees() {
                             if (row.pullRequest) void bridge().openUrl(row.pullRequest);
                           }}
                         >
-                          #{row.pullRequest.split('/').at(-1)}
+                          #{row.pullRequest.match(/\/pull\/(\d+)/)?.[1]}
                         </a>
                       </>
                     )}

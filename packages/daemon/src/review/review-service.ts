@@ -275,6 +275,32 @@ export class ReviewService {
     await this.polling;
   }
 
+  /** Current heads by itemKey. Unreachable or rate-limited hosts leave no entries. */
+  async readPullRequestHeads(refs: PullRequestRef[]) {
+    const heads = new Map<string, PullRequestHead>();
+    if (!this.config().hosts.github.enabled) return heads;
+    await Promise.all(
+      [...Map.groupBy(refs, (ref) => ref.host)].map(async ([hostId, asked]) => {
+        const host = this.hosts.get(hostId);
+        const until = this.reach.get(hostId)?.rateLimitedUntil;
+        if (!host || (until && until > Date.now())) return;
+        try {
+          for (const [key, head] of await host.pullRequestStates(asked)) heads.set(key, head);
+        } catch (error) {
+          if (error instanceof RateLimitError) {
+            this.unreachable(host, error);
+            for (const id of this.sessionsOn(hostId)) gitChanged(this.notifier, this.store, id);
+            return;
+          }
+          process.stderr.write(
+            `${host.displayName} read of pull request states failed: ${(error as Error).message}\n`,
+          );
+        }
+      }),
+    );
+    return heads;
+  }
+
   /**
    * The state that the code host gives now for each pull request of the session `sessionId`
    * without a confirmed merge ID, by URL. A pull request whose host cannot
@@ -292,30 +318,13 @@ export class ReviewService {
         : [];
     });
     let changed = false;
-    const reads = [...Map.groupBy(open, ({ ref }) => ref.host)].map(async ([hostId, asked]) => {
-      const host = this.hosts.get(hostId);
-      const until = this.reach.get(hostId)?.rateLimitedUntil;
-      if (!host || (until && until > Date.now())) return;
-      try {
-        const found = await host.pullRequestStates(asked.map(({ ref }) => ref));
-        for (const { url, ref, last } of asked) {
-          const snapshot = found.get(itemKey(ref));
-          if (!snapshot) continue;
-          states.set(url, snapshot);
-          if (snapshot.state !== last) changed = true;
-        }
-      } catch (error) {
-        if (error instanceof RateLimitError) {
-          this.unreachable(host, error);
-          for (const id of this.sessionsOn(hostId)) gitChanged(this.notifier, this.store, id);
-          return;
-        }
-        process.stderr.write(
-          `${host.displayName} read of pull request states failed: ${(error as Error).message}\n`,
-        );
-      }
-    });
-    await Promise.all(reads);
+    const found = await this.readPullRequestHeads(open.map(({ ref }) => ref));
+    for (const { url, ref, last } of open) {
+      const snapshot = found.get(itemKey(ref));
+      if (!snapshot) continue;
+      states.set(url, snapshot);
+      if (snapshot.state !== last) changed = true;
+    }
     for (const artifact of this.store.artifactsOf([sessionId])) {
       const pr = artifact.pr;
       if (pr?.state !== 'merged' || pr.mergeCommitOid || !artifact.url) continue;

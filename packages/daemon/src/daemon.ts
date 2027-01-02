@@ -364,8 +364,7 @@ export class Daemon {
       store: this.store,
       notifier: this.notifier,
       sessions: this.sessions,
-      config,
-      hosts,
+      reviews: this.reviews,
       ...(options.processFolders ? { processFolders: options.processFolders } : {}),
     });
     this.worktrees = new WorktreeService({

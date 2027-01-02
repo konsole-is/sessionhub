@@ -20,6 +20,7 @@ import * as sessionWorktrees from '../src/worktrees/session-worktree.ts';
 import { slashed } from '../../../test/platform.ts';
 import { fakeAgentCommand } from './helpers.ts';
 import { FakeCodeHost, prRead } from './fake-code-host.ts';
+import { RateLimitError } from '../src/hosts/code-host.ts';
 import { HostRegistry } from '../src/hosts/registry.ts';
 import { waitFor } from './review-daemon.ts';
 import {
@@ -152,6 +153,57 @@ describe('worktrees of archived sessions', () => {
       expect(gitIn(repo, 'rev-parse', branch)).toBe(head);
       expect(daemon.store.getSession(id)?.createdWorktree).toBeNull();
       expect(activity(id)).toContainEqual(expect.stringContaining('Removed the merged worktree'));
+    });
+
+    it('recognizes the original main checkout with a separate Git directory', async () => {
+      gitIn(repo, 'init', '-q', '--separate-git-dir', join(home, 'git-data'));
+      const { id, path, branch } = await pullRequestWorktree();
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(path)).toBe(false);
+      expect(branchExists(branch)).toBe(true);
+    });
+
+    it.each([
+      ['5/files', true],
+      ['6', false],
+    ] as const)('checks the identity of another PR link ending in %s', async (suffix, remove) => {
+      const { id, path, url, head } = await pullRequestWorktree();
+      const link = daemon.store.addArtifact(id, {
+        kind: 'pr',
+        url: new URL(suffix, url).href,
+        title: 'Changes',
+      });
+      daemon.store.setPullRequest(
+        link.id,
+        'Changes',
+        prRead({ state: 'MERGED', headRefOid: head }).status,
+      );
+      await daemon.sessions.archive(id, 'archive');
+      expect(existsSync(path)).toBe(!remove);
+    });
+
+    it('keeps the worktree if origin changes during the last process check', async () => {
+      let scanning = false;
+      let checks = 0;
+      await restartDaemon(undefined, {
+        processFolders: async () => {
+          if (scanning && ++checks === 2)
+            gitIn(repo, 'remote', 'set-url', 'origin', 'https://github.com/acme/other.git');
+          return [];
+        },
+      });
+      const { id, path } = await pullRequestWorktree();
+      const draft = join(path, 'draft');
+      writeFileSync(draft, 'local');
+      await daemon.sessions.archive(id, 'archive');
+      unlinkSync(draft);
+      const selection = await client.request('worktrees.checkArchived', { sessionId: id });
+      expect(selection.eligible).toBe(true);
+      scanning = true;
+      const result = await client.request('worktrees.removeArchived', { selection });
+      expect(checks).toBe(2);
+      expect(result.removed).toBe(false);
+      expect(existsSync(path)).toBe(true);
     });
 
     it('allows the Windows open-folder check to change the directory timestamp', async () => {
@@ -297,6 +349,23 @@ describe('worktrees of archived sessions', () => {
         reason: 'The host could not confirm a merge.',
       });
       expect(existsSync(path)).toBe(true);
+    });
+
+    it('honors the host rate limit when scanning old open pull requests', async () => {
+      const host = new FakeCodeHost();
+      await restartDaemon(undefined, { hosts: new HostRegistry([host]) });
+      const { id } = await pullRequestWorktree('OPEN');
+      await daemon.sessions.archive(id, 'archive');
+      const config = await client.request('config.get', {});
+      await setConfig({ hosts: { github: { ...config.hosts.github, enabled: true } } });
+      const read = vi
+        .spyOn(host, 'pullRequestStates')
+        .mockRejectedValue(new RateLimitError('limited', Date.now() + 60000));
+      for (let i = 0; i < 2; i++) {
+        const row = await client.request('worktrees.checkArchived', { sessionId: id });
+        expect(row.eligible).toBe(false);
+      }
+      expect(read).toHaveBeenCalledTimes(1);
     });
 
     it('keeps new ignored settings written while checking for nested worktrees', async () => {
