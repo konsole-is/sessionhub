@@ -34,13 +34,7 @@ export class DecisionReviews {
   }
 
   canWait(session: SessionRecord) {
-    return (
-      !session.outside &&
-      session.hooksSeen &&
-      (session.agent !== 'gemini' ||
-        !this.sessions.gemini.ownsSession(session.id) ||
-        !!this.sessions.geminiDeliveryStatus(session.id))
-    );
+    return !session.outside && session.hooksSeen && this.sessions.supportsFollowUp(session);
   }
 
   projectOf(sessionId: string) {

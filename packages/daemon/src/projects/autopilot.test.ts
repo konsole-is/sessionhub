@@ -165,19 +165,35 @@ describe('project autopilot', () => {
     ).rejects.toThrow(/remove the task|fresh conversation/i);
   });
 
+  it.each(['claude -- "--print"', 'claude "Explain -p"', 'codex -p daily'])(
+    'offers a delegated wait for an interactive launch using %s',
+    (command) => {
+      const { projects, sessions } = context;
+      vi.spyOn(sessions, 'launchOf').mockReturnValue({ command, hasMessageRule: true });
+      expect(projects.reviews.canWait(sessionRecord({ hooksSeen: true }))).toBe(true);
+    },
+  );
+
   it.each([
     'owner verdict',
     'timeout',
     'manual start',
     'failed launch',
     'missing hooks',
+    'one-shot Claude',
     'archive retry',
     'end turn before archive',
   ])('respects a single session slot during decision review after %s', async (cause) => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { projects, projectId, store, autopilot, sessions } = context;
+    const { projects, projectId, store, autopilot, sessions, profile } = context;
+    if (cause === 'one-shot Claude') profile.command = 'claude -p';
     store.insertSession(
-      sessionRecord({ id: 'writer', state: 'working', hooksSeen: cause !== 'missing hooks' }),
+      sessionRecord({
+        id: 'writer',
+        agent: 'fake',
+        state: 'working',
+        hooksSeen: cause !== 'missing hooks',
+      }),
     );
     projects.addSession(projectId, 'writer');
     projects.review(projectId, {
@@ -226,7 +242,7 @@ describe('project autopilot', () => {
     )!;
     await settle();
     expect(create).not.toHaveBeenCalled();
-    if (cause === 'missing hooks') {
+    if (cause === 'missing hooks' || cause === 'one-shot Claude') {
       expect(projects.waiting([projectId])[0]?.waiting).toEqual([
         { kind: 'decision', decisionId: id, revision: 1 },
       ]);

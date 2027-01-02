@@ -330,13 +330,17 @@ function programName(path: string): string {
 
 const shellProgram = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
 
+function claudeArguments(program: string, args: string[]) {
+  if (program === 'claude') return args;
+  const index = args.findIndex((arg) => /(?:^|\/)(?:claude|claude-code)(?:@.*)?$/.test(arg));
+  if (index >= 0) return args.slice(index + 1);
+}
+
 function mayReuseConversation(command: string) {
   const commands = profileCommands(command);
   if (!commands?.length) return true;
   return commands.some(({ program, args }) => {
-    const claude =
-      program === 'claude' ||
-      args.some((arg) => /(?:^|\/)(?:claude|claude-code)(?:@.*)?$/.test(arg));
+    const claude = claudeArguments(program, args) !== undefined;
     return args.some(
       (arg) =>
         /\$\{?[@*0-9]/.test(arg) ||
@@ -3378,6 +3382,22 @@ export class SessionService {
   geminiDeliveryStatus(sessionId: string) {
     if (this.closing.has(sessionId)) return;
     return this.geminiMessageTarget(sessionId);
+  }
+
+  supportsFollowUp(session: SessionRecord): boolean {
+    if (session.agent === 'gemini' && this.gemini.ownsSession(session.id))
+      return !!this.geminiDeliveryStatus(session.id);
+    const command = this.launchOf(session.id)?.command ?? this.agentConfig(session.agent)?.command;
+    if (!command) return true;
+    return !profileCommands(command)?.some(({ program, args }) => {
+      const options = claudeArguments(program, args);
+      if (!options) return false;
+      for (const arg of options) {
+        if (arg === '--') break;
+        if (arg === '-p' || arg === '--print') return true;
+      }
+      return false;
+    });
   }
 
   supportsGeminiAnswers(sessionId: string): boolean {

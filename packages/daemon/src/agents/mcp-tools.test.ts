@@ -3891,10 +3891,15 @@ describe('project design across sessions', () => {
     ['immediate acceptance', 'autonomous', false, true],
     ['an outside terminal', 'delegated', true, true],
     ['missing turn hooks', 'delegated', false, false],
+    ['Claude print mode', 'delegated', false, true, 'claude -p "Check the plan"'],
+    ['a Claude profile', 'delegated', false, true, 'env FOO=1 claude --model opus --print'],
+    ['one-shot Claude via npx', 'delegated', false, true, 'npx @anthropic-ai/claude-code -p'],
   ] as const)(
     'rejects a delegated wait for %s',
-    async (_cause, decisionMode, outside, hooksSeen) => {
-      const { call, projects, id, store } = projectSetup();
+    async (_cause, decisionMode, outside, hooksSeen, command?: string) => {
+      const { call, projects, id, store, sessions } = projectSetup();
+      if (command)
+        vi.spyOn(sessions, 'launchOf').mockReturnValue({ command, hasMessageRule: true });
       store.updateSession('api', { outside, hooksSeen });
       await call('api', 'publish_project', first);
       projects.setAutopilot({ projectId: id, enabled: true, limit: 1, prompt: null, decisionMode });

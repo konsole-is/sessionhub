@@ -19,3 +19,9 @@ Wait for the checks on feat/autopilot-decisions. After they pass, remove this fi
 Local review covered 16 rounds from daca7d8d through cb2fd684. Type checks, lint, formatting, the desktop build, 899 focused tests, seven Gemini tests and eight scripted scenarios passed. Two focused tests were skipped.
 
 The full suite ran during edits. All 12 failures passed on rerun.
+
+## Pull request 740
+
+Review base: 31c37285b7f41cdc5417b2d6d3f2f04e02c690d5
+
+One-shot Claude sessions now check the verdict with read_decision. They cannot request an automatic resume after exit. The updated branch passed 906 focused tests and eight end-to-end scenarios. Two focused tests were skipped. Type checks, lint, formatting and the desktop build passed.
