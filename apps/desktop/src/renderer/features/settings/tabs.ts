@@ -289,7 +289,7 @@ export const settingsTabs: readonly SettingsTab[] = [
         title: 'Archived worktrees',
         description:
           'Archive removes clean worktrees after a merge. Review older folders before removing them here.',
-        words: ['worktree', 'cleanup', 'remove', 'archive'],
+        words: ['worktree', 'cleanup', 'remove', 'archive', 'scan archived sessions'],
       },
       {
         id: 'each-repository',

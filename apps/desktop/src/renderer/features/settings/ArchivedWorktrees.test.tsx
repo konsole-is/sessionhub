@@ -31,6 +31,12 @@ it('offers the scan when the daemon supports cleanup', async () => {
   expect(await screen.findByRole('button', { name: 'Scan archived sessions' })).toBeVisible();
 });
 
+it.each(['scan', 'Scan archived sessions'])('finds the scan in Settings by “%s”', async (term) => {
+  const { user } = await openSettings('general');
+  await user.type(screen.getByRole('searchbox', { name: 'Search settings' }), term);
+  expect(screen.getByRole('button', { name: 'Scan archived sessions' })).toBeVisible();
+});
+
 it('scans on demand and confirms only the selected eligible folders', async () => {
   const user = userEvent.setup();
   const scan = vi.fn(() => [row('one'), row('two'), row('busy')]);
