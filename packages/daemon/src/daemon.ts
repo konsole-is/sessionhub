@@ -297,13 +297,17 @@ export class Daemon {
     });
     this.projects = new ProjectService({
       decisionAnswer: (id) => this.turns.turnEnd(id)?.decisionAnswer,
-      accepted: (projectId, decision) => {
-        const id = this.turns.acceptDecision(projectId, decision);
-        if (id) {
-          this.sessions.gemini.questionAnswered(id);
+      prepareDecisionAnswer: (projectId, decision) => {
+        const answer = this.turns.prepareDecisionAnswer(projectId, decision);
+        if (!answer) return;
+        const { id } = answer;
+        const restoreIdle = this.sessions.gemini.prepareDecisionAnswer(id);
+        return () => {
+          answer.commit();
+          restoreIdle?.();
           this.notifier.changed('sessions', id);
           this.sessions.statusChanged(id);
-        }
+        };
       },
       store: this.store,
       identity: loadIdentity(this.store, this.paths.stateDir),

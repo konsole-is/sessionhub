@@ -5079,11 +5079,8 @@ it.each(['hidden question', 'restart', 'retry', 'restart after approval'])(
         await hook('a', 'SessionStart');
       };
       if (when === 'restart') await restart();
-      if (when === 'hidden question')
-        await a.status('a', {
-          subagents: [{ status: 'running' }],
-          tool_confirmation_pending: true,
-        });
+      const permission = { subagents: [{ status: 'running' }], tool_confirmation_pending: true };
+      if (when === 'hidden question') await a.status('a', permission);
       if (when === 'restart after approval')
         vi.spyOn(daemon.sessions, 'takesMessage').mockReturnValue(false);
       if (when === 'retry') send.mockResolvedValueOnce(false);
@@ -5092,6 +5089,8 @@ it.each(['hidden question', 'restart', 'retry', 'restart after approval'])(
         command: { kind: 'accept', decisionId: decision_id, revision: 1 },
       });
       if (when === 'hidden question') {
+        expect(a.session().attentionKind).toBe('permission');
+        await a.status('a', permission);
         expect(a.session().attentionKind).toBe('permission');
         await a.status('a');
       }

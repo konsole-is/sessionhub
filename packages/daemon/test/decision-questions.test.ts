@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { manyGitCommands } from '../../../test/timeouts.ts';
 import {
   client,
@@ -152,6 +152,48 @@ describe('decision approval', manyGitCommands, () => {
       const { attention } = current();
       await accept();
       expect(current()).toMatchObject({ state: 'needs_you', attentionKind: kind, attention });
+    } finally {
+      await client.request('projects.delete', { projectId });
+    }
+  });
+
+  it.each(['before', 'after'])(
+    'does not wake a replacement conversation started %s approval',
+    async (when) => {
+      const { projectId, ask, stop, current, accept } = await propose();
+      try {
+        daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+        await ask();
+        await stop();
+        const { id } = current();
+        vi.spyOn(daemon.sessions, 'takesMessage').mockReturnValue(false);
+        if (when === 'after') await accept();
+        daemon.store.updateSession(id, { agentSessionId: 'other', state: 'idle', attention: null });
+        if (when === 'before') await accept();
+        expect(daemon.projects.updates.unread(id)).toHaveLength(1);
+        expect(daemon.projects.updates.isAnswer(id, projectId)).toBe(false);
+      } finally {
+        await client.request('projects.delete', { projectId });
+      }
+    },
+  );
+
+  it('keeps the decision pending if the daemon cannot clear its question', async () => {
+    const { projectId, ask, stop, current, accept, received } = await propose();
+    try {
+      await ask();
+      await stop();
+      const update = daemon.store.updateSession.bind(daemon.store);
+      const patch = vi.spyOn(daemon.store, 'updateSession').mockImplementation((id, change) => {
+        if (id === current().id && change.attention === null) throw new Error('Write failed');
+        update(id, change);
+      });
+      await expect(accept()).rejects.toThrow('Write failed');
+      patch.mockRestore();
+      expect(daemon.projects.get(projectId).design!.decisions[0]?.status).toBe('pending');
+      expect(current().attentionKind).toBe('question');
+      await accept();
+      await received();
     } finally {
       await client.request('projects.delete', { projectId });
     }

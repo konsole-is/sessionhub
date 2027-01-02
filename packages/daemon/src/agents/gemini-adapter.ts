@@ -740,6 +740,22 @@ export class GeminiAdapter {
     }
   }
 
+  prepareDecisionAnswer(sessionId: string) {
+    const launch = this.attached(sessionId);
+    if (launch?.savedAttention?.attentionKind !== 'question') return;
+    this.store.setValue(questionKey(sessionId), null);
+    return () => {
+      // Repeated permission reports still belong to the same background work.
+      launch.savedAttention = {
+        state: 'idle',
+        attention: null,
+        attentionKind: null,
+        attentionOptions: null,
+        waitingSince: null,
+      };
+    };
+  }
+
   async deliver(delivery: GeminiDelivery) {
     const launch = this.find(delivery.conversationId);
     if (!launch || delivery.signal?.aborted) return false;

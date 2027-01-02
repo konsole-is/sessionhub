@@ -93,6 +93,7 @@ export { END_TURN_CHOICES };
 export interface TurnEnd {
   waitingFor: 'answer' | 'nothing' | 'external' | 'done';
   question: string | null;
+  decisionConversationId?: string;
   decisionQuestion?: { projectId: string; decisionId: string };
   decisionAnswer?: DecisionAnswer;
   waitingOn: string | null;
@@ -322,25 +323,27 @@ export class TurnReports {
 
   /** What the agent said with end_turn since its last turn started, or null. */
   turnEnd(sessionId: string): TurnEnd | null {
-    return this.ends.get(sessionId) ?? null;
+    const end = this.ends.get(sessionId);
+    if (
+      end?.decisionConversationId &&
+      end.decisionConversationId !== this.options.store?.getSession(sessionId)?.agentSessionId
+    )
+      return null;
+    return end ?? null;
   }
 
-  saveDecisionWait(sessionId: string): void {
-    const end = this.ends.get(sessionId);
-    if (!end?.decisionQuestion && !end?.decisionAnswer) return;
-    const { store } = this.options;
-    const conversationId = store?.getSession(sessionId)?.agentSessionId;
-    if (conversationId)
-      store?.setValue(decisionWaitKey(sessionId), JSON.stringify({ conversationId, end }));
+  saveDecisionWait(sessionId: string, end = this.turnEnd(sessionId)): void {
+    if (end?.decisionConversationId)
+      this.options.store?.setValue(decisionWaitKey(sessionId), JSON.stringify(end));
   }
 
   restoreDecisionWait(session: SessionRecord): void {
     const key = decisionWaitKey(session.id);
     const saved = this.options.store?.value(key);
     if (!saved) return;
-    const { conversationId, end }: { conversationId: string; end: TurnEnd } = JSON.parse(saved);
+    const end: TurnEnd = JSON.parse(saved);
     if (
-      conversationId === session.agentSessionId &&
+      end.decisionConversationId === session.agentSessionId &&
       session.projectId === (end.decisionQuestion ?? end.decisionAnswer)?.projectId &&
       (session.state === 'idle' ||
         (session.state === 'needs_you' && session.attentionKind === 'question'))
@@ -349,11 +352,11 @@ export class TurnReports {
     else this.options.store?.setValue(key, null);
   }
 
-  /** Returns the session whose approval request was answered, even under a permission prompt. */
-  acceptDecision(projectId: string, decision: ProjectDecision): string | null {
+  /** Save the answer with the decision. Apply it to the live turn only after commit. */
+  prepareDecisionAnswer(projectId: string, decision: ProjectDecision) {
     const id = decision.sessionId;
     if (!id || !decision.outcome || !decision.affected.includes(id)) return null;
-    const end = this.ends.get(id);
+    const end = this.turnEnd(id);
     const { store } = this.options;
     if (
       !store ||
@@ -364,14 +367,15 @@ export class TurnReports {
     const session = store.getSession(id);
     if (session?.projectId !== projectId) return null;
     // An approval can arrive before Stop. In that case the agent must never show the question.
-    this.ends.set(id, {
+    const answer: TurnEnd = {
       waitingFor: 'nothing',
       question: null,
       options: null,
       waitingOn: null,
+      decisionConversationId: end.decisionConversationId,
       decisionAnswer: { projectId, changeId: decision.outcome.changeId },
-    });
-    this.saveDecisionWait(id);
+    };
+    this.saveDecisionWait(id, answer);
     if (
       session.state === 'needs_you' &&
       session.attentionKind === 'question' &&
@@ -379,7 +383,7 @@ export class TurnReports {
         session.attention === end.question?.replace(/\s+/g, ' '))
     )
       store.updateSession(id, { state: 'idle', attention: null });
-    return id;
+    return { id, commit: () => this.ends.set(id, answer) };
   }
 
   /** earlierWork of the session, or an empty map when it fails or is too slow. */
@@ -437,11 +441,14 @@ export class TurnReports {
           ? said.waiting_for
           : 'nothing';
       const decisionId = typeof said.decision_id === 'string' && said.decision_id.trim();
-      const projectId = decisionId && this.options.store?.projectOfSession(sessionId);
+      const session = decisionId ? this.options.store?.getSession(sessionId) : null;
       this.ends.set(sessionId, {
         waitingFor,
-        ...(projectId && decisionId && waitingFor === 'answer'
-          ? { decisionQuestion: { projectId, decisionId } }
+        ...(session?.projectId && decisionId && waitingFor === 'answer'
+          ? {
+              decisionQuestion: { projectId: session.projectId, decisionId },
+              decisionConversationId: session.agentSessionId ?? undefined,
+            }
           : {}),
         question: typeof said.question === 'string' ? said.question.trim() : null,
         waitingOn: typeof said.waiting_on === 'string' ? said.waiting_on.trim() : null,
