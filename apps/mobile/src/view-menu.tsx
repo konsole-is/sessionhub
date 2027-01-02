@@ -13,6 +13,7 @@ import Network from 'lucide-react-native/icons/network';
 import Paperclip from 'lucide-react-native/icons/paperclip';
 import SquareTerminal from 'lucide-react-native/icons/square-terminal';
 import { createStyles } from './theme';
+import { useWebEscape } from './use-web-escape';
 
 const icons = {
   Activity,
@@ -81,6 +82,7 @@ export function ViewMenu<T extends keyof typeof icons>({
   rightInset?: number;
 }) {
   const { colors, ui, styles } = useStyles();
+  useWebEscape('menu', dismiss);
   return (
     <View style={styles.overlay} accessibilityViewIsModal onAccessibilityEscape={dismiss}>
       <Pressable

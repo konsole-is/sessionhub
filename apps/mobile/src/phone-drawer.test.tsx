@@ -197,6 +197,15 @@ test('Escape backs out of the agent picker before closing the launch sheet and A
   expect(screen.queryByLabelText('Close activity panel')).toBeNull();
 });
 
+test('Escape dismisses the project menu without changing the current page', async () => {
+  const { user, press } = projectDrawer();
+  await press('More project views');
+  expect(screen.getByLabelText('Dismiss menu')).toBeDefined();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByLabelText('Dismiss menu')).toBeNull();
+  expect(screen.getByRole('tab', { name: 'Overview', selected: true })).toBeDefined();
+});
+
 test('project search, drawer and panel selection survive opening Activity and unfolding', async () => {
   const { user, tab, press, resize } = projectDrawer();
   await tab('Decisions');

@@ -4,8 +4,31 @@ import { afterEach, expect, test } from 'vitest';
 import { SessionWorkspace } from './preview';
 import { samples } from './sessions';
 import { destination } from './repositories';
+import { repositoryRecord } from './git-items';
+import { sessionWork } from './session-work';
 
 afterEach(cleanup);
+
+test.each([
+  ['working', 'Draft', 'Open'],
+  ['waiting', 'Draft', 'Open'],
+  ['needs_you', 'Draft', 'Open'],
+  ['idle', 'Merged', 'Closed'],
+  ['ended', 'Merged', 'Closed'],
+] as const)(
+  'a prior completion report respects the %s session state in Git',
+  (state, pull, issue) => {
+    const finished = samples.find((s) => s.id === 'totals')!;
+    const session = { ...finished, state };
+    const { items } = repositoryRecord(session, sessionWork(session));
+    expect(items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ number: 128, status: pull }),
+        expect.objectContaining({ number: 119, status: issue }),
+      ]),
+    );
+  },
+);
 
 test('the repository panel starts with open pull requests, reveals past work and opens an issue', async () => {
   const user = userEvent.setup();

@@ -1,3 +1,4 @@
+import { isDone } from '../../desktop/src/shared/session-state';
 import type { SampleSession } from './sessions';
 import type { SessionView, Work } from './session-work';
 import type { ReviewFilter, ReviewSide } from './review-threads';
@@ -168,7 +169,7 @@ export function gitNumbers(session: SampleSession) {
 export function gitItems(session: SampleSession, work: Work): GitItem[] {
   if (session.launch) return [];
   const { pull, issue } = gitNumbers(session);
-  const completed = !!session.done;
+  const completed = isDone(session);
   const needsReview = session.state === 'needs_you';
   return [
     {

@@ -1,19 +1,11 @@
 import { useEffect, useState } from 'react';
-import {
-  BackHandler,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import ChevronLeft from 'lucide-react-native/icons/chevron-left';
 import List from 'lucide-react-native/icons/list';
 import PanelRight from 'lucide-react-native/icons/panel-right';
 import X from 'lucide-react-native/icons/x';
 import { ControlIcon, ProjectMark } from './control-icon';
+import { KeyboardScreen } from './keyboard-screen';
 import { Plan, type ArchivedStep } from './project-plan';
 import type { SampleSession } from './sessions';
 import {
@@ -337,7 +329,7 @@ export function ProjectDetail(props: Props) {
   }
   const panel = side && renderPanel(side, false);
   return (
-    <KeyboardAvoidingView style={ui.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardScreen style={ui.fill}>
       <View aria-hidden={modal} style={[ui.fill, placement?.contentStyle]}>
         <View style={[ui.row, styles.header, visible && { paddingLeft: 14 }]}>
           {!visible && (
@@ -493,7 +485,7 @@ export function ProjectDetail(props: Props) {
           {renderPanel(drawer, true)}
         </Drawer>
       )}
-    </KeyboardAvoidingView>
+    </KeyboardScreen>
   );
 }
 const useStyles = createStyles(({ colors }) =>

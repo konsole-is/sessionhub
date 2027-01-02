@@ -122,6 +122,24 @@ test.each([720, 744, 1024])(
   },
 );
 
+test('Escape dismisses More before a pinned Activity panel and works outside the panel', async () => {
+  const { user, tab, press } = setup(680, 'Chat');
+  await tab('Activity');
+  await press('Pin activity panel');
+  await press('More panel views');
+  expect(screen.getByLabelText('Dismiss menu')).toBeDefined();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByLabelText('Dismiss menu')).toBeNull();
+  expect(screen.getByLabelText('Unpin activity panel')).toBeDefined();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByLabelText('Unpin activity panel')).toBeNull();
+  await press('More session views');
+  expect(screen.getByLabelText('Dismiss menu')).toBeDefined();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByLabelText('Dismiss menu')).toBeNull();
+  expect(screen.getByLabelText('Reply to agent')).toBeDefined();
+});
+
 test('a narrow pinned panel keeps Repositories under More and restores its tab at full width', async () => {
   const { tab, press } = setup(680, 'Chat');
   await tab('Activity');

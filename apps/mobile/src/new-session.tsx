@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   BackHandler,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
@@ -11,6 +10,7 @@ import {
   View,
 } from 'react-native';
 import { MessageInput } from './message-input';
+import { KeyboardScreen } from './keyboard-screen';
 import type { LauncherEntry } from '@sessionhub/protocol';
 import Bot from 'lucide-react-native/icons/bot';
 import Check from 'lucide-react-native/icons/check';
@@ -314,10 +314,7 @@ export function NewSession({ sessions, history, wide, gap, create, close }: Prop
   );
   const canBack = !!picker || (!wide && browse && !!checkout);
   return (
-    <KeyboardAvoidingView
-      style={[ui.fill, styles.screen, { maxWidth: wide ? 1060 : 550 }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
+    <KeyboardScreen style={[ui.fill, styles.screen, { maxWidth: wide ? 1060 : 550 }]}>
       <View style={[ui.row, styles.header]}>
         {canBack && (
           <Pressable
@@ -373,7 +370,7 @@ export function NewSession({ sessions, history, wide, gap, create, close }: Prop
       ) : (
         draft
       )}
-    </KeyboardAvoidingView>
+    </KeyboardScreen>
   );
 }
 const useStyles = createStyles(({ colors }) =>

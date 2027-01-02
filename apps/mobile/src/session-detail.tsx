@@ -1,15 +1,7 @@
 import { useEffect, useState } from 'react';
-import {
-  BackHandler,
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { BackHandler, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ThemeArea } from './theme-area';
+import { KeyboardScreen } from './keyboard-screen';
 import { MoreButton, ViewMenu } from './view-menu';
 import type { ActivityPlacement, PaneSplit } from './pane-layout';
 import { GitView } from './git-view';
@@ -304,7 +296,7 @@ export function SessionDetail({
     }
   }
   return (
-    <KeyboardAvoidingView style={ui.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardScreen style={ui.fill}>
       <View style={[ui.fill, placement?.contentStyle]}>
         {!fullImage && (
           <View
@@ -482,7 +474,7 @@ export function SessionDetail({
           {image || activePanel}
         </Drawer>
       )}
-    </KeyboardAvoidingView>
+    </KeyboardScreen>
   );
 }
 

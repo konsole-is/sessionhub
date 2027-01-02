@@ -1,15 +1,17 @@
 import type { PropsWithChildren } from 'react';
 import { StatusBar } from 'react-native';
-import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { KeyboardOffset } from './keyboard-screen';
 import { Preview } from './preview';
 import { useAppearance } from './theme';
 
 function PhoneScreen({ children }: PropsWithChildren) {
   const { colors, ui } = useAppearance();
+  const { top } = useSafeAreaInsets();
   return (
     <SafeAreaView style={ui.fill}>
       <StatusBar barStyle={colors.light ? 'dark-content' : 'light-content'} />
-      {children}
+      <KeyboardOffset.Provider value={top}>{children}</KeyboardOffset.Provider>
     </SafeAreaView>
   );
 }

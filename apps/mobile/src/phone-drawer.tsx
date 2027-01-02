@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { createStyles } from './theme';
 import { ThemeArea } from './theme-area';
+import { useWebEscape } from './use-web-escape';
 import type { ActivityPlacement } from './pane-layout';
 
 type Props = {
@@ -62,15 +63,7 @@ export function Drawer({ edge, close, children, placement }: Props) {
       if (prior instanceof HTMLElement) prior.focus({ preventScroll: true });
     };
   }, [modal]);
-  useEffect(() => {
-    if (Platform.OS !== 'web') return;
-    const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return;
-      if (!document.querySelector('[role="dialog"][aria-modal="true"]')) close();
-    };
-    document.addEventListener('keydown', escape);
-    return () => document.removeEventListener('keydown', escape);
-  }, [close]);
+  useWebEscape('drawer', close);
   return (
     <View
       style={[
