@@ -4,18 +4,22 @@ type Question = { title: string; options: string[] };
 
 const compact = (value: string) => value.trim().replace(/\s+/g, ' ');
 
+const queueRow = (lines: string[]) =>
+  lines.findLastIndex((line) => line.trim() === '• Queued follow-up inputs');
+
+export function foldedQuestionCount(lines: string[], queue = queueRow(lines)) {
+  if (queue < 0 || lines[queue + 2]?.trim() !== 'shift+← to answer') return 0;
+  return Number(lines[queue + 1]?.trim().match(/^\? (\d+) questions?$/)?.[1] ?? 0);
+}
+
 /** A clipped menu still takes keystrokes, even when it cannot identify a choice. */
 export function codexFocus(screen: LiveScreen | null) {
   if (!screen) return null;
   const { lines } = screen;
-  const queue = lines.findLastIndex((line) => line.trim() === '• Queued follow-up inputs');
+  const queue = queueRow(lines);
   const footer = lines.findLast((line) => !!line.trim()) ?? '';
   if (queue < 0) return /\^\] skip|shift\+→ main prompt/.test(footer) ? 'unknown' : null;
-  if (
-    /^\? \d+ questions?$/.test(lines[queue + 1]?.trim() ?? '') &&
-    lines[queue + 2]?.trim() === 'shift+← to answer'
-  )
-    return 'prompt';
+  if (foldedQuestionCount(lines, queue)) return 'prompt';
   if (!footer.includes('^] skip'))
     return screen.inverse.some((row) => row > queue && lines[row]?.trim().startsWith('› '))
       ? 'unknown'
@@ -34,14 +38,13 @@ export function codexMenu(
 ): { index: number; selected: number | null } | null {
   if (!screen || screen === 'redrawing' || !questions.length) return null;
   const { lines, cursorX, cursorY, inverse } = screen;
-  const queue = lines.findLastIndex((line) => line.trim() === '• Queued follow-up inputs');
+  const queue = queueRow(lines);
   if (queue < 0) return null;
-  const count = lines[queue + 1]?.trim().match(/^\? (\d+) questions?$/);
+  const count = foldedQuestionCount(lines, queue);
   if (count) {
     if (
-      Number(count[1]) !== questions.length ||
+      count !== questions.length ||
       questions.slice(1).some((q) => compact(q.title) === compact(questions[0]!.title)) ||
-      lines[queue + 2]?.trim() !== 'shift+← to answer' ||
       cursorX !== 2 ||
       cursorY !== queue + 5 ||
       !lines[cursorY]?.startsWith('› ') ||

@@ -72,7 +72,7 @@ async function setup() {
     turn = 't',
     timestamp?: string,
   ) => append({ type: 'AgentMessage', id: call, delivery: 'async', questions }, turn, timestamp);
-  const reply = () =>
+  const reply = (call = 'a') =>
     append({
       type: 'UserMessage',
       content: [
@@ -81,7 +81,10 @@ async function setup() {
           text:
             '<send_user_message_question_reply>\n' +
             JSON.stringify([
-              { questionItemId: JSON.stringify(['request_user_input_async', 'a', 0]), answer: 'B' },
+              {
+                questionItemId: JSON.stringify(['request_user_input_async', call, 0]),
+                answer: 'B',
+              },
             ]) +
             '\n</send_user_message_question_reply>',
         },
@@ -1464,5 +1467,50 @@ describe('pending Codex questions', manyGitCommands, () => {
     daemon.sessions.codexPrompts.poll();
     expect(await choose(second.id, 0)).toBe(true);
     expect(write).toHaveBeenLastCalledWith(terminal.id, '1');
+  });
+
+  it('keeps a rapid answer to an unrecorded folded queue out of the main draft', async () => {
+    const { id, terminal, ask, reply, shown } = await setup();
+    daemon.sessions.setInbox(id, null);
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const output = vi.spyOn(daemon.host, 'outputEnd').mockReturnValue(10);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '2');
+    expect(shown().pendingQuestions?.[0]?.status).toBe('sending');
+    output.mockReturnValue(20);
+    screen.mockReturnValue(collapsed);
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2D');
+    screen.mockReturnValue('redrawing');
+    daemon.sessions.ownerTypes(terminal.id, '2');
+    expect(write.mock.calls.map(([, data]) => data)).toEqual(['2', '\x1b[1;2D', '2']);
+
+    reply();
+    ask('b');
+    reply('b');
+    output.mockReturnValue(30);
+    screen.mockReturnValue(null);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+    expect(daemon.sessions.takesMessage(id, 'review')).toBe(true);
+    daemon.sessions.ownerTypes(terminal.id, 'private draft');
+    expect(daemon.sessions.takesMessage(id, 'review')).toBe(false);
+  });
+
+  it('keeps the folded question count when navigating and skipping before the record arrives', async () => {
+    const { terminal, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...collapsed,
+      lines: collapsed.lines.map((s, i) => (i === 1 ? '  ? 2 questions' : s)),
+    });
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const timestamp = new Date().toISOString();
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2D');
+    screen.mockReturnValue('redrawing');
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2D\x1d');
+    ask('a', [question, { title: 'What next?' }], 't', timestamp);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toMatchObject([{ title: question.title }]);
   });
 });

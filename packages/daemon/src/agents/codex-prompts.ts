@@ -7,7 +7,7 @@ import type { TerminalHost } from '../pty/terminal-host.ts';
 import { takesInput } from '../review/takes-input.ts';
 import { DraftTracker, KITTY_ENTER, terminalKeys } from '../sessions/draft-tracker.ts';
 import type { SessionRecord } from '../store/store.ts';
-import { codexFocus, codexMenu } from './codex-menu.ts';
+import { codexFocus, codexMenu, foldedQuestionCount } from './codex-menu.ts';
 import { CodexQuestions } from './codex-questions.ts';
 
 interface Run {
@@ -223,7 +223,9 @@ export class CodexPrompts {
   }
 
   private read(run: Run) {
-    if (!run.deferred.length) return run.reader.read();
+    const position = run.nextPosition;
+    if (!run.deferred.length && !position) return run.reader.read();
+    let target: string | undefined;
     const match = () => {
       const queue = run.reader.pending.filter((q) => {
         const id = run.prefix + q.id;
@@ -240,9 +242,17 @@ export class CodexPrompts {
         const [question] = queue.splice(index, 1);
         if (question) (skip ? run.skipped : run.sent).add(run.prefix + question.id);
       }
+      if (position && !run.deferred.length && queue.length >= position.count)
+        target ??= queue[position.index]?.id;
     };
     match();
     run.reader.read(match);
+    if (position && target && !run.reader.pending.some((q) => q.id === target)) {
+      run.editing.delete(position.index);
+      if (run.selection?.id === position.index) delete run.selection;
+      if (position.count === 1) run.closedAtOutput = position.output;
+      delete run.nextPosition;
+    }
   }
 
   private update(session: Session, run: Run) {
@@ -450,19 +460,21 @@ export class CodexPrompts {
     const next = !paste && data === NEXT;
     const fold = !paste && data === FOLD;
     const output = this.options.host.outputEnd(run.terminal);
-    const position =
-      run.nextPosition && (!screen || run.nextPosition.output === output)
-        ? run.nextPosition
-        : displayed;
     if (run.closedAtOutput === output) return skip;
     if (
       skip ||
       next ||
-      (position && typeof position === 'object' && position.count !== run.queue.length)
+      run.nextPosition ||
+      (displayed && typeof displayed === 'object' && displayed.count !== run.queue.length)
     ) {
       this.read(run);
       this.update(session, run);
+      if (run.closedAtOutput === output) return skip;
     }
+    const position =
+      run.nextPosition && (!screen || run.nextPosition.output === output)
+        ? run.nextPosition
+        : displayed;
     let focus: ReturnType<typeof codexFocus> = this.focus(run, screen);
     if (!run.navigating && position && typeof position === 'object') {
       if (position.index < 0 || position.index >= position.count) return true;
@@ -511,14 +523,12 @@ export class CodexPrompts {
         delete run.nextPosition;
         delete run.ownerQuestion;
         run.navigating = true;
-      } else if (focus !== 'prompt' || run.queue.length) {
-        const index = focus === 'prompt' ? 0 : (focus.index + 1) % focus.count;
-        this.moveTo(
-          run,
-          run.queue[index],
-          index,
-          focus === 'prompt' ? run.queue.length : focus.count,
-        );
+      } else if (focus === 'prompt') {
+        const count = (screen && foldedQuestionCount(screen.lines)) || run.queue.length;
+        if (count) this.moveTo(run, count > run.queue.length ? undefined : run.queue[0], 0, count);
+      } else {
+        const index = (focus.index + 1) % focus.count;
+        this.moveTo(run, run.queue[index], index, focus.count);
       }
       return true;
     }
