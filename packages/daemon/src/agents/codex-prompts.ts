@@ -29,7 +29,6 @@ interface Run {
   queue: PendingQuestion[];
   notifiedGroups: Set<string>;
   sent: Set<string>;
-  skipped: Set<string>;
   deferred: { index: number; count: number; at: number; skip: boolean }[];
   nextPosition?: { index: number; count: number; output: number };
   closedAtOutput?: number;
@@ -114,7 +113,6 @@ export class CodexPrompts {
         queue: [],
         notifiedGroups: new Set(),
         sent: new Set(),
-        skipped: new Set(),
         deferred: [],
         editing: new Map(),
         opening: false,
@@ -253,10 +251,7 @@ export class CodexPrompts {
     if (!run.deferred.length && !position) return run.reader.read();
     let target: string | undefined;
     const match = () => {
-      const queue = run.reader.pending.filter((q) => {
-        const id = run.prefix + q.id;
-        return !run.sent.has(id) && !run.skipped.has(id);
-      });
+      const queue = run.reader.pending.filter((q) => !run.sent.has(run.prefix + q.id));
       while (run.deferred.length) {
         const { count, index, at, skip } = run.deferred[0]!;
         if (queue.some((q, i) => i < count && q.at > at)) {
@@ -266,7 +261,9 @@ export class CodexPrompts {
         if (queue.length < count) break;
         run.deferred.shift();
         const [question] = queue.splice(index, 1);
-        if (question) (skip ? run.skipped : run.sent).add(run.prefix + question.id);
+        if (!question) continue;
+        if (skip) run.reader.resolve(question.id);
+        else run.sent.add(run.prefix + question.id);
       }
       if (position && !run.deferred.length && queue.length >= position.count)
         target ??= queue[position.index]?.id;
@@ -288,8 +285,7 @@ export class CodexPrompts {
     const questions: PendingQuestion[] = [];
     for (const q of pending) {
       const id = run.prefix + q.id;
-      if (run.skipped.has(id) || (!run.reader.caughtUp && !previous.some((p) => p.id === id)))
-        continue;
+      if (!run.reader.caughtUp && !previous.some((p) => p.id === id)) continue;
       questions.push({
         id,
         groupId: run.prefix + q.groupId,
@@ -553,7 +549,7 @@ export class CodexPrompts {
       const question = run.queue[position.index];
       // Skip removes a question locally. Codex writes no reply to the transcript.
       if (question && run.queue.length <= position.count) {
-        run.skipped.add(question.id);
+        run.reader.resolve(question.id.slice(run.prefix.length));
         this.advance(run, position.index, position.count);
         this.update(session, run);
       }
@@ -643,7 +639,7 @@ export class CodexPrompts {
         )
           return false;
         this.read(run);
-        const pending = run.reader.pending.filter((q) => !run.skipped.has(run.prefix + q.id));
+        const pending = run.reader.pending;
         const latest = pending.find((q) => run.prefix + q.id === questionId);
         if (
           !run.reader.caughtUp ||

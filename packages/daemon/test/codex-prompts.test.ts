@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import type { SessionAlert } from '@sessionhub/protocol';
 import { manyGitCommands, waitTimeout } from '../../../test/timeouts.ts';
+import * as regularFile from '../src/fs/regular-file.ts';
 import { Scrollback } from '../src/pty/scrollback.ts';
 import { client, daemon, home, hookEvent, startSession, useDaemon } from './daemon-suite.ts';
 
@@ -265,6 +266,35 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(shown().pendingQuestions).toBeUndefined();
     expect(await choose(q.id)).toBe(false);
     expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '\x1d');
+  });
+
+  it('stops rereading skipped groups after Stop even when a skip precedes its record', async () => {
+    const { terminal, file, ask, send, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...menu,
+      lines: menu.lines.map((s, i) => (i === 1 ? '  1 of 2' : s)),
+    });
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a');
+    daemon.sessions.codexPrompts.poll();
+    const timestamp = new Date().toISOString();
+    daemon.sessions.ownerTypes(terminal.id, '\x1d\x1d');
+    screen.mockReturnValue(null);
+    ask('b', [question], 't', timestamp);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+    await send('Stop');
+
+    await send('UserPromptSubmit', 'next');
+    ask('c', [{ title: 'Still open?' }], 'next');
+    const read = vi.spyOn(regularFile, 'readRegularFile');
+    daemon.sessions.codexPrompts.poll();
+    const reads = read.mock.calls.filter(([path]) => path === file);
+    read.mockRestore();
+    expect(reads).toHaveLength(1);
+    await send('Stop', 'next');
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['Still open?']);
   });
 
   it('does not send a digit into Other before the free-text editor appears', async () => {

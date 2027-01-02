@@ -40,7 +40,7 @@ export class CodexQuestions {
   private open = new Map<string, OpenQuestion>();
   private beforeRestart?: Map<string, OpenQuestion>;
   private readonly seen = new Set<string>();
-  private readonly answered = new Set<string>();
+  private readonly resolved = new Set<string>();
   private readonly interrupted = new Set<string>();
   private interruptedThrough = -Infinity;
   private source?: string;
@@ -70,6 +70,13 @@ export class CodexQuestions {
   /** True only when the last read reached the end of a readable file on a record boundary. */
   get caughtUp(): boolean {
     return this.current;
+  }
+
+  resolve(id: string): void {
+    if (!this.open.has(id) && !this.beforeRestart?.has(id)) return;
+    this.resolved.add(id);
+    this.open.delete(id);
+    this.beforeRestart?.delete(id);
   }
 
   /** Retry for new data or errors. onGroup sees pending IDs before replies in the same block. */
@@ -218,13 +225,7 @@ export class CodexQuestions {
         const body = replyBlock.exec(part.text.trim())?.[1];
         const replies = body && parse(body);
         if (Array.isArray(replies)) {
-          for (const reply of replies) {
-            const id = reply?.questionItemId;
-            if (!this.open.has(id) && !this.beforeRestart?.has(id)) continue;
-            this.answered.add(id);
-            this.open.delete(id);
-            this.beforeRestart?.delete(id);
-          }
+          for (const reply of replies) this.resolve(reply?.questionItemId);
         }
       }
       return;
@@ -256,7 +257,7 @@ export class CodexQuestions {
       const options = question.options ?? [];
       if (!Array.isArray(options) || !options.every((o) => typeof o === 'string')) continue;
       const id = JSON.stringify(['request_user_input_async', groupId, index]);
-      if (this.answered.has(id)) continue;
+      if (this.resolved.has(id)) continue;
       this.open.set(id, { question: { id, groupId, turnId, title, options, at }, record: source });
     }
   }

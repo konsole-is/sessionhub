@@ -295,6 +295,20 @@ describe('CodexQuestions', () => {
     expect(ids()).toEqual([first, second]);
   });
 
+  it('keeps only the unanswered sibling when a skip lands during a replay gap', () => {
+    writeFileSync(file, event(agent));
+    questions.read();
+    writeFileSync(file, '');
+    questions.read();
+    expect(questions.caughtUp).toBe(false);
+    questions.resolve(first);
+    expect(questions.visible.map((q) => q.id)).toEqual([second]);
+    appendFileSync(file, event(agent));
+    questions.read();
+    expect(questions.caughtUp).toBe(true);
+    expect(ids()).toEqual([second]);
+  });
+
   it('applies replies and interrupts to the visible questions during a partial reread', () => {
     writeFileSync(file, event(agent) + next);
     questions.read();
