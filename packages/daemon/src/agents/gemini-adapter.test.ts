@@ -2805,7 +2805,7 @@ it('stops only the confirmed idle Gemini conversation', async () => {
   expect(a.session().state).toBe('archived');
 });
 
-it.each(['restart', 'disconnect', 'disconnect before check-in'])(
+it.each(['restart', 'disconnect during restart', 'disconnect', 'disconnect before check-in'])(
   'returns a decision to the owner and releases the reviewer slot after %s',
   async (cause) => {
     const author = await start();
@@ -2868,27 +2868,39 @@ it.each(['restart', 'disconnect', 'disconnect before check-in'])(
       await reviewer.status('review');
       await invoke('review');
       expect(daemon.projects.reviews.of(reviewer.id)?.decisionId).toBe(decision.id);
-      if (cause === 'restart') {
+      if (cause === 'restart' || cause === 'disconnect during restart') {
         rpc.close();
         await daemon.stop();
         await boot();
       } else {
         daemon.host.kill(reviewer.terminal.id);
       }
-      await waitFor(() => {
-        const current = daemon.sessions.agentTerminal(reviewer.id);
-        return !!current && current.id !== reviewer.terminal.id && !reviewer.session().needsReopen;
-      });
-      const resumed = await waitForLaunch(reviewer.id);
-      expect(daemon.projects.startingSessions(projectId)).toBe(1);
-      expect(resumed.args).toContain('review');
-      expect(resumed.args).not.toContain('--prompt-interactive');
-      expect(daemon.projects.reviews.of(reviewer.id)).toBeUndefined();
-      expect(daemon.projects.get(projectId).design!.decisions[0]?.reviewing).toBe(false);
       const archive = vi.spyOn(daemon.sessions, 'archive');
+      const reconnect = async (previous: string) => {
+        await waitFor(() => {
+          const current = daemon.sessions.agentTerminal(reviewer.id);
+          return !!current && current.id !== previous && !reviewer.session().needsReopen;
+        });
+        const resumed = await waitForLaunch(reviewer.id);
+        expect(daemon.projects.startingSessions(projectId)).toBe(1);
+        expect(resumed.args).toContain('review');
+        expect(resumed.args).not.toContain('--prompt-interactive');
+        expect(daemon.projects.reviews.of(reviewer.id)).toBeUndefined();
+        await resumed.status('review');
+        expect(archive).not.toHaveBeenCalled();
+        return resumed;
+      };
+      let resumed = await reconnect(reviewer.terminal.id);
+      expect(daemon.projects.get(projectId).design!.decisions[0]?.reviewing).toBe(false);
+      if (cause === 'disconnect during restart') {
+        daemon.host.kill(resumed.terminal.id);
+        daemon.projects.review(projectId, { kind: 'accept', decisionId: decision.id, revision: 1 });
+        resumed = await reconnect(resumed.terminal.id);
+        archive.mockRejectedValueOnce(new Error('Cannot confirm stop'));
+      }
       await resumed.status('review');
-      expect(archive).not.toHaveBeenCalled();
-      await resumed.status('review');
+      if (cause === 'disconnect during restart')
+        expect(daemon.projects.startingSessions(projectId)).toBe(1);
       await waitFor(
         () =>
           reviewer.session().state === 'archived' &&

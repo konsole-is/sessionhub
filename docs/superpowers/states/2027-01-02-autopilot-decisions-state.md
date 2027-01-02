@@ -27,3 +27,5 @@ Review base: 31c37285b7f41cdc5417b2d6d3f2f04e02c690d5
 One-shot Claude sessions now check the verdict with read_decision. They cannot request an automatic resume after exit. The updated branch passed 906 focused tests and eight end-to-end scenarios. Two focused tests were skipped. Type checks, lint, formatting and the desktop build passed.
 
 The inbox now checks project changes again after reconnect recovery. This clears an unread alert if the owner decided during the first read. The focused run passed 605 tests and skipped two. All eight project end-to-end scenarios passed.
+
+Sessionhub retries the original Gemini conversation if the reviewer disconnects during restart or fails to stop. It keeps the slot reserved until shutdown. The updated branch passed 911 focused tests, eight Gemini tests and eight end-to-end scenarios. Two focused tests were skipped. Type checks, lint, formatting and the desktop build passed.

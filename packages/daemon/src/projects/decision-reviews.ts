@@ -146,26 +146,45 @@ export class DecisionReviews {
   private readonly retiring = new Set<string>();
   private readonly disconnected = new Map<
     string,
-    { conversationId: string; release?: () => void }
+    { conversationId: string; release?: () => void; delay: number; retry?: NodeJS.Timeout }
   >();
 
   retireOnReconnect(sessionId: string, conversationId: string, release?: () => void) {
-    this.disconnected.set(sessionId, { conversationId, release });
+    this.disconnected.set(sessionId, { conversationId, release, delay: 1000 });
   }
 
   detached(session: SessionRecord) {
     const { id, agentSessionId } = session;
+    if (this.disconnected.has(id)) return this.retryRetirement(id);
     const review = [...this.active].find((r) => r.sessionId === id);
-    if (!review || this.disconnected.has(id) || this.retiring.has(id)) return;
+    if (!review || this.retiring.has(id)) return;
     if (!review.revoked) this.fallback(review.projectId, review.decisionId, review.revision);
     if (!agentSessionId) {
       this.remove(review);
       return;
     }
     this.retireOnReconnect(id, agentSessionId);
+    this.reopen(id);
+  }
+
+  private retryRetirement(id: string) {
+    const pending = this.disconnected.get(id);
+    if (!pending || pending.retry) return;
+    pending.retry = setTimeout(() => {
+      delete pending.retry;
+      const session = this.store.getSession(id);
+      if (session?.agentSessionId !== pending.conversationId || this.retiring.has(id)) return;
+      if (session.needsReopen) this.reopen(id);
+      else this.reconnected(id, pending.conversationId);
+    }, pending.delay).unref();
+    pending.delay = Math.min(60_000, pending.delay * 2);
+  }
+
+  private reopen(id: string) {
     const task = this.sessions.reopen(id).then(
       () => {},
       (error: unknown) => {
+        this.retryRetirement(id);
         process.stderr.write(`Could not reconnect decision reviewer ${id}: ${String(error)}\n`);
       },
     );
@@ -174,7 +193,9 @@ export class DecisionReviews {
   }
 
   private finishReconnect(sessionId: string) {
-    this.disconnected.get(sessionId)?.release?.();
+    const pending = this.disconnected.get(sessionId);
+    clearTimeout(pending?.retry);
+    pending?.release?.();
     this.disconnected.delete(sessionId);
   }
 
@@ -189,6 +210,7 @@ export class DecisionReviews {
     if (this.retiring.has(sessionId)) return;
     const review = [...this.active].find((r) => r.sessionId === sessionId);
     if (this.store.getSession(sessionId)?.state === 'archived') {
+      this.finishReconnect(sessionId);
       if (review) this.remove(review);
       return;
     }
@@ -201,7 +223,8 @@ export class DecisionReviews {
           if (review) this.remove(review);
         },
         (error: unknown) => {
-          if (review && this.active.has(review)) {
+          if (this.disconnected.has(sessionId)) this.retryRetirement(sessionId);
+          else if (review && this.active.has(review)) {
             clearTimeout(review.timer);
             review.timer = setTimeout(() => this.retire(sessionId), 60_000).unref();
           }

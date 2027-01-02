@@ -357,6 +357,42 @@ describe('project autopilot', () => {
     expect(archive).toHaveBeenCalledWith('reviewer', 'archive');
   });
 
+  it.each(['retry', 'stop', 'switch'])(
+    'handles a failed Gemini reviewer reconnect followed by a %s',
+    async (action) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { store, sessions, projects, projectId } = context;
+      const reviewer = sessionRecord({
+        id: 'reviewer',
+        agent: 'gemini',
+        agentSessionId: 'original',
+        state: 'idle',
+        needsReopen: true,
+      });
+      store.insertSession(reviewer);
+      store.setValue('decision-reviewer:reviewer', projectId);
+      store.setValue('gemini-conversation:reviewer', 'active');
+      sessions.recoverAfterStart();
+      const reopen = vi
+        .spyOn(sessions, 'reopen')
+        .mockRejectedValueOnce(new Error('Client unavailable'))
+        .mockResolvedValue(reviewer);
+      projects.reviews.detached(reviewer);
+      projects.reviews.detached(reviewer);
+      await vi.advanceTimersToNextTimerAsync();
+      expect(reopen).toHaveBeenCalledTimes(1);
+      expect(projects.startingSessions(projectId)).toBe(1);
+      if (action === 'stop') {
+        store.updateSession(reviewer.id, { state: 'ended' });
+        projects.reviews.end(reviewer.id);
+      }
+      if (action === 'switch') store.updateSession(reviewer.id, { agentSessionId: 'other' });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(reopen).toHaveBeenCalledTimes(action === 'retry' ? 2 : 1);
+      expect(projects.startingSessions(projectId)).toBe(action === 'stop' ? 0 : 1);
+    },
+  );
+
   it('does not reserve a slot again after a Gemini reviewer failed before check-in', () => {
     const { store, sessions, projects, projectId } = context;
     store.insertSession(
