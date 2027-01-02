@@ -5026,7 +5026,7 @@ it('starts working immediately after a canceled permission wait', async () => {
   expect(a.session().state).toBe('working');
 });
 
-it.each(['hidden question', 'restart', 'retry', 'restart after approval'])(
+it.each(['hidden question', 'later permission', 'restart', 'retry', 'restart after approval'])(
   'delivers the decision answer to the same Gemini conversation (%s)',
   { timeout: waitTimeout * 2 },
   async (when) => {
@@ -5081,17 +5081,21 @@ it.each(['hidden question', 'restart', 'retry', 'restart after approval'])(
       if (when === 'restart') await restart();
       const permission = { subagents: [{ status: 'running' }], tool_confirmation_pending: true };
       if (when === 'hidden question') await a.status('a', permission);
-      if (when === 'restart after approval')
-        vi.spyOn(daemon.sessions, 'takesMessage').mockReturnValue(false);
+      const hold =
+        when === 'restart after approval' || when === 'later permission'
+          ? vi.spyOn(daemon.sessions, 'takesMessage').mockReturnValue(false)
+          : undefined;
       if (when === 'retry') send.mockResolvedValueOnce(false);
       await rpc.request('projects.review', {
         projectId,
         command: { kind: 'accept', decisionId: decision_id, revision: 1 },
       });
-      if (when === 'hidden question') {
+      if (when === 'later permission') await a.status('a', permission);
+      if (when === 'hidden question' || when === 'later permission') {
         expect(a.session().attentionKind).toBe('permission');
         await a.status('a', permission);
         expect(a.session().attentionKind).toBe('permission');
+        hold?.mockRestore();
         await a.status('a');
       }
       if (when === 'restart after approval') await restart();

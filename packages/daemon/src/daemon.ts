@@ -301,10 +301,10 @@ export class Daemon {
         const answer = this.turns.prepareDecisionAnswer(projectId, decision);
         if (!answer) return;
         const { id } = answer;
-        const restoreIdle = this.sessions.gemini.prepareDecisionAnswer(id);
+        const clearQuestion = this.sessions.gemini.prepareDecisionAnswer(id);
         return () => {
           answer.commit();
-          restoreIdle?.();
+          clearQuestion?.();
           this.notifier.changed('sessions', id);
           this.sessions.statusChanged(id);
         };
@@ -1595,7 +1595,7 @@ export class Daemon {
       'gemini.status': async (params) => {
         const { sessionId } = params;
         const previous = this.sessions.geminiStatus(sessionId)?.transcriptPath;
-        const status = await this.sessions.gemini.report(params, this.resetGeminiTurn);
+        const status = await this.sessions.gemini.report(params, this.resetGeminiTurn, this.turns);
         if (!status || this.sessions.geminiStatus(sessionId) !== status) return null;
         if (this.turns.restoreDependencyWait(sessionId, status.conversationId))
           this.autopilot.wake();

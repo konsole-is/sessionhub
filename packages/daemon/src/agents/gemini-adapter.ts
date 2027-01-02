@@ -372,7 +372,7 @@ export class GeminiAdapter {
    * An idle parent can still have running subagents or tasks. They keep the turn active.
    * A conversation switch suspends the original binding until the owner returns to it.
    */
-  async report(params: unknown, resetTurn: ResetTurn) {
+  async report(params: unknown, resetTurn: ResetTurn, turns?: TurnReports) {
     const identity = launchSchema.safeParse(params);
     if (!identity.success) return null;
     const { sessionId: id, launchId } = identity.data;
@@ -398,12 +398,14 @@ export class GeminiAdapter {
     const ownerLaunch = owner && (owner.id === id ? launch : this.attached(owner.id));
     const workInProgress = (client: Launch) =>
       client.nonIdleStop !== undefined || client.backgroundAt !== undefined;
+    const awaitingAnswer = () => !!turns?.turnEnd(id)?.decisionAnswer;
     const confirmsWork = (client: Launch) =>
       listedWork ||
       (parentActive && workInProgress(client)) ||
       (toolConfirmationPending &&
         (client !== launch ||
-          (owner?.attentionKind === 'question' && (!parentWorking || client.activitySinceIdle)) ||
+          ((owner?.attentionKind === 'question' || awaitingAnswer()) &&
+            (!parentWorking || client.activitySinceIdle)) ||
           client.turn !== undefined ||
           client.pendingSubmissionAt !== undefined));
     const reportedAt = Date.now();
@@ -467,7 +469,8 @@ export class GeminiAdapter {
     }
     const active = parentActive || background;
     const idle = agentState === 'idle' && !active && launch.reconnect !== 'awaitingStatus';
-    const savedReport = hasSavedReport(session);
+    // A subagent can ask for permission while the answer still waits for an autopilot slot.
+    const savedReport = hasSavedReport(session) || (background && awaitingAnswer());
     const submittedAt = launch.pendingSubmissionAt;
     const continuesAfterStop =
       !launch.turn &&
@@ -745,14 +748,7 @@ export class GeminiAdapter {
     if (launch?.savedAttention?.attentionKind !== 'question') return;
     this.store.setValue(questionKey(sessionId), null);
     return () => {
-      // Repeated permission reports still belong to the same background work.
-      launch.savedAttention = {
-        state: 'idle',
-        attention: null,
-        attentionKind: null,
-        attentionOptions: null,
-        waitingSince: null,
-      };
+      delete launch.savedAttention;
     };
   }
 
