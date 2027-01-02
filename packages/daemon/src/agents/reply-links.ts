@@ -37,10 +37,20 @@ function* proseLinks(text: string) {
       end++;
     }
     pattern.lastIndex = end;
-    const bare = punctuationStart(text, end);
+    let bare = punctuationStart(text, end);
+    if (
+      text[bare] === ';' &&
+      /&(?:[a-z][a-z0-9]*|#\d+|#x[\da-f]+)$/i.test(text.slice(match.index, bare))
+    ) {
+      bare++;
+    }
     const url = text.slice(match.index, bare);
+    if (text[match.index - 1] === '<' && /&gt;$/i.test(url)) {
+      yield { url: url.slice(0, -4) };
+      continue;
+    }
     yield {
-      url: text[bare] === ';' ? url.replace(/&[a-z]+$/i, '') : url,
+      url,
       punctuated: bare < end ? text.slice(match.index, end) : undefined,
     };
   }

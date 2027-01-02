@@ -660,6 +660,31 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
     });
 
+    it.each(['&amp;', '&copy;', '&gt;'])(
+      'asks about a terminal entity %s when only the base URL is saved',
+      async (entity) => {
+        const base = 'https://example.org/preview';
+        const { stop } = await preview(base);
+        const reply = `Try ${base}${entity} now.`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it.each(['&amp;', '&frac12;', '&#38;', '&#x26;'])(
+      'keeps the semicolon of a terminal entity %s',
+      async (entity) => {
+        const { stop } = await preview(saved + entity.slice(0, -1));
+        const reply = `Try ${saved}${entity}.`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it('recognizes a saved terminal entity before sentence punctuation', async () => {
+      const url = `${saved}&amp;`;
+      const { stop } = await preview(url);
+      expect(await stop({ last_assistant_message: `Try ${url}.` })).toBeNull();
+    });
+
     it('ignores a closing entity after a saved bare link', async () => {
       const { stop } = await preview();
       const reply = `Try &lt;${saved}&gt;.`;
