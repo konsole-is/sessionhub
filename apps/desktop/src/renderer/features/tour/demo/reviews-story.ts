@@ -2,8 +2,10 @@ import type {
   ReviewCandidate,
   ReviewPullRequest,
   ReviewRepository,
+  ReviewView,
   Session,
 } from '@sessionhub/protocol';
+import { waitingIn } from '../../reviews/review.ts';
 import { API, STOREFRONT, session } from './story.ts';
 
 /** The review that the reviews tour goes through. */
@@ -43,28 +45,24 @@ export const DELIVERY_DATE = pullRequest(
   'feat/delivery-date',
 );
 
-const reviewSession = (
-  now: number,
-  id: string,
-  { slug, number, title, author }: ReviewPullRequest,
-  minutes: number,
-  attention: string,
-): Session =>
-  session(now, {
-    id,
+const reviewSession = (now: number, view: ReviewView, minutes: number): Session => {
+  const { slug, number, title, author } = view.pullRequest;
+  return session(now, {
+    id: view.sessionId,
     title: `Review ${slug}#${number}`,
     minutes,
     cwd: REVIEW_ROOT,
     state: 'needs_you',
-    attention,
+    attention: waitingIn(view).label,
     attentionKind: 'review',
     review: { slug, number, title, author },
   });
+};
 
 /** Two reviews: one waits for decisions, and a concern of the other one needs the user. */
-export const demoReviews = (now: number): Session[] => [
-  reviewSession(now, GIFT_REVIEW, GIFT_CARDS, 25, '3 suggestions to decide'),
-  reviewSession(now, DELIVERY_REVIEW, DELIVERY_DATE, 1500, '1 concern needs you'),
+export const demoReviews = (now: number, gift: ReviewView, delivery: ReviewView): Session[] => [
+  reviewSession(now, gift, 25),
+  reviewSession(now, delivery, 1500),
 ];
 
 export const reviewRepositories: ReviewRepository[] = [

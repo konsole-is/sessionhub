@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { GitView as GitViewData, HostItem } from '@sessionhub/protocol';
+import { userEvent, within } from 'storybook/test';
 import { session } from '../../stories/fixtures.ts';
 import { thread as chatThread } from '../../test/changes.ts';
 import { issueItem, prItem, pullRequestDetail, waitingComment } from '../../test/git.ts';
@@ -57,6 +58,33 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const WithChildSessions: Story = {};
+
+export const EmptyFilter: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await canvas.findByRole('button', { name: /#188/ });
+    await userEvent.click(canvas.getByRole('radio', { name: 'Auto-fixed' }));
+  },
+};
+
+export const Empty: Story = {
+  parameters: {
+    bridge: { handlers: { 'sessions.list': () => sessions, 'git.get': () => view([]) } },
+  },
+};
+
+export const Failed: Story = {
+  parameters: {
+    bridge: {
+      handlers: {
+        'sessions.list': () => sessions,
+        'git.get': () => {
+          throw new Error('GitHub could not load the pull requests and issues.');
+        },
+      },
+    },
+  },
+};
 
 const projectItems = [
   from(

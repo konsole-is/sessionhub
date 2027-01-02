@@ -1,19 +1,20 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { ReviewComment, ReviewView } from '@sessionhub/protocol';
+import type { HostReviewThread, ReviewComment, ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Button } from '../../components/Button.tsx';
 import { ConfirmDialog } from '../../components/ConfirmDialog.tsx';
 import { ErrorText } from '../../components/ErrorText.tsx';
-import { plural } from '../../components/format.ts';
-import { Icon } from '../../components/Icon.tsx';
+import { basename, plural } from '../../components/format.ts';
 import { LoadingDots } from '../../components/LoadingDots.tsx';
 import changes from '../changes/Changes.module.css';
 import { lineLabel, useUpdateComment } from './ReviewComments.tsx';
 import { useRestartHint } from '../restart/hint.ts';
 import {
   commentsInOrder,
+  concernItems,
   concernThreads,
+  groupName,
   isUnsent,
   linesOfThread,
   overallOf,
@@ -24,7 +25,6 @@ import {
 import { editName } from './keptTexts.ts';
 import { useReviewState } from './reviewState.ts';
 import { holdingSubmit } from './unsaved.ts';
-import { setListFolded, useListFolded } from './writing.ts';
 import styles from './WriteReview.module.css';
 
 /** The file and the lines of a comment. A push moves the lines of a thread, not of a reply to it. */
@@ -41,11 +41,11 @@ function placeOf(view: ReviewView, comment: ReviewComment): string {
 }
 
 const states = {
-  none: 'Not written',
-  decide: 'To decide',
-  in: 'In review',
-  outdated: 'Outdated',
-  unsaved: 'Not saved',
+  none: { label: 'Not written' },
+  decide: { label: 'To decide', tone: 'attention' },
+  in: { label: 'In review', tone: 'accent' },
+  outdated: { label: 'Outdated', tone: 'attention' },
+  unsaved: { label: 'Not saved' },
 } as const;
 
 function Item({
@@ -56,7 +56,7 @@ function Item({
   onOpen,
 }: {
   title: string;
-  state: keyof typeof states;
+  state: { label: string; tone?: 'attention' | 'accent' | undefined };
   text: string;
   current: boolean;
   onOpen: () => void;
@@ -70,12 +70,51 @@ function Item({
         onClick={onOpen}
       >
         <span className={styles.itemTitle}>{title}</span>
-        <span className={styles.state} data-state={state}>
-          {states[state]}
+        <span className={styles.state} data-tone={state.tone}>
+          {state.label}
         </span>
         {text && <span className={styles.preview}>{text}</span>}
       </button>
     </li>
+  );
+}
+
+export function OpenConcerns({
+  path,
+  onOpen,
+  onOpenPoint,
+}: {
+  path: string | null;
+  onOpen: (thread: HostReviewThread) => void;
+  onOpenPoint: (id: string) => void;
+}) {
+  const { view, openThreads } = useReviewState();
+  const open = concernItems(view).filter(({ concern }) => concern.group !== 'settled');
+  if (open.length === 0) return <p className={styles.dim}>No open concerns.</p>;
+  return (
+    <section aria-label="Open concerns" data-part data-part-start>
+      <ul className={styles.entries}>
+        {open.map(({ concern, thread, point }) => (
+          <Item
+            key={concern.id}
+            title={
+              thread
+                ? [basename(thread.path), linesOfThread(thread)].filter(Boolean).join(' · ')
+                : 'Whole pull request'
+            }
+            state={{
+              label: groupName(view, concern.group),
+              tone: concern.group === 'needs_you' ? 'attention' : undefined,
+            }}
+            text={thread ? (thread.comments[0]?.body ?? '') : point.text}
+            current={
+              thread?.path === path && openThreads?.size === 1 && openThreads.has(concern.id)
+            }
+            onOpen={() => (thread ? onOpen(thread) : onOpenPoint(concern.id))}
+          />
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -189,10 +228,6 @@ function Discard({ onDiscarded }: { onDiscarded: () => void }) {
   );
 }
 
-/**
- * What the new review holds, and what waits for a decision. It stands above the files, and folds
- * to one line.
- */
 export function NewReviewList({
   current,
   reveal,
@@ -218,42 +253,30 @@ export function NewReviewList({
   const suggested = suggestedOverall(view);
   const comments = commentsInOrder(view).filter(({ state }) => state !== 'rejected');
   const earlier = concernThreads(view).length;
-  const isFolded = useListFolded(view.sessionId);
-  const waiting = undecided(view).length;
   const entries = useRef<HTMLUListElement>(null);
   useLayoutEffect(() => {
     entries.current?.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: 'nearest' });
-  }, [current, reveal, isFolded]);
+  }, [current, reveal]);
   return (
-    <section className={styles.review} aria-label="Your new review" data-part>
-      <header>
-        <h3>
-          <button
-            type="button"
-            className={styles.fold}
-            aria-expanded={!isFolded}
-            onClick={() => setListFolded(view.sessionId, !isFolded)}
-          >
-            <Icon name="chevron" size={12} />
-            Your new review
-          </button>
-        </h3>
-        {isFolded && waiting > 0 && (
-          <span className={styles.state} data-state="decide">
-            {waiting} to decide
-          </span>
-        )}
-        {onClose && (
+    <section
+      className={styles.review}
+      aria-label="Your new review"
+      data-tour="review-draft"
+      data-part
+    >
+      {onClose && (
+        <header>
+          <h3>Your new review</h3>
           <Button size="sm" variant="ghost" onClick={onClose}>
             Close
           </Button>
-        )}
-      </header>
-      <div className={styles.content} hidden={isFolded}>
-        <ul ref={entries}>
+        </header>
+      )}
+      <div className={styles.content} data-part data-part-start>
+        <ul ref={entries} className={styles.entries} data-list-scroller>
           <Item
             title="Overall comment"
-            state={overall ? 'in' : suggested ? 'decide' : 'none'}
+            state={overall ? states.in : suggested ? states.decide : states.none}
             text={(overall ?? suggested)?.body ?? ''}
             current={current === 'overall'}
             onOpen={() => onOpen('overall')}
@@ -264,12 +287,12 @@ export function NewReviewList({
               title={placeOf(view, comment)}
               state={
                 texts?.names.has(editName(comment.id))
-                  ? 'unsaved'
+                  ? states.unsaved
                   : comment.outdated
-                    ? 'outdated'
+                    ? states.outdated
                     : comment.state === 'proposed'
-                      ? 'decide'
-                      : 'in'
+                      ? states.decide
+                      : states.in
               }
               text={comment.body}
               current={current === comment.id}

@@ -549,6 +549,8 @@ export interface WorktreeRemoval {
 export interface Artifact {
   id: number;
   sessionId: string;
+  /** False for a web link the agent never requested in this overview. Phase links can still open it. */
+  listed?: boolean;
   kind: ArtifactKind;
   title: string;
   url: string | null;
@@ -587,6 +589,7 @@ export interface Overview {
   /** The last message of the agent, read from its transcript, when no report exists. */
   lastMessage: string | null;
   children: Session[];
+  /** Only this session's registrations. The Git tab tracks child sessions separately. */
   artifacts: Artifact[];
   /** Null without a request. An older daemon leaves this out. */
   artifactRequest?: ArtifactRequest | null;
@@ -888,11 +891,18 @@ export interface MergeStatus {
   text: string;
 }
 
+/** True for the main issue or pull request page, excluding links to files and comments. */
+export function isGitItemUrl(url: string) {
+  return /\/(?:pull|issues|merge_requests)\/\d+\/?$/.test(url);
+}
+
 /** A pull request or an issue on a code host that a session works on. */
 export interface HostItem {
   /** One key per item, such as "github:acme/widgets#5". */
   key: string;
   url: string;
+  /** The title belongs to this session tree's link, which can point to a specific comment. */
+  registration?: { url: string; title: string };
   /** The id of its code host, such as "github". */
   host: string;
   /** The name of its code host that people read, such as "GitHub". */
@@ -919,6 +929,8 @@ export interface HostItem {
   error: string | null;
   /** Set for a pull request after its first read. */
   pullRequest: PullRequestDetail | null;
+  /** Status badges for tracked pull requests, including those of child sessions. */
+  pullRequestStatus?: PullRequestStatus | null;
   /** Set for an issue after its first read. */
   issue: IssueDetail | null;
   /** What waits for the owner, oldest first. Always empty for a linked item. */

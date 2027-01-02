@@ -28,6 +28,7 @@ interface OverviewProps {
   onShowSession: (sessionId: string) => void;
   onAnswerInTerminal?: () => void;
   onShowArtifact?: (id: number) => void;
+  canShowArtifact?: (id: number) => boolean;
   onOpenGit?: OpenGit;
   /** Opens a file in the Changes tab at a line. */
   onOpenFile?: (path: string, line?: number) => void;
@@ -102,6 +103,7 @@ export function Overview({
   onShowSession,
   onAnswerInTerminal,
   onShowArtifact,
+  canShowArtifact,
   onOpenGit,
   onOpenFile,
   onOpenProject,
@@ -138,6 +140,7 @@ export function Overview({
     onOpenGitItem: onOpenGit && ((url) => onOpenGit({ url })),
     onOpenFile,
     onShowArtifact,
+    canShowArtifact,
   });
 
   return (

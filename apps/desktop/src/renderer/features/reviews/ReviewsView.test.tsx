@@ -10,6 +10,20 @@ import { ReviewsView } from './ReviewsView.tsx';
 const at = { head: '0123456789abcdef', base: 'fedcba9876543210' };
 const suggestion = reviewComment({ state: 'proposed', origin: 'agent' });
 
+it('keeps Navigation while loading and when the reviews fail to load', async () => {
+  installBridge({
+    'reviews.get': () => {
+      throw new Error('Review unavailable.');
+    },
+  });
+  renderWithQueries(
+    <ReviewsView sessionId="s1" agent="Claude" onOpenFile={() => {}} onWrite={() => {}} />,
+  );
+  const navigation = screen.getByRole('tab', { name: 'Navigation' });
+  expect(await screen.findByText('Review unavailable.')).toBeVisible();
+  expect(navigation).toBeVisible();
+});
+
 it.each<[string, Partial<View>, string]>([
   ['nothing is written', {}, 'Write a review'],
   ['a comment waits', { comments: [reviewComment()] }, 'Continue your review'],

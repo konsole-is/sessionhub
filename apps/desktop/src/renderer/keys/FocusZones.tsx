@@ -64,7 +64,7 @@ function focusFirst(element: HTMLElement): boolean {
  */
 export function focusFirstInOrder(element: HTMLElement | null, skip?: Element): boolean {
   const target = [...(element?.querySelectorAll<HTMLElement>(focusable) ?? [])].find(
-    (item) => !item.closest('[hidden]') && !skip?.contains(item),
+    (item) => item.tabIndex >= 0 && !item.closest('[hidden]') && !skip?.contains(item),
   );
   target?.focus();
   return !!target;

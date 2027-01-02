@@ -1391,6 +1391,7 @@ export class ClaudeAdapter {
       if (created) {
         const label = link.kind === 'pr' ? 'pull request' : 'issue';
         this.store.addActivity(session.id, `Linked ${label} ${link.title}`);
+        gitChanged(this.notifier, this.store, session.id);
       }
     }
     if (

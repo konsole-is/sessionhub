@@ -1,18 +1,27 @@
-import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useContext, useId, useRef, useState, type Ref } from 'react';
 import { createPortal } from 'react-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@sessionhub/protocol';
 import { IconButton } from '../../components/Button.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { AskedDot } from '../../components/AskedDot.tsx';
+import { SharedFileContext } from '../overview/FilePage.tsx';
+import { Activity } from '../overview/Activity.tsx';
+import { usePanelHistory } from '../../navigation.ts';
+import { PhaseChoices, phaseLinkContext, usePhaseKeys } from '../overview/Phases.tsx';
+import { SessionPhases } from '../projects/SessionPhases.tsx';
+import type { NavigationSide } from '../terminal/SideColumn.tsx';
+import { NavigationContext, SessionPanelBody } from './NavigationLayout.tsx';
+import { PanelWidths, usePanelWidths } from './panelWidth.ts';
 import { requestsFor } from '../overview/AgentRequest.tsx';
-import { useGit, useOverview, useReview, useSessions } from '../../api/queries.ts';
+import { keys, useGit, useOverview, useReview, useSessions } from '../../api/queries.ts';
 import { ChangesView } from '../changes/ChangesView.tsx';
 import { GitView } from '../git/GitView.tsx';
 import type { GitTarget, OpenGit } from '../git/target.ts';
 import { agentLabel } from '../../components/format.ts';
 import { signalingItems, waitingCount } from '../git/git.ts';
 import type { ThreadFocus } from '../changes/focus.ts';
-import { waitingIn } from '../reviews/review.ts';
+import { reviewFile, waitingIn } from '../reviews/review.ts';
 import { Count, ReviewsView, type ReviewsPage } from '../reviews/ReviewsView.tsx';
 import { setWriting } from '../reviews/writing.ts';
 import { ReviewView } from '../reviews/ReviewView.tsx';
@@ -75,6 +84,7 @@ interface SessionViewProps {
   gitTarget?: GitTarget | null;
   /** An entry for the Reviews tab to open. */
   reviewTarget?: ReviewTarget | null;
+  reviewPanel?: 'files' | 'review' | undefined;
   onOverviewResult?: ((loaded: boolean) => void) | undefined;
   questionGroupId?: string | undefined;
   onShowSession: (sessionId: string) => void;
@@ -105,6 +115,12 @@ interface SessionViewProps {
   onOpenPromptSettings?: () => void;
 }
 
+function createPortalHost() {
+  const host = document.createElement('div');
+  host.className = styles.portalHost!;
+  return host;
+}
+
 /** One session: its header, and its terminal, overview and changes as tabs. */
 export function SessionView({
   session,
@@ -118,6 +134,7 @@ export function SessionView({
   onFocusHandled,
   gitTarget = null,
   reviewTarget = null,
+  reviewPanel,
   onOverviewResult,
   questionGroupId,
   onShowSession,
@@ -143,6 +160,17 @@ export function SessionView({
   const isReview = Boolean(session.review);
   const tab = shownTabOf(asked, isReview);
   const workspace = tab === 'terminal' || tab === 'overview';
+  const widths = usePanelWidths();
+  const [navigation, setNavigation] = useState<{
+    tab: Tab;
+    side: NavigationSide | null;
+    minimized: boolean;
+    reviewPanel: typeof reviewPanel;
+  }>({ tab, side: reviewPanel ?? null, minimized: false, reviewPanel });
+  if (navigation.tab !== tab || navigation.reviewPanel !== reviewPanel) {
+    setNavigation({ tab, side: reviewPanel ?? null, minimized: false, reviewPanel });
+  }
+  const collapsed = workspace ? minimized : navigation.minimized;
   const prefix = useId();
   const shortcuts = useShortcuts();
   const tabId = (id: Tab) => `${prefix}-tab-${id}`;
@@ -171,9 +199,10 @@ export function SessionView({
   const items = useGit(session.id).data?.items ?? [];
   const { data: sessions = [] } = useSessions();
   const waiting = waitingCount(signalingItems(items, session.id, sessions));
-  const review = useReview(session.id, isReview).data;
+  const client = useQueryClient();
+  const { data: review, refetch: loadReview } = useReview(session.id, isReview);
   const inReviews = review ? waitingIn(review) : { count: 0, label: '' };
-  const overview = useOverview(session.id).data;
+  const { data: overview, isPending: overviewPending } = useOverview(session.id);
   const hiddenRequest =
     minimized &&
     tab === 'terminal' &&
@@ -182,34 +211,109 @@ export function SessionView({
       !!overview.session.pendingQuestions?.length ||
       requestsFor(overview.session, items).length > 0);
   const tabRow = useRef<HTMLDivElement>(null);
-  // The tab row sits above the main column of the workspace, beside the side panel, and over
-  // the whole width on the other tabs. It moves as one element, so its state and focus stay.
-  const [barHost] = useState(() => {
-    const host = document.createElement('div');
-    host.className = styles.barHost!;
-    return host;
-  });
-  const ownSlot = useRef<HTMLDivElement>(null);
-  const [workspaceSlot, setWorkspaceSlot] = useState<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    const slot = (workspace && workspaceSlot) || ownSlot.current;
-    if (!slot || barHost.parentElement === slot) return;
-    const focused = barHost.contains(document.activeElement) ? document.activeElement : null;
-    slot.append(barHost);
-    if (focused instanceof HTMLElement) focused.focus();
-  }, [barHost, workspace, workspaceSlot]);
+  // Move one tab row between the active views to keep its state and keyboard focus.
+  const [barHost] = useState(createPortalHost);
+  const [panelHost] = useState(createPortalHost);
+  const panelSlot = useCallback(
+    (slot: HTMLElement | null) => {
+      if (slot) slot.append(panelHost);
+      else panelHost.remove();
+    },
+    [panelHost],
+  );
+  const focusedTab = useRef<HTMLElement | null>(null);
+  const tabBarSlot = useCallback(
+    (slot: HTMLElement | null) => {
+      if (!slot) {
+        // Git unmounts on leaving, so remember focus before its column disappears.
+        const focused = document.activeElement;
+        focusedTab.current =
+          focused instanceof HTMLElement && barHost.contains(focused) ? focused : null;
+        return;
+      }
+      slot.append(barHost);
+      focusedTab.current?.focus();
+      focusedTab.current = null;
+    },
+    [barHost],
+  );
   const openPanel = useRef<HTMLDivElement>(null);
   useFocusZone({ kind: 'tabs' }, tabRow);
-  useFocusZone(
-    { kind: 'panel' },
-    openPanel,
-    () =>
-      focusHeader(openPanel.current) ||
-      // The tab row stands inside the panel of the workspace and is a zone of its own.
-      focusFirstInOrder(openPanel.current, barHost) ||
-      focusMainScroller(openPanel.current),
-  );
+  useFocusZone({ kind: 'panel' }, openPanel, () => {
+    const main = workspace
+      ? openPanel.current
+      : (openPanel.current?.querySelector<HTMLElement>('[data-session-main]') ?? null);
+    return focusHeader(main) || focusFirstInOrder(main, barHost) || focusMainScroller(main);
+  });
 
+  const reader = useContext(SharedFileContext);
+  const openReviewFile = async (path: string) => {
+    const source = document.activeElement;
+    const cached = client.getQueryState<typeof review>(keys.review(session.id));
+    const latest =
+      cached?.fetchStatus === 'idle' && cached.data
+        ? cached.data
+        : (await loadReview({ cancelRefetch: false })).data;
+    if (!source?.isConnected || source !== document.activeElement) return;
+    if (latest && reviewFile(latest, path)) onOpenFile?.(path);
+    else reader?.open({ path, line: null });
+  };
+  const phases = overview?.status?.phases;
+  const choices = useState<Map<string, boolean>>(new Map());
+  const phaseKeys = usePhaseKeys(phases ?? []);
+  usePanelHistory(
+    workspace
+      ? null
+      : { side: navigation.side, minimized: navigation.minimized, phases: choices[0] },
+    (saved) => {
+      setNavigation({ ...navigation, side: saved.side, minimized: saved.minimized });
+      choices[1](saved.phases);
+    },
+  );
+  const hasPhases = !!phases?.length || (!!session.projectId && !overviewPending);
+  const controls = {
+    tabBarSlot,
+    side: navigation.side,
+    minimized: navigation.minimized,
+    onSide: (side: NavigationSide) => {
+      if (navigation.side !== side || navigation.minimized)
+        setNavigation({ ...navigation, side, minimized: false });
+    },
+    actions: sideActions,
+    panelSlot,
+    hasPhases,
+  };
+  const activeSide = visible && !collapsed && !workspace ? navigation.side : null;
+  const panels = (
+    <>
+      <SessionPanelBody active={activeSide === 'activity'}>
+        <Activity
+          sessionId={session.id}
+          activity={overview?.activity ?? []}
+          paged={!!overview?.activitySummary}
+          visible={activeSide === 'activity'}
+        />
+      </SessionPanelBody>
+      {hasPhases && (
+        <SessionPanelBody active={activeSide === 'phases'} listScroller>
+          <PhaseChoices value={[...choices, phaseKeys]}>
+            <SessionPhases
+              session={session}
+              onOpenProject={onOpenProject}
+              phases={phases ?? []}
+              links={phaseLinkContext(overview?.artifacts ?? [], items, {
+                sessionId: session.id,
+                cwd: session.cwd,
+                asked: overview?.artifactRequest,
+                onOpenFile: isReview && reader ? (path) => void openReviewFile(path) : onOpenFile,
+                onOpenGitItem: !isReview && onOpenGit ? (url) => onOpenGit({ url }) : undefined,
+              })}
+            />
+          </PhaseChoices>
+        </SessionPanelBody>
+      )}
+    </>
+  );
   const panel = (id: Tab) => ({
     id: panelId(id),
     role: 'tabpanel',
@@ -229,7 +333,6 @@ export function SessionView({
         actions={actions}
         onOpenSettings={onOpenSettings}
       />
-      <div ref={ownSlot} />
       {createPortal(
         <div className={styles.tabBar}>
           <div
@@ -266,120 +369,139 @@ export function SessionView({
               </button>
             ))}
           </div>
-          {workspace && (
-            <IconButton
-              label={minimized ? 'Show session panel' : 'Minimize session panel'}
-              aria-expanded={!minimized}
-              onClick={() => onMinimized?.(!minimized)}
-            >
-              <Icon name={minimized ? 'panel' : 'panelOpen'} />
-              {hiddenRequest && <AskedDot />}
-            </IconButton>
-          )}
+          <IconButton
+            label={collapsed ? 'Show session panel' : 'Minimize session panel'}
+            aria-expanded={!collapsed}
+            onClick={() =>
+              workspace
+                ? onMinimized?.(!minimized)
+                : setNavigation({ ...navigation, minimized: !collapsed })
+            }
+          >
+            <Icon name={collapsed ? 'panel' : 'panelOpen'} />
+            {hiddenRequest && <AskedDot />}
+          </IconButton>
         </div>,
         barHost,
       )}
-      <div className={styles.content}>
-        {/* The terminal stays mounted, so switching tabs keeps its screen and scroll position. */}
-        <div
-          {...panel(tab === 'overview' ? 'overview' : 'terminal')}
-          data-section="terminals"
-          ref={tab === 'overview' ? openPanel : undefined}
-        >
-          <TerminalView
-            onShowSession={onShowSession}
-            {...(onOpenProject ? { onOpenProject } : {})}
-            session={session}
-            autoFocusAgent={autoFocusAgent}
-            connectionEpoch={connectionEpoch}
-            placement={shellPlacement}
-            onPlacement={onShellPlacement}
-            side={side}
-            onSide={onSide}
-            sideActions={sideActions}
-            visible={workspace}
-            tabBarSlot={setWorkspaceSlot}
-            minimized={minimized}
-            onMinimized={onMinimized}
-            {...(tab === 'overview'
-              ? {
-                  overviewPanel: {
-                    onShowSession,
-                    onShowTerminal: () => onTab('terminal'),
-                    onResult: onOverviewResult,
-                    questionGroupId,
-                  },
-                }
-              : {})}
-            onOpenThreads={onOpenThreads}
-            {...(promptsOpen !== undefined ? { promptsOpen } : {})}
-            {...(onPrompts ? { onPrompts } : {})}
-            {...(onOpenPromptSettings ? { onOpenPromptSettings } : {})}
-            {...(onOpenGit ? { onOpenGit } : {})}
-            {...(onOpenFile ? { onOpenFile } : {})}
-          />
+      <PanelWidths value={widths}>
+        <div className={styles.content}>
+          {/* The terminal stays mounted, so switching tabs keeps its screen and scroll position. */}
+          <div
+            {...panel(tab === 'overview' ? 'overview' : 'terminal')}
+            data-section="terminals"
+            ref={tab === 'overview' ? openPanel : undefined}
+          >
+            <TerminalView
+              onShowSession={onShowSession}
+              {...(onOpenProject ? { onOpenProject } : {})}
+              session={session}
+              autoFocusAgent={autoFocusAgent}
+              connectionEpoch={connectionEpoch}
+              placement={shellPlacement}
+              onPlacement={onShellPlacement}
+              side={side}
+              onSide={onSide}
+              {...(workspace && sideActions ? { sideActions } : {})}
+              visible={workspace}
+              {...(workspace ? { tabBarSlot } : {})}
+              minimized={minimized}
+              onMinimized={onMinimized}
+              {...(tab === 'overview'
+                ? {
+                    overviewPanel: {
+                      onShowSession,
+                      onShowTerminal: () => onTab('terminal'),
+                      onResult: onOverviewResult,
+                      questionGroupId,
+                    },
+                  }
+                : {})}
+              onOpenThreads={onOpenThreads}
+              {...(promptsOpen !== undefined ? { promptsOpen } : {})}
+              {...(onPrompts ? { onPrompts } : {})}
+              {...(onOpenPromptSettings ? { onOpenPromptSettings } : {})}
+              {...(onOpenGit ? { onOpenGit } : {})}
+              {...(onOpenFile ? { onOpenFile } : {})}
+            />
+          </div>
+          {isReview ? (
+            // The review stays mounted, as Changes does, so drafts in progress survive.
+            <>
+              <div {...panel('review')} ref={tab === 'review' ? openPanel : undefined}>
+                <NavigationContext value={tab === 'review' ? controls : null}>
+                  {reviewOpened && (
+                    <ReviewView
+                      sessionId={session.id}
+                      agent={agentLabel(session.agent)}
+                      onOpenReviews={(entry) => {
+                        setAskedReview(entry);
+                        onTab('reviews');
+                      }}
+                      visible={tab === 'review'}
+                      focus={focus}
+                      onFocusHandled={onFocusHandled}
+                    />
+                  )}
+                </NavigationContext>
+              </div>
+              <div {...panel('reviews')} ref={tab === 'reviews' ? openPanel : undefined}>
+                <NavigationContext value={tab === 'reviews' ? controls : null}>
+                  {reviewsOpened && (
+                    <ReviewsView
+                      sessionId={session.id}
+                      agent={agentLabel(session.agent)}
+                      visible={visible && tab === 'reviews'}
+                      asked={askedReview}
+                      onAskedShown={reviewTarget?.onOpened}
+                      onOpenFile={(path, line) => onOpenFile?.(path, line)}
+                      onWrite={() => {
+                        setWriting(session.id, true);
+                        setNavigation({
+                          tab: 'review',
+                          side: 'review',
+                          minimized: false,
+                          reviewPanel,
+                        });
+                        onTab('review');
+                      }}
+                    />
+                  )}
+                </NavigationContext>
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Changes stays mounted too, so comment drafts, the selected file and the scroll position survive. */}
+              <div {...panel('changes')} ref={tab === 'changes' ? openPanel : undefined}>
+                <NavigationContext value={tab === 'changes' ? controls : null}>
+                  {changesOpened && (
+                    <ChangesView
+                      sessionId={session.id}
+                      focus={focus}
+                      onFocusHandled={onFocusHandled}
+                      visible={tab === 'changes'}
+                    />
+                  )}
+                </NavigationContext>
+              </div>
+              <div {...panel('git')} ref={tab === 'git' ? openPanel : undefined}>
+                <NavigationContext value={tab === 'git' ? controls : null}>
+                  {tab === 'git' && (
+                    <GitView
+                      sessionId={session.id}
+                      onOpenInChanges={onOpenThreads}
+                      onShowSession={onShowSession}
+                      target={gitTarget}
+                    />
+                  )}
+                </NavigationContext>
+              </div>
+            </>
+          )}
         </div>
-        {isReview ? (
-          // The review stays mounted, as Changes does, so drafts in progress survive.
-          <>
-            <div {...panel('review')} ref={tab === 'review' ? openPanel : undefined}>
-              {reviewOpened && (
-                <ReviewView
-                  sessionId={session.id}
-                  agent={agentLabel(session.agent)}
-                  onOpenReviews={(entry) => {
-                    setAskedReview(entry);
-                    onTab('reviews');
-                  }}
-                  visible={tab === 'review'}
-                  focus={focus}
-                  onFocusHandled={onFocusHandled}
-                />
-              )}
-            </div>
-            <div {...panel('reviews')} ref={tab === 'reviews' ? openPanel : undefined}>
-              {reviewsOpened && (
-                <ReviewsView
-                  sessionId={session.id}
-                  agent={agentLabel(session.agent)}
-                  visible={visible && tab === 'reviews'}
-                  asked={askedReview}
-                  onAskedShown={reviewTarget?.onOpened}
-                  onOpenFile={(path, line) => onOpenFile?.(path, line)}
-                  onWrite={() => {
-                    setWriting(session.id, true);
-                    onTab('review');
-                  }}
-                />
-              )}
-            </div>
-          </>
-        ) : (
-          <>
-            {/* Changes stays mounted too, so comment drafts, the selected file and the scroll position survive. */}
-            <div {...panel('changes')} ref={tab === 'changes' ? openPanel : undefined}>
-              {changesOpened && (
-                <ChangesView
-                  sessionId={session.id}
-                  focus={focus}
-                  onFocusHandled={onFocusHandled}
-                  visible={tab === 'changes'}
-                />
-              )}
-            </div>
-            <div {...panel('git')} ref={tab === 'git' ? openPanel : undefined}>
-              {tab === 'git' && (
-                <GitView
-                  sessionId={session.id}
-                  onOpenInChanges={onOpenThreads}
-                  onShowSession={onShowSession}
-                  target={gitTarget}
-                />
-              )}
-            </div>
-          </>
-        )}
-      </div>
+      </PanelWidths>
+      {createPortal(panels, panelHost)}
     </main>
   );
 }

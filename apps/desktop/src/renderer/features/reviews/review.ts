@@ -1,5 +1,6 @@
 import {
   autoreviewLabel,
+  sessionPathKey,
   type ConcernGroup,
   type HostComment,
   type HostReview,
@@ -16,6 +17,20 @@ import {
   type ThreadAbout,
 } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
+
+/** A changed file opens on its own. A test outside the diff opens under the file it tests. */
+export function reviewFile(view: ReviewView, path: string) {
+  const { root, changes } = view.workspace;
+  const target = sessionPathKey(root, path);
+  const files = changes.flatMap((change) => change.files);
+  const file = files.find((item) => sessionPathKey(root, item.path) === target);
+  if (file) return { path: file.path, testPath: null };
+  for (const owner of files) {
+    const test = owner.tests.find((item) => sessionPathKey(root, item.testPath) === target);
+    if (test) return { path: owner.path, testPath: test.testPath };
+  }
+  return null;
+}
 
 /** The comments that the next Submit sends. */
 export const sendable = (view: ReviewView) =>

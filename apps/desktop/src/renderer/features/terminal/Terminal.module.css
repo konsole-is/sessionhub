@@ -209,6 +209,14 @@
   font-size: var(--text-xs);
 }
 
+.navigationBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
 .sideBody {
   flex: 1;
   min-height: 0;

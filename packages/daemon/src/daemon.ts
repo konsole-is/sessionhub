@@ -726,9 +726,8 @@ export class Daemon {
   overview(sessionId: string, pagedActivity = false): Overview {
     const session = this.sessions.get(sessionId);
     const children = this.store.childrenOf(sessionId);
-    const below = this.store.descendantsOf(sessionId).map((child) => child.id);
     const status = this.store.getStatus(sessionId);
-    const artifacts = this.store.artifactsOf([sessionId, ...below]);
+    const artifacts = this.store.artifactsOf([sessionId]);
     const artifactRequest = this.store.artifactRequest(sessionId);
     if (artifactRequest)
       artifactRequest.canPairWithQuestion = this.mcp.canPairWithQuestion(sessionId);
@@ -766,7 +765,12 @@ export class Daemon {
       artifactRequest,
       ...(pagedActivity
         ? { activity: [], activitySummary: this.store.activitySummary(sessionId, shown.attention) }
-        : { activity: this.store.activityShown(sessionId, below) }),
+        : {
+            activity: this.store.activityShown(
+              sessionId,
+              this.store.descendantsOf(sessionId).map((child) => child.id),
+            ),
+          }),
     };
   }
 

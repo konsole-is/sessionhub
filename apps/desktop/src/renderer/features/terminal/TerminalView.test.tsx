@@ -682,7 +682,7 @@ describe('TerminalView sizes', () => {
     fireEvent.keyDown(width, { key: 'ArrowRight', code: 'ArrowRight' });
     fireEvent.keyDown(between, { key: 'ArrowDown', code: 'ArrowDown' });
     fireEvent.keyDown(width, { key: 'Enter', code: 'Enter' });
-    expect(width).toHaveAttribute('aria-valuenow', '50');
+    expect(width).toHaveAttribute('aria-valuenow', '60');
     expect(between).toHaveAttribute('aria-valuenow', '52');
     fireEvent.keyDown(between, { key: 'Enter', code: 'Enter' });
     expect(between).toHaveAttribute('aria-valuenow', '50');
@@ -708,11 +708,13 @@ describe('TerminalView sizes', () => {
     expect(between).toHaveAttribute('aria-valuenow', '10');
   });
 
-  it('shares the width equally on a double click of the width handle', async () => {
+  it('restores a 400 pixel panel on a double click of the width handle', async () => {
     setup(1);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1250);
     const width = await screen.findByRole('separator', { name: 'Agent terminal width' });
+    drag(width, { x: 850 }, 100);
     fireEvent.doubleClick(width);
-    expect(width).toHaveAttribute('aria-valuenow', '50');
+    expect(width).toHaveAttribute('aria-valuenow', '68');
   });
 
   it('shares the height equally on a double click of a row handle', async () => {
@@ -1523,6 +1525,23 @@ describe('TerminalView side column', () => {
     expect(
       within(screen.getByRole('region', { name: 'Activity' })).getByText('Fix the restore'),
     ).toBeInTheDocument();
+  });
+
+  it('opens an unrequested phase link without adding it to Artifacts', async () => {
+    const url = 'https://example.com/docs';
+    const link = artifact({ id: 8, title: 'Reference', url, listed: false });
+    setupArtifacts(
+      [{ title: 'Read', state: 'doing', links: [{ kind: 'artifact', artifactId: link.id }] }],
+      [],
+      [plan, link],
+    );
+    const open = vi.spyOn(window.sessionhub!, 'openUrl');
+    await userEvent.click(await screen.findByRole('button', { name: /Show more/ }));
+    await userEvent.click(await screen.findByRole('link', { name: 'Reference' }));
+    expect(open).toHaveBeenCalledWith(url);
+    await userEvent.click(await sideTab(/^Artifacts 1$/));
+    expect(screen.getByRole('link', { name: 'Retry plan' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Reference' })).toBeNull();
   });
 
   it('starts on Activity when there are no artifacts, phases or shells', async () => {

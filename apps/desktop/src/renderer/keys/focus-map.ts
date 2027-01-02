@@ -1,9 +1,9 @@
 import type { Tab } from '../features/session/SessionView.tsx';
 
 /**
- * A part of the window that the focus moves between. `panel` is the open Overview or Changes
- * tab. Shell rows count from 0, top to bottom. `sideBody` is the list right of the agent terminal,
- * shown in place of the shells: the phases, the artifacts or the activity. `page` is the main column when it shows no session
+ * A part of the window that the focus moves between. `panel` holds the main content of the
+ * active session tab outside Terminal. Shell rows count from 0, top to bottom. `sideBody`
+ * holds the current list in the session panel. `page` is the main column outside a session
  * view: Settings, a project, a session that still starts, or the view with no session open.
  * `agentBar`, `shellBar` and `sideTabs` are the headers above the agent terminal, above each
  * shell row, and above the side column, with its tabs.
@@ -31,7 +31,7 @@ export type Move = 'left' | 'right' | 'up' | 'down';
 export interface Layout {
   /** The number of shell rows on the screen. */
   shellRows: number;
-  /** True when the phases, the artifacts or the activity show right of the agent terminal. */
+  /** True when the session panel shows a list. */
   sideBody: boolean;
   /** True when the main column shows a page in place of a session view. */
   page: boolean;
@@ -70,6 +70,7 @@ export function shellZone(
  * header on up to the tab row or the shell above.
  */
 export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
+  const navigation = layout.tab !== 'terminal' && layout.tab !== 'overview';
   switch (from.kind) {
     case 'sessions':
       if (move !== 'right') return null;
@@ -80,11 +81,13 @@ export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
     case 'buttons':
       return move === 'left' ? zone('name') : move === 'down' ? zone('tabs') : null;
     case 'tabs':
+      if (navigation && move === 'right' && layout.sideTabs) return zone('sideTabs');
       if (move === 'left') return zone('sessions');
       if (move === 'up') return zone('name');
       if (move === 'down') return layout.tab === 'terminal' ? zone('agent') : zone('panel');
       return null;
     case 'panel':
+      if (navigation && move === 'right' && layout.sideBody) return zone('sideBody');
       return move === 'up' ? zone('tabs') : move === 'left' ? zone('sessions') : null;
     case 'agent':
       if (move === 'left') return zone('sessions');
@@ -98,6 +101,7 @@ export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
         return { kind: 'shell', row: from.row + 1 };
       return null;
     case 'sideBody':
+      if (navigation && move === 'left') return zone('panel');
       if (move === 'up') return layout.sideTabs ? zone('sideTabs') : zone('tabs');
       return move === 'left' ? zone('agent') : null;
     case 'page':
@@ -115,6 +119,7 @@ export function nextZone(from: Zone, move: Move, layout: Layout): Zone | null {
       if (from.row > 0) return { kind: 'shell', row: from.row - 1 };
       return layout.sideTabs ? zone('sideTabs') : zone('tabs');
     case 'sideTabs':
+      if (navigation && move === 'left') return zone('tabs');
       if (move === 'up') return zone('tabs');
       if (move === 'left') return zone('agentBar');
       if (move !== 'down') return null;

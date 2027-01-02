@@ -26,13 +26,15 @@ export function demoThreads({
   root,
   answer,
   emit,
+  initial = [],
 }: {
   sessionId: string;
   root: string;
   answer: string;
   emit: FakeBridge['emit'];
+  initial?: Thread[];
 }): DemoThreads {
-  let threads: Thread[] = [];
+  let threads = initial;
   let lastId = 100;
   const nextId = () => ++lastId;
 

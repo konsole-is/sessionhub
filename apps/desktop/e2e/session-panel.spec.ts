@@ -28,6 +28,8 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
         'Retry interrupted jobs from the last checkpoint.',
       ].join('\n\n'),
     );
+    const recoveryPlan = 'export-recovery-plan.md';
+    writeFileSync(join(repo, recoveryPlan), '# Export recovery plan');
     const agent = await agentScript(daemon, session.id);
     try {
       await agent.call('add_artifact', { kind: 'file', title: 'Export design', path: 'design.md' });
@@ -49,7 +51,7 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
               'src/export.ts',
               'format.md',
               'checkpoints.md',
-              'export-recovery-plan.md',
+              recoveryPlan,
               'streaming.md',
               'https://github.com/acme/widgets/pull/42',
               'https://github.com/acme/catalog/pull/17',
@@ -67,6 +69,10 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
                 state: 'doing',
                 links: ['tests/export-recovery.test.ts', 'tests/streaming.test.ts'],
               },
+              ...Array.from({ length: 25 }, (_, index) => ({
+                title: `Verify export batch ${index + 1}`,
+                state: 'next',
+              })),
             ],
           },
         ],
@@ -126,6 +132,50 @@ test('review a worktree artifact from the same panel in Terminal and Overview', 
       await git.focus();
       await page.keyboard.press('Enter');
       await expect(page.getByRole('tab', { name: /^Git/, selected: true })).toBeFocused();
+      const panel = page.getByRole('tablist', { name: 'Side column' });
+      const navigation = panel.getByRole('tab', { name: 'Navigation' });
+      await expect(navigation).toHaveAttribute('aria-selected', 'true');
+      const filters = page
+        .getByRole('navigation', { name: 'Pull requests and issues' })
+        .getByRole('radio');
+      await expect(filters).toHaveCount(5);
+      const rows = await filters.evaluateAll((items) =>
+        items.map((item) => item.getBoundingClientRect().top),
+      );
+      expect(new Set(rows).size).toBe(1);
+      const position = await navigation.boundingBox();
+      expect(position!.x).toBeGreaterThan((await git.boundingBox())!.x);
+      await panel.getByRole('tab', { name: 'Activity' }).click();
+      await expect(filters.first()).toBeHidden();
+      await expect(panel.getByRole('tab').first()).toHaveText('Navigation');
+      await panel.getByRole('tab', { name: /Phases/ }).click();
+      const gitFiles = page.getByRole('group', { name: 'Files' }).first();
+      const planLink = gitFiles.getByRole('link', { name: recoveryPlan, exact: true });
+      await expect(planLink).toBeHidden();
+      await gitFiles.getByRole('button', { name: /Show more/ }).click();
+      await planLink.click();
+      await expect(page.getByRole('tab', { name: 'Changes', selected: true })).toBeVisible();
+      const changedFiles = page.getByRole('navigation', { name: 'Changed files' });
+      await expect(changedFiles.getByRole('button', { name: recoveryPlan })).toHaveAttribute(
+        'aria-current',
+        'true',
+      );
+      await page.keyboard.press('Shift+Backspace');
+      await expect(panel.getByRole('tab', { name: /Phases/, selected: true })).toBeVisible();
+      await expect(planLink).toBeFocused();
+      const phases = page
+        .getByRole('region', { name: 'Phases' })
+        .locator('[data-list-scroller]:visible');
+      await phases.evaluate((list) => {
+        list.scrollTop = 96;
+      });
+      await expect(phases).toHaveJSProperty('scrollTop', 96);
+      await page.getByRole('tab', { name: 'Changes' }).click();
+      await expect(navigation).toHaveAttribute('aria-selected', 'true');
+      await expect(changedFiles).toBeVisible();
+      expect((await navigation.boundingBox())!.x).toBe(position!.x);
+      await panel.getByRole('tab', { name: 'Phases' }).click();
+      await expect(phases).toHaveJSProperty('scrollTop', 96);
       const overview = page.getByRole('tab', { name: 'Overview' });
       await overview.focus();
       await page.keyboard.press('Enter');

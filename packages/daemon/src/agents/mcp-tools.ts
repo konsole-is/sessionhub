@@ -1190,7 +1190,7 @@ export class McpTools {
     overviewChanged(this.notifier, this.store, session.id);
     if (args.kind === 'pr' || args.kind === 'issue')
       gitChanged(this.notifier, this.store, session.id);
-    const reply = created ? 'Artifact added.' : 'The artifact was already listed.';
+    const reply = created ? 'Artifact added.' : 'The artifact is already registered.';
     return args.kind === 'pr' ? `${reply}${this.titleQuestion(session.id)}` : reply;
   }
 
@@ -1215,11 +1215,10 @@ export class McpTools {
     session: SessionRecord,
     args: z.infer<typeof toolSchemas.show_artifacts>,
   ): string {
-    const below = this.store.descendantsOf(session.id).map((child) => child.id);
-    const listed = this.store.artifactsOf([session.id, ...below]);
+    const registered = this.store.artifactsOf([session.id]);
     const find = (name: string) =>
-      listed.find(({ url }) => url === name) ??
-      listed.find(({ path }) => path !== null && path === resolve(session.cwd, name));
+      registered.find(({ url }) => url === name) ??
+      registered.find(({ path }) => path !== null && path === resolve(session.cwd, name));
     const unknown = args.artifacts.filter((name) => !find(name));
     if (unknown.length > 0)
       throw new RpcError(

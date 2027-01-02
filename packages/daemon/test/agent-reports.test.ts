@@ -1739,6 +1739,75 @@ describe('hooks and reports of agents', manyGitCommands, () => {
     },
   );
 
+  it('keeps links from transcript text and tool output out of Artifacts', async () => {
+    const { session } = await startSession();
+    const env = { sessionEnv: session.id };
+    const transcript = join(home, 'session.jsonl');
+    const content = 'See [docs](https://example.com/guide) and https://claude.ai/artifact/sample';
+    writeFileSync(
+      transcript,
+      JSON.stringify({ type: 'assistant', message: { role: 'assistant', content } }),
+    );
+    await client.request(
+      'hooks.event',
+      hookEvent(
+        'PostToolUse',
+        {
+          transcript_path: transcript,
+          tool_name: 'Bash',
+          tool_input: { command: 'cat README.md' },
+          tool_response: { stdout: content },
+        },
+        env,
+      ),
+    );
+    await client.request('hooks.event', hookEvent('Stop', { stop_hook_active: true }, env));
+    expect(await client.request('overview.get', { sessionId: session.id })).toMatchObject({
+      lastMessage: content,
+      artifacts: [],
+      artifactRequest: null,
+    });
+  });
+
+  it('lists only locally requested links even when a child shares the same URL', async () => {
+    const { id: sessionId } = await client.request('sessions.create', { cwd: repo });
+    daemon.store.insertSession(sessionRecord({ id: 'child', parentId: sessionId }));
+    const url = 'https://example.com/preview';
+    const other = 'https://example.com/reference';
+    const call = (tool: string, args: Record<string, unknown>) =>
+      client.request('mcp.call', { caller: { sessionEnv: sessionId, parentPid: 0 }, tool, args });
+    await call('add_artifact', { kind: 'other', title: 'Reference', url: other });
+    await call('add_artifact', { kind: 'file', title: 'Plan', path: 'docs/plan.md' });
+    await call('add_artifact', { kind: 'claude', title: 'Preview', url });
+    const preview = daemon.store.addArtifact('child', {
+      kind: 'claude',
+      title: 'Child preview',
+      url,
+    });
+    daemon.store.setArtifactRequest('child', [preview.id], null);
+    const child = await client.request('overview.get', { sessionId: 'child' });
+    expect(child.artifacts).toMatchObject([{ title: 'Child preview', listed: true }]);
+    const parent = await client.request('overview.get', { sessionId });
+    expect(parent.artifacts.map((a) => a.sessionId)).toEqual([sessionId, sessionId, sessionId]);
+    expect(parent.artifactRequest).toBeNull();
+    const listed = async () => {
+      const { artifacts } = await client.request('overview.get', { sessionId });
+      return artifacts
+        .filter((a) => a.listed !== false)
+        .map((a) => a.title)
+        .sort();
+    };
+    expect(await listed()).toEqual(['Plan']);
+    await call('show_artifacts', { artifacts: [url] });
+    expect(await listed()).toEqual(['Plan', 'Preview']);
+    const review = await client.request('overview.get', { sessionId });
+    expect(review.artifactRequest?.artifactIds).toEqual([
+      parent.artifacts.find((a) => a.url === url)!.id,
+    ]);
+    await call('show_artifacts', { artifacts: [other] });
+    expect(await listed()).toEqual(['Plan', 'Preview', 'Reference']);
+  });
+
   it('marks artifacts for the owner through MCP until the owner dismisses the request', async () => {
     const session = await client.request('sessions.create', { cwd: repo });
     const sessionId = session.id;
@@ -1754,7 +1823,9 @@ describe('hooks and reports of agents', manyGitCommands, () => {
     });
     const requestId = artifactRequest!.id;
     await client.request('artifacts.dismissRequest', { sessionId, requestId });
-    expect((await client.request('overview.get', { sessionId })).artifactRequest).toBeNull();
+    const after = await client.request('overview.get', { sessionId });
+    expect(after.artifactRequest).toBeNull();
+    expect(after.artifacts).toMatchObject([{ url, listed: true }]);
   });
 
   it('lets the agent report through MCP and shows it in the overview', async () => {

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import {
+  isGitItemUrl,
   REVIEW_QUESTION_NOTICE,
   type HostItem,
   type Overview,
@@ -15,7 +16,7 @@ import { ErrorText } from '../../components/ErrorText.tsx';
 import { ResolveQuestion } from '../git/ResolveQuestion.tsx';
 import type { OpenGit } from '../git/target.ts';
 import { useArtifactOpener } from './Artifacts.tsx';
-import { isGitItemUrl, linkKey } from '../terminal/repositoryItems.ts';
+import { linkKey } from '../terminal/repositoryItems.ts';
 import { Markdown } from './Markdown.tsx';
 import { markArtifactOpened } from './opened.ts';
 import styles from './Overview.module.css';
