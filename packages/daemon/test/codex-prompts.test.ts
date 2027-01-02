@@ -1015,4 +1015,38 @@ describe('pending Codex questions', manyGitCommands, () => {
       expect(shown().pendingQuestions).toBeUndefined();
     },
   );
+
+  it('keeps a skip from the new turn when an earlier interrupt arrives late', async () => {
+    const { terminal, ask, send, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    await send('UserPromptSubmit', 'second');
+    const timestamp = new Date().toISOString();
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    screen.mockReturnValue(null);
+    await send('Interrupt', 't');
+    ask('b', [question], 'second', timestamp);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().state).toBe('working');
+    expect(shown().pendingQuestions).toBeUndefined();
+  });
+
+  it.each(['text', 'Enter', 'menu'])(
+    'rechecks the screen after a redraw before sending saved prompt input (%s)',
+    async (when) => {
+      const { id } = await setup();
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
+      if (when === 'text') screen.mockReturnValueOnce('redrawing');
+      const write = vi.spyOn(daemon.host, 'write').mockImplementation((_, data) => {
+        if (data === 'review' && when !== 'text') {
+          screen.mockReturnValueOnce('redrawing');
+          if (when === 'menu') screen.mockReturnValue(menu);
+        }
+      });
+      expect(await daemon.sessions.sendPrompt(id, 'review', true)).toBe(when !== 'menu');
+      expect(write.mock.calls.map(([, data]) => data)).toEqual(
+        when === 'menu' ? ['review'] : ['review', '\r'],
+      );
+    },
+  );
 });

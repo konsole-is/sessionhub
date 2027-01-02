@@ -102,6 +102,9 @@ export class CodexPrompts {
     }
     if (event.event === 'Interrupt') {
       const turn = event.payload.turn_id;
+      run.deferred = [];
+      for (const key of run.editing.keys()) if (typeof key === 'number') run.editing.delete(key);
+      delete run.nextPosition;
       this.interrupt(session, typeof turn === 'string' ? turn : undefined);
     }
   }
@@ -109,11 +112,8 @@ export class CodexPrompts {
   interrupt(session: Session, turn?: string) {
     const run = this.runs.get(session.id);
     if (!run || !this.current(session, run)) return;
-    run.reader.read();
+    this.read(run);
     run.reader.interrupt(turn);
-    run.deferred = [];
-    for (const key of run.editing.keys()) if (typeof key === 'number') run.editing.delete(key);
-    delete run.nextPosition;
     run.input++;
     this.update(session, run);
   }
@@ -280,6 +280,11 @@ export class CodexPrompts {
         questionGroupId: q.groupId,
       });
     }
+  }
+
+  redrawing(id: string) {
+    const run = this.runs.get(id);
+    return !!run && this.options.host.liveScreen(run.terminal) === 'redrawing';
   }
 
   blocksInput(id: string, source: 'owner' | 'automation' = 'automation') {

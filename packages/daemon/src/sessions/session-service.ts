@@ -4490,7 +4490,8 @@ export class SessionService {
       changed() ||
       (!ready && this.codexPrompts.blocksInput(sessionId)) ||
       (native && this.gemini.blocksInput(id));
-    if (blocked()) return null;
+    const redrawing = () => prompt && this.codexPrompts.redrawing(sessionId);
+    if (!redrawing() && blocked()) return null;
     const cancelled = signal && Promise.withResolvers<boolean>();
     const checkJob = !native && this.launches.has(id);
     let recipients: JobCheck['recipients'];
@@ -4508,13 +4509,24 @@ export class SessionService {
       return this.agentRunning(sessionId) && this.agentTerminal(sessionId)?.id === id;
     };
     const canWrite = checkJob ? checkRecipient : () => this.stillRuns(sessionId, id);
+    const canType = prompt
+      ? async () => {
+          for (let attempt = 0; attempt < 24; attempt++) {
+            if (!(await canWrite())) return false;
+            if (!redrawing()) return true;
+            await pause(25);
+          }
+          return false;
+        }
+      : canWrite;
     // Claude Code takes text and an Enter that arrive in one write as a paste, and does not
     // submit it. A separate write a moment later is a key press. A message waits for the one
     // before it, so that two messages do not run together. The agent can exit during a wait,
     // and the shell that stays must not get the text, so a write after a wait checks it again.
     const type = async (waited: boolean): Promise<boolean> => {
       if (message && launch) launch.message = message;
-      if ((waited || checkJob) && (!(await canWrite()) || blocked())) return false;
+      if ((waited || checkJob || redrawing()) && !(await canType())) return false;
+      if (blocked()) return false;
       const input = toInputText(text);
       if (ready && (!ready() || changed())) return false;
       this.host.write(id, input);
@@ -4526,7 +4538,7 @@ export class SessionService {
       this.heldKeys.set(id, []);
       await pause(SUBMIT_DELAY_MS);
       for (;;) {
-        if (!(await canWrite()) || blocked()) {
+        if (!(await canType()) || blocked()) {
           if (this.launches.has(id)) this.drafts.typed(id, input);
           return false;
         }
