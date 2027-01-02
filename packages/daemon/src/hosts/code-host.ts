@@ -59,6 +59,8 @@ export interface PullRequestSnapshot {
    * out the ones that hold nothing to show, such as a direct reply.
    */
   viewerReviewIds: string[];
+  /** The host reports no body and zero comments for these reviews of the owner. */
+  emptyViewerReviewIds?: string[];
   clearedReviews?: HostReview[];
   textlessVerdicts?: ReviewHostData['textlessVerdicts'];
 }

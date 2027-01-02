@@ -589,6 +589,9 @@ export function toSnapshot(
       issues: uniqueLinks([...closing, ...mentionsIn(node.body ?? '', repo.owner, repo.repo)]),
     },
     viewerReviewIds: submitted.map(({ id }) => id),
+    emptyViewerReviewIds: submitted
+      .filter(({ body, commentCount }) => !body.trim() && commentCount === 0)
+      .map(({ id }) => id),
     clearedReviews: allReviews
       .filter(
         ({ state, body, lastEditedAt }) => state !== 'PENDING' && lastEditedAt && !body.trim(),

@@ -63,13 +63,16 @@ function submissionStatus(review: ReviewRecord, moment: Moment) {
   return { submitted, wait };
 }
 
-export function approvalStatus(review: ReviewRecord, moment: Moment) {
+export function approvalStatus(review: ReviewRecord, moment: ReviewMoment) {
   const { submitted, wait } = submissionStatus(review, moment);
   if (wait === 'ended' || wait === 'own') return wait;
   if (needsTargetCheck(review)) return 'verifying';
   if (submitted === 'approve' || (wait === 'approved' && !confirmedApproval(review)))
     return 'confirming';
-  if (wait === 'approved' && feedbackAfterApproval(review, moment)) return 'author';
+  if (wait === 'approved' && feedbackAfterApproval(review, moment)) {
+    const turn = reviewTurn(review, moment, { wait: 'author', pending: null });
+    return turn === 'agent' || turn === 'stopped' ? turn : 'author';
+  }
   return wait;
 }
 

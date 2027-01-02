@@ -254,7 +254,8 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     )
       events.push({ kind: 'changes_cleared' });
     if (requests.requested || requests.ids.length) {
-      for (const { id, state } of review.hostData.textlessVerdicts ?? [])
+      const { reviews, textlessVerdicts } = review.hostData;
+      for (const { id, state } of [...reviews, ...(textlessVerdicts ?? [])])
         if (state === 'dismissed' && prior?.ids.includes(id))
           events.push({ kind: 'change_request_dismissed', reviewId: id });
     }

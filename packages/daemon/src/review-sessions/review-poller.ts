@@ -324,11 +324,11 @@ export class ReviewPoller {
           headRefOid === hostData.headRefOid &&
           current.state === state
         )
-          return current;
+          return { snapshot: current };
         const changed = headRefOid !== current.head || name !== current.baseRefName;
         if (tip && current.endedAt === null && !changed && openTarget?.mergeBase !== null) {
           const base = await mergeBase(mainCheckout, headRefOid, tip);
-          if (base === current.base) return current;
+          if (base === current.base) return { snapshot: current, checkedBase: base };
         }
         this.store.updateReview(sessionId, {
           state,
@@ -375,7 +375,13 @@ export class ReviewPoller {
           headRefOid === previousHead &&
           ended === hostData.closedAt
         )
-          return current;
+          return { snapshot: current };
+        // GitHub does not say whether a newly reported resolution came before closure.
+        const unresolved = new Set<string>();
+        for (const { id, resolved } of current.hostThreads) {
+          const mark = current.concernMarks[id];
+          if (!resolved || (ended != null && mark?.resolved && mark.at > ended)) unresolved.add(id);
+        }
         this.store.updateReview(sessionId, {
           state,
           endedAt: sameClosure ? (current.endedAt ?? Date.now()) : Date.now(),
@@ -387,7 +393,12 @@ export class ReviewPoller {
             threadResolutionsAtClosure: {
               ...saved,
               ...Object.fromEntries(
-                unseen.map(({ id, resolved, resolvedBy }) => [id, { resolved, resolvedBy }]),
+                unseen.map(({ id, resolved, resolvedBy }) => [
+                  id,
+                  unresolved.has(id)
+                    ? { resolved: false, resolvedBy: null }
+                    : { resolved, resolvedBy },
+                ]),
               ),
             },
           },
@@ -395,7 +406,7 @@ export class ReviewPoller {
       }
       this.notifier.changed('reviews', sessionId);
       if (state !== current.state) this.notifier.changed('sessions');
-      return this.store.review(sessionId);
+      return { snapshot: this.store.review(sessionId) };
     });
   }
 
@@ -416,8 +427,9 @@ export class ReviewPoller {
     const merge = detail.state === 'merged' ? commit(read.status.mergeCommitOid) : null;
     const reportedHead = commit(detail.headRefOid);
     const at = Date.now();
-    const snapshot = await this.captureTarget(sessionId, start, detail, reportedHead, baseTip, at);
-    if (!snapshot) return;
+    const captured = await this.captureTarget(sessionId, start, detail, reportedHead, baseTip, at);
+    if (!captured?.snapshot) return;
+    const { snapshot, checkedBase } = captured;
     const sentReviews = detail.viewerReviews ?? [];
     const listed = reviewsByClosure(snapshot, sentReviews);
     const closure = open ? undefined : snapshot.hostData.baseAtClosure;
@@ -438,7 +450,7 @@ export class ReviewPoller {
       [...listed, ...reviewsByClosure(snapshot)].some(({ state }) => state === 'approved');
     const closingTarget = detail.state === 'merged' ? merge : tip;
     const wanted = checkApproval ? closingTarget : open && head === snapshot.head ? tip : reviewTip;
-    const commits = wanted ? [wanted] : [];
+    const commits = wanted && !checkedBase ? [wanted] : [];
     if (checkApproval && head && wanted && head !== wanted) commits.push(head);
     const waits =
       commits.length > 0 &&
@@ -475,7 +487,7 @@ export class ReviewPoller {
       const sameHead = reportedHead === current.head;
       const openBase =
         open && sameHead && tip && !waits
-          ? await mergeBase(current.mainCheckout, reportedHead, tip)
+          ? (checkedBase ?? (await mergeBase(current.mainCheckout, reportedHead, tip)))
           : null;
       if (open && sameHead && tip && !waits && !openBase)
         this.log(`the head ${head} of ${review.url} has no commit in common with its base`);
@@ -598,10 +610,7 @@ export class ReviewPoller {
         !hostData.baseAtClosure?.mergeBase;
       const covered = isNew ? (waitsForMerge ? null : newest!.id) : coveredBy(current, viewer);
       if (readIsNewer && covered !== current.coveredReview) patch.coveredReview = covered;
-      const reviewOfRead = isNew
-        ? { ...current, reviewedHead: reviewed, reviewedBase: null }
-        : current;
-      let reviewedBase = (await reviewedBaseOf(reviewOfRead)) ?? reviewOfRead.reviewedBase;
+      let reviewedBase: string | null;
       let verifiedBase: string | null = null;
       let baseMoved = !sameBranch;
       // An earlier read can have seen this target but failed to fetch it.
@@ -612,13 +621,30 @@ export class ReviewPoller {
         approved.commitOid === head &&
         approved.submittedAt > observed.observedAt;
       if (isNew && reviewTip && (sameBranch || approvedDuringFetch)) {
-        verifiedBase = await mergeBase(current.mainCheckout, reviewed, reviewTip);
+        verifiedBase =
+          reviewed === head && openBase
+            ? openBase
+            : await mergeBase(current.mainCheckout, reviewed, reviewTip);
         reviewedBase = verifiedBase ?? reviewTip;
         // The base branch took commits that the pull request had at the pinned head.
-        baseMoved = approvedDuringFetch ? !verifiedBase : await mergeBaseMoved(current, reviewTip);
-      } else if (isNew && detail.state === 'merged' && reviewed === head) {
-        verifiedBase = hostData.baseAtClosure?.mergeBase ?? null;
-        if (verifiedBase && verifiedBase !== reviewedBase) baseMoved = true;
+        if (approvedDuringFetch) baseMoved = !verifiedBase;
+        else if (openBase) baseMoved = openBase !== current.base;
+        else baseMoved = await mergeBaseMoved(current, reviewTip);
+      } else {
+        const reviewOfRead = isNew
+          ? { ...current, reviewedHead: reviewed, reviewedBase: null }
+          : current;
+        const sameDiff =
+          openBase &&
+          reviewOfRead.reviewedHead === head &&
+          (reviewOfRead.reviewedBase ?? current.base) === openBase;
+        reviewedBase = sameDiff
+          ? openBase
+          : ((await reviewedBaseOf(reviewOfRead)) ?? reviewOfRead.reviewedBase);
+        if (isNew && detail.state === 'merged' && reviewed === head) {
+          verifiedBase = hostData.baseAtClosure?.mergeBase ?? null;
+          if (verifiedBase && verifiedBase !== reviewedBase) baseMoved = true;
+        }
       }
       // Nothing says which base the owner saw. Without a difference to its base, the review
       // covers no file, so each file of the pull request counts as changed.
@@ -722,9 +748,7 @@ export class ReviewPoller {
         submitted &&
         (isNew ||
           covered === null ||
-          (!open && submitted.event === 'approve'
-            ? listed.some(({ id }) => id === submitted.id)
-            : read.viewerReviewIds.includes(submitted.id)) ||
+          this.submissionVisible(sessionId, submitted, read, listed) ||
           (patch.following ?? current.following).approvals.some(
             ({ reviewId, supersedes }) => supersedes === submitted.id && listsApproval(reviewId),
           ))
@@ -755,6 +779,21 @@ export class ReviewPoller {
     if (open && head && head !== snapshot.head)
       await this.repin(snapshot, head, baseTip, detail.baseRefName, detail.threads, start);
     else if (nextBase) await this.retarget(snapshot, nextBase, detail.baseRefName, start);
+  }
+
+  private submissionVisible(
+    sessionId: string,
+    submitted: NonNullable<Following['submitted']>,
+    read: PullRequestSnapshot,
+    listed: HostReview[],
+  ): boolean {
+    if (listed.some(({ id }) => id === submitted.id)) return true;
+    if (submitted.event !== 'comment' || !read.viewerReviewIds.includes(submitted.id)) return false;
+    if (read.emptyViewerReviewIds?.includes(submitted.id)) return true;
+    // GitHub can list the review ID before it returns the threads that the review started.
+    return !this.store
+      .reviewComments(sessionId)
+      .some(({ hostReviewId, replyTo }) => hostReviewId === submitted.id && replyTo === null);
   }
 
   /** What the store has now: the agent and a notification can change it during a turn. */
