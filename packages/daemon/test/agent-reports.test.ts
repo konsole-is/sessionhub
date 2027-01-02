@@ -649,6 +649,29 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
+    it.each([
+      `**Try\n${saved}**`,
+      `> **Try\r\n> ${saved}**`,
+      `- *Try\n  ${saved}*`,
+      `[Compare with\n${missing}](\n${saved}\n)`,
+      `Try [the list][full].\n\n[full]:\n  ${saved}\n[unused]: ${missing}`,
+      `Example: \`curl\n${missing}\`. Try ${saved}.`,
+    ])('skips saved links and examples in multiline Markdown (%s)', async (sample) => {
+      const { stop } = await preview();
+      const reply = `${'report\n'.repeat(6000)}\n${sample}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each([
+      `[Try](\n  ${saved}!\n)`,
+      `[Try][preview]\n\n[preview]:\n  ${saved}!`,
+      `\`\n${saved}!\n\``,
+    ])('keeps punctuation in a missing multiline destination (%s)', async (sample) => {
+      const { stop } = await preview();
+      const reply = `${'report\n'.repeat(6000)}\n${sample}`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
     it('checks both links in a compact comparison', async () => {
       const { stop } = await preview();
       const answer = await stop({ last_assistant_message: `(${saved})/(${missing})` });
@@ -729,6 +752,16 @@ describe('hooks and reports of agents', manyGitCommands, () => {
         expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
       },
     );
+
+    it('keeps the end_turn reminder when a reply exceeds the Markdown size limit', async () => {
+      const { session } = await startSession();
+      const env = { sessionEnv: session.id };
+      await client.request('hooks.event', hookEvent('UserPromptSubmit', { prompt: 'Try it' }, env));
+      const reply = { last_assistant_message: `${missing}\n${'x'.repeat(512_000)}` };
+      const answer = await client.request('hooks.event', hookEvent('Stop', reply, env));
+      expect(answer?.stdout).toContain('end_turn');
+      expect(answer?.stdout).not.toContain('add_artifact');
+    });
 
     it.each(['>', '- ', '1. '])(
       'keeps the end_turn reminder alongside a deeply nested link (%s)',

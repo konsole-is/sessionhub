@@ -216,6 +216,8 @@ At the end of a turn, the daemon can ask the agent of a session that sessionhub 
 
 In a regular session, the reminder also covers web links in the final reply. If the Stop event omits the reply, the daemon looks for the last answer of this turn in the transcript. Links in prompts, tool output and earlier replies do not count. If the session or any of its children already lists every link, the agent gets no reminder about links.
 
+The daemon reads the reply as one Markdown document so links can span lines. To keep the Stop hook responsive, it skips the link check for replies longer than 512,000 UTF-16 code units. The other reminders still run.
+
 For a missing link, the reminder asks the agent to register results with `add_artifact` and skip incidental references. The agent calls `show_artifacts` only when it wants the owner to review something now. The reminder itself never saves links or opens a review request.
 
 In a project with a published design, the reminder also asks if the project must change. It asks when the turn opened a pull request, or changed files after the owner answered a question of the agent in the terminal, in the app or on the code host. It stays silent when the agent recorded a change in the project since then. It also names each shared document of which the turn changed a file with the same name and other content. So other sessions learn of a change while the work goes on, not only at Done.
