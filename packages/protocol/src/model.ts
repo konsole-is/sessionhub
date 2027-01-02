@@ -1688,6 +1688,7 @@ export interface ReviewOverall {
   head: string;
   /** The pinned merge base when the text was last written. */
   base: string;
+  baseRefName?: string;
 }
 
 /** A request of the owner for comments of the review session. */
@@ -1709,6 +1710,7 @@ export interface ProposedReview {
   head: string;
   /** The base of the diff that the review session reviewed. */
   base: string;
+  baseRefName?: string;
 }
 
 /** A pull request that the owner can start a review of. */

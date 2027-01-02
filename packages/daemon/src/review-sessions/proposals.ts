@@ -3,7 +3,7 @@ import { mergeBase, tryGit } from '../git/git.ts';
 import type { Notifier } from '../notifier.ts';
 import type { ReviewCommentRecord, SessionRecord, Store } from '../store/store.ts';
 import { isAutoreview } from './following.ts';
-import { diffLinesRefusal, pinnedDiff, pinnedHeads } from './pinned-diff.ts';
+import { diffLinesRefusal, matchesReviewDiff, pinnedDiff, pinnedHeads } from './pinned-diff.ts';
 import { takesProposals } from './rounds.ts';
 
 /** A comment that the review session proposes, as propose_review_comments takes it. */
@@ -116,7 +116,14 @@ export async function proposeComments(
       : overall?.verdict;
   const proposed: ProposedReview | null =
     overall && verdict
-      ? { body: overall.body, event: verdict, at: Date.now(), head: commit, base: review.base }
+      ? {
+          body: overall.body,
+          event: verdict,
+          at: Date.now(),
+          head: commit,
+          base: review.base,
+          baseRefName: review.baseRefName,
+        }
       : null;
   let kept: boolean;
   if (record) {
@@ -127,7 +134,7 @@ export async function proposeComments(
   } else {
     for (const row of rows) store.insertReviewComment(session.id, row);
     const pinned = store.review(session.id);
-    kept = proposed !== null && proposed.head === pinned?.head && proposed.base === pinned.base;
+    kept = proposed !== null && pinned !== null && matchesReviewDiff(proposed, pinned);
     if (kept) store.updateReview(session.id, { proposedReview: proposed });
     if (rows.length > 0 || proposed) notifier.changed('reviews', session.id);
   }

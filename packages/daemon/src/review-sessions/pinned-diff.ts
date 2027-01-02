@@ -1,4 +1,5 @@
 import type { DiffFile } from '@sessionhub/protocol';
+import type { ReviewRecord } from '../store/store.ts';
 import { parseDiff } from '../git/diff-parser.ts';
 import {
   diffCommitsText,
@@ -32,6 +33,17 @@ export async function pinnedDiff(
 export interface Pins {
   base: string;
   head: string;
+}
+
+/** A verdict saved without a branch is valid only until the first retarget. */
+export function matchesReviewDiff(text: Pins & { baseRefName?: string }, review: ReviewRecord) {
+  return (
+    text.head === review.head &&
+    text.base === review.base &&
+    (text.baseRefName === undefined
+      ? review.following.retargetedAt === undefined
+      : text.baseRefName === review.baseRefName)
+  );
 }
 
 /**

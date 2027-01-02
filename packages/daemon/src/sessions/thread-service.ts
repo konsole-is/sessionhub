@@ -21,6 +21,7 @@ import { lastHostText, type ManualRequest, type ReviewService } from '../review/
 import { entryRevision, type DueEntry } from '../review/waiting.ts';
 import { replyCopy } from '../changes/thread-copies.ts';
 import { pointsOf } from '../review-sessions/points.ts';
+import { matchesReviewDiff } from '../review-sessions/pinned-diff.ts';
 import { changesChanged, gitChanged, type Notifier } from '../notifier.ts';
 import type { PendingComment, PendingFix, Store } from '../store/store.ts';
 import type { SessionService } from './session-service.ts';
@@ -321,14 +322,13 @@ export class ThreadService {
     if (about.kind === 'overall') {
       const { overall, proposedReview: proposed } = review;
       if (overall?.body) return { ...place, text: overall.body, by: overall.by };
-      if (proposed?.head === review.head && proposed.base === review.base) {
+      if (proposed && matchesReviewDiff(proposed, review)) {
         // A push removes a proposed overall comment. One that the owner discusses stays.
-        const { body, event, at, head, base } = proposed;
         this.store.updateReview(sessionId, {
-          overall: { body, event, by: 'agent', at, head, base, proposed: true },
+          overall: { ...proposed, by: 'agent', proposed: true },
           proposedReview: null,
         });
-        return { ...place, text: body, by: 'agent' as const };
+        return { ...place, text: proposed.body, by: 'agent' as const };
       }
     }
     if (about.kind === 'hostThread') {

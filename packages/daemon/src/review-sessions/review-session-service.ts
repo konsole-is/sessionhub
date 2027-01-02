@@ -130,6 +130,7 @@ import {
 import {
   diffLinesRefusal,
   fileAt,
+  matchesReviewDiff,
   pinnedDiff,
   pinnedDiffChanges,
   reviewedBaseOf,
@@ -559,7 +560,10 @@ export class ReviewSessionService {
       proposedOnce: review.proposedOnce,
       pendingReview: review.pendingReview,
       proposedReview: this.proposedNow(review),
-      overall: review.overall,
+      overall:
+        review.overall?.event && !matchesReviewDiff(review.overall, review)
+          ? { ...review.overall, event: null }
+          : review.overall,
       discussions: true,
       discards: true,
       settlesReplies: true,
@@ -790,8 +794,9 @@ export class ReviewSessionService {
   }
 
   /** The proposed overall comment, unless it reviewed another diff than the pinned one. */
-  private proposedNow({ proposedReview, head, base }: ReviewRecord): ProposedReview | null {
-    return proposedReview?.head === head && proposedReview.base === base ? proposedReview : null;
+  private proposedNow(review: ReviewRecord): ProposedReview | null {
+    const { proposedReview } = review;
+    return proposedReview && matchesReviewDiff(proposedReview, review) ? proposedReview : null;
   }
 
   /**
@@ -819,7 +824,10 @@ export class ReviewSessionService {
       const by = known?.by ?? 'you';
       const before = changed ? review.proposedReview : review.overall;
       // A verdict on another diff does not carry over to this text.
-      const event = before?.head === at.head && before.base === at.base ? before.event : null;
+      const event =
+        before?.head === at.head && before.base === at.base && matchesReviewDiff(before, review)
+          ? before.event
+          : null;
       // Without a text of the owner, a proposal that waits would go out in its place.
       const waits = !changed && this.proposedNow(review) !== null;
       const isIn = !!review.overall?.body && !review.overall.proposed;
@@ -833,6 +841,7 @@ export class ReviewSessionService {
                 by,
                 at: Date.now(),
                 ...at,
+                baseRefName: review.baseRefName,
                 ...(proposed && text !== null && !isIn ? { proposed: true as const } : {}),
               },
         ...(changed ? { proposedReview: null } : {}),
@@ -850,18 +859,12 @@ export class ReviewSessionService {
   }: ParamsOf<'reviews.useProposedOverall'>): Promise<ResultOf<'reviews.useProposedOverall'>> {
     return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
-      const proposed = review.proposedReview;
-      if (
-        !proposed ||
-        proposed.at !== proposal ||
-        proposed.head !== review.head ||
-        proposed.base !== review.base
-      )
+      const proposed = this.proposedNow(review);
+      if (!proposed || proposed.at !== proposal)
         throw new RpcError('the proposed overall comment changed', 'outdated');
       checkReplaces(replaces, review.overall?.body ?? '');
-      const { body, event, at, head, base } = proposed;
       this.store.updateReview(sessionId, {
-        overall: { body, event, by: 'agent', at, head, base },
+        overall: { ...proposed, by: 'agent' },
         proposedReview: null,
       });
       this.notifier.changed('reviews', sessionId);
@@ -2429,7 +2432,7 @@ export class ReviewSessionService {
     return this.inTurn(sessionId, async () => {
       const ids = rows.map((row) => this.store.insertReviewComment(sessionId, row).id);
       const before = this.reviewOf(sessionId);
-      const kept = overall !== null && overall.head === before.head && overall.base === before.base;
+      const kept = overall !== null && matchesReviewDiff(overall, before);
       if (kept) this.store.updateReview(sessionId, { proposedReview: overall });
       const { following } = before;
       const { round } = following;

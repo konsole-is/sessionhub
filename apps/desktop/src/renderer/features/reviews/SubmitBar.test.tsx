@@ -405,7 +405,7 @@ describe('SubmitBar', () => {
     await waitFor(() => expect(on.onSent).toHaveBeenCalled());
   });
 
-  it.each([{ head: 'older' }, { base: 'older' }])(
+  it.each([{ head: 'older' }, { base: 'older' }, { baseRefName: 'older' }])(
     'does not suggest a verdict on another diff, %o',
     async (older) => {
       const { user } = show(reviewView({ overall: { ...overall, ...older } }));

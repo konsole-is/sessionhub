@@ -288,6 +288,65 @@ describe('the review poller', manyGitCommands, () => {
       expect([...view.changedSinceReview!].sort()).toEqual(['fresh.txt', 'more.txt']);
     });
 
+    it.each(['current', 'legacy'])(
+      'keeps the draft but drops verdicts from the previous target when both commits stay the same (%s)',
+      async (version) => {
+        const { head, base } = await get();
+        const sessionId = session.id;
+        const propose = (body: string) =>
+          env.daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'propose_review_comments', {
+            comments: [],
+            review: { body, verdict: 'request_changes' },
+          });
+        await propose('Check the export.');
+        await env.client.request('reviews.useProposedOverall', {
+          sessionId,
+          proposal: (await get()).proposedReview!.at,
+        });
+        await propose('Check the import too.');
+        if (version === 'legacy') {
+          const { overall, proposedReview } = env.daemon.store.review(sessionId)!;
+          if (overall) delete overall.baseRefName;
+          if (proposedReview) delete proposedReview.baseRefName;
+          env.daemon.store.updateReview(sessionId, { overall, proposedReview });
+        }
+        const { proposedReview: earlier, overall } = await get();
+        expect(earlier?.event).toBe('request_changes');
+        expect(overall?.event).toBe('request_changes');
+        answer(head, { baseRefName: 'develop', ...ownReviews() });
+        await env.daemon.reviewPoller.poll();
+        expect(await get()).toMatchObject({
+          head,
+          base,
+          pullRequest: { baseRefName: 'develop' },
+          proposedReview: null,
+          overall: { body: 'Check the export.', event: null },
+        });
+        await expect(
+          env.client.request('reviews.useProposedOverall', {
+            sessionId,
+            proposal: earlier!.at,
+          }),
+        ).rejects.toMatchObject({ code: 'outdated' });
+        await env.client.request('reviews.setOverall', {
+          sessionId,
+          head,
+          base,
+          body: 'Check the export again.',
+          replaces: 'Check the export.',
+        });
+        expect((await get()).overall).toMatchObject({
+          body: 'Check the export again.',
+          event: null,
+        });
+        await propose('Review the new branch.');
+        expect((await get()).proposedReview).toMatchObject({
+          body: 'Review the new branch.',
+          event: 'request_changes',
+        });
+      },
+    );
+
     it('rejects approval of the previous target even when both commits stay the same', async () => {
       const { head, base, pullRequest } = await get();
       const approve = (baseRefName?: string) =>

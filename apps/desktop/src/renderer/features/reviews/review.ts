@@ -47,8 +47,7 @@ export function overallOf(view: ReviewView): ReviewOverall | null {
   // An older daemon cannot take a decision on the proposed text, and it always goes out.
   const proposed = view.proposedReview;
   if (!proposed) return null;
-  const { body, event, at, head, base } = proposed;
-  return { body, event, by: 'agent', at, head, base };
+  return { ...proposed, by: 'agent' };
 }
 
 /** The overall comment that the agent suggests, while the review has none. */
@@ -97,8 +96,13 @@ export const reviewTargetKey = (view: ReviewView) =>
   [view.head, view.base, view.pullRequest.baseRefName].join(':');
 
 /** True when `text` was written about the diff that `view` shows. */
-export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | 'base'>) =>
-  text.head === view.head && text.base === view.base;
+export const isCurrent = (
+  view: ReviewView,
+  text: Pick<ReviewOverall, 'head' | 'base' | 'baseRefName'>,
+) =>
+  text.head === view.head &&
+  text.base === view.base &&
+  (text.baseRefName === undefined || text.baseRefName === view.pullRequest.baseRefName);
 
 /**
  * The review until the next read. A null `reviewId` means only replies went out.
