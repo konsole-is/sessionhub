@@ -65,7 +65,8 @@ export function Drawer({ edge, close, children, placement }: Props) {
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') close();
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (!document.querySelector('[role="dialog"][aria-modal="true"]')) close();
     };
     document.addEventListener('keydown', escape);
     return () => document.removeEventListener('keydown', escape);

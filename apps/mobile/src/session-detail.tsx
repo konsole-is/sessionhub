@@ -106,7 +106,6 @@ export function SessionDetail({
   const panelWidth = split?.width ?? Math.min(320, Math.floor(width * 0.46));
   const contentWidth = docked ? (split ? width / 2 : width - panelWidth) : width;
   const indexSplit = docked ? undefined : split;
-  const screenWidth = indexSplit?.gap ? indexSplit.width : undefined;
   const splitFiles = !!indexSplit || contentWidth >= 640;
   const showActivity = (next: Panel = 'Activity') => {
     onActivate();
@@ -270,7 +269,6 @@ export function SessionDetail({
             codeSize={settings.codeSize}
             composer={{
               ...chat,
-              screenWidth,
               compact: settings.compact,
               fullWidth: navigation === 'showSidebar',
               voice,

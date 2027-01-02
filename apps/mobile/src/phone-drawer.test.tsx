@@ -180,6 +180,23 @@ test('Activity stays third across phone project pages and the drawer preserves t
   expect(screen.getByRole('button', { name: 'Design', pressed: true })).toBeDefined();
 });
 
+test('Escape backs out of the agent picker before closing the launch sheet and Activity', async () => {
+  const { user, tab, press } = projectDrawer();
+  await tab('Activity');
+  await tab('Plan');
+  await press('Start work on "Device testing"');
+  const name = 'Check the iPhone layout';
+  await user.click(screen.getByRole('checkbox', { name }));
+  await press('Choose project agent');
+  await user.keyboard('{Escape}');
+  expect(screen.getByRole('checkbox', { name, checked: false })).toBeDefined();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('checkbox', { name })).toBeNull();
+  expect(screen.getByRole('tab', { name: 'Plan', selected: true })).toBeDefined();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByLabelText('Close activity panel')).toBeNull();
+});
+
 test('project search, drawer and panel selection survive opening Activity and unfolding', async () => {
   const { user, tab, press, resize } = projectDrawer();
   await tab('Decisions');

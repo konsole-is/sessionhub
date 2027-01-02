@@ -273,9 +273,10 @@ function Workspace({
     pinned: pinned || (!!centerGap && !!document),
     togglePin: () => setPinned(!pinned),
   });
-  const spanningContent =
-    currentView?.diffExpanded ||
-    (!!open && !!split?.gap && !docked && (currentView?.tab ?? 'Chat') === 'Chat');
+  const sessionTab = currentView?.tab ?? 'Chat';
+  const singleColumn = open ? sessionTab === 'Chat' || sessionTab === 'Terminal' : rightIndex;
+  const spanningContent = currentView?.diffExpanded || (!!split?.gap && !docked && singleColumn);
+  const contentSplit = spanningContent ? undefined : split;
   const navigation = !wide ? 'back' : showList ? 'hideSidebar' : 'showSidebar';
   const modal = placement?.mode === 'drawer';
   function dismissActivity() {
@@ -333,7 +334,7 @@ function Workspace({
           key={session.id}
           placement={placement}
           phoneDrawers={phoneControls}
-          split={spanningContent ? undefined : split}
+          split={contentSplit}
           activityTab={
             activityTab
               ? {
@@ -621,7 +622,7 @@ function Workspace({
                   activityTab={!!projectNavigation}
                   fontScale={scale}
                   rightIndex={rightIndex}
-                  split={split}
+                  split={contentSplit}
                   backToActivity={
                     project.fromActivity
                       ? () => {

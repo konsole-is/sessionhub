@@ -165,3 +165,39 @@ test('Duo opens a right popover and reserves the right screen plus hinge only wh
     });
   }
 });
+
+test('Duo keeps the terminal and shell draft clear when the session list is hidden', async () => {
+  const user = userEvent.setup();
+  render(<SessionWorkspace width={744} hingeWidth={24} initialView="Chat" activityTab />);
+  const click = (name: string) => user.click(screen.getByRole('button', { name }));
+  await click('Hide sidebar');
+  await click('More session views');
+  await click('Terminal');
+  expect(screen.queryByTestId('simulated-hinge')).toBeNull();
+  await click('Add shell');
+  await user.type(screen.getByLabelText('Sample command'), 'git diff --stat');
+  expect(screen.queryByTestId('simulated-hinge')).toBeNull();
+  await click('Show sidebar');
+  expect(screen.getByTestId('simulated-hinge')).toBeDefined();
+  expect(screen.getByDisplayValue('git diff --stat')).toBeDefined();
+});
+
+test('Duo gives a project decision both screens when both lists are closed', async () => {
+  const user = userEvent.setup();
+  render(
+    <SessionWorkspace
+      width={744}
+      hingeWidth={24}
+      initialProject="SessionHub"
+      initialProjectPage="Decisions"
+      initialSidebarHidden
+      projectNavigation
+    />,
+  );
+  await user.click(screen.getByLabelText('Close project panel'));
+  expect(screen.getByRole('tab', { name: 'Proposal' })).toBeDefined();
+  expect(screen.queryByTestId('simulated-hinge')).toBeNull();
+  await user.click(screen.getByLabelText('Open project panel'));
+  expect(screen.getByTestId('simulated-hinge')).toBeDefined();
+  expect(screen.getByLabelText('Search decisions')).toBeDefined();
+});

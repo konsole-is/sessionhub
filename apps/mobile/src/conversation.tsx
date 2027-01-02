@@ -132,7 +132,6 @@ export type ComposerProps = Omit<ChatProps, 'onChoose'> & {
   voice: boolean;
   setVoice: (value: boolean) => void;
   fullWidth: boolean;
-  screenWidth?: number;
 };
 
 export function AgentComposer({
@@ -146,13 +145,11 @@ export function AgentComposer({
   voice,
   setVoice,
   fullWidth,
-  screenWidth,
 }: ComposerProps) {
   const { colors, ui, styles } = useStyles();
-  const column = screenWidth ? { width: screenWidth - 20 } : undefined;
   if (session.state === 'ended')
     return (
-      <View style={[ui.divider, styles.footer, column && { ...column, alignSelf: 'flex-end' }]}>
+      <View style={[ui.divider, styles.footer]}>
         <Text style={ui.detail}>Session ended · Read only</Text>
       </View>
     );
@@ -161,14 +158,14 @@ export function AgentComposer({
 
   const readingWidth = !fullWidth && styles.readingWidth;
   return (
-    <View style={[ui.divider, styles.footer, readingWidth, !!screenWidth && styles.spread]}>
+    <View style={[ui.divider, styles.footer, readingWidth]}>
       {!voice && (
-        <View style={[ui.row, styles.modelRow, column]}>
+        <View style={[ui.row, styles.modelRow]}>
           <ModelPicker session={session} onChange={onModelChange} />
           <Text style={[ui.detail, styles.local]}>Local preview</Text>
         </View>
       )}
-      <View style={[{ alignSelf: 'stretch' }, column, !!screenWidth && { marginLeft: 'auto' }]}>
+      <View style={{ alignSelf: 'stretch' }}>
         <MessageInput
           voice={voice}
           setVoice={setVoice}
@@ -205,7 +202,6 @@ export function AgentComposer({
 
 const useStyles = createStyles(({ colors }) =>
   StyleSheet.create({
-    spread: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
     update: { gap: 5, paddingTop: 6 },
     comfortable: { fontSize: 16, lineHeight: 23 },
     readingWidth: { maxWidth: 760 },
