@@ -67,14 +67,20 @@ describe('ReviewService items', () => {
     ]);
   });
 
-  it('keeps the main pull request title when the parent links to its files', () => {
-    const { store, reviews } = setup(false);
-    store.addArtifact('child', { kind: 'pr', title: 'Fix login', url: PR });
-    store.addArtifact('parent', { kind: 'pr', title: 'Review files', url: PR + '/files' });
-    expect(reviews.gitView('parent').items).toMatchObject([
-      { url: PR, registration: { url: PR, title: 'Fix login' } },
-    ]);
-  });
+  it.each(['parent', 'child'])(
+    'keeps the main pull request title when the %s registers first',
+    (first) => {
+      const { store, reviews } = setup(false);
+      const addFiles = () =>
+        store.addArtifact('parent', { kind: 'pr', title: 'Review files', url: PR + '/files' });
+      if (first === 'parent') addFiles();
+      store.addArtifact('child', { kind: 'pr', title: 'Fix login', url: PR });
+      if (first === 'child') addFiles();
+      expect(reviews.gitView('parent').items).toMatchObject([
+        { registration: { url: PR, title: 'Fix login' } },
+      ]);
+    },
+  );
 
   it('keeps a files label separate from a main URL registered in another session', () => {
     const { store, reviews } = setup(false);

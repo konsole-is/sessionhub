@@ -1,4 +1,4 @@
-import type { Artifact, HostItem } from '@sessionhub/protocol';
+import { isGitItemUrl, type Artifact, type HostItem } from '@sessionhub/protocol';
 import { repositoryId } from '../git/repositories.ts';
 import { itemState, sourceSession, type ItemState } from '../git/git.ts';
 
@@ -19,10 +19,6 @@ export interface RepositoryItem {
   pullRequestStatus?: HostItem['pullRequestStatus'];
   gitUrl: string | null;
   gitKey?: string;
-}
-
-export function isGitItemUrl(url: string) {
-  return /\/(?:pull|issues|merge_requests)\/\d+\/?$/.test(url);
 }
 
 export function linkKey(url: string) {
@@ -72,14 +68,17 @@ export function repositoryItems(
     const repo = host ? host + '/' + item.repo.toLowerCase() : repositoryId(item);
     const identity = repo + '#' + item.number;
     const original = linkKey(item.url);
-    const canonical = isGitItemUrl(item.url);
+    const registration = sessionId !== null ? item.registration : undefined;
+    const target = isGitItemUrl(item.url) ? item.url : (registration?.url ?? item.url);
+    const targetKey = linkKey(target);
     const key =
-      canonical || byUrl.has(original) ? original : (localLinks.get(identity) ?? original);
+      isGitItemUrl(target) || byUrl.has(targetKey)
+        ? targetKey
+        : (localLinks.get(identity) ?? targetKey);
     const records = byUrl.get(key) ?? [];
     const artifact = records[0];
-    const registration = sessionId !== null ? item.registration : undefined;
-    const url = artifact?.url ?? (canonical ? item.url : (registration?.url ?? item.url));
-    const label = registration && linkKey(registration.url) === linkKey(url) && registration.title;
+    const url = artifact?.url ?? target;
+    const label = registration && linkKey(registration.url) === key && registration.title;
     const cached =
       records.find((record) => record.pr)?.pr ??
       (sessionId !== null ? item.pullRequestStatus : null);

@@ -879,6 +879,11 @@ export interface MergeStatus {
   text: string;
 }
 
+/** True for the main issue or pull request page, excluding links to files and comments. */
+export function isGitItemUrl(url: string) {
+  return /\/(?:pull|issues|merge_requests)\/\d+\/?$/.test(url);
+}
+
 /** A pull request or an issue on a code host that a session works on. */
 export interface HostItem {
   /** One key per item, such as "github:acme/widgets#5". */

@@ -18,6 +18,7 @@ import type {
 import {
   DEFAULT_AGENTS,
   isAutoFixNote,
+  isGitItemUrl,
   REVIEW_QUESTION_NOTICE,
   RpcError,
 } from '@sessionhub/protocol';
@@ -697,8 +698,8 @@ export class ReviewService {
       const entries = (entriesOf.get(member.key) ?? []).filter((entry) =>
         tree.has(entry.sessionId),
       );
-      const matching = entries.filter((entry) => entry.url === member.url);
-      const candidates = matching.length ? matching : entries;
+      const main = entries.filter((entry) => isGitItemUrl(entry.url));
+      const candidates = main.length ? main : entries;
       const registered = candidates.find((entry) => entry.sessionId === sessionId) ?? candidates[0];
       const { waiting, withAgent } = archived
         ? { waiting: [], withAgent: [] }

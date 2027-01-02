@@ -1,5 +1,11 @@
 import { createContext, useContext, useLayoutEffect, useEffect, useRef, useState } from 'react';
-import type { Artifact, ArtifactRequest, HostItem, ProjectRepository } from '@sessionhub/protocol';
+import {
+  isGitItemUrl,
+  type Artifact,
+  type ArtifactRequest,
+  type HostItem,
+  type ProjectRepository,
+} from '@sessionhub/protocol';
 import { NavigationContext, repositoryControl } from '../../navigation.ts';
 import { useSessions } from '../../api/queries.ts';
 import { Chip, ChipRow } from '../../components/Chip.tsx';
@@ -7,12 +13,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { useArrowList } from '../../keys/useArrowList.ts';
 import git from '../git/Git.module.css';
 import { filterLabels, stateLabels, type ItemState } from '../git/git.ts';
-import {
-  isGitItemUrl,
-  repositoryRequestCount,
-  repositoryItems,
-  type RepositoryItem,
-} from './repositoryItems.ts';
+import { repositoryRequestCount, repositoryItems, type RepositoryItem } from './repositoryItems.ts';
 import {
   groupRepositories,
   hasWords,

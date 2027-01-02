@@ -66,22 +66,30 @@ describe('Repositories', () => {
     expect(onOpenThreads).toHaveBeenCalledWith(child.url);
   });
 
-  it('keeps the in-app pull request alongside a registered files link', async () => {
-    const url = 'https://github.com/acme/widgets/pull/5';
-    const files = url + '/files';
-    const open = vi.fn();
-    const user = show({
-      items: [prItem(5, { url, registration: { url: files, title: 'Review target' } })],
-      sessionId: 's1',
-      artifacts: [artifact({ id: 8, kind: 'pr', url: files, title: 'Review target' })],
-      open,
-    });
-    expect(screen.getByRole('link', { name: /Review target/ })).toHaveAttribute('href', files);
-    const pull = screen.getByRole('link', { name: /Add widget export/ });
-    expect(pull).toHaveAttribute('href', url);
-    await user.click(pull);
-    expect(open).toHaveBeenCalledWith(url);
-  });
+  it.each(['parent', 'child'])(
+    'keeps the in-app pull request alongside Files when the %s registers first',
+    async (first) => {
+      const url = 'https://github.com/acme/widgets/pull/5';
+      const files = url + '/files';
+      const item = prItem(5, {
+        url: first === 'parent' ? files : url,
+        registration: { url, title: 'Fix login' },
+        sessionIds: ['s1', 's2'],
+      });
+      const open = vi.fn();
+      const user = show({
+        items: [item],
+        sessionId: 's1',
+        artifacts: [artifact({ id: 8, kind: 'pr', url: files, title: 'Review target' })],
+        open,
+      });
+      expect(screen.getByRole('link', { name: /Review target/ })).toHaveAttribute('href', files);
+      const pull = screen.getByRole('link', { name: /Add widget export/ });
+      expect(pull).toHaveAttribute('href', url);
+      await user.click(pull);
+      expect(open).toHaveBeenCalledWith(item.url);
+    },
+  );
 
   it('opens a child issue in Git even when another session registered a comment first', async () => {
     const registeredUrl = 'https://github.com/acme/widgets/issues/12';
