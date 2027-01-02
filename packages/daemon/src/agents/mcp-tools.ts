@@ -309,6 +309,11 @@ export class McpTools {
             : 'Already rejected. The current design stays.',
           'invalid',
         );
+      if (session.outside)
+        throw new RpcError(
+          'This session started outside sessionhub and cannot receive approval notices. Omit decision_id and ask the owner to reply after approval.',
+          'invalid',
+        );
     }
     if (args.dependency_step_id !== undefined) {
       const step = this.projects

@@ -3818,7 +3818,7 @@ describe('project design across sessions', () => {
   });
 
   it('only links a decision question to a pending proposal of the affected caller', async () => {
-    const { call, projects, id } = projectSetup();
+    const { call, projects, id, store } = projectSetup();
     await call('api', 'publish_project', first);
     const proposal = {
       title: 'Update policy',
@@ -3844,6 +3844,12 @@ describe('project design across sessions', () => {
       call('docs', 'end_turn', { waiting_for: 'nothing', decision_id }),
     ).rejects.toMatchObject({ code: 'invalid' });
     await expect(ask('docs', decision_id)).resolves.toContain('Approve?');
+    store.updateSession('docs', { outside: true });
+    await expect(ask('docs', decision_id)).rejects.toThrow(/outside sessionhub/);
+    await expect(
+      call('docs', 'end_turn', { waiting_for: 'answer', question: 'Approve?' }),
+    ).resolves.toContain('Approve?');
+    store.updateSession('docs', { outside: false });
     const accepted = projects.review(id, { kind: 'accept', decisionId: decision_id, revision: 1 })!;
     await expect(ask('docs', decision_id)).rejects.toThrow(accepted.outcome!.changeId);
   });
