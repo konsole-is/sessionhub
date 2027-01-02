@@ -107,8 +107,8 @@ const items = (element: HTMLElement) =>
   );
 
 /**
- * Makes the registry of the zones on the screen. It marks the zone that holds the focus with a
- * `data-zone-focused` attribute, for the focus ring.
+ * When the keyboard moves focus, the registry marks the innermost zone with
+ * `data-zone-focused` for the focus ring. A pointer press hides the ring even if focus stays put.
  */
 export function useZoneRegistry(): ZoneRegistry {
   const entries = useRef(new Map<string, { zone: Zone; entry: Entry }>());
@@ -165,6 +165,7 @@ export function useZoneRegistry(): ZoneRegistry {
   }, []);
 
   useEffect(() => {
+    let keyboard = false;
     let marked: HTMLElement | null = null;
     const mark = (element: HTMLElement | null) => {
       if (marked === element) return;
@@ -172,10 +173,17 @@ export function useZoneRegistry(): ZoneRegistry {
       element?.setAttribute('data-zone-focused', '');
       marked = element;
     };
+    const onKeyDown = () => {
+      keyboard = true;
+    };
+    const onPointerDown = () => {
+      keyboard = false;
+      mark(null);
+    };
     const find = (target: Element | null) => {
-      if (!target) return null;
+      if (!keyboard || !target) return null;
       const zone = registry.zoneOf(target);
-      return zone ? (entries.current.get(keyOf(zone))?.entry.ref.current ?? null) : null;
+      return zone ? registry.elementOf(zone) : null;
     };
     const onFocusIn = (event: FocusEvent) => mark(find(event.target as Element));
     // On the way out, because a terminal can take the focus before its row registers.
@@ -185,9 +193,14 @@ export function useZoneRegistry(): ZoneRegistry {
         lastShell.current = registry.elementOf({ kind: 'shell', row: left.row });
       mark(find(event.relatedTarget as Element | null));
     };
+    // App shortcuts can move focus and stop the key at the window during capture.
+    window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
     return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('focusin', onFocusIn);
       document.removeEventListener('focusout', onFocusOut);
       mark(null);

@@ -2235,7 +2235,39 @@ describe('App focus zones', () => {
     expect(tabs[2]).toHaveFocus();
   });
 
-  it('marks the zone that has the focus, and only that zone', async () => {
+  it('keeps the zone ring hidden on startup and while typing in the terminal', async () => {
+    setup(twoSessions, liveTerminals());
+    expect(await agentTextarea()).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+    await userEvent.setup().keyboard('git status{ArrowLeft}');
+    expect(zoneRing()).toHaveLength(0);
+  });
+
+  it('hides the zone ring on clicks until the keyboard moves focus again', async () => {
+    setup(twoSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    const terminal = screen.getByRole('tab', { name: 'Terminal' });
+    const tabs = screen.getByRole('tablist', { name: 'Session views' });
+    await user.click(terminal);
+    expect(terminal).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+    expect(zoneRing()).toEqual([tabs]);
+    await user.keyboard('{ArrowLeft}');
+    expect(terminal).toHaveFocus();
+    await user.click(terminal);
+    expect(terminal).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+
+    await user.tab({ shift: true });
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('marks only the zone that the keyboard moves focus to', async () => {
     setup(twoSessions, liveTerminals(1));
     const agent = await agentTextarea();
     act(() => agent.focus());
@@ -2245,9 +2277,11 @@ describe('App focus zones', () => {
       expect(ring, label).toHaveLength(1);
       expect(ring[0], label).toContainElement(document.activeElement as HTMLElement);
     };
-    expectRingOn('agent terminal');
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     expectRingOn('shell');
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expectRingOn('agent terminal');
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expectRingOn('shell header');
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
