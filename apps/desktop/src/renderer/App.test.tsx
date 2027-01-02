@@ -2403,6 +2403,17 @@ describe('App focus zones', () => {
     expect(zoneRing()).toHaveLength(0);
   });
 
+  it('keeps the zone ring hidden after adjusting a terminal pane', async () => {
+    setup(twoSessions, liveTerminals(1));
+    const agent = await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('separator', { name: 'Agent terminal width' }));
+    await user.keyboard('{ArrowRight}');
+    act(() => agent.focus());
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+  });
+
   it('marks only the zone that the keyboard moves focus to', async () => {
     setup(twoSessions, liveTerminals(1));
     const agent = await agentTextarea();
@@ -6848,7 +6859,7 @@ describe('App: starting a session', () => {
     expect(sidebar.getAllByText('widgets-api')).toHaveLength(1);
   });
 
-  it.each(['typing', 'resizing'])(
+  it.each(['typing', 'resetting the sidebar width', 'holding Right on the divider'])(
     'keeps the zone ring hidden when %s before automatic terminal focus',
     async (action) => {
       const { refresh, request } = startSetup(async () =>
@@ -6859,9 +6870,9 @@ describe('App: starting a session', () => {
       await user.click(await screen.findByRole('option', { name: /widgets-api/ }));
       await refresh();
       await screen.findByText('Session ready');
-      if (action === 'resizing') {
+      if (action !== 'typing') {
         await user.click(screen.getByRole('separator', { name: 'Sidebar width' }));
-        await user.keyboard('{Enter}');
+        await user.keyboard(action.startsWith('holding') ? '{ArrowRight>}' : '{Enter}');
       } else await user.keyboard('git status{Shift}');
       await expectTerminal(request, 2000);
       expect(zoneRing()).toHaveLength(0);
@@ -7389,13 +7400,17 @@ describe('App prompt bar', () => {
     expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull();
   });
 
-  it('opens from the header button and closes after a send', async () => {
+  it('opens from the header button and restores the zone ring after sending with Enter', async () => {
     const { request } = withPrompts();
-    await agentTextarea();
+    const agent = await agentTextarea();
     await userEvent.click(screen.getByRole('button', { name: 'Saved prompts' }));
     const bar = await screen.findByRole('group', { name: 'Saved prompts' });
-    fireEvent.keyDown(bar, { key: 'Enter' });
+    fireEvent.keyDown(bar, { key: 'Enter', code: 'Enter' });
+    fireEvent.keyUp(bar, { key: 'Enter', code: 'Enter' });
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull());
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(agent);
     expect(callsOf(request, 'sessions.sendPrompt')).toEqual([
       ['sessions.sendPrompt', { sessionId: 's1', text: 'Run the review loop.', submit: true }],
     ]);

@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { ignoreFocusKey } from '../keys/FocusZones.tsx';
 import styles from './WidthResizer.module.css';
 
 /** The smallest, the largest and the starting width of a column, in pixels. */
@@ -64,6 +65,7 @@ export function WidthResizer({
     else if (event.key === 'ArrowRight') onWidth(width + step);
     else if (event.key === 'Enter') onWidth(bounds.default);
     else return;
+    ignoreFocusKey(event.nativeEvent);
     event.preventDefault();
   };
 

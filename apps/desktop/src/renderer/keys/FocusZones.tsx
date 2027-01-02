@@ -108,7 +108,7 @@ const items = (element: HTMLElement) =>
 
 const nonNavigation = new WeakSet<KeyboardEvent>();
 
-/** Call when a control consumes a key for input or zoom without navigating. */
+/** Call when a control consumes a key without navigating. */
 export function ignoreFocusKey(event: KeyboardEvent) {
   nonNavigation.add(event);
 }
@@ -116,8 +116,7 @@ export function ignoreFocusKey(event: KeyboardEvent) {
 function navigates(event: KeyboardEvent, moving = false) {
   if (nonNavigation.has(event)) return false;
   const { key, target } = event;
-  if (event.defaultPrevented && (moving || event.ctrlKey || event.altKey || event.metaKey))
-    return true;
+  if (event.defaultPrevented) return true;
   if (moving && (event.eventPhase !== Event.NONE || key === 'Tab' || key.startsWith('Arrow')))
     return true;
   if (target instanceof HTMLButtonElement) return key === 'Enter' || key === ' ';
