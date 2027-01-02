@@ -151,7 +151,7 @@ export class ChangeNotes {
       let undo: (() => void) | undefined;
       let pending = false;
       const current = () => !this.stopped && !!delivery?.current();
-      const mayType = () => this.mayType(sessionId, delivery?.changeId);
+      const mayType = () => this.mayType(sessionId, delivery?.changeId, !!undo);
       const take = () => {
         if (delivery) return current();
         if (!sameNote()) return false;
@@ -166,7 +166,10 @@ export class ChangeNotes {
           beforeSubmit: () => {
             undo = sessions.projectWakes?.().reserveWake(sessionId);
           },
-          onInboxRejected: () => undo?.(),
+          onInboxRejected: () => {
+            undo?.();
+            undo = undefined;
+          },
           onUnconfirmed: () => {
             pending = true;
           },
@@ -197,14 +200,14 @@ export class ChangeNotes {
   }
 
   /** Whether typed input can go to the session now. */
-  private mayType(sessionId: string, claimedChangeId?: string): boolean {
+  private mayType(sessionId: string, claimedChangeId?: string, retry = false): boolean {
     const { store, sessions, projects } = this.options;
     const session = store.getSession(sessionId);
     const canWakeForAnswer =
       session?.state === 'idle' &&
       !!session.projectId &&
       projects.updates.isAnswer(sessionId, session.projectId, claimedChangeId) &&
-      sessions.projectWakes?.().canWake(session) !== false;
+      sessions.projectWakes?.().canWake(session, retry) !== false;
     return (
       !!session &&
       !session.outside &&

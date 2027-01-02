@@ -5026,6 +5026,95 @@ it('starts working immediately after a canceled permission wait', async () => {
   expect(a.session().state).toBe('working');
 });
 
+it.each(['hidden question', 'restart', 'retry', 'restart after approval'])(
+  'delivers the decision answer to the same Gemini conversation (%s)',
+  { timeout: waitTimeout * 2 },
+  async (when) => {
+    const support = vi.spyOn(geminiInbox, 'supportsGeminiMessages').mockReturnValue(true);
+    onTestFinished(() => support.mockRestore());
+    const a = await start();
+    writeFileSync(join(home, 'a.jsonl'), '{}\n');
+    await a.status('a');
+    await hook('a', 'SessionStart');
+    const { id: projectId } = await rpc.request('projects.create', {
+      name: 'Export',
+      fromSessionId: a.id,
+    });
+    try {
+      await invoke('a');
+      await call('a', 'publish_project', {
+        request_id: 'first',
+        summary: 'Export',
+        sections: [{ id: 'format', title: 'File format', body: 'CSV' }],
+      });
+      for (const change_id of daemon.projects.updates.unread(a.id))
+        await call('a', 'read_change', { change_id });
+      const { decision_id } = JSON.parse(
+        (
+          await call('a', 'propose_decision', {
+            title: 'Export JSON',
+            reason: 'Nested data',
+            alternatives: 'CSV',
+            consequences: 'A new reader',
+            plan: [{ kind: 'summary', text: 'Export JSON' }],
+          })
+        ).text,
+      );
+      await call('a', 'end_turn', {
+        waiting_for: 'answer',
+        decision_id,
+        question: 'Approve JSON?',
+      });
+      await stop('a');
+      expect(a.session().attentionKind).toBe('question');
+      daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+      const watchDelivery = () =>
+        vi.spyOn(daemon.sessions.gemini, 'deliver').mockResolvedValue(true);
+      let send = watchDelivery();
+      const restart = async () => {
+        const resumed = await restartWithoutDetach(a);
+        send = watchDelivery();
+        await resumed.status('a');
+        await resumed.status('a');
+        await hook('a', 'SessionStart');
+      };
+      if (when === 'restart') await restart();
+      if (when === 'hidden question')
+        await a.status('a', {
+          subagents: [{ status: 'running' }],
+          tool_confirmation_pending: true,
+        });
+      if (when === 'restart after approval')
+        vi.spyOn(daemon.sessions, 'takesMessage').mockReturnValue(false);
+      if (when === 'retry') send.mockResolvedValueOnce(false);
+      await rpc.request('projects.review', {
+        projectId,
+        command: { kind: 'accept', decisionId: decision_id, revision: 1 },
+      });
+      if (when === 'hidden question') {
+        expect(a.session().attentionKind).toBe('permission');
+        await a.status('a');
+      }
+      if (when === 'restart after approval') await restart();
+      expect(a.session().attention).toBeNull();
+      const queue = daemon.sessions.geminiMessages;
+      if (when === 'retry') {
+        await waitFor(() => queue.pending(a.id)?.state === 'uncertain');
+        await queue.settle();
+        queue.retry(a.id, queue.pending(a.id)!.id);
+        await queue.settle();
+        expect(send).toHaveBeenCalledTimes(2);
+      }
+      await waitFor(() => send.mock.calls.length > 0);
+      await queue.settle();
+      expect(daemon.projects.peekNote(a.id)).toBeNull();
+      expect(queue.pending(a.id)).toBeUndefined();
+    } finally {
+      await rpc.request('projects.delete', { projectId });
+    }
+  },
+);
+
 it.each(['late receipt', 'manual retry'])(
   'keeps one project notice across Stop and Reopen until a %s',
   async (recovery) => {

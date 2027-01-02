@@ -300,6 +300,7 @@ export class Daemon {
       accepted: (projectId, decision) => {
         const id = this.turns.acceptDecision(projectId, decision);
         if (id) {
+          this.sessions.gemini.questionAnswered(id);
           this.notifier.changed('sessions', id);
           this.sessions.statusChanged(id);
         }
@@ -592,6 +593,7 @@ export class Daemon {
     const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
       if (!session.needsReopen) continue;
+      this.turns.restoreDecisionWait(session);
       if (this.sessions.isCodexSession(session))
         collectTranscriptReplies(this.store, session, null, 'codex');
       else if (session.agent === 'gemini') this.recoverReplies(session.id);
@@ -1047,6 +1049,7 @@ export class Daemon {
           this.recoverReplies(session.id, event.at);
         }
         this.turns.saveDependencyWait(session.id);
+        this.turns.saveDecisionWait(session.id);
         this.projects.discussionEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
         this.threads.turnEnded(session.id);

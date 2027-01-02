@@ -19,6 +19,7 @@ const NAMED_FILES = 5;
 const EARLIER_WORK_MS = 1200;
 
 const dependencyWaitKey = (sessionId: string) => 'dependency-wait:' + sessionId;
+const decisionWaitKey = (sessionId: string) => 'decision-wait:' + sessionId;
 const wakeKey = (sessionId: string) => 'project-wake:' + sessionId;
 
 /** Test files by the usual names: `x.test.ts`, `x.spec.js`, `x_test.go`, `test_x.py`, `x_test.py`. */
@@ -194,6 +195,7 @@ export class TurnReports {
 
   clearEnd(sessionId: string, keepNextTurn = false): void {
     this.options.store?.setValue(dependencyWaitKey(sessionId), null);
+    this.options.store?.setValue(decisionWaitKey(sessionId), null);
     const wake = keepNextTurn && this.options.store?.value(wakeKey(sessionId));
     if (!wake || !JSON.parse(wake).nextTurn) this.options.store?.setValue(wakeKey(sessionId), null);
     this.ends.delete(sessionId);
@@ -323,7 +325,31 @@ export class TurnReports {
     return this.ends.get(sessionId) ?? null;
   }
 
-  /** Settles the current turn's approval request. Returns the session whose visible question cleared. */
+  saveDecisionWait(sessionId: string): void {
+    const end = this.ends.get(sessionId);
+    if (!end?.decisionQuestion && !end?.decisionAnswer) return;
+    const { store } = this.options;
+    const conversationId = store?.getSession(sessionId)?.agentSessionId;
+    if (conversationId)
+      store?.setValue(decisionWaitKey(sessionId), JSON.stringify({ conversationId, end }));
+  }
+
+  restoreDecisionWait(session: SessionRecord): void {
+    const key = decisionWaitKey(session.id);
+    const saved = this.options.store?.value(key);
+    if (!saved) return;
+    const { conversationId, end }: { conversationId: string; end: TurnEnd } = JSON.parse(saved);
+    if (
+      conversationId === session.agentSessionId &&
+      session.projectId === (end.decisionQuestion ?? end.decisionAnswer)?.projectId &&
+      (session.state === 'idle' ||
+        (session.state === 'needs_you' && session.attentionKind === 'question'))
+    )
+      this.ends.set(session.id, end);
+    else this.options.store?.setValue(key, null);
+  }
+
+  /** Returns the session whose approval request was answered, even under a permission prompt. */
   acceptDecision(projectId: string, decision: ProjectDecision): string | null {
     const id = decision.sessionId;
     if (!id || !decision.outcome || !decision.affected.includes(id)) return null;
@@ -345,14 +371,14 @@ export class TurnReports {
       waitingOn: null,
       decisionAnswer: { projectId, changeId: decision.outcome.changeId },
     });
+    this.saveDecisionWait(id);
     if (
-      session.state !== 'needs_you' ||
-      session.attentionKind !== 'question' ||
-      (session.attention !== end.question &&
-        session.attention !== end.question?.replace(/\s+/g, ' '))
+      session.state === 'needs_you' &&
+      session.attentionKind === 'question' &&
+      (session.attention === end.question ||
+        session.attention === end.question?.replace(/\s+/g, ' '))
     )
-      return null;
-    store.updateSession(id, { state: 'idle', attention: null });
+      store.updateSession(id, { state: 'idle', attention: null });
     return id;
   }
 
