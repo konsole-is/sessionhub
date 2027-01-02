@@ -42,7 +42,7 @@ export function codexMenu(
   for (let row = queue + 1; row < footer; row++) {
     const text = lines[row]!;
     if (!text.trim()) continue;
-    const choice = /^  (› |  )(\d+)\. (.+)$/.exec(text);
+    const choice = /^ {2}(› | {2})(\d+)\. (.+)$/.exec(text);
     if (choice) {
       if (Number(choice[2]) !== labels.length + 1) return null;
       if (choice[1] === '› ') {
