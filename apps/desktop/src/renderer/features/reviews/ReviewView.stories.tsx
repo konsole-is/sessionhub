@@ -235,6 +235,36 @@ export const NoOpenConcerns: Story = {
   play: showReview,
 };
 
+const selfReview = reviewView({
+  pullRequest: reviewPullRequest({ isOwn: true, author: 'owner' }),
+  canFinishSelfReview: true,
+});
+let selfView = selfReview;
+
+export const CleanSelfReview: Story = {
+  play: showReview,
+  beforeEach: () => {
+    selfView = selfReview;
+  },
+  parameters: {
+    bridge: {
+      handlers: {
+        ...bridgeFor(selfReview).handlers,
+        'reviews.get': () => selfView,
+        'reviews.finishSelfReview': () => {
+          selfView = {
+            ...selfReview,
+            reviewedHead: selfReview.head,
+            changedSinceReview: [],
+            canFinishSelfReview: undefined,
+          };
+          return null;
+        },
+      },
+    } satisfies StoryBridgeOptions,
+  },
+};
+
 const by = (login: string) => ({ login, bot: false });
 
 /** After a sent review: a concern of each group, and a new review that is not sent. */

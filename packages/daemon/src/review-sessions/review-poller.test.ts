@@ -5,7 +5,7 @@ import type { Session } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { prNode } from '../../test/github-answers.ts';
 import { reviewDaemon, waitFor } from '../../test/review-daemon.ts';
-import { mergedBlob } from '../git/git.ts';
+import { fetchCommits, mergedBlob } from '../git/git.ts';
 import { RateLimitError } from '../hosts/code-host.ts';
 import { toSnapshot, type PullRequestNode } from '../hosts/github/pull-requests.ts';
 import type { ReviewCommentRecord } from '../store/store.ts';
@@ -13,7 +13,7 @@ import { proposeComments } from './proposals.ts';
 
 vi.mock(import('../git/git.ts'), async (importOriginal) => {
   const git = await importOriginal();
-  return { ...git, mergedBlob: vi.fn(git.mergedBlob) };
+  return { ...git, mergedBlob: vi.fn(git.mergedBlob), fetchCommits: vi.fn(git.fetchCommits) };
 });
 
 const NEW_HEAD_TEXT = 'New commits arrived';
@@ -41,19 +41,21 @@ describe('the review poller', manyGitCommands, () => {
   };
   /** Makes GitHub answer with the pull request at the head `head`, with `patch` on its node. */
   const answer = (head: string, patch: Record<string, unknown> = {}) => {
-    env.host.answer = () =>
-      toSnapshot(
-        {
-          ...prNode(),
-          title: 'Faster export',
-          headRefOid: head,
-          baseRefOid: env.repo.baseTip,
-          reviewThreads: { nodes: [] },
-          ...patch,
-        } as PullRequestNode,
-        Date.now(),
-        { owner: 'acme', repo: 'widgets' },
-      );
+    const node = {
+      ...prNode(),
+      title: 'Faster export',
+      headRefOid: head,
+      baseRefOid: env.repo.baseTip,
+      reviewThreads: { nodes: [] },
+      ...patch,
+    } as PullRequestNode;
+    env.host.answer = () => toSnapshot(node, Date.now(), { owner: 'acme', repo: 'widgets' });
+    const { headRefOid, baseRefName, baseRefOid } = node;
+    Object.assign(env.host.reviewable.get('acme/widgets#1')!, {
+      headRefOid,
+      baseRefName,
+      baseRefOid,
+    });
   };
   /** Reviews of the owner, oldest first. GitHub gives also each earlier one with every read. */
   const ownReviews = (...reviews: Array<{ oid: string; id?: string; state?: string }>) => ({
@@ -232,11 +234,11 @@ describe('the review poller', manyGitCommands, () => {
       const { first, head } = await twoCommits();
       const { fork, git, mergeBase } = env.repo;
       const tip = git(fork, 'commit-tree', `${first}^{tree}`, '-p', first, '-m', 'on the base');
-      const sessions = env.daemon.reviewSessions;
-      const inTurn = sessions.inTurn.bind(sessions);
-      vi.spyOn(sessions, 'inTurn').mockImplementationOnce((id, work) => {
+      const fetch = vi.mocked(fetchCommits).getMockImplementation()!;
+      vi.mocked(fetchCommits).mockImplementationOnce(async (...args) => {
+        const fetched = await fetch(...args);
         git(fork, 'push', '-q', 'origin', `${tip}:refs/heads/late`);
-        return inTurn(id, work);
+        return fetched;
       });
       answer(head, { baseRefOid: tip, ...ownReview(head) });
       await env.daemon.reviewPoller.poll();
@@ -286,6 +288,197 @@ describe('the review poller', manyGitCommands, () => {
       expect([...view.changedSinceReview!].sort()).toEqual(['fresh.txt', 'more.txt']);
     });
 
+    it('gives the agent the reviewed head, merge base and branch when asking for proposals', async () => {
+      const { head, base } = await get();
+      answer(head, { baseRefName: 'develop', ...ownReviews() });
+      await env.daemon.reviewPoller.poll();
+      await env.client.request('reviews.propose', { sessionId: session.id });
+      const message = sends().find((text) => text.includes('propose_review_comments'));
+      expect(message).toContain(`head ${head}`);
+      expect(message).toContain(`base ${base}`);
+      expect(message).toContain('base_branch develop');
+    });
+
+    it('refuses a late verdict for the old branch when both commits stay the same', async () => {
+      const { head, base, pullRequest } = await get();
+      const sessionId = session.id;
+      const propose = (base_branch: string, body: string) =>
+        env.daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'propose_review_comments', {
+          head,
+          base,
+          base_branch,
+          review: { body, verdict: 'approve' },
+        });
+      answer(head, { baseRefName: 'develop', ...ownReviews() });
+      await env.daemon.reviewPoller.poll();
+      await propose('develop', 'Ready for develop.');
+      await expect(propose(pullRequest.baseRefName, 'Ready for main.')).rejects.toMatchObject({
+        code: 'outdated',
+      });
+      expect((await get()).proposedReview).toMatchObject({
+        body: 'Ready for develop.',
+        head,
+        base,
+        baseRefName: 'develop',
+      });
+    });
+
+    it('refuses a verdict if the target changes while the proposal waits to be saved', async () => {
+      const { head, base, pullRequest } = await get();
+      const { reviewSessions, reviewPoller, mcp } = env.daemon;
+      const save = reviewSessions.storeProposals.bind(reviewSessions);
+      vi.spyOn(reviewSessions, 'storeProposals').mockImplementationOnce(async (...args) => {
+        answer(head, { baseRefName: 'develop', ...ownReviews() });
+        await reviewPoller.poll();
+        return save(...args);
+      });
+      await expect(
+        mcp.call({ sessionEnv: session.id, parentPid: 0 }, 'propose_review_comments', {
+          head,
+          base,
+          base_branch: pullRequest.baseRefName,
+          review: { body: 'Ready for main.', verdict: 'approve' },
+        }),
+      ).rejects.toMatchObject({ code: 'outdated' });
+      expect(env.daemon.store.review(session.id)!.proposedReview).toBeNull();
+    });
+
+    it.each(['current', 'legacy'])(
+      'keeps the draft but drops verdicts from the previous target when both commits stay the same (%s)',
+      async (version) => {
+        const { head, base, pullRequest } = await get();
+        const sessionId = session.id;
+        const propose = (body: string, base_branch = pullRequest.baseRefName) =>
+          env.daemon.mcp.call({ sessionEnv: sessionId, parentPid: 0 }, 'propose_review_comments', {
+            head,
+            base,
+            base_branch,
+            comments: [],
+            review: { body, verdict: 'request_changes' },
+          });
+        await propose('Check the export.');
+        await env.client.request('reviews.useProposedOverall', {
+          sessionId,
+          proposal: (await get()).proposedReview!.at,
+        });
+        await propose('Check the import too.');
+        if (version === 'legacy') {
+          const { overall, proposedReview } = env.daemon.store.review(sessionId)!;
+          if (overall) delete overall.baseRefName;
+          if (proposedReview) delete proposedReview.baseRefName;
+          env.daemon.store.updateReview(sessionId, { overall, proposedReview });
+        }
+        const { proposedReview: earlier, overall } = await get();
+        expect(earlier?.event).toBe('request_changes');
+        expect(overall?.event).toBe('request_changes');
+        answer(head, { baseRefName: 'develop', ...ownReviews() });
+        await env.daemon.reviewPoller.poll();
+        expect(await get()).toMatchObject({
+          head,
+          base,
+          pullRequest: { baseRefName: 'develop' },
+          proposedReview: null,
+          overall: { body: 'Check the export.', event: null },
+        });
+        await expect(
+          env.client.request('reviews.useProposedOverall', {
+            sessionId,
+            proposal: earlier!.at,
+          }),
+        ).rejects.toMatchObject({ code: 'outdated' });
+        await env.client.request('reviews.setOverall', {
+          sessionId,
+          head,
+          base,
+          body: 'Check the export again.',
+          replaces: 'Check the export.',
+        });
+        expect((await get()).overall).toMatchObject({
+          body: 'Check the export again.',
+          event: null,
+        });
+        await propose('Review the new branch.', 'develop');
+        expect((await get()).proposedReview).toMatchObject({
+          body: 'Review the new branch.',
+          event: 'request_changes',
+        });
+      },
+    );
+
+    it('rejects approval of the previous target even when both commits stay the same', async () => {
+      const { head, base, pullRequest } = await get();
+      const approve = (baseRefName?: string) =>
+        env.client.request('reviews.submit', {
+          sessionId: session.id,
+          event: 'approve',
+          body: '',
+          head,
+          base,
+          baseRefName,
+        });
+      answer(head, { baseRefName: 'develop', ...ownReviews() });
+      await env.daemon.reviewPoller.poll();
+      const current = await get();
+      expect(current).toMatchObject({ head, base, pullRequest: { baseRefName: 'develop' } });
+      await expect(approve(pullRequest.baseRefName)).rejects.toMatchObject({ code: 'outdated' });
+      await expect(approve()).rejects.toMatchObject({ code: 'outdated' });
+      expect(env.host.submitted).toEqual([]);
+      const record = () => env.daemon.store.review(session.id)!.following.approvedDiff;
+      expect(record()).toBeUndefined();
+      const { reviewId } = await approve(current.pullRequest.baseRefName);
+      expect(env.host.submitted).toHaveLength(1);
+      expect(record()).toEqual({ reviewId, head, base, baseRefName: 'develop' });
+    });
+
+    it.each(['approve', 'comment'] as const)(
+      'requires the reviewed base for %s after the merge base moves on the same branch',
+      async (event) => {
+        const { first, head } = await twoCommits();
+        const { base, pullRequest } = await get();
+        const baseRefName = pullRequest.baseRefName;
+        answer(head, { baseRefOid: first, ...ownReviews() });
+        await env.daemon.reviewPoller.poll();
+        expect(await get()).toMatchObject({ head, base: first, pullRequest: { baseRefName } });
+        if (event === 'comment') draft({ path: 'fresh.txt', toLine: 1, writtenAt: head });
+        const send = (base?: string) =>
+          env.client.request('reviews.submit', {
+            sessionId: session.id,
+            event,
+            body: '',
+            head,
+            baseRefName,
+            base,
+          });
+        await expect(send()).rejects.toMatchObject({ code: 'outdated' });
+        await expect(send(base)).rejects.toMatchObject({ code: 'outdated' });
+        expect(env.host.submitted).toEqual([]);
+        await send(first);
+        expect(env.host.submitted).toHaveLength(1);
+        expect(env.host.submitted[0]!.threads).toHaveLength(event === 'comment' ? 1 : 0);
+      },
+    );
+
+    it('checks the target branch for new inline drafts but lets replies through', async () => {
+      const { head, base, pullRequest } = await get();
+      const send = () =>
+        env.client.request('reviews.submit', {
+          sessionId: session.id,
+          event: 'comment',
+          body: '',
+          head,
+          base,
+          baseRefName: pullRequest.baseRefName,
+        });
+      answer(head, { baseRefName: 'develop', ...ownReviews() });
+      await env.daemon.reviewPoller.poll();
+      draft({ replyTo: 'PRRT_1', toLine: null });
+      await expect(send()).resolves.toMatchObject({ submitted: 1 });
+      draft();
+      await expect(send()).rejects.toMatchObject({ code: 'outdated' });
+      expect(env.host.submitted).toHaveLength(1);
+      expect(comments().filter((comment) => comment.state === 'draft')).toHaveLength(1);
+    });
+
     it('keeps the base of a review that sessionhub sent when the base changes before the next read', async () => {
       const { first, head } = await twoCommits();
       const develop = { baseRefName: 'develop', baseRefOid: first };
@@ -298,6 +491,7 @@ describe('the review poller', manyGitCommands, () => {
         body: '',
         head,
         base,
+        baseRefName: 'develop',
         overall: null,
         proposal: null,
         comments: [],
@@ -334,17 +528,18 @@ describe('the review poller', manyGitCommands, () => {
 
     it('lets Submit outdate and hold back a draft whose lines left the diff', async () => {
       const { first, head } = await twoCommits();
+      answer(head, { baseRefOid: first });
+      await env.daemon.reviewPoller.poll();
       const left = draft({ path: 'changed.txt', toLine: 3, writtenAt: head });
       draft({ path: 'fresh.txt', toLine: 1, writtenAt: head, body: 'Sent.' });
-      // A new base that the poller did not see yet.
-      env.repo.git(env.repo.dir, 'update-ref', `refs/sessionhub/reviews/${session.id}/base`, first);
-      env.daemon.store.updateReview(session.id, { base: first });
       expect(
         await env.client.request('reviews.submit', {
           sessionId: session.id,
           event: 'comment',
           body: '',
           head,
+          base: first,
+          baseRefName: 'main',
         }),
       ).toMatchObject({ submitted: 1 });
       expect(env.host.submitted[0]!.threads).toEqual([
@@ -356,16 +551,21 @@ describe('the review poller', manyGitCommands, () => {
       });
     });
 
-    it('pins nothing for a new commit on the base branch that keeps the merge base', async () => {
+    function advanceMain() {
       const { git } = env.repo;
-      // The first read stores the comments and reviews of the pull request.
-      answer(env.repo.head);
-      await env.daemon.reviewPoller.poll();
       const other = join(env.repo.home, 'other');
       writeFileSync(join(other, 'later.txt'), 'even later\n');
       git(other, 'commit', '-q', '-am', 'even later on main');
       git(other, 'push', '-q', 'origin', 'main');
-      answer(env.repo.head, { baseRefOid: git(other, 'rev-parse', 'HEAD') });
+      return git(other, 'rev-parse', 'HEAD');
+    }
+
+    it('stays quiet when a locally available tip keeps the same merge base', async () => {
+      // The first read stores the comments and reviews of the pull request.
+      answer(env.repo.head);
+      await env.daemon.reviewPoller.poll();
+      answer(env.repo.head, { baseRefOid: advanceMain() });
+      env.repo.git(env.repo.dir, 'fetch', '-q', env.repo.origin, 'main');
       const changed = vi.spyOn(env.daemon.notifier, 'changed');
       await env.daemon.reviewPoller.poll();
       expect(baseRef()).toBe(env.repo.mergeBase);
@@ -374,6 +574,39 @@ describe('the review poller', manyGitCommands, () => {
         baseRefName: 'main',
       });
       expect(changed).not.toHaveBeenCalledWith('reviews', session.id);
+    });
+
+    it('blocks the first approval until a new tip on the same branch can be verified', async () => {
+      const { repo, client, daemon, host } = env;
+      const approve = () =>
+        client.request('reviews.submit', {
+          sessionId: session.id,
+          head: repo.head,
+          base: repo.mergeBase,
+          event: 'approve',
+          body: '',
+        });
+      answer(repo.head, ownReviews());
+      await daemon.reviewPoller.poll();
+      const tip = advanceMain();
+      answer(repo.head, { ...ownReviews(), baseRefOid: tip });
+      const gate = Promise.withResolvers<boolean>();
+      const fetch = vi.mocked(fetchCommits).mockClear().mockReturnValueOnce(gate.promise);
+      const reading = daemon.reviewPoller.poll();
+      try {
+        await waitFor(() => fetch.mock.calls.length > 0);
+        await expect(approve()).rejects.toMatchObject({ code: 'outdated' });
+        expect((await get()).host?.openTarget).toMatchObject({ tip, mergeBase: null });
+      } finally {
+        gate.resolve(false);
+        await reading;
+      }
+      await expect(approve()).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      await daemon.reviewPoller.poll();
+      expect(baseRef()).toBe(repo.mergeBase);
+      await approve();
+      expect(host.submitted).toHaveLength(1);
     });
 
     it('keeps the old base when the new base cannot be fetched', async () => {
@@ -908,20 +1141,20 @@ describe('the review poller', manyGitCommands, () => {
     expect((await get()).reviewedHead).toBe(mergeBase);
   });
 
-  it('takes a review on GitHub after a Submit of only replies, and none from before it', async () => {
+  it('tracks reviews on GitHub on either side of a reply from the app', async () => {
     const { head, mergeBase } = env.repo;
     draft({ replyTo: 'PRRT_1', toLine: null, body: 'Agreed.' });
     expect(await submit({ event: 'comment', body: '' })).toMatchObject({ reviewId: null });
     const listed = [
       { oid: mergeBase, id: 'R_old' },
-      { oid: head, id: env.daemon.store.review(session.id)!.coveredReview!, state: 'COMMENTED' },
+      { oid: head, id: 'PRR_1', state: 'COMMENTED' },
     ];
     answer(head, ownReviews(...listed));
     await env.daemon.reviewPoller.poll();
-    expect((await get()).reviewedHead).toBe(head);
-    answer(head, ownReviews(...listed, { oid: mergeBase, id: 'R_new' }));
-    await env.daemon.reviewPoller.poll();
     expect((await get()).reviewedHead).toBe(mergeBase);
+    answer(head, ownReviews(...listed, { oid: head, id: 'R_new' }));
+    await env.daemon.reviewPoller.poll();
+    expect((await get()).reviewedHead).toBe(head);
   });
 
   it('waits for the base of a review also in a record without a covered review', async () => {
@@ -1125,7 +1358,7 @@ describe('the review poller', manyGitCommands, () => {
     const submitting = env.client.request('reviews.submit', {
       sessionId: session.id,
       event: 'comment',
-      body: '',
+      body: 'Keep empty rows in the export.',
       head: env.repo.head,
     });
     await new Promise((resolve) => setTimeout(resolve, 100));

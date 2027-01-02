@@ -613,6 +613,27 @@ describe('comments of the new review', () => {
 });
 
 describe('Submit of the new review', () => {
+  it('keeps the first review open after a reply while the next read waits', async () => {
+    const view = reviewView({
+      hostThreads: [hostThread()],
+      comments: [reviewComment({ replyTo: 'PRRT_1' })],
+    });
+    let sent = false;
+    const { user } = show(view, {
+      'reviews.get': () => (sent ? new Promise<View>(() => {}) : view),
+      'reviews.submit': () => {
+        sent = true;
+        return { submitted: 1, reviewId: null };
+      },
+    });
+    await openList();
+    await user.click(await screen.findByRole('button', { name: 'Submit review…' }));
+    await user.click(screen.getByRole('menuitem', { name: /^Comment/ }));
+    expect(await screen.findByText('Nothing to send yet.')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Your new review' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Write a review' })).toBeNull();
+  });
+
   it.each(['is slow', 'fails'])('offers no sent text again when the next read %s', async (how) => {
     let sent = false;
     const view = reviewView({

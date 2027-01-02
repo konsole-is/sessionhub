@@ -175,6 +175,8 @@ export type PhaseLink =
 export interface PhaseItem {
   title: string;
   state: PhaseState;
+  /** This older item has its own project step that still depends on approval. */
+  followsApproval?: true;
   note?: string | undefined;
   /** What the step links to. Reports from before links have none and may have `pullRequest`. */
   links?: PhaseLink[] | undefined;
@@ -190,6 +192,10 @@ export interface PhaseItem {
 export interface Phase {
   title: string;
   state: PhaseState;
+  /** A phase of the review, or an older project step that follows the whole review. */
+  reviewPhase?: 'automatic' | 'linked';
+  /** Unfinished work in an older report can resume after approval or closure. */
+  reviewBeforeClose?: { state: PhaseState; items: PhaseState[] };
   note?: string | undefined;
   /** As in a step. */
   links?: PhaseLink[] | undefined;
@@ -575,6 +581,8 @@ export interface Overview {
   canAnswerPermission?: boolean;
   session: Session;
   status: StatusReport | null;
+  /** Progress of a review before the agent writes its first report. */
+  reviewPhases?: Phase[];
   /** The last message of the agent, read from its transcript, when no report exists. */
   lastMessage: string | null;
   children: Session[];
@@ -627,6 +635,8 @@ export interface HostReview {
   /** Markdown source. */
   body: string;
   submittedAt: number;
+  /** The last edit to the review body, when reported by the host. */
+  editedAt?: number;
   /** The commit that the review was made at, or null when the host does not say. Missing in older stored data. */
   commitOid?: string | null;
   /** How many comments on lines it has, with replies. Missing in older stored data. */
@@ -1304,10 +1314,10 @@ export interface SessionReview {
 }
 
 /**
- * `agent` has to look at a change, `stopped` is the same while the agent does not run, `author`
- * must act, and `approved` leaves nothing to do.
+ * `agent` checks a change. `stopped` needs a restart for that check. `author` must act.
+ * `verifying` waits for the target, `discussion` for fresh feedback. `approved` ends the wait.
  */
-export type ReviewTurn = 'agent' | 'stopped' | 'author' | 'approved';
+export type ReviewTurn = 'agent' | 'stopped' | 'author' | 'approved' | 'verifying' | 'discussion';
 
 /**
  * Where a comment of a review is: `proposed` waits for the owner to accept it, `draft` goes out
@@ -1366,10 +1376,16 @@ export interface ReviewView {
   /** The merge base of the pinned head and the base branch. */
   base: string;
   /**
-   * The commit of the owner's newest submitted review on GitHub, sent from the browser or from
-   * sessionhub. Null before the first one.
+   * The commit the owner last reviewed on GitHub or in sessionhub, or null before the first
+   * review. Replies alone do not count.
    */
   reviewedHead: string | null;
+  /** While the daemon verifies the target, only replies to existing threads can go out. */
+  verifyingTarget?: true;
+  /** The owner can finish this review without sending anything to the host. */
+  canFinishSelfReview?: true;
+  /** Return this with Finish self-review so new feedback requires another look. */
+  selfReviewFeedback?: string;
   /**
    * The files that the pull request itself changed since `reviewedHead`, without what a merge of
    * the base branch brought. Null without an earlier review, or when its commit is gone.
@@ -1426,6 +1442,8 @@ export interface ReviewView {
    * `reviews.markSeen`. An older daemon leaves it out.
    */
   newComments?: string[];
+  /** The version of each new comment by id, for `reviews.markSeen`. Older daemons omit it. */
+  newCommentVersions?: Record<string, string>;
   /** The concerns of the owner in all their sent reviews. An older daemon leaves it out. */
   concerns?: ReviewConcern[];
   /** The points of the owner's comments, also a removed one. An older daemon leaves it out. */
@@ -1463,6 +1481,9 @@ export type ApprovalWait =
   | 'ended'
   /** An approval of the owner counts already. */
   | 'approved'
+  | 'verifying'
+  | 'discussion'
+  | 'confirming'
   /** The owner did not submit a review. */
   | 'review'
   | 'draft'
@@ -1609,16 +1630,43 @@ export type ReviewReplyTarget =
   | { kind: 'point'; id: string }
   | { kind: 'pullRequest' };
 
+interface ReviewTarget {
+  name: string;
+  mergeBase: string | null;
+  tip?: string | null;
+  /** When the host first reported this branch and tip, before fetching the commits. */
+  observedAt?: number;
+}
+
 /** What the code host holds of a pull request under review, beside its threads. */
 export interface ReviewHostData {
   /** The login of the owner, or null before a read gave it. */
   viewer: string | null;
+  /** The latest head reported by the host. A closed PR can be pinned to an earlier commit. */
+  headRefOid?: string;
+  /** The target of the open PR. A null merge base still needs verification. */
+  openTarget?: ReviewTarget;
+  /** Approval needs a fresh discussion for this target after a concurrent write. */
+  discussionPending?: true;
+  /** The first target and first known head at closure. Approval requires a verified merge base. */
+  baseAtClosure?: ReviewTarget & { head?: string | null };
+  /** The first resolution seen for each thread while the pull request was closed. */
+  threadResolutionsAtClosure?: Record<string, Pick<HostReviewThread, 'resolved' | 'resolvedBy'>>;
   /** The comments on the whole pull request, oldest first. */
   comments: HostComment[];
   /** The reviews of other people that have a text, oldest first. */
   reviews: HostReview[];
+  /** IDs of owner reviews, approvals and change requests in host order, even without text. */
+  verdictOrder?: string[];
+  /** Other reviewers' verdicts without a body, for detecting changes during self-review. */
+  textlessVerdicts?: (Pick<HostReview, 'id' | 'state'> & {
+    author?: HostUser;
+    submittedAt?: number;
+  })[];
   /** The submitted reviews of the owner, oldest first, as `PullRequestDetail.viewerReviews`. */
   sentReviews: HostReview[];
+  /** The last approval listed by the host. A local submission also appears in `sentReviews`. */
+  confirmedApprovalId?: string;
   /** The open request for a review of the owner, as `PullRequestDetail.viewerReviewRequest`. */
   reviewRequest?: { by: string | null; at: number } | null;
   /** When a draft last became ready for review, or null for never. */
@@ -1627,6 +1675,7 @@ export interface ReviewHostData {
   closedAt?: number | null;
   /** True while an approval of an earlier commit does not count, because of the last push. */
   headNeedsApproval?: boolean;
+  changesRequested?: true;
 }
 
 /** The overall comment of a review in progress, as the owner keeps it. */
@@ -1649,6 +1698,7 @@ export interface ReviewOverall {
   head: string;
   /** The pinned merge base when the text was last written. */
   base: string;
+  baseRefName?: string;
 }
 
 /** A request of the owner for comments of the review session. */
@@ -1670,6 +1720,7 @@ export interface ProposedReview {
   head: string;
   /** The base of the diff that the review session reviewed. */
   base: string;
+  baseRefName?: string;
 }
 
 /** A pull request that the owner can start a review of. */

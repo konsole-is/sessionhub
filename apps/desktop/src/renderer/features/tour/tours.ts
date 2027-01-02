@@ -18,7 +18,7 @@ export const tours: Record<TourId, TourInfo> = {
   },
   reviews: {
     subject: 'reviews',
-    summary: 'Read a pull request with an agent, and send your comments to GitHub.',
+    summary: 'Review a pull request, send feedback and follow replies through to approval.',
     load: async (defaultAgent) => (await import('./reviews-tour.tsx')).reviewsTour(defaultAgent),
   },
 };

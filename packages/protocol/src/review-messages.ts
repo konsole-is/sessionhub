@@ -16,6 +16,7 @@ export const REVIEW_RULE =
   'the bigger picture, its intent, how it works, its consequences and the open questions, ' +
   'in plain words without the names of files or functions. Send text null for a section that ' +
   'nothing states, and an empty list of points when there are none. The summary gives what the pull request does and what matters most. ' +
+  'In a review session, sessionhub updates the review phases. Send phases only to add a project step_id to an existing phase. ' +
   'When new commits arrive, send the briefing again. ' +
   'Answer in chat about the pull request too, not about the steps that you took.';
 
@@ -110,7 +111,7 @@ export const asksForProposals = (text: string): boolean => holdsRequest(text, PR
  * `hostThreads` and each of `comments` that waits, that the owner accepted or that they rejected.
  */
 export function reviewProposeMessage(
-  pr: ReviewPullRequest,
+  pr: ReviewPullRequest & { head: string; base: string },
   hostThreads: HostReviewThread[],
   comments: ReviewComment[] = [],
 ): string {
@@ -121,6 +122,8 @@ export function reviewProposeMessage(
     `${reference(pr)} ${PROPOSE_REQUEST}`,
     'propose_review_comments: bugs, risks and unclear code that the author should change.',
     'Leave out what is only a matter of taste.',
+    `Review head ${pr.head} against base_branch ${pr.baseRefName} from merge base ${pr.base}.`,
+    'Pass these three values with your verdict.',
   ];
   if (open.length > 0)
     lines.push(
@@ -317,8 +320,8 @@ export interface FollowUp {
   /** Each concern that needs a decision of the agent. */
   concerns: FollowedConcern[];
   toRead: CommentToRead[];
-  /** The comments of the author on the whole pull request that are new to the agent. */
-  comments: Array<{ id: string; author: string; body: string }>;
+  /** New feedback from the author or, on a self-review, from other reviewers. */
+  comments: Array<{ id: string; author: string; body: string; place?: string }>;
   /** The last update that the owner posted, which a new comment can answer. */
   update?: string;
   /** Given while the agent runs the review. */
@@ -398,7 +401,8 @@ function roundLines(
       : 'Go through all of its changes, and through the consequences and the open questions of your briefing.',
     'Write each thing that the author must change or answer as a comment to the author, and give',
     'all of them in one call of propose_review_comments: on the lines that it is about, or in',
-    'points when it has none. Do not repeat what an open thread says.',
+    'points when it has none. Use the same head, base_branch and base as for assess_review.',
+    'Do not repeat what an open thread says.',
     ...(unsent.length > 0
       ? [
           'These comments did not go out. Propose again the ones that still hold:',
@@ -507,11 +511,15 @@ export function reviewFollowMessage(follow: FollowUp, instructions: string): str
       ...(comments.length > 0
         ? [
             '',
-            'New comments of the author on the whole pull request:',
+            pr.isOwn && !autoreview
+              ? 'Feedback from other reviewers'
+              : 'New comments of the author on the whole pull request:',
             ...limited(
               comments,
               cut.rows,
-              ({ id, author, body }) => [quoted({ author: `${id} · ${author}`, body }, cut.most)],
+              ({ id, author, body, place }) => [
+                quoted({ author: [id, author, place].filter(Boolean).join(' · '), body }, cut.most),
+              ],
               (count) => `  and ${count} more. Read them on the host.`,
             ),
             ...(follow.update === undefined

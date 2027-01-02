@@ -52,6 +52,44 @@ describe('statusText', () => {
     expect(statusText({ state: 'waiting', attention: null })).toBe('Waiting');
   });
 
+  it('shows the agent checking a change after a wait for the author', () => {
+    const waiting = { state: 'waiting' as const, attention: 'the author', agent: 'claude' };
+    const review = { ...reviewSession, turn: 'agent' as const };
+    expect(statusText({ ...waiting, review })).toBe('Claude is checking');
+    expect(statusText({ ...waiting, review, state: 'needs_you', attention: 'Allow this?' })).toBe(
+      'Allow this?',
+    );
+  });
+
+  it('asks the owner to restart a stopped agent after a wait for the author', () => {
+    const changed = session({
+      state: 'waiting',
+      attention: 'the author',
+      review: { ...reviewSession, turn: 'stopped' },
+    });
+    expect(needsYou(changed)).toBe(true);
+    expect(statusText(changed)).toBe(
+      'Needs you: the pull request changed, and the agent does not run',
+    );
+  });
+
+  it('shows a pending discussion before a saved wait for the author', () => {
+    const { review } = session({ review: { ...reviewSession, turn: 'discussion' } });
+    expect(statusText({ state: 'waiting', attention: 'the author', review })).toBe(
+      'Waiting for the latest discussion from GitHub',
+    );
+  });
+
+  it('shows verification before a saved wait for the author', () => {
+    const { review } = session({ review: { ...reviewSession, turn: 'verifying' } });
+    expect(statusText({ state: 'waiting', attention: 'the author', review })).toBe(
+      'Waiting to verify the pull request target',
+    );
+    expect(statusText({ state: 'needs_you', attention: 'Answer the question', review })).toBe(
+      'Answer the question',
+    );
+  });
+
   it('shows whose turn it is in a review that nothing else happens in', () => {
     const of = (turn: ReviewTurn, state: SessionState = 'idle') => {
       const { review } = session({ review: { ...reviewSession, turn } });
@@ -60,6 +98,8 @@ describe('statusText', () => {
     expect(of('agent')).toBe('Claude is checking');
     expect(of('author')).toBe('Waiting for the author');
     expect(of('approved')).toBe('Approved');
+    expect(of('verifying', 'ended')).toBe('Waiting to verify the pull request target');
+    expect(of('verifying')).toBe('Waiting to verify the pull request target');
     expect(of('stopped')).toBe('Needs you: the pull request changed, and the agent does not run');
     expect(of('stopped', 'ended')).toBe(of('stopped'));
     expect(of('author', 'ended')).toBe('Ended');

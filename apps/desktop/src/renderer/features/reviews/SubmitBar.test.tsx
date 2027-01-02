@@ -1,7 +1,7 @@
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import { RpcError, type ReviewView as View } from '@sessionhub/protocol';
+import { RpcError, type Feature, type ReviewView as View } from '@sessionhub/protocol';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
 import {
@@ -28,8 +28,11 @@ const show = (
   view: View,
   handlers: Handlers = { 'reviews.submit': () => ({ submitted: 0, reviewId: 'PRR_1' }) },
   writing = true,
+  features?: Feature[],
 ) => {
   const { request } = installBridge(handlers);
+  if (features)
+    window.sessionhub!.daemonInfo = async () => ({ app: '0.2.0', daemon: '0.1.0', features });
   const on = { onWrite: vi.fn(), onNext: vi.fn(), onSent: vi.fn(), onOpenConcerns: vi.fn() };
   const bar = (shown: View) => <SubmitBar view={shown} agent="Claude" writing={writing} {...on} />;
   const { client, rerender } = renderWithQueries(bar(view));
@@ -62,6 +65,73 @@ describe('SubmitBar', () => {
     );
   });
 
+  it('holds only Approve while the latest GitHub discussion is pending', async () => {
+    const view = reviewView({ overall });
+    const { user, request, read } = show(view);
+    const menu = within(await openMenu(user));
+    const approve = menu.getByRole('menuitem', { name: /^Approve/ });
+    read({ ...view, host: { ...view.host!, discussionPending: true } });
+    expect(approve).toHaveAttribute('aria-disabled', 'true');
+    expect(approve).toHaveAccessibleDescription(/latest discussion from GitHub/i);
+    await user.click(approve);
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    for (const name of [/^Comment/, /^Request changes/]) {
+      expect(menu.getByRole('menuitem', { name })).not.toHaveAttribute('aria-disabled', 'true');
+    }
+    read(view);
+    expect(approve).not.toHaveAttribute('aria-disabled', 'true');
+    expect(approve).not.toHaveAccessibleDescription(/latest discussion/i);
+    await user.click(approve);
+    expect(request).toHaveBeenCalledWith(
+      'reviews.submit',
+      expect.objectContaining({ event: 'approve' }),
+    );
+  });
+
+  it('allows only replies while verifying the target with the menu open', async () => {
+    const reply = reviewComment({ replyTo: 'PRRT_1' });
+    const view = reviewView({ comments: [reply] });
+    const { user, request, read } = show(view);
+    const menu = within(await openMenu(user));
+    read({ ...view, verifyingTarget: true });
+    for (const name of [/^Approve/, /^Request changes/]) {
+      const option = menu.getByRole('menuitem', { name });
+      expect(option).toHaveAttribute('aria-disabled', 'true');
+      expect(option).toHaveAccessibleDescription(/verif.*target/i);
+      await user.click(option);
+    }
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    await user.click(menu.getByRole('menuitem', { name: /^Comment/ }));
+    expect(request).toHaveBeenCalledWith(
+      'reviews.submit',
+      expect.objectContaining({
+        event: 'comment',
+        comments: [{ id: reply.id, body: reply.body }],
+      }),
+    );
+  });
+
+  it.each(['overall', 'line'])(
+    'blocks a reply mixed with a new %s comment while verifying a self-review target',
+    async (kind) => {
+      const reply = reviewComment({ replyTo: 'PRRT_1' });
+      const view = reviewView({
+        pullRequest: reviewPullRequest({ isOwn: true }),
+        verifyingTarget: true,
+        overall: kind === 'overall' ? overall : null,
+        comments: kind === 'line' ? [reply, reviewComment({ id: 2 })] : [reply],
+      });
+      const { request, user, read } = show(view);
+      const option = within(await openMenu(user)).getByRole('menuitem', { name: /^Comment/ });
+      expect(option).toHaveAttribute('aria-disabled', 'true');
+      expect(option).toHaveAccessibleDescription(/verif.*target/i);
+      await user.click(option);
+      expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+      read({ ...view, verifyingTarget: undefined });
+      expect(option).not.toHaveAttribute('aria-disabled', 'true');
+    },
+  );
+
   it('opens a menu that has the look of the dialogs', async () => {
     const { user } = show(reviewView({ overall }));
     expect((await openMenu(user)).closest('[data-section]')).toHaveAttribute(
@@ -72,7 +142,8 @@ describe('SubmitBar', () => {
 
   it('shows the overall comment before the choice, then sends it with the verdict', async () => {
     const draft = reviewComment({ id: 4, body: 'Rename it.' });
-    const { request, user } = show(reviewView({ overall, comments: [draft] }));
+    const pullRequest = reviewPullRequest({ baseRefName: 'release' });
+    const { request, user } = show(reviewView({ overall, comments: [draft], pullRequest }));
     const menu = await openMenu(user);
     expect(screen.getByRole('region', { name: 'Overall comment to send' })).toHaveTextContent(
       'Two concerns.',
@@ -87,12 +158,51 @@ describe('SubmitBar', () => {
       body: 'Two concerns.',
       head: '0123456789abcdef',
       base: 'fedcba9876543210',
+      baseRefName: 'release',
       overall: 'Two concerns.',
       proposal: null,
       comments: [{ id: 4, body: 'Rename it.' }],
       undecided: [],
     });
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('uses a generic approval hint when the daemon cannot validate the branch', async () => {
+    const pullRequest = reviewPullRequest({ baseRefName: 'release' });
+    const { user } = show(reviewView({ pullRequest }), undefined, true, ['review-approval']);
+    const menu = await openMenu(user);
+    expect(within(menu).getByRole('menuitem', { name: /^Approve/ })).toHaveAccessibleName(
+      /^Approve\s*The pull request can merge\.$/,
+    );
+  });
+
+  it('returns focus to Submit review when only the target branch changes', async () => {
+    const { request, user, read } = show(reviewView());
+    const menu = await openMenu(user);
+    await user.keyboard('{ArrowDown}');
+    expect(within(menu).getByRole('menuitem', { name: /Approve/ })).toHaveFocus();
+    read(reviewView({ pullRequest: reviewPullRequest({ baseRefName: 'release' }) }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit review…' })).toHaveFocus();
+    await user.click(
+      within(await openMenu(user)).getByRole('menuitem', { name: /Approve.*release/ }),
+    );
+    expect(request).toHaveBeenCalledWith(
+      'reviews.submit',
+      expect.objectContaining({ event: 'approve', baseRefName: 'release' }),
+    );
+  });
+
+  it('closes the menu on a new merge base without taking focus from outside', async () => {
+    const { user, read } = show(reviewView());
+    const menu = await openMenu(user);
+    within(menu)
+      .getByRole('menuitem', { name: /^Comment/ })
+      .blur();
+    expect(document.body).toHaveFocus();
+    read(reviewView({ base: 'a-different-base' }));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(document.body).toHaveFocus();
   });
 
   describe('the choice to approve later', () => {
@@ -318,7 +428,7 @@ describe('SubmitBar', () => {
     await waitFor(() => expect(on.onSent).toHaveBeenCalled());
   });
 
-  it.each([{ head: 'older' }, { base: 'older' }])(
+  it.each([{ head: 'older' }, { base: 'older' }, { baseRefName: 'older' }])(
     'does not suggest a verdict on another diff, %o',
     async (older) => {
       const { user } = show(reviewView({ overall: { ...overall, ...older } }));
@@ -343,6 +453,66 @@ describe('SubmitBar', () => {
     expect(screen.getByRole('button', { name: 'Submit review…' })).toHaveFocus();
   });
 
+  it('finishes a clean manual self-review on the displayed diff without posting a review', async () => {
+    const view = reviewView({
+      pullRequest: reviewPullRequest({ isOwn: true }),
+      canFinishSelfReview: true,
+      selfReviewFeedback: 'feedback-before',
+    });
+    const { user, request, on } = show(view, { 'reviews.finishSelfReview': () => null });
+    const finish = screen.getByRole('button', { name: 'Finish self-review' });
+    expect(screen.getByRole('status')).toHaveTextContent('Nothing will be posted to GitHub.');
+    await user.click(finish);
+    await waitFor(() => expect(on.onSent).toHaveBeenCalledOnce());
+    expect(request).toHaveBeenCalledWith('reviews.finishSelfReview', {
+      sessionId: view.sessionId,
+      head: view.head,
+      base: view.base,
+      baseRefName: view.pullRequest.baseRefName,
+      feedback: view.selfReviewFeedback,
+    });
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    expect(screen.queryByText(/Your review is on GitHub/)).toBeNull();
+  });
+
+  it.each(['same', 'retargeted'])(
+    'records the finished self-review before refetch only on the same diff (%s)',
+    async (target) => {
+      const view = reviewView({
+        pullRequest: reviewPullRequest({ isOwn: true }),
+        canFinishSelfReview: true,
+      });
+      const { user, client, on } = show(view, { 'reviews.finishSelfReview': () => null });
+      const cached =
+        target === 'same'
+          ? view
+          : {
+              ...view,
+              pullRequest: { ...view.pullRequest, baseRefName: 'release' },
+            };
+      const key = ['reviews', view.sessionId];
+      client.setQueryData(key, cached);
+      const read = Promise.withResolvers<void>();
+      const reload = vi.spyOn(client, 'invalidateQueries').mockReturnValue(read.promise);
+      try {
+        await user.click(screen.getByRole('button', { name: 'Finish self-review' }));
+        await waitFor(() => expect(reload).toHaveBeenCalled());
+        const current = client.getQueryData<View>(key)!;
+        if (target === 'same') {
+          expect(current.reviewedHead).toBe(view.head);
+          expect(current.changedSinceReview).toEqual([]);
+          expect(current.canFinishSelfReview).toBeFalsy();
+          expect(on.onSent).toHaveBeenCalledOnce();
+        } else {
+          expect(current).toEqual(cached);
+          expect(on.onSent).not.toHaveBeenCalled();
+        }
+      } finally {
+        read.resolve();
+      }
+    },
+  );
+
   it('offers only Comment on the pull request of the owner', async () => {
     const { user } = show(reviewView({ overall, pullRequest: reviewPullRequest({ isOwn: true }) }));
     expect(within(await openMenu(user)).getAllByRole('menuitem')).toHaveLength(1);
@@ -359,7 +529,7 @@ describe('SubmitBar', () => {
   it.each([
     [
       new RpcError('The head moved.', 'outdated'),
-      'The review changed: new commits or a new text arrived. Look at it, then submit again.',
+      'The review changed. Check the target branch, commits and comments before submitting again.',
     ],
     [new RpcError('GitHub is down.', 'unavailable'), 'GitHub is down.'],
   ])('shows why a Submit failed: %s', async (failure, message) => {

@@ -1,9 +1,11 @@
 import type {
+  HostReview,
   IssueDetail,
   PullRequestDetail,
   PullRequestStatus,
   ReviewCandidate,
   ReviewEvent,
+  ReviewHostData,
 } from '@sessionhub/protocol';
 
 export type PullRequestState = PullRequestStatus['state'];
@@ -57,6 +59,11 @@ export interface PullRequestSnapshot {
    * out the ones that hold nothing to show, such as a direct reply.
    */
   viewerReviewIds: string[];
+  /** The host reports no body and zero comments for these reviews of the owner. */
+  emptyViewerReviewIds?: string[];
+  clearedReviews?: HostReview[];
+  verdictOrder?: string[];
+  textlessVerdicts?: ReviewHostData['textlessVerdicts'];
 }
 
 /** What the daemon knows of an issue after a read. */
@@ -187,6 +194,11 @@ export function isPartOf(held: string[], sent: string[]): boolean {
   });
 }
 
+export type ReviewTarget = Pick<
+  PullRequestForReview,
+  'state' | 'headRefOid' | 'baseRefName' | 'baseRefOid'
+>;
+
 /** One review of a pull request, as `submitReview` sends it. */
 export interface SubmitReviewInput {
   /** "owner/repo". */
@@ -207,6 +219,8 @@ export interface SubmitReviewInput {
    * When it rejects, nothing goes out.
    */
   beforePublish?: () => Promise<void>;
+  /** Checks the last pending page’s target synchronously. Throw to stop publication. */
+  checkPendingTarget?: (target: ReviewTarget | null) => undefined;
 }
 
 /** The part of a code host that reads links and remotes. It needs no login and no network. */

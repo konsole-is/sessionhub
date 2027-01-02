@@ -37,7 +37,9 @@ export function liveBelow(sessions: Pick<Session, 'id' | 'parentId' | 'state'>[]
 
 /** True for a review whose pull request changed while its agent does not run. */
 function reviewStopped({ state, review }: Pick<Session, 'state' | 'review'>): boolean {
-  return review?.turn === 'stopped' && (state === 'idle' || state === 'ended');
+  return (
+    review?.turn === 'stopped' && (state === 'idle' || state === 'waiting' || state === 'ended')
+  );
 }
 
 /** True for a session that the sidebar shows as one that needs the owner. */
@@ -54,10 +56,15 @@ function turnText({
   review,
 }: Pick<Session, 'state' | 'review'> & { agent?: string }) {
   const turn = review?.turn;
+  if (state === 'idle' || state === 'ended' || state === 'waiting') {
+    if (turn === 'verifying') return 'Waiting to verify the pull request target';
+    if (turn === 'discussion') return 'Waiting for the latest discussion from GitHub';
+  }
   if (reviewStopped({ state, review }))
     return 'Needs you: the pull request changed, and the agent does not run';
+  if (turn === 'agent' && (state === 'idle' || state === 'waiting'))
+    return `${agent ? agentLabel(agent) : 'The agent'} is checking`;
   if (state !== 'idle') return null;
-  if (turn === 'agent') return `${agent ? agentLabel(agent) : 'The agent'} is checking`;
   if (turn === 'author') return 'Waiting for the author';
   return turn === 'approved' ? 'Approved' : null;
 }
@@ -71,8 +78,10 @@ export function statusText(
   session: Pick<Session, 'state' | 'attention' | 'done' | 'review'> & { agent?: string },
 ): string {
   if (session.state === 'needs_you' && session.attention) return session.attention;
-  if (session.state === 'waiting' && session.attention) return `Waiting: ${session.attention}`;
   if (isDone(session) && !needsYou(session))
     return session.review?.ended ? `Done · ${endLabel[session.review.ended]}` : 'Done';
-  return turnText(session) ?? stateLabel[session.state];
+  const turn = turnText(session);
+  if (turn) return turn;
+  if (session.state === 'waiting' && session.attention) return `Waiting: ${session.attention}`;
+  return stateLabel[session.state];
 }

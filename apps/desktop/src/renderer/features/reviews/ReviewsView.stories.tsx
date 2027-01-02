@@ -321,6 +321,19 @@ export const FinishYourReview: Story = {
   },
 };
 
+export const ConfirmingApproval: Story = {
+  parameters: {
+    bridge: bridgeFor({
+      ...settled,
+      approval: approval({
+        permission: 'after_review',
+        waitsOn: 'confirming',
+        sent: [{ reviewId: 'PRR_2', reason: 'The limit is in the last push.' }],
+      }),
+    }),
+  },
+};
+
 /** sessionhub approved. The review is under "Reviews you sent", with the reason. */
 export const ApprovedForYou: Story = {
   args: { asked: { kind: 'sent', id: 'PRR_2' } },

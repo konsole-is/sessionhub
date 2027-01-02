@@ -608,6 +608,18 @@ describe('App session actions', () => {
     expect(screen.getByRole('button', { name: /^Done/ })).toHaveAttribute('aria-expanded', 'false');
   });
 
+  it('shows a pull request that reopens during the first read of the sidebar', async () => {
+    const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
+    const old = Promise.withResolvers<Session[]>();
+    const reopened = session({ review: { ...review, turn: 'agent' } });
+    const { client } = setup([], {
+      'sessions.list': vi.fn().mockReturnValueOnce(old.promise).mockReturnValue([reopened]),
+    });
+    act(() => invalidateTopic(client, 'sessions'));
+    await act(async () => old.resolve([session({ review: { ...review, ended: 'closed' } })]));
+    expect(await screen.findByText('acme/api · Claude is checking')).toBeVisible();
+  });
+
   it('keeps the focus in Reviews when the focused review becomes done, and when Clear stops it', async () => {
     const review = { slug: 'acme/api', number: 7, title: 'Renew the lease', author: 'sam' };
     const sessions = [session({ state: 'idle' }), session({ id: 's2', review })];

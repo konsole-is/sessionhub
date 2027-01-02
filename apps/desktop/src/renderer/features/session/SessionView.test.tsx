@@ -281,6 +281,31 @@ describe('SessionView', () => {
         'reviews.readFile': () => ({ content: fileContent }),
       });
 
+    it.each(['review', 'reviews'] as const)(
+      'shows review phases in %s before the first agent report',
+      async (tab) => {
+        installBridge({
+          'terminals.list': () => [],
+          'reviews.get': () => reviewView(),
+          'reviews.readFile': () => ({ content: fileContent }),
+          'overview.get': () => ({
+            session: reviewSession,
+            status: null,
+            reviewPhases: [{ title: 'Review the pull request', state: 'waiting' }],
+            lastMessage: null,
+            children: [],
+            artifacts: [],
+            activity: [],
+          }),
+        });
+        const user = userEvent.setup();
+        renderWithQueries(view(tab, vi.fn(), reviewSession));
+        await user.click(await screen.findByRole('tab', { name: 'Phases' }));
+        const phases = screen.getByRole('region', { name: 'Phases' });
+        expect(phases).toHaveTextContent('Review the pull request · Waits for you');
+      },
+    );
+
     it('keeps the Phases scroll position across panel tabs and review views', async () => {
       installBridge({
         'terminals.list': () => [],

@@ -1,19 +1,35 @@
-import type { HostComment } from '@sessionhub/protocol';
+import type {
+  HostComment,
+  HostReview,
+  HostReviewThread,
+  ReviewHostData,
+} from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
-import { answeredNow, concernsOf, concernThreads, markKey, ownInConcerns } from './concerns.ts';
+import {
+  answeredNow,
+  concernsOf,
+  concernThreads,
+  isConcern,
+  markKey,
+  ownInConcerns,
+} from './concerns.ts';
 import {
   addedIn,
   approvalCounts,
   authorComments,
+  byOthers,
   commentKey,
   hasLost,
+  isAutoreview,
   isOvertaken,
   isRewritten,
   keyedComment,
   lastReviewAt,
   NO_ANSWER,
+  ownApproval,
   published,
   resolvedByReviewer,
+  reviewsOfOwner,
   sameState,
   shownAt,
   stateOfThread,
@@ -37,6 +53,8 @@ export type FollowEvent =
   /** The owner wrote another comment in a concern that is still open. */
   | { kind: 'replied'; concernId: string }
   | { kind: 'comment'; id: string }
+  | { kind: 'external'; id: string }
+  | { kind: 'withdrawn'; id: string }
   /** A comment of the owner that the agent must go through. */
   | { kind: 'own'; id: string; edited: boolean }
   /** The owner marked, restored or corrected a point. */
@@ -44,6 +62,10 @@ export type FollowEvent =
   /** The owner settled or removed the last open concern, so nothing holds the agent back. */
   | { kind: 'settled' }
   | { kind: 'dismissed'; reviewId: string }
+  | { kind: 'changes_requested' }
+  | { kind: 'change_request_dismissed'; reviewId: string }
+  | { kind: 'change_request_superseded'; reviewId: string }
+  | { kind: 'changes_cleared' }
   | { kind: 'request'; by: string | null };
 
 /**
@@ -61,6 +83,55 @@ function settledByOwner(review: ReviewRecord): string | null {
     .map(pointKey);
   const keys = [...settled, ...removed].sort();
   return keys.length > 0 ? JSON.stringify(keys) : null;
+}
+
+function changeRequestsOf({
+  reviews,
+  textlessVerdicts,
+  changesRequested,
+  verdictOrder,
+}: ReviewHostData) {
+  const verdicts = [...reviews, ...(textlessVerdicts ?? [])];
+  const order = new Map(verdictOrder?.map((id, index) => [id, index]));
+  const approvedAt = new Map<string, { at: number; index: number }>();
+  for (const { id, state, author, submittedAt } of verdicts) {
+    if (state !== 'approved' || !submittedAt || !author || author.login === 'ghost') continue;
+    const prior = approvedAt.get(author.login);
+    const index = order.get(id) ?? -1;
+    if (!prior || submittedAt > prior.at || (submittedAt === prior.at && index > prior.index))
+      approvedAt.set(author.login, { at: submittedAt, index });
+  }
+  const active = ({ id, state, author, submittedAt }: (typeof verdicts)[number]) => {
+    if (state !== 'changes_requested') return false;
+    const approval = author && approvedAt.get(author.login);
+    if (!approval || !submittedAt) return true;
+    if (approval.at !== submittedAt) return approval.at < submittedAt;
+    const index = order.get(id);
+    return index === undefined || index > approval.index;
+  };
+  const requests = reviews.filter(active);
+  return {
+    ids: verdicts.filter(active).map(({ id }) => id),
+    versions: Object.fromEntries(requests.map((request) => [request.id, commentKey(request)])),
+    requested: changesRequested,
+  };
+}
+
+export function externalComments(review: ReviewRecord) {
+  const { viewer, comments, reviews } = review.hostData;
+  const feedback: { comment: HostComment | HostReview; thread?: HostReviewThread }[] = [];
+  if (!review.isOwn || isAutoreview(review.following) || viewer === null) return feedback;
+  for (const comment of comments)
+    if (!comment.pending && comment.author.login !== viewer && !comment.author.bot)
+      feedback.push({ comment });
+  for (const comment of reviews)
+    if (comment.state !== 'dismissed' && !comment.author.bot) feedback.push({ comment });
+  for (const thread of review.hostThreads) {
+    if (thread.resolved || isConcern(thread, review)) continue;
+    for (const comment of byOthers(thread, review))
+      if (comment.author.login !== viewer) feedback.push({ comment, thread });
+  }
+  return feedback;
 }
 
 /** What the agent hears about `review` as it is stored now. */
@@ -86,6 +157,10 @@ export function heardOf(review: ReviewRecord): Heard {
       .map(pointKey),
     marks: Object.entries(review.concernMarks).map(([id, mark]) => markKey(id, mark)),
     dismissed: sentReviews.filter(({ state }) => state === 'dismissed').map(({ id }) => id),
+    ...(review.isOwn && {
+      changeRequests: changeRequestsOf(hostData),
+      externalComments: externalComments(review).map(({ comment }) => commentKey(comment)),
+    }),
     request: reviewRequest?.at ?? null,
     settled: settledByOwner(review),
   };
@@ -101,10 +176,32 @@ export function heardAtReview(review: ReviewRecord): Heard {
   const { hostData, hostThreads, following } = review;
   const { comments, reviews, sentReviews, reviewRequest } = hostData;
   const at = lastReviewAt(review);
+  const last = reviewsOfOwner(review).findLast(({ submittedAt }) => submittedAt === at);
+  const order = hostData.verdictOrder ?? [];
+  const lastIndex = last ? order.indexOf(last.id) : -1;
+  const knownVerdict = ({
+    id,
+    state,
+    submittedAt,
+  }: NonNullable<ReviewHostData['textlessVerdicts']>[number]) => {
+    if (submittedAt === undefined || submittedAt > at) return false;
+    if (!review.isOwn || state !== 'changes_requested' || submittedAt < at) return true;
+    const index = order.indexOf(id);
+    return index >= 0 && index < lastIndex;
+  };
+  const approved = sentReviews.some(
+    ({ submittedAt, state }) => submittedAt === at && state === 'approved',
+  );
+  const knownAt = (time: number, login: string) =>
+    time < at || (time === at && (!approved || login === hostData.viewer));
   const known = (all: HostComment[]) =>
     all
-      .filter((comment) => shownAt(comment) <= at)
-      .map((each) => ((each.editedAt ?? 0) > at ? { ...each, editedAt: null } : each));
+      .filter((comment) => knownAt(shownAt(comment), comment.author.login))
+      .map((each) =>
+        each.editedAt && !knownAt(each.editedAt, each.author.login)
+          ? { ...each, editedAt: null }
+          : each,
+      );
   const then = heardOf({
     ...review,
     hostThreads: hostThreads.map((thread) => ({
@@ -115,11 +212,15 @@ export function heardAtReview(review: ReviewRecord): Heard {
     hostData: {
       ...hostData,
       comments: known(comments),
-      reviews: reviews.filter(({ submittedAt }) => submittedAt <= at),
+      reviews: reviews.filter(
+        (entry) =>
+          knownVerdict(entry) &&
+          knownAt(Math.max(entry.submittedAt, entry.editedAt ?? 0), entry.author.login),
+      ),
+      textlessVerdicts: hostData.textlessVerdicts?.filter(knownVerdict),
       sentReviews: sentReviews.filter(({ submittedAt }) => submittedAt <= at),
     },
   });
-  const last = sentReviews.find(({ submittedAt }) => submittedAt === at);
   return {
     ...now,
     head: review.reviewedHead ?? now.head,
@@ -129,6 +230,8 @@ export function heardAtReview(review: ReviewRecord): Heard {
     answered: then.answered ?? [],
     own: then.own,
     comments: then.comments,
+    externalComments: then.externalComments,
+    changeRequests: then.changeRequests,
     ownComments: [],
     points: [],
     settled: null,
@@ -166,7 +269,10 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
   const owed = review.following.owedSince !== null;
   if (before === null) {
     const since = reviewEvents(heardAtReview(review), review);
-    const isDue = owed || since.length > 0 || review.reviewedHead === null;
+    const changed = review.following.headAt > 0 || review.following.retargetedAt !== undefined;
+    const needsReview =
+      review.reviewedHead === null && (changed || !ownApproval(review) || !approvalCounts(review));
+    const isDue = owed || since.length > 0 || needsReview;
     return isDue ? [{ kind: 'first' }, ...since] : [];
   }
   const now = heardOf(review);
@@ -176,6 +282,39 @@ export function reviewEvents(before: Heard | null, review: ReviewRecord): Follow
     (assessment?.outcome === 'approve' && assessment.at > lastReviewAt(review));
   const isSettled = now.settled !== null && now.settled !== (before.settled ?? null) && !isDone;
   const events: FollowEvent[] = [];
+  const prior = before.changeRequests;
+  const requests = now.changeRequests;
+  if (requests) {
+    const changed = requests.ids.some(
+      (id) =>
+        !prior?.ids.includes(id) ||
+        (prior.versions && prior.versions[id] !== requests.versions?.[id]),
+    );
+    if (changed || (requests.requested && !prior?.requested))
+      events.push({ kind: 'changes_requested' });
+    else if (
+      !requests.requested &&
+      (prior?.requested || (!requests.ids.length && prior?.ids.length))
+    )
+      events.push({ kind: 'changes_cleared' });
+    if (requests.requested || requests.ids.length) {
+      const { reviews, textlessVerdicts } = review.hostData;
+      for (const { id, state } of [...reviews, ...(textlessVerdicts ?? [])]) {
+        if (!prior?.ids.includes(id)) continue;
+        if (state === 'dismissed') events.push({ kind: 'change_request_dismissed', reviewId: id });
+        if (state === 'changes_requested' && !requests.ids.includes(id))
+          events.push({ kind: 'change_request_superseded', reviewId: id });
+      }
+    }
+  }
+  if (before.externalComments && now.externalComments) {
+    const known = new Set(before.externalComments);
+    for (const key of now.externalComments)
+      if (!known.has(key)) events.push({ kind: 'external', id: keyedComment(key) });
+    const remaining = new Set(now.externalComments.map(keyedComment));
+    for (const id of before.externalComments.map(keyedComment))
+      if (!remaining.has(id)) events.push({ kind: 'withdrawn', id });
+  }
   if (owed && isOvertaken(before, review)) events.push({ kind: 'review' });
   if (now.head !== before.head) events.push({ kind: 'head', from: before.head, to: now.head });
   // A push moves the merge base too. Alone, it moves only with the base branch.

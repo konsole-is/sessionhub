@@ -740,6 +740,25 @@ describe('TerminalView side column', () => {
   const phasesRegion = () => screen.findByRole('region', { name: 'Phases' });
   const sideTab = (name: RegExp) => screen.findByRole('tab', { name });
 
+  it('shows review phases in the terminal before the first report', async () => {
+    const bridge = withPhases([]);
+    installBridge({
+      ...bridge,
+      'overview.get': () => ({
+        ...bridge['overview.get'](),
+        status: null,
+        reviewPhases: [{ title: 'Review the pull request', state: 'doing' as const }],
+      }),
+      'config.get': () => defaultConfig(),
+      'terminals.list': () => [terminal({})],
+      'terminals.attach': () => ({ buffer: '', end: 0 }),
+      'terminals.detach': () => null,
+      'terminals.resize': () => null,
+    });
+    renderWithQueries(<Harness />);
+    expect(within(await phasesRegion()).getByText('Review the pull request')).toBeInTheDocument();
+  });
+
   it('shows the phases, and no tab for shells, when the session has phases and no shells', async () => {
     setup(0, undefined, twoPhases);
     expect(within(await phasesRegion()).getByText('Plan the change')).toBeInTheDocument();

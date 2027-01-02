@@ -391,3 +391,31 @@ export const Decisions: Story = {
     await userEvent.click(await page.findByRole('tab', { name: /^Decisions/ }));
   },
 };
+
+export const NavigationGuide: Story = {
+  render: () => (
+    <div className={styles.guided}>
+      <ol aria-label="Project navigation guide" className={styles.guide}>
+        <li>
+          <strong>Design</strong>
+          Search the list on the left for “CacheCluster spec”. Open References to see which steps
+          use it.
+        </li>
+        <li>
+          <strong>Plan</strong>
+          Open Plan on the right and expand a phase. Switch to Decisions and the phase stays open.
+        </li>
+        <li>
+          <strong>Decisions</strong>
+          Find 005 under Pending or search by number. Open Impact to see which sessions the proposal
+          affects.
+        </li>
+      </ol>
+      <ProjectNavigation />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const page = within(canvasElement);
+    await userEvent.click(await page.findByRole('tab', { name: 'Design' }));
+  },
+};

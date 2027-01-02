@@ -101,6 +101,7 @@ export const RENDERER_METHODS: ReadonlySet<string> = new Set<MethodName>([
   'reviews.setOverall',
   'reviews.useProposedOverall',
   'reviews.discard',
+  'reviews.finishSelfReview',
   'reviews.setPermission',
   'reviews.setReminder',
   'reviews.setWriting',

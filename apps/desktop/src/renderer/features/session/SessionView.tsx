@@ -254,7 +254,7 @@ export function SessionView({
     if (latest && reviewFile(latest, path)) onOpenFile?.(path);
     else reader?.open({ path, line: null });
   };
-  const phases = overview?.status?.phases;
+  const phases = overview?.status?.phases ?? overview?.reviewPhases;
   const choices = useState<Map<string, boolean>>(new Map());
   const phaseKeys = usePhaseKeys(phases ?? []);
   usePanelHistory(

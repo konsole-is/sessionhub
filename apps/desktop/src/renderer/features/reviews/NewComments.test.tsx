@@ -102,6 +102,32 @@ it('takes a comment in a concern as seen when the row opens, and keeps the mark 
   expect(await tab(/^Everyone else 2 new comments/)).toBeVisible();
 });
 
+it('sends the displayed version again when the same visible reply changes', async () => {
+  let version = 'first';
+  const receipts: unknown[] = [];
+  installBridge({
+    'reviews.get': () => {
+      const current = view(['answer', 'wrote'], 'needs_you');
+      current.hostThreads[0]!.comments[1]!.body = version;
+      return { ...current, newCommentVersions: { answer: version, wrote: 'hidden' } };
+    },
+    'reviews.markSeen': (receipt) => {
+      receipts.push(receipt);
+      return null;
+    },
+  });
+  const { client } = renderWithQueries(
+    <ReviewsView sessionId="s1" agent="Claude" onOpenFile={() => {}} onWrite={() => {}} />,
+  );
+  await userEvent.setup().click(await concern());
+  const receipt = (answer: string) => ({ sessionId: 's1', ids: ['answer'], versions: { answer } });
+  await waitFor(() => expect(receipts).toEqual([receipt('first')]));
+  version = 'edited';
+  await client.invalidateQueries();
+  expect(await screen.findByText('edited')).toBeVisible();
+  await waitFor(() => expect(receipts).toEqual([receipt('first'), receipt('edited')]));
+});
+
 it('marks a concern with a new comment that does not need the owner', async () => {
   const { read } = show(null, 'settled');
   await read();

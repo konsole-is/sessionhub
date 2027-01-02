@@ -16,6 +16,7 @@ import {
   type AutomaticReview,
   type Following,
 } from './following.ts';
+import { newComments } from './new-comments.ts';
 import { reviewEvents } from './review-events.ts';
 
 /** How often sessionhub tries a write on its own that the host refuses. */
@@ -42,6 +43,19 @@ export interface Moment {
 }
 
 export const permissionOf = ({ permission }: Following): ReviewPermission => permission ?? 'ask';
+
+export function pendingSubmission(review: ReviewRecord) {
+  const { submitted, approvedDiff } = review.following;
+  if (!submitted || review.hostData.sentReviews.some(({ id }) => id === submitted.id)) return null;
+  if (submitted.event !== 'approve') return submitted.event;
+  if ((submitted.head ?? review.reviewedHead) !== review.head) return null;
+  if (
+    approvedDiff?.reviewId === submitted.id &&
+    (approvedDiff.base !== review.base || approvedDiff.baseRefName !== review.baseRefName)
+  )
+    return null;
+  return submitted.event;
+}
 
 /** What the permission of the owner waits for before sessionhub writes to the host, or null. */
 export function permissionWait({
@@ -85,6 +99,7 @@ export function approvalWait(
   const { assessment, approvals, refused } = following;
   if (review.isOwn) return 'own';
   if (review.endedAt !== null) return 'ended';
+  if (review.hostData.discussionPending) return 'discussion';
   const concerns = concernsOf(review, { agentRuns, now });
   // An approval of the agent does not say that a concern of later is settled.
   const isOutdated =
@@ -107,7 +122,10 @@ export function approvalWait(
   if (review.pendingReview) return 'pending';
   if (refused?.assessedAt === assessment.at && refused.tries >= MAX_TRIES) return 'failed';
   // An approval without a review also starts to follow the pull request.
-  return permissionWait(review);
+  const permission = permissionWait(review);
+  if (!permission && newComments(review).some((comment) => comment.opensAuthorThread))
+    return 'decision';
+  return permission;
 }
 
 /** The permission after a Submit whose choice to approve later is `approves`, or missing. */

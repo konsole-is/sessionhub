@@ -10,6 +10,7 @@ import {
   MAY_HAVE_PUBLISHED_TEXT,
   type CodeHost,
   type PullRequestForReview,
+  type ReviewTarget,
   type SubmitReviewInput,
 } from '../hosts/code-host.ts';
 import type { Notifier } from '../notifier.ts';
@@ -144,20 +145,26 @@ export abstract class AutomaticReviewer {
       pendingReview: false,
       following: { ...current.following, ...outgoing.refused(current.following, null) },
     });
-    const stopIfChanged = async () => {
-      const isSameTalk = !outgoing.answers || (await isTalkRead(host, review));
-      // The host refuses no review because of the base branch, so this is the last thing to read.
-      const now = await host.pullRequestForReview(slug, number);
-      const current = this.liveReview(sessionId);
-      const due = current && this.due(isStored ? withoutThis(current) : current);
+    function checkTargetAndOwnerRequests(now: ReviewTarget | null): asserts now {
       isHeldBack = reviews.isHeldBack(sessionId);
       if (
         isHeldBack ||
-        !isSameTalk ||
         now?.state !== review.state ||
         now.headRefOid !== head ||
         now.baseRefName !== baseRefName ||
-        now.baseRefOid !== baseTip ||
+        now.baseRefOid !== baseTip
+      )
+        throw new Error(CHANGED);
+    }
+    const stopIfChanged = async () => {
+      const isSameTalk = !outgoing.answers || (await isTalkRead(host, review));
+      // The host does not reject a review when only the base branch changes.
+      const now = await host.pullRequestForReview(slug, number);
+      checkTargetAndOwnerRequests(now);
+      const current = this.liveReview(sessionId);
+      const due = current && this.due(isStored ? withoutThis(current) : current);
+      if (
+        !isSameTalk ||
         outgoing.allowedBy?.(now) === false ||
         // The owner can start to type, or to discuss a comment, during that read.
         due?.body !== body ||
@@ -184,6 +191,9 @@ export abstract class AutomaticReviewer {
         replies,
         beforeWrite,
         beforePublish: stopIfChanged,
+        checkPendingTarget: (target) => {
+          checkTargetAndOwnerRequests(target);
+        },
       });
       update((following) => outgoing.sent(following, reviewId));
       store.updateReview(sessionId, {

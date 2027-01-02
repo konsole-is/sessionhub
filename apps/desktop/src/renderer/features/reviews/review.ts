@@ -18,6 +18,16 @@ import {
 } from '@sessionhub/protocol';
 import { plural } from '../../components/format.ts';
 
+export const genericApprovalHint = 'The pull request can merge.';
+
+export function submissionWaitHint(view: ReviewView) {
+  if (view.verifyingTarget)
+    return 'While Sessionhub verifies the pull request target, you can only send replies to existing threads.';
+  if (!view.pullRequest.isOwn && view.host?.discussionPending)
+    return 'Wait for the latest discussion from GitHub before approving.';
+  return null;
+}
+
 /** A changed file opens on its own. A test outside the diff opens under the file it tests. */
 export function reviewFile(view: ReviewView, path: string) {
   const { root, changes } = view.workspace;
@@ -43,8 +53,7 @@ export function overallOf(view: ReviewView): ReviewOverall | null {
   // An older daemon cannot take a decision on the proposed text, and it always goes out.
   const proposed = view.proposedReview;
   if (!proposed) return null;
-  const { body, event, at, head, base } = proposed;
-  return { body, event, by: 'agent', at, head, base };
+  return { ...proposed, by: 'agent' };
 }
 
 /** The overall comment that the agent suggests, while the review has none. */
@@ -89,22 +98,34 @@ export const isUnsent = (view: ReviewView) =>
   !!suggestedOverall(view) ||
   view.comments.some(({ state }) => state === 'draft' || state === 'proposed');
 
+export const reviewTargetKey = (view: ReviewView) =>
+  [view.head, view.base, view.pullRequest.baseRefName].join(':');
+
 /** True when `text` was written about the diff that `view` shows. */
-export const isCurrent = (view: ReviewView, text: Pick<ReviewOverall, 'head' | 'base'>) =>
-  text.head === view.head && text.base === view.base;
+export const isCurrent = (
+  view: ReviewView,
+  text: Pick<ReviewOverall, 'head' | 'base' | 'baseRefName'>,
+) =>
+  text.head === view.head &&
+  text.base === view.base &&
+  (text.baseRefName === undefined || text.baseRefName === view.pullRequest.baseRefName);
 
 /**
- * The review `now` after a Submit sent `sent`, until the next read of it. A text or a
- * rejection that arrived since `sent` stays.
+ * The review until the next read. A null `reviewId` means only replies went out.
+ * A text or rejection that arrived since `sent` stays.
  */
-export function afterSubmit(now: ReviewView, sent: ReviewView): ReviewView {
+export function afterSubmit(
+  now: ReviewView,
+  sent: ReviewView,
+  reviewId: string | null,
+): ReviewView {
   const dropped = sent.comments.filter(
     ({ state }) => state === 'rejected' || (state === 'proposed' && sent.discards),
   );
   const gone = new Set([...sendable(sent), ...dropped].map((comment) => comment.id));
   return {
     ...now,
-    reviewedHead: sent.head,
+    reviewedHead: reviewId === null ? now.reviewedHead : sent.head,
     ...(now.proposedReview?.at === sent.proposedReview?.at ? { proposedReview: null } : {}),
     ...(now.overall && now.overall.at === sent.overall?.at ? { overall: null } : {}),
     comments: now.comments.filter((comment) => !gone.has(comment.id)),

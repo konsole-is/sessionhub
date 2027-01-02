@@ -68,6 +68,7 @@ export interface ProjectServiceOptions {
   identity: Identity;
   sessions: SessionService;
   notify: (topic: 'projects' | 'sessions') => void;
+  stepsLost?: (sessionId: string) => void;
   prepareDecisionAnswer?: (
     projectId: string,
     decision: ProjectDecision,
@@ -88,6 +89,7 @@ export class ProjectService {
   private readonly identity: Identity;
   private readonly sessions: SessionService;
   private readonly notify: (topic: 'projects' | 'sessions') => void;
+  private readonly stepsLost: (sessionId: string) => void;
   private readonly prepareDecisionAnswer: ProjectServiceOptions['prepareDecisionAnswer'];
   private readonly alert: (alert: ProjectAlert) => void;
   private readonly now: () => number;
@@ -115,6 +117,7 @@ export class ProjectService {
     this.identity = options.identity;
     this.sessions = options.sessions;
     this.notify = options.notify;
+    this.stepsLost = options.stepsLost ?? (() => {});
     this.alert = options.alert ?? (() => {});
     this.now = options.now ?? Date.now;
   }
@@ -626,7 +629,7 @@ export class ProjectService {
 
   /** Only the owner can erase a project. Its sessions keep their own history and running agents. */
   async deleteProject(projectId: string): Promise<void> {
-    const { project, sessionIds } = this.loadState(projectId);
+    const { project, sessionIds, steps } = this.loadState(projectId);
     if (project.ownerId !== this.identity.memberId)
       throw new RpcError('Only the owner can delete this project.', 'not_owner');
     const pending = this.store.pendingChanges(projectId);
@@ -634,6 +637,7 @@ export class ProjectService {
       this.mirror?.markRemoved(projectId);
       this.store.deleteProject(projectId);
     });
+    this.notifyFormerHolders(steps, []);
     this.discussions.forget(projectId);
     for (const id of sessionIds) {
       this.changed.delete(id);
@@ -981,8 +985,23 @@ export class ProjectService {
     this.store.insertProjectEvent(event);
     const next = applyEvent(state, event)!;
     this.store.saveProjectState(next, () => event.at, state?.design);
+    if (
+      state &&
+      (body.kind === 'plan.changed' ||
+        body.kind === 'design.changed' ||
+        body.kind === 'session.left')
+    )
+      this.notifyFormerHolders(state.steps, next.steps);
     if (next.design) this.mirror?.schedule(projectId);
     return next;
+  }
+
+  private notifyFormerHolders(before: ProjectState['steps'], after: ProjectState['steps']) {
+    const holders = new Map(after.map((step) => [step.id, step.sessionId]));
+    const former = new Set<string>();
+    for (const step of before)
+      if (step.sessionId && holders.get(step.id) !== step.sessionId) former.add(step.sessionId);
+    for (const id of former) this.stepsLost(id);
   }
 }
 

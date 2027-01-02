@@ -118,6 +118,7 @@ export function Overview({
   if (error) return <p className={styles.empty}>{error.message}</p>;
   if (!overview) return null;
   const { session, status, lastMessage, children, artifacts } = overview;
+  const phases = status?.phases ?? overview.reviewPhases ?? [];
   // The start prompt of a review session asks for the overview, so a busy one is writing it.
   const loading =
     !status && session.review && (session.state === 'starting' || session.state === 'working');
@@ -206,10 +207,10 @@ export function Overview({
           }
         />
       )}
-      {status && status.phases.length > 0 && (
+      {phases.length > 0 && (
         <section ref={phasesRef} aria-label="Phases">
           <h2 className={styles.heading}>Phases</h2>
-          <Phases phases={status.phases} links={links} />
+          <Phases phases={phases} links={links} />
         </section>
       )}
       {children.length > 0 && (

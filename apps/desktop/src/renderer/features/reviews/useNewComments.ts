@@ -20,6 +20,7 @@ export function useNewComments(
   sessionId: string,
   at: string | null,
   unseen: string[],
+  versions?: Record<string, string>,
 ): ReadonlySet<string> {
   const [marks, setMarks] = useState<{ at: string | null; ids: ReadonlySet<string> }>({
     at: null,
@@ -34,8 +35,15 @@ export function useNewComments(
     if (!ids || !focused) return;
     // After a failure the comments stay new, and the next visit sends them again.
     return afterDialogs(() => {
-      request('reviews.markSeen', { sessionId, ids: ids.split('\n') }).catch(() => {});
+      const displayed = ids.split('\n');
+      request('reviews.markSeen', {
+        sessionId,
+        ids: displayed,
+        ...(versions && {
+          versions: Object.fromEntries(displayed.map((id) => [id, versions[id]!])),
+        }),
+      }).catch(() => {});
     });
-  }, [sessionId, ids, focused]);
+  }, [sessionId, ids, versions, focused]);
   return marks.ids;
 }

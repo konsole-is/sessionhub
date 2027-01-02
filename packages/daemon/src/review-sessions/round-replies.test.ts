@@ -167,31 +167,54 @@ describe('the replies of autoreview', manyGitCommands, () => {
       expect(pr.submitted()).toHaveLength(1);
     });
 
-    it('do not go out when the owner takes over before the last request', async () => {
+    it('holds back a reply and new inline comment when the final read shows a retarget', async () => {
       await answered();
-      const { client } = pr.world.env;
-      let takeover: Promise<unknown> | undefined;
+      await pr.propose('And here?');
       const send = host().submitReview.bind(host());
       vi.spyOn(host(), 'submitReview').mockImplementationOnce((input) =>
         send({
           ...input,
           beforePublish: async () => {
-            takeover = client.request('reviews.setPermission', {
-              sessionId: pr.world.session.id,
-              permission: 'ask',
-            });
-            await vi.waitFor(() =>
-              expect(pr.world.env.daemon.reviewSessions.isHeldBack(pr.world.session.id)).toBe(true),
-            );
             await input.beforePublish?.();
+            host().reviewable.get('acme/widgets#1')!.baseRefName = 'release';
           },
         }),
       );
       await answer();
-      await takeover;
-      await pr.settle();
       expect(pr.submitted()).toHaveLength(1);
+      expect(pr.world.record().following.rounds).toHaveLength(1);
     });
+
+    it.each(['before', 'during'])(
+      'do not go out when the owner takes over %s the final pending review read',
+      async (when) => {
+        await answered();
+        const { client, daemon } = pr.world.env;
+        const sessionId = pr.world.session.id;
+        let takeover: Promise<unknown> | undefined;
+        const takeOver = async () => {
+          takeover = client.request('reviews.setPermission', { sessionId, permission: 'ask' });
+          await vi.waitFor(() => expect(daemon.reviewSessions.isHeldBack(sessionId)).toBe(true));
+        };
+        const send = host().submitReview.bind(host());
+        vi.spyOn(host(), 'submitReview').mockImplementationOnce((input) =>
+          send({
+            ...input,
+            beforePublish: async () => {
+              if (when === 'before') await takeOver();
+              await input.beforePublish?.();
+              if (when === 'during') await takeOver();
+            },
+          }),
+        );
+        await answer();
+        await takeover;
+        await pr.settle();
+        expect(pr.submitted()).toHaveLength(1);
+        expect(pr.world.record().following.rounds).toHaveLength(1);
+        expect((await pr.concern('T_1')).suggestedReply).toBe('That is no reason.');
+      },
+    );
   });
 
   describe('of a settled thread', () => {

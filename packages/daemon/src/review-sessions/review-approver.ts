@@ -1,6 +1,6 @@
 import { withAutoreviewLabel, type HostReviewThread } from '@sessionhub/protocol';
 import type { ReviewRecord } from '../store/store.ts';
-import { approvalWait, MAX_TRIES, permissionWait } from './approval.ts';
+import { approvalWait, MAX_TRIES, pendingSubmission, permissionWait } from './approval.ts';
 import { answered, AutomaticReviewer, withoutOpen, type Outgoing } from './automatic-review.ts';
 import { concernsOf } from './concerns.ts';
 import { isAbout, isAutoreview, isReplySent, resolvedByReviewer } from './following.ts';
@@ -23,19 +23,35 @@ export class ReviewApprover extends AutomaticReviewer {
 
   protected due(review: ReviewRecord): Outgoing | null {
     const { reviews } = this.deps;
+    if (review.hostData.discussionPending) return null;
+    if (pendingSubmission(review) === 'approve') return null;
     if (approvalWait(review, reviews.momentOf(review.sessionId)) !== null) return null;
     if (reviews.owesRound(review)) return null;
     const { reason, at: assessedAt } = review.following.assessment!;
+    const { base, baseRefName } = review;
     const body = this.textFor(review);
     return {
       event: 'approve',
       state: 'approved',
       body,
-      start: ({ approvals }, kept) => ({
-        approvals: [...approvals, { ...kept, reason, assessedAt, body }],
+      start: ({ approvals, submitted }, kept) => ({
+        approvals: [
+          ...approvals,
+          {
+            ...kept,
+            base,
+            baseRefName,
+            reason,
+            assessedAt,
+            sentAt: Date.now(),
+            body,
+            ...(submitted && { supersedes: submitted.id }),
+          },
+        ],
       }),
       sent: ({ approvals }, reviewId) => ({
         approvals: answered(approvals, reviewId),
+        approvedDiff: { reviewId, head: review.head, base, baseRefName, unconfirmed: true },
         refused: null,
       }),
       refused: ({ approvals, refused }, error) => ({

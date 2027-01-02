@@ -357,7 +357,7 @@ export function TerminalView({
     }
     return times;
   }, [requests, current, gitItems, seen]);
-  const phases = overview.data?.status?.phases ?? [];
+  const phases = overview.data?.status?.phases ?? overview.data?.reviewPhases ?? [];
   const phaseKeys = usePhaseKeys(phases);
   // A failed read of the overview counts as no phases, so the shells show as before.
   const phasesKnown = overview.isSuccess || overview.isError;

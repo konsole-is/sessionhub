@@ -26,6 +26,7 @@ import {
   type RoundReply,
 } from './following.ts';
 import { openPoints } from './points.ts';
+import { matchesReviewDiff } from './pinned-diff.ts';
 
 /** What the agent proposed for its next review, and the owner left alone. */
 export interface UnsentRound {
@@ -52,9 +53,11 @@ export const isEmptyRound = ({ comments, overall }: UnsentRound) =>
   comments.length === 0 && overall === null;
 
 /** The part of `unsent` that is about the pinned diff of `review`. */
-export const atPins = (unsent: UnsentRound, { head, base }: ReviewRecord): UnsentRound => ({
-  comments: unsent.comments.filter(({ outdated, writtenAt }) => !outdated && writtenAt === head),
-  overall: unsent.overall?.head === head && unsent.overall.base === base ? unsent.overall : null,
+export const atPins = (unsent: UnsentRound, review: ReviewRecord): UnsentRound => ({
+  comments: unsent.comments.filter(
+    ({ outdated, writtenAt }) => !outdated && writtenAt === review.head,
+  ),
+  overall: unsent.overall && matchesReviewDiff(unsent.overall, review) ? unsent.overall : null,
 });
 
 /** How many reviews of the agent reply about one concern before the owner must decide. */

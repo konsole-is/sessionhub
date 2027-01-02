@@ -8,6 +8,9 @@ import {
   isOwnAutoreview,
   isSentReply,
   isSubmittedReview,
+  ownApproval,
+  shownAt,
+  supersededRequest,
   type Following,
   type Point,
   type ReviewIdentity,
@@ -32,60 +35,32 @@ export function ownerComments(review: ReviewIdentity): OwnerComment[] {
   const { viewer, comments, sentReviews } = review.hostData;
   const { updates, approvals, reminders, rounds } = review.following;
   if (viewer === null) return [];
+  const self = viewer === review.author;
+  const automatic = isOwnAutoreview(review);
   const withOverall = new Set(
-    rounds.flatMap(({ reviewId, overallAt }) =>
-      reviewId !== null && overallAt !== null ? reviewId : [],
-    ),
+    rounds.filter(({ overallAt }) => overallAt !== null).map(({ reviewId }) => reviewId),
   );
-  const found =
-    viewer === review.author
-      ? isOwnAutoreview(review)
-        ? [
-            ...sentReviews
-              .filter(({ id }) => withOverall.has(id) || isSubmittedReview(id, review))
-              .map(({ id, body, submittedAt }) => ({
-                id,
-                kind: 'review' as const,
-                body,
-                at: submittedAt,
-              })),
-            ...comments
-              .filter(
-                ({ id, author }) =>
-                  author.login === viewer && isSentReply(id, review.following) && !(id in updates),
-              )
-              .map(({ id, body, createdAt }) => ({
-                id,
-                kind: 'comment' as const,
-                body,
-                at: createdAt,
-              })),
-          ]
-        : []
-      : (() => {
-          const withoutOverall = rounds.filter(({ overallAt }) => overallAt === null);
-          const asksNothing = new Set(
-            [...approvals, ...reminders, ...withoutOverall].map(({ reviewId }) => reviewId),
-          );
-          return [
-            ...sentReviews
-              .filter(({ id }) => !asksNothing.has(id))
-              .map(({ id, body, submittedAt }) => ({
-                id,
-                kind: 'review' as const,
-                body,
-                at: submittedAt,
-              })),
-            ...comments
-              .filter(({ id, author }) => author.login === viewer && !(id in updates))
-              .map(({ id, body, createdAt }) => ({
-                id,
-                kind: 'comment' as const,
-                body,
-                at: createdAt,
-              })),
-          ];
-        })();
+  const withoutOverall = rounds.filter(({ overallAt }) => overallAt === null);
+  const asksNothing = new Set(
+    [...approvals, ...reminders, ...withoutOverall].map(({ reviewId }) => reviewId),
+  );
+  const found = [
+    ...sentReviews
+      .filter(({ id }) =>
+        self
+          ? isSubmittedReview(id, review) || (automatic && withOverall.has(id))
+          : !asksNothing.has(id),
+      )
+      .map(({ id, body, submittedAt }) => ({ id, kind: 'review' as const, body, at: submittedAt })),
+    ...comments
+      .filter(
+        ({ id, author }) =>
+          author.login === viewer &&
+          !(id in updates) &&
+          (!self || (automatic && isSentReply(id, review.following))),
+      )
+      .map(({ id, body, createdAt }) => ({ id, kind: 'comment' as const, body, at: createdAt })),
+  ];
   return found
     .map((each) => ({ ...each, body: each.body.replace(/\r\n?/g, '\n').trim() }))
     .filter(({ body }) => body !== '')
@@ -99,13 +74,36 @@ export function ownerComments(review: ReviewIdentity): OwnerComment[] {
  */
 export function unreadComments(review: ReviewIdentity) {
   const { read, points, rounds } = review.following;
+  const approval = ownApproval(review);
   const byAgent = new Set(rounds.map(({ reviewId }) => reviewId));
   const matched = new Set(
     points.flatMap(({ since }) => since.map((each) => (each.kind === 'comment' ? each.id : ''))),
   );
   return ownerComments(review).filter(
-    ({ id, key }) => read[id] !== key && !matched.has(id) && !byAgent.has(id),
+    ({ id, kind, key }) =>
+      read[id] !== key &&
+      !matched.has(id) &&
+      !byAgent.has(id) &&
+      !(kind === 'review' && supersededRequest(review.hostData.sentReviews, id, approval)),
   );
+}
+
+/** When the author or owner last left unassessed feedback on the whole pull request. */
+export function lastUnreadFeedback(review: ReviewIdentity, unread = unreadComments(review)) {
+  const { sentReviews, comments } = review.hostData;
+  let latest = 0;
+  for (const entry of authorComments(review)) {
+    if (review.following.handled.includes(commentKey(entry))) continue;
+    const at = 'submittedAt' in entry ? entry.submittedAt : shownAt(entry);
+    latest = Math.max(latest, at, entry.editedAt ?? 0);
+  }
+  for (const { id, kind, at } of unread) {
+    const source = kind === 'review' ? sentReviews : comments;
+    const entry = source.find((entry) => entry.id === id);
+    if (entry && 'state' in entry && entry.state === 'approved' && !entry.editedAt) continue;
+    latest = Math.max(latest, entry?.editedAt ?? at);
+  }
+  return latest;
 }
 
 /**

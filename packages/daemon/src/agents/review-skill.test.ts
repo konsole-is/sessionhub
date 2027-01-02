@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { REVIEW_RULE } from '@sessionhub/protocol';
+import { PROJECT_SKILL_MARKDOWN } from './project-skill.ts';
 import { REVIEW_SKILL_MARKDOWN, REVIEW_SKILL_NAME } from './review-skill.ts';
 import { toolSchemas } from './tool-schemas.ts';
 
@@ -26,6 +27,7 @@ describe('the review skill', () => {
     const tools = new Set(Object.keys(toolSchemas));
     const known = new Set([
       ...briefingFields,
+      ...Object.keys(toolSchemas.report_status.shape.phases.unwrap().element.shape),
       'from_line',
       'waiting_for',
       'request_changes',
@@ -74,6 +76,14 @@ describe('the review skill', () => {
     const summary = section('The summary');
     expect(summary).toContain('It has two sentences');
     expect(summary).toContain('The second names the one consequence or open question');
+  });
+
+  it('leaves the review phases to sessionhub with or without the skill', () => {
+    expect(PROJECT_SKILL_MARKDOWN).toContain('In a review session, sessionhub keeps the link');
+    for (const instructions of [section('Phases'), REVIEW_RULE]) {
+      expect(instructions).toContain('sessionhub updates the review phases');
+      expect(instructions).toContain('step_id');
+    }
   });
 
   it('asks for null instead of a guess when nothing states a section', () => {

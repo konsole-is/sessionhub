@@ -46,7 +46,7 @@ import type {
 } from '@sessionhub/protocol';
 import type { ProjectEvent, ProjectEventBody, ProjectState } from '../projects/project-events.ts';
 import type { ConcernMarks } from '../review-sessions/concerns.ts';
-import { NOT_FOLLOWED, type Following } from '../review-sessions/following.ts';
+import { NOT_FOLLOWED, reviewsByClosure, type Following } from '../review-sessions/following.ts';
 import { json, type Database } from './db.ts';
 import { TableCache, type RowSource } from './table-cache.ts';
 
@@ -295,17 +295,14 @@ export interface ReviewRecord {
   notifiedHead: string;
   /** The pinned merge base of the head and the base branch. */
   base: string;
-  /** The commit of the owner's newest submitted review, or null before the first. */
+  /** The commit the owner last reviewed, or null before the first review. Replies do not count. */
   reviewedHead: string | null;
   /**
    * The merge base at that review, or null while it is unknown. While git lacks `reviewedHead`,
    * it is the tip of the base branch at that review.
    */
   reviewedBase: string | null;
-  /**
-   * The id on the host of the newest review of the owner that `reviewedHead` covers, also one of
-   * only replies. Null before the first, and while sessionhub does not know it.
-   */
+  /** The host ID of the last review of the diff, or null before the first or if unknown. */
   coveredReview: string | null;
   state: PullRequestStatus['state'];
   isOwn: boolean;
@@ -402,7 +399,7 @@ const reviewCommentColumns: Record<
 };
 
 function toReview(row: Row): ReviewRecord {
-  return {
+  const review: ReviewRecord = {
     sessionId: row.session_id as string,
     slug: row.slug as string,
     number: row.number as number,
@@ -441,6 +438,24 @@ function toReview(row: Row): ReviewRecord {
     following: { ...NOT_FOLLOWED, ...json<Partial<Following>>(row.following, {}) },
     createdAt: row.created_at as number,
   };
+  // In older records only coveredReview ties an approval to the diff the owner saw.
+  const { following, coveredReview, reviewedHead, reviewedBase } = review;
+  const { reviewedBaseRef } = following;
+  if (
+    !following.approvedDiff &&
+    coveredReview &&
+    reviewedHead &&
+    reviewedBase &&
+    reviewedBaseRef &&
+    reviewsByClosure(review).some(({ id, state }) => id === coveredReview && state === 'approved')
+  )
+    following.approvedDiff = {
+      reviewId: coveredReview,
+      head: reviewedHead,
+      base: reviewedBase,
+      baseRefName: reviewedBaseRef,
+    };
+  return review;
 }
 
 function toHostItem(row: Row): HostItemRecord {
@@ -884,11 +899,20 @@ export class Store {
       );
   }
 
-  /** Replaces the phases of the stored report and keeps its summary, diagram and time. */
+  /** Saves phases even before the first report, keeping any existing summary, diagram and time. */
   setStatusPhases(sessionId: string, phases: Phase[]): void {
     this.db
-      .prepare('UPDATE status_reports SET phases = ? WHERE session_id = ?')
-      .run(JSON.stringify(phases), sessionId);
+      .prepare(
+        `INSERT INTO status_reports (session_id, summary, phases, at) VALUES (?, '', ?, 0)
+         ON CONFLICT (session_id) DO UPDATE SET phases = excluded.phases`,
+      )
+      .run(sessionId, JSON.stringify(phases));
+  }
+
+  /** Only the agent's report. A review can already have phases before it has a summary. */
+  getReport(sessionId: string): StatusReport | null {
+    const status = this.getStatus(sessionId);
+    return status?.summary ? status : null;
   }
 
   getStatus(sessionId: string): StatusReport | null {
@@ -2713,6 +2737,11 @@ export class Store {
       ...(row.dependencies_declared === 1 ? { dependenciesDeclared: true as const } : {}),
       ...(row.repository !== null ? { repository: row.repository as string } : {}),
     }));
+  }
+
+  unheldProjectStepIds(sessionId: string, ids: Set<string>): Set<string> {
+    const held = this.db.prepare('SELECT 1 FROM project_steps WHERE id = ? AND session_id = ?');
+    return new Set([...ids].filter((id) => !held.get(id, sessionId)));
   }
 
   /** The steps of the project that go together, oldest first. */

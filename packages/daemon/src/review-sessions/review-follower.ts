@@ -45,6 +45,7 @@ import {
   NO_ANSWER,
   NO_ROUND,
   openRequest,
+  ownApproval,
   progressAtOf,
   resolvedByReviewer,
   sameState,
@@ -62,6 +63,7 @@ import { pointsOf, unreadComments, type OwnerComment } from './points.ts';
 import { untouched } from './reminder.ts';
 import { atPins, isEmptyRound, isReplyLimit, type UnsentRound } from './rounds.ts';
 import {
+  externalComments,
   heardAtReview,
   heardOf,
   reviewEvents,
@@ -86,6 +88,7 @@ export interface AssessmentInput {
   comments: Array<{ id: string; points: Array<FindingInput & { text: string; quote: string }> }>;
   outcome: ReviewOutcome;
   reason: string;
+  concerns_only?: boolean;
   author_asks: boolean;
   author_done: boolean;
   /** The ids of the concerns and of the comments that the owner answered in the chat. */
@@ -117,6 +120,10 @@ export class ReviewFollower {
 
   constructor(deps: ReviewFollowerDeps) {
     this.deps = deps;
+    deps.notifier.on('changed', ({ topic, sessionId }) => {
+      // The agent can stop and restart between two polls that both see it running.
+      if (topic === 'terminals' && sessionId) this.shown.delete(sessionId);
+    });
   }
 
   /**
@@ -246,7 +253,17 @@ export class ReviewFollower {
     const runs = isAutoreview(following);
     const changed = await changesSinceReview(review);
     const events = reviewEvents(following.heard, review);
+    if (
+      following.heard &&
+      following.message === 0 &&
+      review.reviewedHead === null &&
+      ownApproval(review)
+    )
+      events.unshift({ kind: 'first' });
     const fresh = new Set(events.flatMap((event) => (event.kind === 'comment' ? event.id : [])));
+    const external = new Set(
+      events.flatMap((event) => (event.kind === 'external' ? event.id : [])),
+    );
     return reviewFollowMessage(
       {
         message: following.message + 1,
@@ -256,13 +273,23 @@ export class ReviewFollower {
         base,
         newHead: head !== notifiedHead,
         sameChanges: changed?.size === 0,
-        reviewed: review.reviewedHead !== null,
+        reviewed: review.reviewedHead !== null || ownApproval(review) !== null,
         approved: following.approvals.at(-1)?.head ?? null,
         concerns: openConcerns(review).map((concern) => followed(concern, review)),
         toRead: unreadComments(review).map((comment) => toRead(comment, review)),
-        comments: authorComments(review)
-          .filter(({ id }) => fresh.has(id))
-          .map(({ id, author, body }) => ({ id, author: author.login, body })),
+        comments: [
+          ...authorComments(review)
+            .filter(({ id }) => fresh.has(id))
+            .map(({ id, author, body }) => ({ id, author: author.login, body })),
+          ...externalComments(review)
+            .filter(({ comment }) => external.has(comment.id))
+            .map(({ comment: { id, author, body }, thread }) => ({
+              id,
+              author: author.login,
+              body,
+              place: thread && placeOf(thread),
+            })),
+        ],
         ...lastUpdate(review),
         ...(runs
           ? {
@@ -391,6 +418,12 @@ export class ReviewFollower {
         );
       const decided = current.filter(({ id }) => decisions.has(id));
       const unsettled = decided.filter(({ id }) => decisions.get(id)!.decision !== 'settled');
+      const concernsOnly =
+        input.concerns_only &&
+        (input.outcome === 'wait' || input.outcome === 'ask_owner') &&
+        !input.author_asks &&
+        replies.length === 0 &&
+        unsettled.length > 0;
       const closed = unsettled.filter(({ id, thread }) => {
         const { decision, suggested_reply } = decisions.get(id)!;
         const byOther = thread?.resolved && !resolvedByReviewer(thread, review);
@@ -493,6 +526,7 @@ export class ReviewFollower {
           reason: input.reason,
           authorAsks: input.author_asks,
           authorDone: input.author_done,
+          ...(concernsOnly && { blockingConcerns: unsettled.map(({ id }) => id) }),
           asked: [...decisions].flatMap(([id, { decision }]) =>
             decision === 'ask_owner' ? id : [],
           ),
@@ -589,8 +623,7 @@ export class ReviewFollower {
     const held: Record<string, number> = {};
     const due = [];
     for (const comment of newComments(review)) {
-      const { id, notifies } = comment;
-      const key = commentKey(comment);
+      const { id, key, notifies } = comment;
       if (!notifies || covered.has(id)) continue;
       if (forOwner.has(id)) due.push(comment);
       else if (!following.handled.includes(key)) held[key] = following.held[key] ?? now;
@@ -641,16 +674,16 @@ export class ReviewFollower {
     this.showTime(review, moment);
   }
 
-  /** Tells the apps when only the time changed what they show, such as the end of a wait. */
+  /** Tells the apps when a wait ends or the agent starts or stops between reads. */
   private showTime(review: ReviewRecord, moment: Moment): void {
     const shows = JSON.stringify([
+      moment.agentRuns,
       concernsOf(review, moment).map(({ id, group, checking }) => [id, group, checking]),
       adviceOf(review, moment)?.at,
     ]);
     const before = this.shown.get(review.sessionId);
     this.shown.set(review.sessionId, shows);
-    if (before !== undefined && before !== shows)
-      this.deps.notifier.changed('reviews', review.sessionId);
+    if (before !== shows) this.deps.notifier.changed('reviews', review.sessionId);
   }
 }
 
@@ -811,6 +844,8 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
         return review.isOwn
           ? 'The owner gives this review to you: comment, follow the fixes and finish when nothing is left.'
           : 'The owner gives this review to you: comment, follow the fixes and approve.';
+      if (reviewedHead === null && ownApproval(review))
+        return 'The owner approved this pull request, but the reviewed commit is unknown. Check the full diff.';
       if (reviewedHead === null) return 'The owner lets you approve it when you find nothing.';
       return `This is the first message about it. The owner reviewed the commit ${reviewedHead}.`;
     case 'review':
@@ -823,6 +858,10 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
         : `The base branch changed from ${event.from} to ${event.to}.`;
     case 'comment':
       return `${author} commented on the whole pull request.`;
+    case 'external':
+      return `Another reviewer added or edited comment ${event.id}. Check whether it calls for a fix.`;
+    case 'withdrawn':
+      return `Comment ${event.id} is no longer open. Check whether the pull request still needs a fix.`;
     case 'own':
       return `The owner ${event.edited ? 'edited the comment' : 'wrote the comment'} ${event.id} on the whole pull request.`;
     case 'point':
@@ -846,6 +885,14 @@ function eventLine(event: FollowEvent, review: ReviewRecord): string {
     }
     case 'dismissed':
       return 'The review of the owner was dismissed, so it does not count any more.';
+    case 'changes_requested':
+      return 'Another reviewer requested changes on your pull request. Check the review on GitHub.';
+    case 'change_request_dismissed':
+      return `GitHub dismissed the change request in review ${event.reviewId}. Check which fixes are still needed.`;
+    case 'change_request_superseded':
+      return `The reviewer who requested changes in review ${event.reviewId} later approved the pull request. Check which fixes are still needed.`;
+    case 'changes_cleared':
+      return 'GitHub no longer requires changes. Check whether the pull request still needs a fix.';
     case 'request':
       return `${event.by ?? 'Someone'} asked the owner for a review.`;
     default: {

@@ -79,6 +79,7 @@ export function reviewsWorld(emit: FakeBridge['emit'], activeId = GIFT_REVIEW): 
     );
     emit('changed', { topic: 'sessions', sessionId: activeId });
     emit('changed', { topic: 'changes', sessionId: activeId });
+    if (patch.host) emit('changed', { topic: 'overview', sessionId: activeId });
   };
   const concernsWith = (id: string, group: ConcernGroup) =>
     active.concerns!.map((concern) => (concern.id === id ? { ...concern, group } : concern));
@@ -100,7 +101,8 @@ export function reviewsWorld(emit: FakeBridge['emit'], activeId = GIFT_REVIEW): 
     'worktrees.list': () => [],
     'overview.get': ({ sessionId }): Overview => ({
       session: sessions.find(({ id }) => id === sessionId)!,
-      status: sessionId === DELIVERY_REVIEW ? deliveryStatus(now) : giftStatus(now),
+      status:
+        sessionId === DELIVERY_REVIEW ? deliveryStatus(now) : giftStatus(now, viewOf(sessionId)),
       lastMessage: null,
       children: [],
       artifacts: [],

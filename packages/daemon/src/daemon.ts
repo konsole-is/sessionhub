@@ -13,6 +13,7 @@ import {
 } from 'node:fs';
 import { readRegularFile, readRegularFileAsync } from './fs/regular-file.ts';
 import { delimiter, dirname, isAbsolute, join, resolve } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   Config,
   HookAnswer,
@@ -76,7 +77,10 @@ import { ReviewFollower } from './review-sessions/review-follower.ts';
 import { ReviewPoller } from './review-sessions/review-poller.ts';
 import { ReviewReminder } from './review-sessions/review-reminder.ts';
 import { RoundSender } from './review-sessions/round-sender.ts';
-import { ReviewSessionService } from './review-sessions/review-session-service.ts';
+import {
+  ReviewSessionService,
+  ReviewTargetChanged,
+} from './review-sessions/review-session-service.ts';
 import { WorktreeService } from './worktrees/worktree-service.ts';
 import { MainCheckoutWatch, type MainCheckoutState } from './worktrees/main-checkout-watch.ts';
 import {
@@ -213,6 +217,7 @@ export class Daemon {
   private readonly reminderTimeoutMs: number;
   private config: Config;
   private stopping: Promise<void> | null = null;
+  private readonly finishingSelfReviews = new Set<Promise<null>>();
   private startedAt = -Infinity;
   /** The reopen of the sessions that the last stop cut off. */
   private resuming: Promise<void> = Promise.resolve();
@@ -313,6 +318,7 @@ export class Daemon {
       stateDir: this.paths.stateDir,
       sessions: this.sessions,
       notify: (topic) => this.notifier.changed(topic),
+      stepsLost: (sessionId) => this.reviewSessions.reviewChanged(sessionId, this.projects),
       alert: (alert) => {
         if (this.config.reviews.notifications.enabled)
           this.server.broadcast('project.alert', alert);
@@ -412,6 +418,7 @@ export class Daemon {
         this.reviewSessions.updateDiscussed(sessionId, threadId, readId, body),
       writeUpdate: (sessionId, entries) => this.reviewSessions.writeUpdate(sessionId, entries),
       assessReview: (sessionId, input) => this.reviewFollower.assess(sessionId, input),
+      reviewPhases: (sessionId, reported) => this.reviewSessions.phasesOf(sessionId, reported),
       store: this.store,
       sessions: this.sessions,
       threads: this.threads,
@@ -566,8 +573,9 @@ export class Daemon {
         this.sessions.gemini.ownsSession(event.sessionId)
       )
         this.sessions.geminiMessages.wake(event.sessionId);
+      if ((event.topic === 'reviews' || event.topic === 'terminals') && event.sessionId)
+        this.reviewSessions.reviewChanged(event.sessionId, this.projects);
       if (event.topic === 'reviews' && event.sessionId) {
-        this.reviewSessions.reviewChanged(event.sessionId);
         void this.roundSender.run(event.sessionId);
         void this.reviewApprover.run(event.sessionId);
         void this.reviewReminder.run(event.sessionId);
@@ -599,6 +607,8 @@ export class Daemon {
       (id) => !!this.turns.turnEnd(id)?.decisionQuestion,
     );
     for (const session of this.store.listSessions()) {
+      if (session.review && session.state !== 'archived')
+        this.reviewSessions.reviewChanged(session.id, this.projects);
       if (!session.needsReopen) continue;
       if (this.sessions.isCodexSession(session))
         collectTranscriptReplies(this.store, session, null, 'codex');
@@ -661,6 +671,11 @@ export class Daemon {
         });
       }
     }
+    if (!previous) return;
+    for (const id of new Set([...previous.keys(), ...this.prompts.keys()])) {
+      if (!isDeepStrictEqual(previous.get(id), this.prompts.get(id)))
+        this.reviewSessions.reviewChanged(id, this.projects);
+    }
   }
 
   /** Reads the configuration file again. A file that does not parse leaves the current configuration. */
@@ -711,6 +726,7 @@ export class Daemon {
         const polling = Promise.all([
           this.autopilot.stop(),
           this.reviewPoller.stop(),
+          Promise.allSettled(this.finishingSelfReviews),
           this.roundSender.stop(),
           this.reviewApprover.stop(),
           this.reviewReminder.stop(),
@@ -734,7 +750,7 @@ export class Daemon {
   overview(sessionId: string, pagedActivity = false): Overview {
     const session = this.sessions.get(sessionId);
     const children = this.store.childrenOf(sessionId);
-    const status = this.store.getStatus(sessionId);
+    const status = this.store.getReport(sessionId);
     const artifacts = this.store.artifactsOf([sessionId]);
     const artifactRequest = this.store.artifactRequest(sessionId);
     if (artifactRequest)
@@ -757,6 +773,8 @@ export class Daemon {
         !this.sessions.isCodexSession(session) &&
         !this.sessions.gemini.ownsSession(sessionId),
       status,
+      ...(!status &&
+        session.review && { reviewPhases: this.reviewSessions.phasesOf(sessionId, []) }),
       lastMessage:
         !status && session.transcriptPath
           ? (lastAssistantMessage(
@@ -1451,7 +1469,8 @@ export class Daemon {
       'reviews.editPoint': (params) => this.reviewSessions.editPoint(params),
       'reviews.markConcern': (params) => this.reviewSessions.markConcern(params),
       'reviews.newComments': ({ sessionIds }) => this.reviewSessions.newComments(sessionIds),
-      'reviews.markSeen': ({ sessionId, ids }) => this.reviewSessions.markSeen(sessionId, ids),
+      'reviews.markSeen': ({ sessionId, ids, versions }) =>
+        this.reviewSessions.markSeen(sessionId, ids, versions),
       'reviews.addDraft': (params) => this.reviewSessions.addDraft(params),
       'reviews.updateComment': (params) => this.reviewSessions.updateComment(params),
       'reviews.propose': ({ sessionId }) => this.reviewSessions.propose(sessionId),
@@ -1461,6 +1480,15 @@ export class Daemon {
       'reviews.setOverall': (params) => this.reviewSessions.setOverall(params),
       'reviews.useProposedOverall': (params) => this.reviewSessions.useProposedOverall(params),
       'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
+      'reviews.finishSelfReview': (params) => {
+        if (this.stopping) throw new RpcError('the daemon is stopping', 'stopping');
+        const finish = this.reviewPoller.refreshWithRevision(params.sessionId).then((read) => {
+          if (!read) throw new ReviewTargetChanged();
+          return this.reviewSessions.finishSelfReview(params, read.isCurrent);
+        });
+        this.finishingSelfReviews.add(finish);
+        return finish.finally(() => this.finishingSelfReviews.delete(finish));
+      },
       'reviews.setPermission': async (params) => {
         const result = await this.reviewSessions.setPermission(params);
         // The next poll tries again when the agent does not take the message now.
@@ -1474,7 +1502,10 @@ export class Daemon {
         // What the agent sent already must not go out again with the comments of the owner.
         if (this.reviewSessions.hasOpenRound(params.sessionId))
           await this.reviewPoller.refresh(params.sessionId);
-        const sent = await this.reviewSessions.submit(params);
+        const sent = await this.reviewSessions.submit(params).catch(async (error: unknown) => {
+          if (error instanceof ReviewTargetChanged) await this.reviewPoller.read(params.sessionId);
+          throw error;
+        });
         this.keepSubmitChoices(params);
         // The owner allows it with an approval of their own.
         if (params.event === 'approve') await this.reviewApprover.resolveForOwner(params.sessionId);

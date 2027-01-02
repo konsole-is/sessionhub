@@ -162,15 +162,20 @@ export function autoreview({ isOwn = false }: { isOwn?: boolean } = {}) {
   };
 
   /** The agent proposes a comment on the changed line, and `points` for the overall comment. */
-  const propose = (body: string | null, points: string[] = []) =>
-    world.env.daemon.mcp.call(
+  const propose = (body: string | null, points: string[] = []) => {
+    const { head, base, baseRefName } = record();
+    return world.env.daemon.mcp.call(
       { sessionEnv: world.session.id, parentPid: 0 },
       'propose_review_comments',
       {
+        head,
+        base,
+        base_branch: baseRefName,
         comments: body === null ? [] : [{ path: 'changed.txt', line: 2, body }],
         ...(points.length > 0 ? { points } : {}),
       },
     );
+  };
 
   return {
     world,

@@ -12,23 +12,32 @@ import type { ProjectService } from './project-service.ts';
 const OUTSIDE = 'This session is not in a project, so sessionhub left out each step_id.';
 
 /**
- * Links the phases and items of a status report to the steps of the session's project. A
- * step of this session is kept. A free step, or one of an archived session, is taken with an
- * `assign` change. A link to any other step is refused: the returned phases lose that
- * `stepId`, and `refused` gets one plain line for it. Then each step of this session that a
- * phase links follows its linked phases in state and links. A step that no phase links any
- * more keeps its session and state.
+ * Links report phases and items to project steps. An archived session keeps only its own
+ * links and cannot update steps. Active sessions keep their steps and can take free steps
+ * or those of archived sessions with an `assign` change. Each refused id leaves the report
+ * and gets one line in `refused`. The optional `build` can restore earlier links in the
+ * corrected report. Linked steps follow their phases in state and links. A step that loses
+ * its last link keeps its session and state.
  */
 export function linkPhases(
   projects: ProjectService,
   store: Store,
   session: SessionRecord,
-  phases: Phase[],
+  reported: Phase[],
+  build?: (reported: Phase[]) => Phase[],
 ): { phases: Phase[]; refused: string[] } {
-  const ids = [...new Set(entriesOf(phases).flatMap((entry) => entry.stepId ?? []))];
-  if (ids.length === 0) return { phases, refused: [] };
+  const phases = build ? build(reported) : reported;
+  const ids = linkedStepIds(phases);
+  if (ids.size === 0) return { phases, refused: [] };
+  if (session.state === 'archived') {
+    const dropped = store.unheldProjectStepIds(session.id, ids);
+    return {
+      phases: withoutStepLinks(phases, dropped),
+      refused: [...dropped].map((id) => `An archived session cannot take step ${id}.`),
+    };
+  }
   const projectId = projects.projectOf(session.id);
-  if (projectId === null) return { phases: withoutLinks(phases, new Set(ids)), refused: [OUTSIDE] };
+  if (projectId === null) return { phases: withoutStepLinks(phases, ids), refused: [OUTSIDE] };
 
   const refused: string[] = [];
   const dropped = new Set<string>();
@@ -39,7 +48,16 @@ export function linkPhases(
       dropped.add(stepId);
     }
   }
-  const linked = dropped.size > 0 ? withoutLinks(phases, dropped) : phases;
+  if (dropped.size > 0 && build) {
+    const restored = linkPhases(
+      projects,
+      store,
+      session,
+      build(withoutStepLinks(reported, dropped)),
+    );
+    return { phases: restored.phases, refused: [...refused, ...restored.refused] };
+  }
+  const linked = dropped.size > 0 ? withoutStepLinks(phases, dropped) : phases;
   const entries = entriesOf(linked);
   for (const step of projects.get(projectId).steps) {
     if (step.sessionId !== session.id) continue;
@@ -108,8 +126,13 @@ function entriesOf(phases: Phase[]): PhaseItem[] {
   return phases.flatMap((phase) => [phase, ...(phase.items ?? [])]);
 }
 
-/** Copies of the phases without each `stepId` of `stepIds`. */
-function withoutLinks(phases: Phase[], stepIds: Set<string>): Phase[] {
+/** A fresh set of project step ids from both phases and their items. */
+export function linkedStepIds(phases: Phase[]): Set<string> {
+  return new Set(entriesOf(phases).flatMap((entry) => entry.stepId ?? []));
+}
+
+/** Copies of the phases and items without the listed project step links. */
+export function withoutStepLinks(phases: Phase[], stepIds: Set<string>): Phase[] {
   const strip = <T extends PhaseItem>(entry: T): T => {
     if (entry.stepId === undefined || !stepIds.has(entry.stepId)) return entry;
     const { stepId: _dropped, ...rest } = entry;

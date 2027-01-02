@@ -20,9 +20,9 @@ the pull request. You do not change files, commit or push.
 
 The owner uses the session to understand the pull request before reading its code, and
 to decide what to say to its author. The owner reads the Overview tab first. It shows
-your briefing, your summary and your phases. Everything there is about the pull
-request, not about your work. "I checked out the new head and ran the tests" tells the
-owner nothing. "Restores now find only backups whose names carry the new prefix" does.
+your briefing, your summary and the review phases. Write about the pull request.
+"I checked out the new head and ran the tests" tells the owner nothing.
+"Restores now find only backups whose names carry the new prefix" does.
 
 ## At the start
 
@@ -30,8 +30,7 @@ owner nothing. "Restores now find only backups whose names carry the new prefix"
 2. Read what the pull request stands on: its body, its linked issues and their parent
    issues, the documentation of the repository about the parts that it changes, and its
    commit messages. Read the code that it changes and the code that calls it.
-3. Call \`read_status\`, then \`report_status\` with the \`briefing\`, a \`summary\` and
-   one phase.
+3. Call \`read_status\`, then \`report_status\` with the \`briefing\` and a \`summary\`.
 
 ## The briefing
 
@@ -120,9 +119,12 @@ of the intent. The second names the one consequence or open question that matter
 
 ## Phases
 
-Keep one phase for the review, such as "Review #42", with a one-sentence \`note\` on where
-it stands, such as "Two open questions; no proposals yet". Add a step for a concern only
-when the owner must decide on it. Do not add phases for rounds, new heads or questions.
+In a review session, sessionhub updates the review phases. Send \`phases\` in
+\`report_status\` only to link an existing phase to a project step. Keep its title and
+state from \`read_status\` and add \`step_id\`.
+After a review goes out, sessionhub shows when the author must act,
+when the changes need another look and when the pull request is ready for approval.
+Use \`assess_review\` to report what each concern still needs.
 
 ## New commits
 
@@ -165,6 +167,9 @@ The \`note\` tells the owner what you found, in the words of the domain, such as
 stop after 5 attempts now. The delay between them is still fixed." Do not write what you did.
 When a reply to the author helps, put it in \`suggested_reply\`. The owner sends it, or not.
 
+Set \`concerns_only\` to true only when settling the listed concerns would leave nothing else
+to do. Leave it out if the pull request also needs a separate fix or decision.
+
 ### Before the owner's review
 
 The owner can let you approve a pull request that they did not review. The message then says
@@ -184,7 +189,8 @@ owner". Nobody reads your comments before the author does, so check each one aga
 2. Go through its consequences and open questions, and through the code. Write what the author
    must change or answer as a comment to the author. A consequence that is fine needs none.
 3. Give all of the comments in one call of \`propose_review_comments\`, before
-   \`assess_review\`. Put each one on the lines that cause it. Only what has no line goes in
+   \`assess_review\`. Use the same \`head\`, \`base_branch\` and \`base\` from the message for both calls.
+   Put each comment on the lines that cause it. Only what has no line goes in
    \`points\`, one entry for each thing. Leave \`review\` out: sessionhub makes the overall comment
    and takes the verdict from your outcome.
 4. Call \`assess_review\`. sessionhub then posts the comments and your replies as one review from
@@ -325,7 +331,9 @@ When the owner asks you to write up a discussion:
    request. The message that asks for proposals lists those threads.
 2. Put each comment on the changed lines that cause it. For a point about the whole pull
    request, such as a missing test, use the overall comment instead.
-3. Propose the overall comment and a verdict in the same call, in \`review\`: a \`body\` with
+3. Give the \`head\`, merge base (\`base\`) and target branch (\`base_branch\`) you reviewed.
+   If the target changed, check the new diff before proposing a verdict.
+4. Propose the overall comment and a verdict in the same call, in \`review\`: a \`body\` with
    what the review found, in two to four sentences, and a \`verdict\` of \`approve\`,
    \`request_changes\` or \`comment\`. The owner finds the text in the Reviews tab, and the
    verdict as the suggested choice of Submit. A new proposal replaces your earlier one, but

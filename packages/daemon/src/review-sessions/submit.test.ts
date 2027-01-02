@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RpcError, type ParamsOf, type Session } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { reviewDaemon } from '../../test/review-daemon.ts';
@@ -197,6 +197,187 @@ describe('reviews.submit', manyGitCommands, () => {
     env.host.submitFail = null;
     await submit({ base: pinnedBase() });
     expect(states()).toEqual(['submitted']);
+  });
+
+  it.each(['unverified base', 'different base', 'different branch', 'new head'])(
+    'keeps drafts local until the host target matches the pins (%s)',
+    async (change) => {
+      comment();
+      const { store } = env.daemon;
+      const { hostData, base, baseRefName, head } = store.review(session.id)!;
+      const name = change === 'different branch' ? 'develop' : baseRefName;
+      const mergeBase = change === 'different base' ? env.repo.baseTip : base;
+      const openTarget = { name, mergeBase: change === 'unverified base' ? null : mergeBase };
+      const headRefOid = change === 'new head' ? env.repo.baseTip : head;
+      store.updateReview(session.id, { hostData: { ...hostData, headRefOid, openTarget } });
+      await expect(submit({ base })).rejects.toMatchObject({ code: 'outdated' });
+      expect(env.host.submitted).toEqual([]);
+      expect(states()).toEqual(['draft']);
+      store.updateReview(session.id, {
+        hostData: {
+          ...hostData,
+          headRefOid: head,
+          openTarget: { name: baseRefName, mergeBase: base },
+        },
+      });
+      await submit({ base });
+      expect(states()).toEqual(['submitted']);
+    },
+  );
+
+  it.each(['head', 'branch', 'merge base', 'unknown tip', 'closed'])(
+    'refuses a first approval when the live diff cannot be verified (%s)',
+    async (change) => {
+      const { host, repo } = env;
+      const pr = host.reviewable.get('acme/widgets#1')!;
+      if (change === 'head') pr.headRefOid = repo.baseTip;
+      if (change === 'branch') pr.baseRefName = 'develop';
+      if (change === 'merge base') pr.baseRefOid = repo.head;
+      if (change === 'unknown tip') pr.baseRefOid = 'c'.repeat(40);
+      if (change === 'closed') pr.state = 'closed';
+      await expect(submit()).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      expect(env.daemon.store.review(session.id)!.reviewedHead).toBeNull();
+    },
+  );
+
+  it.each(['comment', 'request_changes'] as const)(
+    'checks the live target for an overall-only %s before recording a review',
+    async (event) => {
+      const { daemon, host } = env;
+      const pr = host.reviewable.get('acme/widgets#1')!;
+      pr.baseRefName = 'develop';
+      await expect(
+        submit({ event, base: pinnedBase(), baseRefName: 'main' }),
+      ).rejects.toMatchObject({
+        code: 'outdated',
+      });
+      expect(host.submitted).toEqual([]);
+      expect(daemon.store.review(session.id)!.reviewedHead).toBeNull();
+    },
+  );
+
+  it.each(['comment', 'request_changes'] as const)(
+    'requires the displayed target after a retarget for an overall-only %s',
+    async (event) => {
+      const { daemon, host } = env;
+      const { following, base } = daemon.store.review(session.id)!;
+      host.reviewable.get('acme/widgets#1')!.baseRefName = 'develop';
+      daemon.store.updateReview(session.id, {
+        baseRefName: 'develop',
+        following: { ...following, retargetedAt: Date.now() },
+      });
+      for (const seen of [{ base, baseRefName: 'main' }, { base }, { baseRefName: 'develop' }])
+        await expect(submit({ event, ...seen })).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      expect(daemon.store.review(session.id)!.reviewedHead).toBeNull();
+      const sent = await submit({ event, base, baseRefName: 'develop' });
+      expect(daemon.store.review(session.id)!.coveredReview).toBe(sent.reviewId);
+    },
+  );
+
+  it('accepts a new target tip when the live diff still matches the pins', async () => {
+    env.host.reviewable.get('acme/widgets#1')!.baseRefOid = pinnedBase();
+    await submit();
+    expect(env.host.submitted).toHaveLength(1);
+  });
+
+  it.each(['comment', 'reply', 'request_changes'] as const)(
+    'blocks approval but allows %s while the discussion is pending',
+    async (kind) => {
+      const { daemon, host } = env;
+      const { hostData } = daemon.store.review(session.id)!;
+      daemon.store.updateReview(session.id, { hostData: { ...hostData, discussionPending: true } });
+      if (kind === 'reply') comment({ replyTo: 'PRRT_1', toLine: null });
+      else comment();
+      await expect(submit()).rejects.toThrow(/discussion/i);
+      expect(host.submitted).toEqual([]);
+      expect(states()).toEqual(['draft']);
+      const event = kind === 'request_changes' ? kind : 'comment';
+      await submit({ event, body: kind === 'reply' ? '' : 'Check empty rows.' });
+      expect(host.submitted).toMatchObject([{ event }]);
+      expect(states()).toEqual(['submitted']);
+    },
+  );
+
+  it('keeps new inline comments local if the live pull request cannot be read', async () => {
+    comment();
+    env.host.reviewFail = new Error('GitHub is down');
+    await expect(submit({ event: 'request_changes' })).rejects.toMatchObject({
+      code: 'unavailable',
+    });
+    expect(env.host.submitted).toEqual([]);
+    expect(states()).toEqual(['draft']);
+  });
+
+  it.each(['before poll', 'during fetch'] as const)(
+    'holds back new inline comments after a retarget (%s)',
+    async (when) => {
+      comment();
+      const { host, daemon } = env;
+      if (when === 'before poll') host.reviewable.get('acme/widgets#1')!.baseRefName = 'develop';
+      else {
+        const { hostData } = daemon.store.review(session.id)!;
+        daemon.store.updateReview(session.id, {
+          hostData: { ...hostData, openTarget: { name: 'develop', mergeBase: null } },
+        });
+      }
+      await expect(submit({ event: 'comment' })).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      expect(states()).toEqual(['draft']);
+    },
+  );
+
+  it.each([
+    ['approve', 'branch'],
+    ['approve', 'merge base'],
+    ['approve', 'new tip with the same merge base'],
+    ['comment', 'head'],
+    ['comment', 'missing target'],
+    ['comment', 'branch'],
+    ['request_changes', 'branch'],
+  ] as const)(
+    'rechecks the diff in the final pending review read (%s, %s)',
+    async (event, change) => {
+      const { host, repo } = env;
+      comment({ replyTo: 'PRRT_1', toLine: null });
+      const inline = event === 'comment' && change !== 'branch';
+      if (inline) comment();
+      const send = host.submitReview.bind(host);
+      vi.spyOn(host, 'submitReview').mockImplementationOnce((input) =>
+        send({
+          ...input,
+          beforePublish: async () => {
+            await input.beforePublish?.();
+            const pr = host.reviewable.get('acme/widgets#1')!;
+            if (change === 'branch') pr.baseRefName = 'develop';
+            if (change === 'merge base') pr.baseRefOid = repo.head;
+            if (change === 'new tip with the same merge base') pr.baseRefOid = repo.mergeBase;
+            if (change === 'head') pr.headRefOid = repo.baseTip;
+            if (change === 'missing target') host.reviewable.delete('acme/widgets#1');
+          },
+        }),
+      );
+      await expect(submit({ event })).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      expect(host.unpublished).toBeNull();
+      expect(env.daemon.store.review(session.id)!.following.approvedDiff).toBeUndefined();
+      expect(states()).toEqual(inline ? ['draft', 'draft'] : ['draft']);
+    },
+  );
+
+  it('allows a reply by thread ID while a changed target needs verification', async () => {
+    comment({ replyTo: 'PRRT_1', toLine: null });
+    const { host, daemon } = env;
+    const { hostData } = daemon.store.review(session.id)!;
+    daemon.store.updateReview(session.id, {
+      hostData: { ...hostData, openTarget: { name: 'develop', mergeBase: null } },
+    });
+    host.reviewFail = new Error('The target is unavailable.');
+    await submit({ event: 'comment', body: '' });
+    expect(host.submitted[0]!.replies).toEqual([
+      { threadId: 'PRRT_1', body: 'Keep it lower case.' },
+    ]);
   });
 
   it('takes only a Comment review on the own pull request of the owner', async () => {

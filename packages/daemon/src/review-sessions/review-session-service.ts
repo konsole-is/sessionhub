@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import type {
   Config,
   DiffFile,
   HostComment,
   ParamsOf,
+  Phase,
   ProposedReview,
   RepositoryRow,
   ResultOf,
@@ -28,6 +30,7 @@ import {
   reviewUpdateMessage,
   reviewStartPrompt,
 } from '@sessionhub/protocol';
+import { omitSourceLinks } from '../agents/phase-links.ts';
 import { groupChanges } from '../changes/changes-service.ts';
 import { fileMoves, importCandidates } from '../git/classify.ts';
 import {
@@ -51,10 +54,13 @@ import {
   type CodeHost,
   type PullRequestForReview,
   type RepoRef,
+  type ReviewTarget,
   PENDING_REVIEW_TEXT,
 } from '../hosts/code-host.ts';
 import type { HostRegistry } from '../hosts/registry.ts';
 import { overviewChanged, type Notifier } from '../notifier.ts';
+import type { ProjectService } from '../projects/project-service.ts';
+import { linkedStepIds, linkPhases, withoutStepLinks } from '../projects/step-links.ts';
 import { quoteStart } from '../review/review-service.ts';
 import { publicSession, type SessionService } from '../sessions/session-service.ts';
 import { textId } from '../sessions/text-id.ts';
@@ -64,9 +70,9 @@ import {
   type ReviewRecord,
   type Store,
 } from '../store/store.ts';
-import { endOf, newComments } from './new-comments.ts';
+import { authorThreadKeys, endOf, newComments } from './new-comments.ts';
 import { localClones, withClones, type Clone } from './candidates.ts';
-import { afterSubmit, approvalWait, permissionOf, type Moment } from './approval.ts';
+import { afterSubmit, permissionOf } from './approval.ts';
 import { adviceOf, adviceText, attentionOf, commentsForOwner } from './attention.ts';
 import { withMatches } from './assessed-points.ts';
 import {
@@ -112,11 +118,19 @@ import {
   withPoint,
 } from './points.ts';
 import type { ProposalRow } from './proposals.ts';
+import { heardOf } from './review-events.ts';
 import { dueRound, roundWait, takesProposals, type UnsentRound } from './rounds.ts';
-import { reviewEvents } from './review-events.ts';
+import {
+  approvalStatus,
+  needsTargetCheck,
+  reviewProgress,
+  reviewTurn,
+  type ReviewMoment,
+} from './review-phases.ts';
 import {
   diffLinesRefusal,
   fileAt,
+  matchesReviewDiff,
   pinnedDiff,
   pinnedDiffChanges,
   reviewedBaseOf,
@@ -159,6 +173,43 @@ function reading<T>(host: CodeHost, read: Promise<T>): Promise<T> {
       'unavailable',
     );
   });
+}
+
+export class ReviewTargetChanged extends RpcError {
+  constructor() {
+    super('Refresh the review to verify the current pull request diff.', 'outdated');
+  }
+}
+
+function checkedTargetTip(review: ReviewRecord, live: ReviewTarget | null): string {
+  if (
+    !live ||
+    (live.state !== 'open' && live.state !== 'draft') ||
+    live.headRefOid !== review.head ||
+    live.baseRefName !== review.baseRefName ||
+    !isCommitId(live.baseRefOid)
+  )
+    throw new ReviewTargetChanged();
+  return live.baseRefOid;
+}
+
+function selfReviewFeedback({ hostData, hostThreads }: ReviewRecord): string | undefined {
+  const { viewer, comments, reviews, changesRequested } = hostData;
+  const external = (entries: HostComment[]) =>
+    entries
+      .filter(({ author, pending }) => !pending && author.login !== viewer)
+      .map(({ id, body, editedAt }) => [id, body, editedAt]);
+  const feedback = [
+    ...external(comments),
+    ...reviews.map(({ id, state, body, editedAt }) => [id, state, body, editedAt]),
+    ...(hostData.textlessVerdicts ?? []).map(({ id, state }) => [id, state]),
+    ...hostThreads.flatMap(({ id, resolved, comments }) =>
+      external(comments).map((comment) => [id, resolved, comment]),
+    ),
+  ];
+  return changesRequested || feedback.length
+    ? textId(JSON.stringify([changesRequested, feedback]))
+    : undefined;
 }
 
 /**
@@ -486,12 +537,18 @@ export class ReviewSessionService {
     const files = await pinnedDiff(review.mainCheckout, review.base, review.head);
     const changedSinceReview = await this.changedSinceReview(review);
     const unknown = review.reviewedHead !== null && changedSinceReview === null;
+    const unseen = newComments(review);
     return {
       sessionId,
       pullRequest: pullRequestOf(review),
       head: review.head,
       base: review.base,
       reviewedHead: review.reviewedHead,
+      ...(review.endedAt === null && needsTargetCheck(review) && { verifyingTarget: true }),
+      ...(this.canFinishSelfReview(review) && {
+        canFinishSelfReview: true,
+        selfReviewFeedback: selfReviewFeedback(review),
+      }),
       changedSinceReview,
       workspace: await this.workspace(sessionId, root, review, files, unknown),
       threads: this.privateThreads(sessionId, root),
@@ -503,7 +560,10 @@ export class ReviewSessionService {
       proposedOnce: review.proposedOnce,
       pendingReview: review.pendingReview,
       proposedReview: this.proposedNow(review),
-      overall: review.overall,
+      overall:
+        review.overall?.event && !matchesReviewDiff(review.overall, review)
+          ? { ...review.overall, event: null }
+          : review.overall,
       discussions: true,
       discards: true,
       settlesReplies: true,
@@ -512,7 +572,8 @@ export class ReviewSessionService {
         ? review.suggestions
         : stoppedRequest(review.suggestions),
       host: review.hostData,
-      newComments: newComments(review).map((comment) => comment.id),
+      newComments: unseen.map(({ id }) => id),
+      newCommentVersions: Object.fromEntries(unseen.map(({ id, body }) => [id, textId(body)])),
       concerns: concernsOf(review, { agentRuns: this.sessions.agentRunning(sessionId) }),
       points: pointsOf(review).map((point) => publicPoint(point, review)),
       unreadComments: unreadComments(review).map(({ id }) => id),
@@ -534,7 +595,7 @@ export class ReviewSessionService {
       permission,
       onSubmit:
         following.permission === null ? this.settings().follow.approve : permission !== 'ask',
-      waitsOn: approvalWait(review, this.momentOf(sessionId)),
+      waitsOn: approvalStatus(review, this.momentOf(sessionId)),
       sent: following.approvals.flatMap(({ reviewId, reason }) =>
         reviewId === null ? [] : { reviewId, reason },
       ),
@@ -561,14 +622,19 @@ export class ReviewSessionService {
         isHandover &&
         review.isOwn &&
         (review.coveredReview === null || !isSubmittedReview(review.coveredReview, review));
+      const next = {
+        ...following,
+        ...patch,
+        ...(resetOwn ? { reviewedCode: following.code, reviewedBaseRef: null } : {}),
+        permission,
+      };
+      if (review.isOwn && isAutoreview(following) && !isAutoreview(next) && following.heard) {
+        const { externalComments } = heardOf({ ...review, following: next });
+        next.heard = { ...following.heard, externalComments };
+      }
       this.store.updateReview(sessionId, {
         ...(resetOwn ? { reviewedHead: null, reviewedBase: null, coveredReview: null } : {}),
-        following: {
-          ...following,
-          ...patch,
-          ...(resetOwn ? { reviewedCode: following.code, reviewedBaseRef: null } : {}),
-          permission,
-        },
+        following: next,
       });
       this.notifier.changed('reviews', sessionId);
       return null;
@@ -725,13 +791,18 @@ export class ReviewSessionService {
   }
 
   private isWriting(sessionId: string): boolean {
-    const editors = this.writingUntil.get(sessionId)?.values() ?? [];
-    return [...editors].some((until) => until > Date.now());
+    const editors = this.writingUntil.get(sessionId);
+    if (!editors) return false;
+    if ([...editors.values()].some((until) => until > Date.now())) return true;
+    this.writingUntil.delete(sessionId);
+    if (editors.size > 0) this.notifier.changed('reviews', sessionId);
+    return false;
   }
 
   /** The proposed overall comment, unless it reviewed another diff than the pinned one. */
-  private proposedNow({ proposedReview, head, base }: ReviewRecord): ProposedReview | null {
-    return proposedReview?.head === head && proposedReview.base === base ? proposedReview : null;
+  private proposedNow(review: ReviewRecord): ProposedReview | null {
+    const { proposedReview } = review;
+    return proposedReview && matchesReviewDiff(proposedReview, review) ? proposedReview : null;
   }
 
   /**
@@ -759,7 +830,10 @@ export class ReviewSessionService {
       const by = known?.by ?? 'you';
       const before = changed ? review.proposedReview : review.overall;
       // A verdict on another diff does not carry over to this text.
-      const event = before?.head === at.head && before.base === at.base ? before.event : null;
+      const event =
+        before?.head === at.head && before.base === at.base && matchesReviewDiff(before, review)
+          ? before.event
+          : null;
       // Without a text of the owner, a proposal that waits would go out in its place.
       const waits = !changed && this.proposedNow(review) !== null;
       const isIn = !!review.overall?.body && !review.overall.proposed;
@@ -773,6 +847,7 @@ export class ReviewSessionService {
                 by,
                 at: Date.now(),
                 ...at,
+                baseRefName: review.baseRefName,
                 ...(proposed && text !== null && !isIn ? { proposed: true as const } : {}),
               },
         ...(changed ? { proposedReview: null } : {}),
@@ -790,18 +865,12 @@ export class ReviewSessionService {
   }: ParamsOf<'reviews.useProposedOverall'>): Promise<ResultOf<'reviews.useProposedOverall'>> {
     return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
-      const proposed = review.proposedReview;
-      if (
-        !proposed ||
-        proposed.at !== proposal ||
-        proposed.head !== review.head ||
-        proposed.base !== review.base
-      )
+      const proposed = this.proposedNow(review);
+      if (!proposed || proposed.at !== proposal)
         throw new RpcError('the proposed overall comment changed', 'outdated');
       checkReplaces(replaces, review.overall?.body ?? '');
-      const { body, event, at, head, base } = proposed;
       this.store.updateReview(sessionId, {
-        overall: { body, event, by: 'agent', at, head, base },
+        overall: { ...proposed, by: 'agent' },
         proposedReview: null,
       });
       this.notifier.changed('reviews', sessionId);
@@ -814,8 +883,9 @@ export class ReviewSessionService {
    * working turn can wait for the next one, and the end of the first turn closed or removed it.
    */
   promptStarted(sessionId: string, prompt: unknown): void {
-    if (typeof prompt !== 'string') return;
     const review = this.store.review(sessionId);
+    if (review) this.notifier.changed('reviews', sessionId);
+    if (typeof prompt !== 'string') return;
     if (review && asksForUpdate(prompt) && review.following.update?.state !== 'asked')
       this.openUpdate(review);
     if (!asksForProposals(prompt)) return;
@@ -827,6 +897,7 @@ export class ReviewSessionService {
   /** Closes each request of the owner when the turn of the agent ends, complete or `stopped`. */
   turnEnded(sessionId: string, stopped: boolean): void {
     const review = this.store.review(sessionId);
+    if (review) this.notifier.changed('reviews', sessionId);
     if (review?.following.update?.state === 'asked')
       this.storeUpdate(sessionId, unanswered(review.following.update));
     const suggestions = review?.suggestions;
@@ -842,13 +913,47 @@ export class ReviewSessionService {
     this.notifier.changed('reviews', sessionId);
   }
 
-  /** Tells the apps to read the state of the session again when `asShown` can give another one. */
-  reviewChanged(sessionId: string): void {
-    const waiting = JSON.stringify([this.waitingFor(sessionId), this.turnOf(sessionId)]);
-    if (waiting === this.shownWaiting.get(sessionId)) return;
+  /** The review can move on while the agent is idle, even when the sidebar stays the same. */
+  reviewChanged(sessionId: string, projects: ProjectService): void {
+    const review = this.store.review(sessionId);
+    if (!review) return;
+    const moment = this.momentOf(sessionId);
+    const stored = this.store.getStatus(sessionId)?.phases ?? [];
+    const history = this.reviewHistory(sessionId, stored);
+    const { turn, calls, phases } = reviewProgress(review, moment, history);
+    const waiting = JSON.stringify([this.waitingFor(review, moment, calls), turn]);
+    if (waiting === this.shownWaiting.get(sessionId) && isDeepStrictEqual(stored, phases)) return;
     this.shownWaiting.set(sessionId, waiting);
+    if (phases.some((phase) => phase.stepId || phase.items?.some((item) => item.stepId)))
+      linkPhases(projects, this.store, this.store.getSession(sessionId)!, phases);
+    this.store.setStatusPhases(sessionId, phases);
     this.notifier.changed('sessions');
     overviewChanged(this.notifier, this.store, sessionId);
+  }
+
+  /** The phases for a new report, including one from before the first review goes out. */
+  phasesOf(sessionId: string, reported: Phase[]): Phase[] {
+    return reviewProgress(
+      this.reviewOf(sessionId),
+      this.momentOf(sessionId),
+      this.reviewHistory(sessionId),
+      reported,
+    ).phases;
+  }
+
+  private reviewHistory(
+    sessionId: string,
+    phases = this.store.getStatus(sessionId)?.phases ?? [],
+  ): Phase[] {
+    const artifactIds = phases
+      .flatMap((phase) => [phase, ...(phase.items ?? [])])
+      .flatMap((step) => step.links ?? [])
+      .flatMap((link) => (link.kind === 'artifact' ? link.artifactId : []));
+    omitSourceLinks(phases, this.store.fileArtifactPaths(artifactIds));
+    const ids = linkedStepIds(phases);
+    if (ids.size === 0) return phases;
+    const unheld = this.store.unheldProjectStepIds(sessionId, ids);
+    return unheld.size === 0 ? phases : withoutStepLinks(phases, unheld);
   }
 
   /** How many suggestions the owner must decide on. The next review of the agent has none. */
@@ -867,18 +972,37 @@ export class ReviewSessionService {
   }
 
   /** What decides, beside the stored review, what the review waits on. */
-  momentOf(sessionId: string): Moment {
+  momentOf(sessionId: string): ReviewMoment {
     const review = this.reviewOf(sessionId);
-    const drafts = this.store
-      .reviewComments(sessionId)
-      .filter(({ state }) => state === 'draft').length;
-    const comments = drafts + (review.overall?.body && !review.overall.proposed ? 1 : 0);
+    const drafts = this.store.reviewComments(sessionId).filter(({ state }) => state === 'draft');
+    const overall = !!review.overall?.body && !review.overall.proposed;
+    const hasDraft = overall || drafts.some(({ outdated }) => !outdated);
+    const editing = this.isWriting(sessionId);
+    const agentRuns = this.sessions.agentRunning(sessionId);
+    const session = this.store.getSession(sessionId);
+    let handoff: ReviewMoment['handoff'];
+    let prompt: ReviewMoment['prompt'];
+    if (session?.state === 'needs_you' && !session.needsReopen) {
+      if (session.attentionKind === 'permission') prompt = 'permission';
+      else if (session.attentionKind === 'question' || session.attentionKind == null)
+        prompt = 'question';
+    } else if (session && session.state !== 'starting' && !isFollowed(review)) {
+      if (session.state === 'ended' || session.needsReopen) handoff = 'restart';
+      else if (session.state === 'idle') {
+        if (this.store.getReport(sessionId)) handoff = agentRuns ? 'submit' : 'restart';
+        else if (!this.sessions.hasPendingPrompt(sessionId))
+          handoff = agentRuns ? 'briefing' : 'restart';
+      }
+    }
     return {
-      agentRuns: this.sessions.agentRunning(sessionId),
+      agentRuns,
+      ...(handoff && { handoff }),
+      ...(prompt && { prompt }),
       now: Date.now(),
+      writing: editing ? 'editing' : hasDraft ? 'draft' : null,
       unsent: {
         // The text can be an edit of a comment that counts already.
-        comments: Math.max(comments, this.isWriting(sessionId) ? 1 : 0),
+        comments: Math.max(drafts.length + Number(overall), editing ? 1 : 0),
         suggestions: this.waitingSuggestions(sessionId, review),
       },
       round: roundWait(review, this.unsentRound(review)),
@@ -890,26 +1014,17 @@ export class ReviewSessionService {
   /** Whose turn it is, as `SessionReview.turn` says. */
   private turnOf(sessionId: string): ReviewTurn | undefined {
     const review = this.store.review(sessionId);
-    if (!review || !isFollowed(review)) return undefined;
-    const moment = this.momentOf(sessionId);
-    const wait = approvalWait(review, moment);
-    // An open concern and an earlier approval do not say if the agent has to look at a change.
-    const isDue =
-      wait === 'agent' ||
-      wait === 'stopped' ||
-      review.following.owedSince !== null ||
-      reviewEvents(review.following.heard, review).length > 0;
-    if (isDue) return moment.agentRuns ? 'agent' : 'stopped';
-    return wait === 'approved' ? 'approved' : 'author';
+    if (!review) return undefined;
+    return reviewTurn(review, this.momentOf(sessionId));
   }
 
   /** What a review session waits for from the owner, in words, or null when nothing waits. */
-  private waitingFor(sessionId: string): string | null {
-    const review = this.store.review(sessionId);
-    if (!review) return null;
-    const at = this.momentOf(sessionId);
+  private waitingFor(
+    review: ReviewRecord,
+    at: ReviewMoment,
+    calls = attentionOf(review, at),
+  ): string | null {
     const comments = commentsForOwner(review, at).length;
-    const calls = attentionOf(review, at);
     const concerns = calls.filter(({ concern }) => concern).length;
     const advice = calls.find((call) => call.advice)?.advice;
     const isTold = review.endedAt !== null || advice?.outcome === 'finish_review';
@@ -943,10 +1058,15 @@ export class ReviewSessionService {
   }
 
   /** Records that the owner saw the comments `ids` on the host, as `reviews.markSeen` says. */
-  markSeen(sessionId: string, ids: string[]): null {
+  markSeen(sessionId: string, ids: string[], versions?: Record<string, string>): null {
     const review = this.reviewOf(sessionId);
-    const isNew = new Set(newComments(review).map((comment) => comment.id));
-    const seen = ids.filter((id) => isNew.has(id));
+    const displayed = new Set(ids);
+    const seen = newComments(review)
+      .filter(
+        ({ id, body }) =>
+          displayed.has(id) && (versions === undefined || versions[id] === textId(body)),
+      )
+      .map(({ id }) => id);
     if (seen.length === 0) return null;
     this.store.updateReview(sessionId, { seenComments: [...review.seenComments, ...seen] });
     this.notifier.changed('reviews', sessionId);
@@ -966,16 +1086,12 @@ export class ReviewSessionService {
   }
 
   /**
-   * The sessions as the apps show them: a review session that waits or is idle needs the owner
-   * while suggestions wait for a decision, or a new comment that notifies is not seen. What the
-   * agent waited for ends with the pull request, and its wait also with an approval. The stored
-   * state does not change.
+   * Idle and waiting sessions show “Needs you” for review advice, pending suggestions or unread
+   * comments that notify the owner, unless the target still needs verification. Approval ends
+   * the agent's wait. Closing the pull request ends its wait and earlier questions.
+   * The stored state does not change.
    */
   asShown<T extends Session>(sessions: T[]): T[] {
-    const withTurn = (session: T): T => {
-      const turn = this.turnOf(session.id);
-      return turn ? { ...session, review: { ...session.review!, turn } } : session;
-    };
     return sessions.map((stored) => {
       if (!stored.review || stored.needsReopen) return stored;
       const session = this.isOver(stored)
@@ -988,9 +1104,15 @@ export class ReviewSessionService {
             waitingSince: null,
           }
         : stored;
-      if (session.state !== 'waiting' && session.state !== 'idle') return withTurn(session);
-      const attention = this.waitingFor(session.id);
-      if (attention === null) return withTurn(session);
+      const review = this.store.review(session.id);
+      if (!review) return session;
+      const moment = this.momentOf(session.id);
+      const turn = reviewTurn(review, moment);
+      const shown = turn ? { ...session, review: { ...stored.review, turn } } : session;
+      if (session.state !== 'waiting' && session.state !== 'idle') return shown;
+      if (turn === 'verifying') return shown;
+      const attention = this.waitingFor(review, moment);
+      if (attention === null) return shown;
       return {
         ...session,
         state: 'needs_you',
@@ -1828,10 +1950,10 @@ export class ReviewSessionService {
    * Returns false if delivery cannot be confirmed.
    */
   async propose(sessionId: string): Promise<ResultOf<'reviews.propose'>> {
-    const review = this.reviewOf(sessionId);
     await this.sessions.refreshAgents();
+    const review = this.reviewOf(sessionId);
     const message = reviewProposeMessage(
-      pullRequestOf(review),
+      review,
       review.hostThreads,
       this.store.reviewComments(sessionId),
     );
@@ -2002,10 +2124,10 @@ export class ReviewSessionService {
 
   /**
    * Sends one review of the pull request with every draft that is not outdated, and marks
-   * those drafts as submitted. Refuses before any call to the host: with `outdated` a `head`
-   * that is not the pinned head or a `base` that is not the pinned base, and with `invalid` an `approve` or `request_changes` on the
-   * owner's own pull request, a merged or closed pull request, and a Submit while another
-   * Submit of the review runs. Rejects with `pending_review` while the owner has a pending
+   * those drafts as submitted. A stale head fails with `outdated`. Only replies to existing
+   * threads can go out without checking the base and live target. Rejects with `invalid` for
+   * approval or change requests on the owner's own PR, any review of a merged or closed PR,
+   * or a second Submit while one runs. Rejects with `pending_review` while the owner has a pending
    * review on the host. A failure changes no comment and no field of the review. A draft or a
    * comment action of the review waits until the Submit ends. The proposals `undecided` count as
    * rejected after it.
@@ -2016,16 +2138,63 @@ export class ReviewSessionService {
       throw new RpcError('a Submit of this review runs now', 'invalid');
     this.submitting.add(params.sessionId);
     try {
-      return await this.inOwnerTurn(params.sessionId, async () => {
-        try {
-          return await this.submitNow(params);
-        } finally {
-          this.countWrite(params.sessionId);
-        }
-      });
+      return await this.inOwnerTurn(params.sessionId, () => this.submitNow(params));
     } finally {
       this.submitting.delete(params.sessionId);
     }
+  }
+
+  private canFinishSelfReview(review: ReviewRecord): boolean {
+    if (!review.isOwn || review.endedAt !== null || isFollowed(review)) return false;
+    const { sessionId } = review;
+    return (
+      !needsTargetCheck(review) &&
+      !review.pendingReview &&
+      !review.following.submitted &&
+      !review.overall?.body &&
+      !this.proposedNow(review) &&
+      !this.isWriting(sessionId) &&
+      !(review.suggestions?.state === 'asked' && this.sessions.agentRunning(sessionId)) &&
+      !this.store
+        .reviewComments(sessionId)
+        .some(({ state }) => state === 'draft' || state === 'proposed') &&
+      unreadComments(review).length === 0 &&
+      concernsOf(review).every(({ group }) => group === 'settled')
+    );
+  }
+
+  finishSelfReview(
+    { sessionId, head, base, baseRefName, feedback }: ParamsOf<'reviews.finishSelfReview'>,
+    isCurrent: () => boolean,
+  ) {
+    return this.inOwnerTurn(sessionId, async () => {
+      const review = this.reviewOf(sessionId);
+      if (
+        !isCurrent() ||
+        review.head !== head ||
+        review.base !== base ||
+        review.baseRefName !== baseRefName ||
+        !this.canFinishSelfReview(review) ||
+        feedback !== selfReviewFeedback(review)
+      )
+        throw new RpcError(
+          'Check the current diff and comments before finishing the self-review.',
+          'outdated',
+        );
+      this.store.updateReview(sessionId, {
+        reviewedHead: head,
+        reviewedBase: base,
+        following: {
+          ...afterReview(review.following, {
+            reviewedCode: review.following.code,
+            reviewedBaseRef: baseRefName,
+          }),
+          heard: heardOf(review),
+        },
+      });
+      this.notifier.changed('reviews', sessionId);
+      return null;
+    });
   }
 
   /** Deletes the review in progress, as `reviews.discard` says. */
@@ -2074,6 +2243,7 @@ export class ReviewSessionService {
     body,
     head,
     base,
+    baseRefName,
     overall,
     proposal,
     comments,
@@ -2091,8 +2261,6 @@ export class ReviewSessionService {
     if (this.behindHead(review)) await this.moveNow(review);
     if (head !== review.head)
       throw new RpcError(`the pinned head is ${review.head}, not ${head}`, 'outdated');
-    if (base !== undefined && base !== review.base)
-      throw new RpcError(`the pinned base is ${review.base}, not ${base}`, 'outdated');
     // The body is the text that the owner saw, and a Submit clears both texts.
     if (
       (overall !== undefined && overall !== (review.overall?.body ?? null)) ||
@@ -2103,6 +2271,11 @@ export class ReviewSessionService {
       throw new RpcError('on your own pull request, GitHub takes only a Comment review', 'invalid');
     if (review.state === 'merged' || review.state === 'closed')
       throw new RpcError(`pull request #${review.number} is ${review.state}`, 'invalid');
+    if (event === 'approve' && review.hostData.discussionPending)
+      throw new RpcError(
+        'Wait for the latest discussion from GitHub before approving.',
+        'unavailable',
+      );
     const host = this.hostOf(review);
     // A new base can take the lines of a draft out of the diff before the poller sees it.
     if (await this.outdateOutsideDiffNow(sessionId)) this.notifier.changed('reviews', sessionId);
@@ -2115,28 +2288,64 @@ export class ReviewSessionService {
       (seen.size !== drafts.length || !drafts.every((draft) => seen.get(draft.id) === draft.body))
     )
       throw new RpcError('the comments to send changed since the owner read them', 'outdated');
-    const reviewId = await host.submitReview({
+    const threads = drafts.flatMap((draft) =>
+      draft.replyTo === null && draft.toLine !== null
+        ? [
+            {
+              path: draft.path,
+              line: draft.toLine,
+              startLine: draft.fromLine,
+              body: draft.body,
+            },
+          ]
+        : [],
+    );
+    const text = typeof body === 'string' && body.trim() !== '';
+    const repliesOnly =
+      event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
+    if (!repliesOnly && base !== undefined && base !== review.base)
+      throw new RpcError(`the pinned base is ${review.base}, not ${base}`, 'outdated');
+    const missingTarget =
+      review.following.retargetedAt !== undefined &&
+      (base === undefined || baseRefName === undefined);
+    const changedBranch = baseRefName !== undefined && baseRefName !== review.baseRefName;
+    if (!repliesOnly && (missingTarget || changedBranch))
+      throw new RpcError(
+        'Check the current diff and target branch before submitting your review.',
+        'outdated',
+      );
+    if (!repliesOnly && needsTargetCheck(review))
+      throw new RpcError(
+        'the pull request target needs verification before submission',
+        'outdated',
+      );
+    const replies = drafts.flatMap((draft) =>
+      draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
+    );
+    const readTarget = () => reading(host, host.pullRequestForReview(review.slug, review.number));
+    let verifiedTip: string | undefined;
+    const checkTarget = (live: ReviewTarget | null): undefined => {
+      if (checkedTargetTip(review, live) !== verifiedTip) throw new ReviewTargetChanged();
+    };
+    const verify = async () => {
+      const tip = checkedTargetTip(review, await readTarget());
+      if ((await mergeBase(review.mainCheckout, head, tip)) !== review.base)
+        throw new ReviewTargetChanged();
+      verifiedTip = tip;
+      if (replies.length === 0) checkTarget(await readTarget());
+    };
+    const submission = host.submitReview({
       slug: review.slug,
       number: review.number,
       commit: review.head,
       event,
       body: typeof body === 'string' ? body : '',
-      threads: drafts.flatMap((draft) =>
-        draft.replyTo === null && draft.toLine !== null
-          ? [
-              {
-                path: draft.path,
-                line: draft.toLine,
-                startLine: draft.fromLine,
-                body: draft.body,
-              },
-            ]
-          : [],
-      ),
-      replies: drafts.flatMap((draft) =>
-        draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
-      ),
+      threads,
+      replies,
+      beforeWrite: repliesOnly ? undefined : verify,
+      checkPendingTarget: repliesOnly ? undefined : checkTarget,
     });
+    const reviewId = await submission.finally(() => this.countWrite(sessionId));
     // The turn kept every comment as it was read, so these are the bodies that went out.
     for (const draft of drafts)
       this.store.updateReviewComment(draft.id, { state: 'submitted', hostReviewId: reviewId });
@@ -2144,25 +2353,38 @@ export class ReviewSessionService {
       if (comment.state === 'proposed' && undecided.includes(comment.id))
         this.store.updateReviewComment(comment.id, { state: 'rejected', rejectedFrom: null });
     this.closeRejections(sessionId);
-    const text = typeof body === 'string' && body.trim() !== '';
     const discussion = this.store.discussionAbout(sessionId, { kind: 'overall' });
     // Without a text on the host, no page would show the discussion of it.
     if (discussion && text)
       this.store.updateThread(discussion.id, { about: { kind: 'hostReview', id: reviewId } });
-    const repliesOnly =
-      event === 'comment' && !text && drafts.every((draft) => draft.replyTo !== null);
     // A turn of the agent can open or close the request while the host takes the review.
-    const { suggestions, following } = this.reviewOf(sessionId);
+    const { suggestions, following, hostData } = this.reviewOf(sessionId);
     const ownReviews = [...new Set([...(following.ownReviews ?? []), reviewId])];
     // The overall comment went out, as is or as the owner changed it.
     this.store.updateReview(sessionId, {
-      reviewedHead: review.head,
-      reviewedBase: review.base,
-      coveredReview: reviewId,
+      ...(!repliesOnly && {
+        reviewedHead: review.head,
+        reviewedBase: review.base,
+        coveredReview: reviewId,
+      }),
+      ...(event === 'approve' && {
+        hostData: {
+          ...hostData,
+          headRefOid: head,
+          openTarget: { name: review.baseRefName, mergeBase: review.base },
+        },
+      }),
       following: {
-        ...afterReview(following, {
-          reviewedCode: following.code,
-          reviewedBaseRef: review.baseRefName,
+        ...(repliesOnly
+          ? following
+          : afterReview(following, {
+              reviewedCode: following.code,
+              reviewedBaseRef: review.baseRefName,
+            })),
+        ...(!repliesOnly && { submitted: { id: reviewId, event, head } }),
+        ...(event === 'approve' && {
+          approvalThreads: { reviewId, known: authorThreadKeys(review) },
+          approvedDiff: { reviewId, head, base: review.base, baseRefName: review.baseRefName },
         }),
         ownReviews,
         permission: afterSubmit(following.permission, approveWhenSettled),
@@ -2240,7 +2462,7 @@ export class ReviewSessionService {
     return this.inTurn(sessionId, async () => {
       const ids = rows.map((row) => this.store.insertReviewComment(sessionId, row).id);
       const before = this.reviewOf(sessionId);
-      const kept = overall !== null && overall.head === before.head && overall.base === before.base;
+      const kept = overall !== null && matchesReviewDiff(overall, before);
       if (kept) this.store.updateReview(sessionId, { proposedReview: overall });
       const { following } = before;
       const { round } = following;

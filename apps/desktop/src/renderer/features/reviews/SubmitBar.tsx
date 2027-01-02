@@ -1,8 +1,8 @@
-import { use, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { use, useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { RpcError, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
+import { RpcError, type ResultOf, type ReviewEvent, type ReviewView } from '@sessionhub/protocol';
 import { request } from '../../api/bridge.ts';
-import { keys, useReview } from '../../api/queries.ts';
+import { keys, useFeature, useReview } from '../../api/queries.ts';
 import { useAction } from '../../api/useAction.ts';
 import { Badge } from '../../components/Badge.tsx';
 import { Button } from '../../components/Button.tsx';
@@ -14,10 +14,13 @@ import { InTour } from '../tour/in-tour.ts';
 import {
   afterSubmit,
   droppedCount,
+  genericApprovalHint,
   isCurrent,
   isUnsent,
   overallOf,
+  reviewTargetKey,
   sendable,
+  submissionWaitHint,
   suggestedOverall,
   undecided,
 } from './review.ts';
@@ -26,9 +29,13 @@ import { useHasUnsaved, useSubmitHeld } from './unsaved.ts';
 import changes from '../changes/Changes.module.css';
 import styles from './SubmitBar.module.css';
 
-const verdicts: Array<{ event: ReviewEvent; label: string; hint: string }> = [
+const verdicts = (target?: string): Array<{ event: ReviewEvent; label: string; hint: string }> => [
   { event: 'comment', label: 'Comment', hint: 'Feedback without a decision.' },
-  { event: 'approve', label: 'Approve', hint: 'The pull request can merge.' },
+  {
+    event: 'approve',
+    label: 'Approve',
+    hint: target ? `Ready to merge into ${target}.` : genericApprovalHint,
+  },
   {
     event: 'request_changes',
     label: 'Request changes',
@@ -37,7 +44,7 @@ const verdicts: Array<{ event: ReviewEvent; label: string; hint: string }> = [
 ];
 
 const outdatedMessage =
-  'The review changed: new commits or a new text arrived. Look at it, then submit again.';
+  'The review changed. Check the target branch, commits and comments before submitting again.';
 const pendingMessage =
   'You have a pending review on this pull request on GitHub. Submit or discard it there first.';
 const idle = 'You have no review in progress.';
@@ -71,12 +78,26 @@ export function SubmitBar({
   // A stop of the tour shows one tab.
   const inTour = use(InTour);
   const submit = useAction();
-  const [open, setOpen] = useState(false);
+  const pr = view.pullRequest;
+  const validatesTarget = useFeature('review-target-validation');
+  const target = reviewTargetKey(view);
+  const [menuTarget, setMenuTarget] = useState<string | null>(null);
+  const open = menuTarget !== null;
+  if (open && menuTarget !== target) setMenuTarget(null);
   const [sent, setSent] = useState<'nothing' | 'replies' | 'comments'>('nothing');
+  const [finished, setFinished] = useState<string | null>(null);
   const menuId = useId();
+  const waitHintId = useId();
+  const waitHint = submissionWaitHint(view);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
+  const popup = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    return () => {
+      if (element.contains(document.activeElement)) button.current?.focus();
+    };
+  }, []);
   // A disabled entry takes the focus too. Else the menu could open with the focus on Approve.
   const entries = () => [
     ...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
@@ -86,13 +107,12 @@ export function SubmitBar({
     if (!open) return;
     entries()[0]?.focus();
     const onPointerDown = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
+      if (!root.current?.contains(event.target as Node)) setMenuTarget(null);
     };
     document.addEventListener('pointerdown', onPointerDown);
     return () => document.removeEventListener('pointerdown', onPointerDown);
   }, [open]);
 
-  const pr = view.pullRequest;
   // On their own pull request the owner cannot approve, and an older daemon sends no approval.
   const canApprove = !!view.approval && !pr.isOwn;
   const approves = useChoice(view.approval?.onSubmit, view.approval?.permission);
@@ -112,6 +132,7 @@ export function SubmitBar({
   const blocked = submit.busy || unsaved || held || stale;
   const comments = sendable(view);
   const replies = comments.filter((comment) => comment.replyTo !== null).length;
+  const repliesOnly = replies > 0 && replies === comments.length && !overall?.body.trim();
   const waiting = undecided(view).length;
   const dropped = droppedCount(view);
   const parts = [
@@ -121,7 +142,7 @@ export function SubmitBar({
   ];
 
   const close = () => {
-    setOpen(false);
+    setMenuTarget(null);
     button.current?.focus();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -138,17 +159,52 @@ export function SubmitBar({
     next.focus();
   };
   const queryKey = keys.review(view.sessionId);
+  const finishSelfReview = () => {
+    void submit.run(async () => {
+      try {
+        await request('reviews.finishSelfReview', {
+          sessionId: view.sessionId,
+          head: view.head,
+          base: view.base,
+          baseRefName: pr.baseRefName,
+          feedback: view.selfReviewFeedback,
+        });
+        await queryClient.cancelQueries({ queryKey });
+        const current = queryClient.getQueryData<ReviewView>(queryKey);
+        if (
+          current &&
+          (reviewTargetKey(current) !== target ||
+            (current.canFinishSelfReview && current.selfReviewFeedback !== view.selfReviewFeedback))
+        )
+          return;
+        if (current)
+          queryClient.setQueryData<ReviewView>(queryKey, {
+            ...current,
+            reviewedHead: view.head,
+            changedSinceReview: [],
+            canFinishSelfReview: undefined,
+            selfReviewFeedback: undefined,
+          });
+        setFinished(target);
+        onSent();
+      } finally {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+    });
+  };
   const send = (event: ReviewEvent) => {
     close();
     void submit
       .run(async () => {
+        let result: ResultOf<'reviews.submit'>;
         try {
-          await request('reviews.submit', {
+          result = await request('reviews.submit', {
             sessionId: view.sessionId,
             event,
             body: overall?.body ?? '',
             head: view.head,
             base: view.base,
+            baseRefName: pr.baseRefName,
             overall: view.overall?.body ?? null,
             proposal: view.proposedReview?.body ?? null,
             comments: comments.map(({ id, body }) => ({ id, body })),
@@ -165,7 +221,10 @@ export function SubmitBar({
         }
         // A slow or failed read must not offer the sent texts again, in this tab or the other.
         await queryClient.cancelQueries({ queryKey });
-        queryClient.setQueryData<ReviewView>(queryKey, (now) => now && afterSubmit(now, view));
+        queryClient.setQueryData<ReviewView>(
+          queryKey,
+          (now) => now && afterSubmit(now, view, result.reviewId),
+        );
         void queryClient.invalidateQueries({ queryKey });
       })
       .then((ok) => {
@@ -193,7 +252,11 @@ export function SubmitBar({
         <p className={styles.words} role="status">
           {sent !== 'nothing' && 'Your review is on GitHub. '}
           {sent === 'comments' && `Its comments are now concerns that wait for ${pr.author}. `}
-          {all ? `Your new review, not sent: ${all}.` : sent === 'nothing' && !waiting && idle}
+          {all
+            ? `Your new review, not sent: ${all}.`
+            : sent === 'nothing' &&
+              !waiting &&
+              (finished === target ? 'Self-review finished locally.' : idle)}
           {decide}
         </p>
         {sent === 'comments' && !inTour && (
@@ -202,10 +265,37 @@ export function SubmitBar({
         <Button
           onClick={() => {
             setSent('nothing');
+            setFinished(null);
             onWrite();
           }}
         >
           {isUnsent(view) ? 'Continue your review' : 'Write a review'}
+        </Button>
+      </footer>
+    );
+  if (pr.isOwn && view.canFinishSelfReview && !ended && !view.pendingReview && !isUnsent(view))
+    return (
+      <footer
+        className={styles.bar}
+        aria-label="Your review"
+        role="group"
+        data-part
+        data-tour="review-submit"
+      >
+        <div className={styles.words}>
+          <p role="status">
+            {submit.busy ? 'Finishing self-review…' : 'Nothing will be posted to GitHub.'}
+          </p>
+          {stale && <StaleReview sessionId={view.sessionId} />}
+          <ErrorText error={submit.error} />
+        </div>
+        <Button
+          key={target + ':' + (view.selfReviewFeedback ?? '')}
+          variant="primary"
+          disabled={blocked}
+          onClick={finishSelfReview}
+        >
+          Finish self-review
         </Button>
       </footer>
     );
@@ -245,7 +335,8 @@ export function SubmitBar({
         className={styles.submit}
         onBlur={(event) => {
           // Without a target, the focus went to no other control, as after a click on the text.
-          if (event.relatedTarget && !root.current?.contains(event.relatedTarget)) setOpen(false);
+          if (event.relatedTarget && !root.current?.contains(event.relatedTarget))
+            setMenuTarget(null);
         }}
       >
         <Button
@@ -256,12 +347,13 @@ export function SubmitBar({
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
-          onClick={() => !blocked && setOpen(!open)}
+          onClick={() => !blocked && setMenuTarget(open ? null : target)}
         >
           Submit review…
         </Button>
         {open && (
           <div
+            ref={popup}
             data-section="dialogs"
             className={styles.popup}
             data-tour-popup
@@ -321,6 +413,11 @@ export function SubmitBar({
                 )}
               </div>
             )}
+            {waitHint && (
+              <div id={waitHintId} className={`${styles.choices} ${styles.warn}`}>
+                {waitHint}
+              </div>
+            )}
             <div
               ref={menu}
               id={menuId}
@@ -328,13 +425,17 @@ export function SubmitBar({
               aria-label="Submit as"
               className={styles.verdicts}
             >
-              {verdicts
+              {verdicts(validatesTarget ? pr.baseRefName : undefined)
                 .filter(({ event }) => event === 'comment' || !pr.isOwn)
                 .map(({ event, label, hint }) => {
                   // GitHub takes an approval without text, but no other empty review.
                   const empty = event !== 'approve' && parts.length === 0;
                   // The review can change while the menu is open.
-                  const off = blocked || ended || empty;
+                  const waits =
+                    event === 'approve'
+                      ? !!waitHint
+                      : view.verifyingTarget && !(event === 'comment' && repliesOnly);
+                  const off = blocked || ended || empty || waits;
                   return (
                     <button
                       key={event}
@@ -342,13 +443,14 @@ export function SubmitBar({
                       role="menuitem"
                       tabIndex={-1}
                       aria-disabled={off || undefined}
+                      aria-describedby={waits ? waitHintId : undefined}
                       onClick={() => !off && send(event)}
                     >
                       <span className={styles.verdict}>
                         {label}
                         {suggested === event && <Badge tone="accent">Suggested</Badge>}
                       </span>
-                      <span className={styles.hint}>{empty ? emptyHint : hint}</span>
+                      {!waits && <span className={styles.hint}>{empty ? emptyHint : hint}</span>}
                     </button>
                   );
                 })}

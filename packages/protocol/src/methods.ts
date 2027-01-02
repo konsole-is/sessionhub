@@ -604,8 +604,11 @@ export interface Methods {
       advice?: ReviewAdvice['outcome'] | null;
     }>;
   };
-  /** Records that the owner saw the new comments `ids`, which `ReviewView.newComments` names. */
-  'reviews.markSeen': { params: { sessionId: string; ids: string[] }; result: null };
+  /** Marks the displayed versions of new comments as read. Older clients send only ids. */
+  'reviews.markSeen': {
+    params: { sessionId: string; ids: string[]; versions?: Record<string, string> };
+    result: null;
+  };
   /**
    * Adds a draft: a line comment, or with `replyTo` a reply to that host thread, whose path and
    * lines the daemon copies. `head` is the `ReviewView.head` that the lines were picked at. The
@@ -713,6 +716,17 @@ export interface Methods {
    * proposed one, and the private discussions about them. A rejection can no longer be undone.
    */
   'reviews.discard': { params: { sessionId: string }; result: null };
+  /** Records a clean self-review locally. A changed diff or new feedback fails with `outdated`. */
+  'reviews.finishSelfReview': {
+    params: {
+      sessionId: string;
+      head: string;
+      base: string;
+      baseRefName: string;
+      feedback?: string;
+    };
+    result: null;
+  };
   /** Changes what sessionhub can do on the code host on its own in the review. */
   'reviews.setPermission': {
     params: { sessionId: string; permission: ReviewPermission };
@@ -742,10 +756,10 @@ export interface Methods {
    */
   'reviews.submit': {
     /**
-     * `head` and `base` are the pins of the diff that the owner reviewed. `overall` and `proposal`
-     * are the texts of the overall comment and of the proposed one that the owner saw, or null for
-     * none. `comments` are the comments that the owner saw as ready to send. When the review has
-     * others now, or another text, the daemon sends nothing and fails with the code `outdated`.
+     * Send the head, merge base and target branch the owner saw. After a retarget, a review needs
+     * `base` and `baseRefName` or fails with `outdated`. Replies alone are exempt. `overall`
+     * and `proposal` hold the overall comment and proposed text the owner saw, or null. `comments`
+     * lists the drafts ready to send. A text or draft change also stops submission with `outdated`.
      * `undecided` are the ids of the suggestions that the owner saw and did not decide on. They
      * leave the review with the Submit. Each other suggestion stays. `approveWhenSettled` lets
      * sessionhub approve later, or forbids it, and `remindEarly` does the same for a reminder of
@@ -757,6 +771,7 @@ export interface Methods {
       body: string;
       head: string;
       base?: string;
+      baseRefName?: string;
       overall?: string | null;
       proposal?: string | null;
       comments?: Array<Pick<ReviewComment, 'id' | 'body'>>;

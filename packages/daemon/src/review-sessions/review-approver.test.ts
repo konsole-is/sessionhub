@@ -3,7 +3,7 @@ import type { ReviewPermission } from '@sessionhub/protocol';
 import { manyGitCommands } from '../../../../test/timeouts.ts';
 import { followedReview } from '../../test/followed-review.ts';
 import { MAY_HAVE_PUBLISHED_TEXT } from '../hosts/code-host.ts';
-import { NOT_FOLLOWED } from './following.ts';
+import { approvalCounts, NOT_FOLLOWED } from './following.ts';
 
 describe('an approval by sessionhub', manyGitCommands, () => {
   const world = followedReview();
@@ -48,7 +48,7 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     ]);
     const { approval, advice, host } = await view();
     expect(approval).toMatchObject({
-      waitsOn: 'approved',
+      waitsOn: 'confirming',
       sent: [{ reviewId: 'PRR_1', reason: 'All is settled.' }],
     });
     expect(advice).toBeNull();
@@ -63,6 +63,7 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     ]);
     await poll([]);
     await settle();
+    expect((await view()).approval?.waitsOn).toBe('approved');
     expect(approvals()).toHaveLength(1);
     expect(world.alerts).toHaveLength(1);
   });
@@ -96,17 +97,22 @@ describe('an approval by sessionhub', manyGitCommands, () => {
   });
 
   it.each([
-    ['no longer counts when the host wants one of the last push', true, 'agent'],
-    ['still counts when only another reviewer is missing', false, 'approved'],
-    ['no longer counts when the host does not show its rules', null, 'agent'],
-  ])('of an earlier commit %s', async (_, lastPush, waitsOn) => {
+    ['no longer counts when the host wants one of the last push', true, false],
+    ['still counts when only another reviewer is missing', false, true],
+    ['no longer counts when the host does not show its rules', null, false],
+  ] as const)('of an earlier commit %s', async (_, lastPush, counts) => {
     await assess(approve);
     await settle();
     const head = push({ 'added.txt': 'new\nmore\n' });
     const rule = { requiredApprovingReviewCount: 2, requireLastPushApproval: lastPush };
     const baseRef = { branchProtectionRule: lastPush === null ? null : rule, rules: { nodes: [] } };
     await poll([], { headRefOid: head, reviewDecision: 'REVIEW_REQUIRED', baseRef });
-    expect((await view()).approval!.waitsOn).toBe(waitsOn);
+    expect(approvalCounts(record())).toBe(counts);
+    expect((await view()).approval!.waitsOn).toBe('agent');
+    setFollowing({ headAt: 0 });
+    await assess(approve);
+    await settle();
+    expect(approvals()).toEqual(counts ? [world.env.repo.head] : [world.env.repo.head, head]);
   });
 
   it('does not go out after a push that the agent did not see', async () => {
@@ -118,6 +124,69 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     expect((await view()).head).toBe(head);
     expect((await view()).approval!.waitsOn).toBe('agent');
   });
+
+  it.each(['author comment', 'author thread', 'owner review'])(
+    'waits for an %s found during a thread resolution between refresh and approval',
+    async (kind) => {
+      const { daemon, host, client } = world.env;
+      const start = comment('C_1', 'pat');
+      const threads = [thread('T_1', [start])];
+      await poll(threads);
+      const question = comment('Q', world.author, 'Can you check empty rows?');
+      const inline = kind === 'owner review';
+      const review = ownReview('R_2', 'COMMENTED', world.env.repo.head, question.createdAt);
+      const next = {
+        ...thread('T_2', [inline ? asked() : question]),
+        reviewOf: { nodes: inline ? [{ pullRequestReview: { id: review.id } }] : [] },
+      };
+      const feedback = kind === 'author comment' ? [] : [next];
+      const snapshot = {
+        ...(kind === 'author comment' && { comments: { totalCount: 1, nodes: [question] } }),
+        ...(inline && { reviews: { nodes: [...ownReviews(), review] } }),
+      };
+      const refresh = daemon.reviewPoller.refresh.bind(daemon.reviewPoller);
+      vi.spyOn(daemon.reviewPoller, 'refresh').mockImplementationOnce(async (sessionId) => {
+        const tip = await refresh(sessionId);
+        const fetch = host.fetchItems.bind(host);
+        vi.spyOn(host, 'fetchItems').mockImplementationOnce(async (refs) => {
+          const read = await fetch(refs);
+          await client.request('reviews.resolveThread', {
+            sessionId,
+            threadId: 'T_1',
+            resolved: true,
+          });
+          return read;
+        });
+        await poll([...threads, ...feedback], snapshot);
+        return tip;
+      });
+      await assess(approve);
+      await settle();
+      expect(record().hostData.discussionPending).toBe(true);
+      expect((await view()).approval?.waitsOn).toBe('discussion');
+      expect(approvals()).toEqual([]);
+      await poll([thread('T_1', [start], 'owner'), ...feedback], snapshot);
+      await settle();
+      expect(record().hostData.discussionPending).toBeUndefined();
+      expect(approvals()).toEqual([]);
+      if (inline) {
+        expect((await view()).concerns).toContainEqual(expect.objectContaining({ id: 'T_2' }));
+        return;
+      }
+      if (kind === 'author thread') {
+        expect((await view()).newComments).toContain(question.id);
+        await client.request('reviews.markSeen', {
+          sessionId: world.session.id,
+          ids: [question.id],
+        });
+      } else {
+        expect(sends().at(-1)).toContain(question.body);
+        await assess(approve);
+      }
+      await settle();
+      expect(approvals()).toEqual([world.env.repo.head]);
+    },
+  );
 
   it('does not go out when the base branch changed right before it', async () => {
     const { reviewable } = world.env.host;
@@ -742,6 +811,8 @@ describe('an approval by sessionhub', manyGitCommands, () => {
     expect(await turn()).toBe('author');
     await assess(approve);
     await settle();
+    expect(await turn()).toBeUndefined();
+    await poll([]);
     expect(await turn()).toBe('approved');
     await poll([], { headRefOid: push({ 'added.txt': 'new\nmore\n' }) });
     expect(await turn()).toBe('agent');

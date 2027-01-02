@@ -8,6 +8,7 @@ import type {
   DoneReport,
   McpCaller,
   PendingPlanChange,
+  Phase,
   PhaseItem,
   PhaseState,
   ProposedReview,
@@ -100,6 +101,8 @@ export interface McpToolsOptions {
   writeUpdate?: (sessionId: string, entries: UpdateEntry[]) => Promise<string>;
   /** Runs `assess_review`, and answers the agent. */
   assessReview?: (sessionId: string, input: AssessmentInput) => Promise<string>;
+  /** The current phases of a review session, even when the agent reports an older round. */
+  reviewPhases?: (sessionId: string, reported: Phase[]) => Phase[];
 }
 
 const MAX_COVERAGE_BYTES = 16 * 1024 * 1024;
@@ -231,6 +234,7 @@ export class McpTools {
   private readonly updateDiscussed: McpToolsOptions['updateDiscussed'];
   private readonly writeUpdate: McpToolsOptions['writeUpdate'];
   private readonly assessReview: McpToolsOptions['assessReview'];
+  private readonly reviewPhases: McpToolsOptions['reviewPhases'];
   /** The number of the last end_turn call of each session, to drop a call that a later one replaced. */
   private readonly endTurns = new Map<string, number>();
   /** Null until the first question. If CI blocks Stop, the agent can repeat that question and its options. */
@@ -252,6 +256,7 @@ export class McpTools {
     this.updateDiscussed = options.updateDiscussed;
     this.writeUpdate = options.writeUpdate;
     this.assessReview = options.assessReview;
+    this.reviewPhases = options.reviewPhases;
   }
 
   private canReport(session: SessionRecord): boolean {
@@ -865,7 +870,7 @@ export class McpTools {
    * project session and the sessions that send_to_session reaches.
    */
   private readStatus(session: SessionRecord): string {
-    const status = this.store.getStatus(session.id);
+    const status = this.store.getReport(session.id);
     const pending = this.store
       .pendingQuestions(session.id)
       .map(({ key, ref, commentId, question, askedAt }) => ({
@@ -880,24 +885,27 @@ export class McpTools {
       ...familyFields(this.store, session),
       ...(pending.length ? { pending_questions: pending } : {}),
     };
-    if (!status) {
+    const phases = status?.phases ?? (session.review && this.reviewPhases?.(session.id, []));
+    if (!phases) {
       const none = 'No status yet. report_status writes the first one.';
       return Object.keys(context).length > 0
         ? `${none}\n${JSON.stringify(context, null, 2)}`
         : none;
     }
     const artifacts = this.store.artifactsOf([session.id]);
-    omitSourceLinks(status.phases, artifacts);
+    omitSourceLinks(phases, artifacts);
     return JSON.stringify(
       {
-        summary: status.summary,
-        phases: status.phases.map((phase) => ({
-          ...toolStep(phase, artifacts),
-          ...(phase.items ? { items: phase.items.map((item) => toolStep(item, artifacts)) } : {}),
+        summary: status?.summary,
+        phases: phases.map((phase) => ({
+          ...toolStep(phase, artifacts, phase.reviewBeforeClose?.state),
+          items: phase.items?.map((item, index) =>
+            toolStep(item, artifacts, phase.reviewBeforeClose?.items[index]),
+          ),
         })),
-        ...(status.diagram === null ? {} : { diagram: status.diagram }),
-        ...(status.briefing ? { briefing: toBriefingArgs(status.briefing) } : {}),
-        reportedAt: new Date(status.at).toISOString(),
+        diagram: status?.diagram ?? undefined,
+        ...(status?.briefing ? { briefing: toBriefingArgs(status.briefing) } : {}),
+        reportedAt: status ? new Date(status.at).toISOString() : undefined,
         ...context,
       },
       null,
@@ -915,12 +923,21 @@ export class McpTools {
       ...modelStep(phase, linkable),
       ...(phase.items ? { items: phase.items.map((item) => modelStep(item, linkable)) } : {}),
     }));
-    const previous = this.store.getStatus(session.id);
-    const history = keepPhaseHistory(previous?.phases ?? [], reported);
-    const kept = history.kept;
-    const omittedSource = omitSourceLinks(history.phases, artifacts);
-    const { phases, refused } = linkPhases(this.projects, this.store, session, history.phases);
+    const previous = this.store.getReport(session.id);
     const review = isReviewSession(this.store, session.id);
+    const reviewPhases = review && this.reviewPhases;
+    const history = reviewPhases
+      ? { phases: reported, kept: [] }
+      : keepPhaseHistory(previous?.phases ?? [], reported);
+    const { kept } = history;
+    const omittedSource = omitSourceLinks(history.phases, artifacts);
+    const { phases, refused } = linkPhases(
+      this.projects,
+      this.store,
+      session,
+      history.phases,
+      reviewPhases ? (phases) => reviewPhases(session.id, phases) : undefined,
+    );
     const briefing = args.briefing && review ? toBriefing(args.briefing) : null;
     this.store.setStatus(session.id, args.summary, phases, args.diagram ?? null, briefing);
     overviewChanged(this.notifier, this.store, session.id);
@@ -1538,11 +1555,11 @@ function pendingText(
 }
 
 /** A phase or step as report_status takes it, without its steps. */
-function toolStep(step: PhaseItem, artifacts: Artifact[]): ToolStep {
+function toolStep(step: PhaseItem, artifacts: Artifact[], state = step.state): ToolStep {
   const links = phaseLinks(step).flatMap((link) => phaseLinkText(link, artifacts) ?? []);
   return {
     title: step.title,
-    state: step.state,
+    state,
     ...(step.note === undefined ? {} : { note: step.note }),
     ...(links.length > 0 ? { links } : {}),
     ...(step.stepId === undefined ? {} : { step_id: step.stepId }),

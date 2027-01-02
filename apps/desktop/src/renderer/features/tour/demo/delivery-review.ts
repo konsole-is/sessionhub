@@ -50,7 +50,12 @@ export const deliveryFile = { current: current.content, reviewed: reviewed.conte
 export const deliveryStatus = (now: number): StatusReport => ({
   summary:
     'Sam shows the delivery date in the cart. The date now follows the language of the shopper, as you asked. Sam asks you if one date is enough.',
-  phases: [],
+  phases: [
+    { title: 'Review the pull request', state: 'done', pullRequest: DELIVERY_DATE.url },
+    { title: 'Wait for the author', state: 'done' },
+    { title: 'Review changes', state: 'waiting', note: 'Sam asks if one date is enough.' },
+    { title: 'Approve the pull request', state: 'next' },
+  ],
   diagram: null,
   at: now - 30 * minute,
 });

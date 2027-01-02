@@ -7,7 +7,7 @@ import {
   type Feature,
   type ReviewView as View,
 } from '@sessionhub/protocol';
-import { keys } from '../../api/queries.ts';
+import { invalidateTopic, keys } from '../../api/queries.ts';
 import { when } from '../../components/format.ts';
 import { installBridge } from '../../test/bridge.ts';
 import { renderWithQueries } from '../../test/render.tsx';
@@ -65,6 +65,9 @@ describe('the approval of a review', () => {
     ['pending', 'Waits for your pending review on GitHub'],
     ['failed', 'GitHub refused it'],
     ['permission', 'Ready to approve'],
+    ['verifying', 'Waiting to verify the pull request target'],
+    ['discussion', 'Waiting for the latest discussion from GitHub'],
+    ['confirming', 'Waiting for GitHub to confirm approval'],
     ['approved', 'Approved'],
     [null, 'Every concern is settled'],
   ])('that waits on %s says "%s"', async (waitsOn, text) => {
@@ -77,6 +80,25 @@ describe('the approval of a review', () => {
     );
     expect(await rowOf('Approval')).toHaveTextContent(text);
   });
+
+  it.each([
+    ['approved', 'confirming', 'Waiting for GitHub to confirm approval'],
+    ['agent', 'decision', 'Waits for your decision'],
+  ] as const)(
+    'updates the approval row when %s changes to %s during the first read',
+    async (before, after, text) => {
+      const old = Promise.withResolvers<View>();
+      const current = reviewView({ host, approval: approval({ waitsOn: after }) });
+      const { client } = show(current, {
+        'reviews.get': vi.fn().mockReturnValueOnce(old.promise).mockReturnValue(current),
+      });
+      act(() => invalidateTopic(client, 'reviews', current.sessionId));
+      await act(async () =>
+        old.resolve(reviewView({ host, approval: approval({ waitsOn: before }) })),
+      );
+      expect(await rowOf('Approval')).toHaveTextContent(text);
+    },
+  );
 
   it('says how many concerns are left', async () => {
     const thread = (id: string) => hostThread({ id, reviewId: 'PRR_1' });
@@ -293,23 +315,95 @@ describe('the advice', () => {
     at: 1,
   });
 
+  it('uses a generic approval shortcut hint when the daemon cannot validate the branch', async () => {
+    const pullRequest = reviewPullRequest({ baseRefName: 'release' });
+    show(reviewView({ host, advice: advice('approve'), pullRequest }), {}, ['review-approval']);
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    expect(approve).toHaveAccessibleDescription('The pull request can merge.');
+  });
+
+  it('holds the approval shortcut while the latest GitHub discussion is pending', async () => {
+    const view = reviewView({ host, advice: advice('approve') });
+    const { request, user, client } = show({ ...view, host: { ...host, discussionPending: true } });
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    expect(approve).toHaveAttribute('aria-disabled', 'true');
+    expect(approve).toHaveAccessibleDescription(/latest discussion from GitHub/i);
+    await user.click(approve);
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    act(() => {
+      client.setQueryData(keys.review(view.sessionId), view);
+    });
+    await waitFor(() => expect(approve).not.toHaveAttribute('aria-disabled', 'true'));
+    expect(approve).toHaveAccessibleDescription(/Target branch/);
+  });
+
+  it('disables the approval shortcut while verifying the target', async () => {
+    const view = reviewView({ host, advice: advice('approve'), verifyingTarget: true });
+    const { request, user, client } = show(view);
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    expect(approve).toHaveAttribute('aria-disabled', 'true');
+    expect(approve).toHaveAccessibleDescription(/verif.*target/i);
+    await user.click(approve);
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+    act(() => {
+      client.setQueryData(keys.review(view.sessionId), { ...view, verifyingTarget: undefined });
+    });
+    await waitFor(() => expect(approve).not.toHaveAttribute('aria-disabled', 'true'));
+  });
+
   it.each(['approve', 'ask_owner'] as const)(
     'with the outcome %s lets the owner approve, with nothing else in the review',
     async (outcome) => {
-      const { request, user } = show(reviewView({ host, advice: advice(outcome) }));
-      await user.click(await screen.findByRole('button', { name: 'Approve' }));
+      const pullRequest = reviewPullRequest({ baseRefName: 'release' });
+      const { request, user } = show(reviewView({ host, advice: advice(outcome), pullRequest }));
+      const approve = await screen.findByRole('button', { name: 'Approve' });
+      await waitFor(() => expect(approve).toHaveAccessibleDescription('Target branch release'));
+      await user.click(approve);
       expect(request).toHaveBeenCalledWith('reviews.submit', {
         sessionId: 's1',
         event: 'approve',
         body: '',
         head: '0123456789abcdef',
         base: 'fedcba9876543210',
+        baseRefName: 'release',
         overall: null,
         proposal: null,
         comments: [],
       });
     },
   );
+
+  it.each([
+    ['head', { head: 'new-head' }],
+    ['merge base', { base: 'new-base' }],
+    ['target branch', { pullRequest: reviewPullRequest({ baseRefName: 'release' }) }],
+  ] as const)('requires fresh focus to approve after the %s changes', async (_, change) => {
+    const view = reviewView({ host, advice: advice('ask_owner') });
+    const { client, request, user } = show(view);
+    const approve = await screen.findByRole('button', { name: 'Approve' });
+    approve.focus();
+    expect(approve).toHaveFocus();
+
+    const next = { ...view, ...change };
+    act(() => {
+      client.setQueryData(keys.review(view.sessionId), next);
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve' })).not.toHaveFocus());
+    await user.keyboard('{Enter}');
+    expect(request).not.toHaveBeenCalledWith('reviews.submit', expect.anything());
+
+    screen.getByRole('button', { name: 'Approve' }).focus();
+    await user.keyboard('{Enter}');
+    expect(request).toHaveBeenCalledWith(
+      'reviews.submit',
+      expect.objectContaining({
+        event: 'approve',
+        head: next.head,
+        base: next.base,
+        baseRefName: next.pullRequest.baseRefName,
+      }),
+    );
+  });
 
   it('has no approval for the pull request of the owner, and says Review finished', async () => {
     const pullRequest = reviewPullRequest({ isOwn: true });

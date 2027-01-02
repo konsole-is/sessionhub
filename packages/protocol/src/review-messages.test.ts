@@ -24,7 +24,9 @@ import {
   type OpenPoint,
 } from './review-messages.ts';
 
-const pr: ReviewPullRequest = {
+const pr: ReviewPullRequest & { head: string; base: string } = {
+  head: 'b'.repeat(40),
+  base: 'a'.repeat(40),
   slug: 'o/r',
   number: 7,
   url: 'https://github.com/o/r/pull/7',
@@ -129,6 +131,9 @@ describe('review messages', () => {
     expect(message).not.toContain('The server already retries.');
     expect(message).not.toContain('src/done.ts');
     expect(message).toContain('propose_review_comments');
+    expect(message).toContain(`head ${pr.head}`);
+    expect(message).toContain(`base ${pr.base}`);
+    expect(message).toContain(`base_branch ${pr.baseRefName}`);
   });
 
   it('propose message lists the comments of the review and the rejected ones apart', () => {

@@ -5,6 +5,7 @@ import {
   type HostReview,
   type HostReviewThread,
   type PointMatch,
+  type ReviewEvent,
   type ReviewOutcome,
   type ReviewPermission,
   type ReviewPoint,
@@ -44,6 +45,7 @@ export interface Heard {
   own: Record<string, string>;
   /** The comments and reviews of the author on the whole pull request, as in `ThreadState`. */
   comments: string[];
+  externalComments?: string[];
   /** The `commentKey` of each comment of the owner on the whole pull request. */
   ownReplies: string[];
   /** The comments of the owner on the whole pull request, as `OwnerComment.key`. */
@@ -54,6 +56,7 @@ export interface Heard {
   marks?: string[];
   /** The reviews of the owner that are dismissed, by id. */
   dismissed: string[];
+  changeRequests?: { ids: string[]; versions?: Record<string, string>; requested?: true };
   /** When someone last requested a review of the owner, or null for no open request. */
   request: number | null;
   /** What the owner settled or removed by hand, as `settledByOwner`. */
@@ -143,6 +146,8 @@ export interface Assessment {
   reason: string;
   authorDone: boolean;
   authorAsks: boolean;
+  /** The ids of the outstanding concerns, only when they account for all remaining work. */
+  blockingConcerns?: string[];
   /** The ids of the concerns that the agent asked the owner about. */
   asked: string[];
   /** `Heard.comments` that the agent knew. */
@@ -169,6 +174,11 @@ export interface AutomaticReview {
 export interface Approval extends AutomaticReview {
   reason: string;
   assessedAt: number;
+  sentAt?: number;
+  base?: string;
+  baseRefName?: string;
+  /** The manual review still awaiting confirmation when the agent sent this approval. */
+  supersedes?: string;
   /** Missing for an approval without a text. */
   body?: string;
 }
@@ -246,6 +256,26 @@ export interface SentUpdate {
 
 /** What sessionhub keeps to follow a pull request after the owner's review. */
 export interface Following {
+  /** Feedback at closure can still block approval after the host edits or removes it. */
+  atClosure?: {
+    at: number;
+    unreadAt?: number;
+    unreadAuthorThreads?: Record<string, number>;
+    unknownReview?: true;
+    concerns?: { approvalId: string; blocking: string[] };
+    originals: Record<string, { body: string; editedAt?: number | null }>;
+  };
+  /** The last unconfirmed review from the app, excluding submissions of replies alone. */
+  submitted?: { id: string; event: ReviewEvent; head?: string };
+  deferredApproval?: { id: string; baseRefName: string; tip: string | null };
+  approvalThreads?: { reviewId: string; known: string[] };
+  approvedDiff?: {
+    reviewId: string;
+    head: string;
+    base: string;
+    baseRefName: string;
+    unconfirmed?: true;
+  };
   /** Null until the owner chose, which is the same as `ask`. */
   permission: ReviewPermission | null;
   /** Oldest first. */
@@ -305,6 +335,7 @@ export interface Following {
   reviewedCode: string;
   /** The base branch at the owner's last review, or null while sessionhub does not know it. */
   reviewedBaseRef: string | null;
+  retargetedAt?: number;
   /** When sessionhub last pinned a new head. */
   headAt: number;
   /** When sessionhub first held back each comment for an assessment, by its `commentKey`. */
@@ -313,6 +344,8 @@ export interface Following {
   sentReplies?: string[];
   /** The ids of the reviews that the owner submitted from sessionhub. */
   ownReviews?: string[];
+  /** A review of the diff whose text and threads the host no longer lists. */
+  emptyReviewId?: string;
   /** The ids of the threads that the owner resolved from sessionhub. */
   resolvedThreads?: string[];
   /** The `commentKey` of each comment that an assessment covers. */
@@ -388,6 +421,92 @@ export const shownAt = (comment: Pick<HostComment, 'createdAt' | 'publishedAt'>)
 
 export const published = (thread: HostReviewThread) =>
   thread.comments.filter(({ pending }) => !pending);
+
+export function discussion({
+  hostData,
+  hostThreads,
+}: Pick<ReviewRecord, 'hostData' | 'hostThreads'>) {
+  const { comments, reviews, sentReviews } = hostData;
+  return [
+    ...comments,
+    ...reviews,
+    ...sentReviews,
+    ...hostThreads.flatMap((thread) => thread.comments),
+  ];
+}
+
+function editsAtClosure(
+  review: ReviewRecord,
+  at: number,
+  previous?: ReviewRecord,
+): Following['atClosure'] {
+  const saved = (previous ?? review).following.atClosure;
+  const prior = saved?.at === at ? saved : undefined;
+  const edits = discussion(review).filter((entry) => (entry.editedAt ?? 0) > at);
+  if (!edits.length) return prior;
+  const edited = new Set(edits.map(({ id }) => id));
+  let additions: NonNullable<Following['atClosure']> | undefined;
+  for (const { id, body, editedAt } of previous ? discussion(previous) : []) {
+    if (!edited.has(id) || prior?.originals[id] || (editedAt ?? 0) > at) continue;
+    additions ??= { ...prior, at, originals: { ...prior?.originals } };
+    additions.originals[id] = { body, editedAt };
+  }
+  const snapshot = additions ?? prior;
+  if (
+    !snapshot?.unknownReview &&
+    edits.some(
+      (entry) =>
+        'submittedAt' in entry &&
+        entry.submittedAt <= at &&
+        !entry.author.bot &&
+        (entry.author.login === review.author || entry.author.login === review.hostData.viewer) &&
+        !snapshot?.originals[entry.id],
+    )
+  )
+    return { at, originals: {}, ...snapshot, unknownReview: true };
+  return snapshot;
+}
+
+/** All reviews while open, then only those submitted by closure, including later dismissals. */
+export function reviewsByClosure(review: ReviewRecord, reviews = review.hostData.sentReviews) {
+  const at = review.hostData.closedAt ?? review.endedAt;
+  return at === null ? reviews : reviews.filter(({ submittedAt }) => submittedAt <= at);
+}
+
+/** Limit feedback to the closed discussion without hiding later activity in the review view. */
+export function discussionAtClosure(review: ReviewRecord, previous?: ReviewRecord): ReviewRecord {
+  const { hostData, following } = review;
+  const at = hostData.closedAt ?? review.endedAt;
+  if (at === null) return review;
+  const atClosure = editsAtClosure(review, at, previous);
+  const before = <T extends HostComment | HostReview>(entries: T[]): T[] => {
+    return entries.flatMap((entry) => {
+      const submitted = 'submittedAt' in entry ? entry.submittedAt : shownAt(entry);
+      if (submitted > at) return [];
+      if ((entry.editedAt ?? 0) <= at) return [entry];
+      const original = atClosure?.originals[entry.id];
+      if (original) return [{ ...entry, body: original.body, editedAt: original.editedAt }];
+      if ('submittedAt' in entry) return [{ ...entry, body: '', editedAt: undefined }];
+      return [{ ...entry, body: '' }];
+    });
+  };
+  return {
+    ...review,
+    following: { ...following, atClosure },
+    hostData: {
+      ...hostData,
+      comments: before(hostData.comments),
+      reviews: before(hostData.reviews).filter(({ body }) => body.trim() !== ''),
+      sentReviews: before(hostData.sentReviews),
+    },
+    hostThreads: review.hostThreads
+      .map((thread) => {
+        const { resolved, resolvedBy } = hostData.threadResolutionsAtClosure?.[thread.id] ?? thread;
+        return { ...thread, resolved, resolvedBy, comments: before(thread.comments) };
+      })
+      .filter((thread) => thread.comments.length > 0),
+  };
+}
 
 /** The fields of a review needed to distinguish autoreview, owner, and author on the host. */
 export type ReviewIdentity = Pick<
@@ -495,19 +614,14 @@ export const newAnswers = (thread: HostReviewThread, review: ReviewIdentity) =>
 export const isAnswered = (thread: HostReviewThread, review: ReviewIdentity) =>
   newAnswers(thread, review).length > 0;
 
-/**
- * The id of a comment with its last edit, so that an edit makes another key. The host does not say
- * when someone edited a review, so its text is in the key.
- */
-export const commentKey = ({
-  id,
-  body,
-  editedAt,
-}: {
-  id: string;
-  body: string;
-  editedAt?: number | null;
-}) => `${id}@${editedAt === undefined ? textId(body) : (editedAt ?? '')}`;
+/** The id with the edit time, or a text hash for reviews and comments without an edit field. */
+export function commentKey(entry: HostComment | HostReview): string {
+  const version =
+    'submittedAt' in entry || entry.editedAt === undefined
+      ? textId(entry.body)
+      : (entry.editedAt ?? '');
+  return `${entry.id}@${version}`;
+}
 
 /** The id of the comment that `commentKey` made `key` from. */
 export const keyedComment = (key: string) => key.slice(0, key.lastIndexOf('@'));
@@ -748,13 +862,19 @@ export const isAutoreview = ({ permission }: Following) => permission === 'autor
  * Whether the agent assesses each change of the pull request: from the first review on, or from
  * the start when the owner allows an approval without it or lets the agent run the review.
  */
-export const isFollowed = ({ reviewedHead, endedAt, following }: ReviewRecord) =>
-  endedAt === null &&
-  (reviewedHead !== null ||
+export function isFollowed(review: ReviewRecord): boolean {
+  const { reviewedHead, endedAt, following } = review;
+  if (endedAt !== null) return false;
+  return (
+    reviewedHead !== null ||
+    (review.isOwn && following.assessment !== null) ||
     following.permission === 'without_review' ||
     isAutoreview(following) ||
     following.rounds.length > 0 ||
-    following.approvals.length > 0);
+    following.approvals.length > 0 ||
+    ownApproval(review) !== null
+  );
+}
 
 /** The reviews on the host from the account of the owner, without the reminders and the rounds. */
 export const reviewsOfOwner = (review: ReviewIdentity) => {
@@ -823,8 +943,8 @@ export function approvedBy(
     : 'owner';
 }
 
-/** The review that `approvedAt` is about, or null. */
-function ownApproval({
+/** The owner's approving review, excluding automatic approvals, or null. */
+export function ownApproval({
   hostData: { sentReviews },
   following: { approvals, rounds },
 }: Pick<ReviewRecord, 'hostData' | 'following'>): HostReview | null {
@@ -840,12 +960,30 @@ function ownApproval({
 export const approvedAt = (review: Pick<ReviewRecord, 'hostData' | 'following'>): number | null =>
   ownApproval(review)?.submittedAt ?? null;
 
+/** Whether the owner's approval came after this unedited change request in the same second. */
+export function supersededRequest(
+  sent: HostReview[],
+  id: string | null,
+  approval: HostReview | null,
+): boolean {
+  if (!approval || !id) return false;
+  const index = sent.findIndex((entry) => entry.id === id);
+  const request = sent[index];
+  return (
+    request?.state === 'changes_requested' &&
+    request.author.login === approval.author.login &&
+    request.submittedAt === approval.submittedAt &&
+    !request.editedAt &&
+    index < sent.findIndex((entry) => entry.id === approval.id)
+  );
+}
+
 /** Whether people wrote or edited all of `comments` before the time `at`. */
 const allBefore = (comments: HostComment[], at: number) =>
   comments.every((each) => Math.max(shownAt(each), each.editedAt ?? 0) < at);
 
 /** `allBefore` for the comments and reviews `ids` on the whole pull request. */
-function allWideBefore(
+export function allWideBefore(
   ids: string[],
   { hostData: { comments, reviews, sentReviews } }: Pick<ReviewRecord, 'hostData'>,
   at: number,
@@ -856,7 +994,8 @@ function allWideBefore(
       at,
     ) &&
     [...reviews, ...sentReviews].every(
-      ({ id, submittedAt }) => !ids.includes(id) || submittedAt < at,
+      ({ id, submittedAt, editedAt }) =>
+        !ids.includes(id) || Math.max(submittedAt, editedAt ?? 0) < at,
     )
   );
 }
@@ -871,10 +1010,18 @@ export function isApprovedThread(thread: HostReviewThread, review: ReviewIdentit
     approval !== null &&
     // The host can date the comments of a review before its submission.
     thread.reviewId !== approval.id &&
-    allBefore(
-      published(thread).filter(({ author }) => !author.bot),
-      approval.submittedAt,
-    ) &&
+    published(thread).every((comment, index) => {
+      if (comment.author.bot) return true;
+      const at = approval.submittedAt;
+      if ((comment.editedAt ?? 0) >= at) return false;
+      const posted = shownAt(comment);
+      if (posted !== at) return posted < at;
+      const id = comment.reviewId ?? (index === 0 ? thread.reviewId : null);
+      return (
+        comment.author.login === approval.author.login &&
+        supersededRequest(review.hostData.sentReviews, id, approval)
+      );
+    }) &&
     allWideBefore(matchedAnswers(review, thread), review, approval.submittedAt)
   );
 }
@@ -884,10 +1031,11 @@ export function isApprovedPoint(
   { commentId, since, changedAt }: Point,
   review: Pick<ReviewRecord, 'hostData' | 'following'>,
 ): boolean {
-  const at = approvedAt(review);
-  if (at === null || (changedAt ?? 0) >= at) return false;
+  const approval = ownApproval(review);
+  if (!approval || (changedAt ?? 0) >= approval.submittedAt) return false;
   const matched = since.flatMap((match) => (match.kind === 'comment' ? match.id : []));
-  return allWideBefore([commentId, ...matched], review, at);
+  if (!supersededRequest(review.hostData.sentReviews, commentId, approval)) matched.push(commentId);
+  return allWideBefore(matched, review, approval.submittedAt);
 }
 
 /** Whether an assessment that is due since `following.owedSince` can still arrive in time. */
