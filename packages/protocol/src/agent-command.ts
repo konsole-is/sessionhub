@@ -220,6 +220,30 @@ const claudeSubcommands = new Set([
   'upgrade',
 ]);
 
+function codexTakesValue(option: string) {
+  return (
+    !codexSwitches.has(option) &&
+    !option.includes('=') &&
+    (option.startsWith('--') || option.length <= 2)
+  );
+}
+
+/** Whether the agent exits after the task. Pass only the arguments after the program name. */
+export function isOneShotAgent(agent: 'claude' | 'codex', args: string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === '--') break;
+    if (agent === 'claude') {
+      if (arg === '--print' || /^-c*p/.test(arg)) return true;
+      if (claudeHyphenValues.has(arg)) i++;
+    } else {
+      if (!arg.startsWith('-')) return arg === 'exec' || arg === 'e' || arg === 'review';
+      if (codexTakesValue(arg) && args[i + 1] !== '--') i++;
+    }
+  }
+  return false;
+}
+
 /**
  * Whether Codex starts with a prompt, including one the shell expands. Without a leading
  * `--`, a single literal word can be a subcommand.
@@ -271,8 +295,7 @@ function promptArgument(command: string, shell: string, start: number, agent: 'c
       }
       if (!word.includes('=')) {
         if (agent === 'codex') {
-          const attached = word.length > 2 && !word.startsWith('--');
-          if (!attached && next !== '--') i++;
+          if (codexTakesValue(word) && next !== '--') i++;
         } else if (claudeHyphenValues.has(word) || !next?.startsWith('-')) i++;
       }
       if (spans[i]?.maySplit) splitAt ??= positional.length;

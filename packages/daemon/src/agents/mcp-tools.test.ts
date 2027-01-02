@@ -3895,6 +3895,11 @@ describe('project design across sessions', () => {
     ['a Claude profile', 'delegated', false, true, 'env FOO=1 claude --model opus --print'],
     ['one-shot Claude via npx', 'delegated', false, true, 'npx @anthropic-ai/claude-code -p'],
     ['Claude after eval', 'delegated', false, true, 'eval "$(mise activate bash)" && claude -p'],
+    ['combined Claude flags', 'delegated', false, true, 'claude -cp'],
+    ['Claude with a literal delimiter', 'delegated', false, true, 'claude --name "--" -p'],
+    ['Codex exec', 'delegated', false, true, 'codex --search -p daily exec "Review"'],
+    ['Codex exec via npx', 'delegated', false, true, 'npx -y @openai/codex@latest e -- review'],
+    ['Codex review', 'delegated', false, true, 'env FOO=1 codex review --uncommitted'],
   ] as const)(
     'rejects a delegated wait for %s',
     async (_cause, decisionMode, outside, hooksSeen, command?: string) => {

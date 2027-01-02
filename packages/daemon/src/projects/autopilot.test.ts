@@ -168,14 +168,19 @@ describe('project autopilot', () => {
     ).rejects.toThrow(/remove the task|fresh conversation/i);
   });
 
-  it.each(['claude -- "--print"', 'claude "Explain -p"', 'codex -p daily'])(
-    'offers a delegated wait for an interactive launch using %s',
-    (command) => {
-      const { projects, sessions } = context;
-      vi.spyOn(sessions, 'launchOf').mockReturnValue({ command, hasMessageRule: true });
-      expect(projects.reviews.canWait(sessionRecord({ hooksSeen: true }))).toBe(true);
-    },
-  );
+  it.each([
+    'claude -- "--print"',
+    'claude "Explain -p"',
+    'claude --append-system-prompt "-p"',
+    'codex -p daily',
+    'codex -p review',
+    'codex -- exec',
+    'codex resume --last review',
+  ])('offers a delegated wait for an interactive launch using %s', (command) => {
+    const { projects, sessions } = context;
+    vi.spyOn(sessions, 'launchOf').mockReturnValue({ command, hasMessageRule: true });
+    expect(projects.reviews.canWait(sessionRecord({ hooksSeen: true }))).toBe(true);
+  });
 
   it.each([
     'owner verdict',

@@ -35,6 +35,7 @@ import {
   isAgyCheck,
   isAgyCommand,
   isAgyExecutableName,
+  isOneShotAgent,
   modelTemplate,
   profileCommands,
   RpcError,
@@ -330,17 +331,23 @@ function programName(path: string): string {
 
 const shellProgram = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
 
-function claudeArguments(program: string, args: string[]) {
-  if (program === 'claude') return args;
-  const index = args.findIndex((arg) => /(?:^|\/)(?:claude|claude-code)(?:@.*)?$/.test(arg));
-  if (index >= 0) return args.slice(index + 1);
+function profileAgent(program: string, args: string[]) {
+  if (program === 'claude' || program === 'codex') return { agent: program, args } as const;
+  for (const [index, arg] of args.entries()) {
+    const match = /(?:^|\/)(claude(?:-code)?|codex)(?:@[^/]*)?$/.exec(arg);
+    if (match)
+      return {
+        agent: match[1] === 'codex' ? 'codex' : 'claude',
+        args: args.slice(index + 1),
+      } as const;
+  }
 }
 
 function mayReuseConversation(command: string) {
   const commands = profileCommands(command);
   if (!commands?.length) return true;
   return commands.some(({ program, args }) => {
-    const claude = claudeArguments(program, args) !== undefined;
+    const claude = profileAgent(program, args)?.agent === 'claude';
     return args.some(
       (arg) =>
         /\$\{?[@*0-9]/.test(arg) ||
@@ -3397,13 +3404,8 @@ export class SessionService {
     const commands = profileCommands(command);
     if (!commands?.length) return false;
     return !commands.some(({ program, args }) => {
-      const options = claudeArguments(program, args);
-      if (!options) return false;
-      for (const arg of options) {
-        if (arg === '--') break;
-        if (arg === '-p' || arg === '--print') return true;
-      }
-      return false;
+      const launch = profileAgent(program, args);
+      return launch && isOneShotAgent(launch.agent, launch.args);
     });
   }
 
