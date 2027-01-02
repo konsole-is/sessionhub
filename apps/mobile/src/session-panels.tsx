@@ -1,14 +1,5 @@
 import { useState } from 'react';
-import {
-  Linking,
-  Image,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-  useWindowDimensions,
-} from 'react-native';
+import { Linking, Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import FileText from 'lucide-react-native/icons/file-text';
 import ExternalLink from 'lucide-react-native/icons/external-link';
 import type { GitState } from './git-items';
@@ -45,6 +36,9 @@ export type ActivityTab = { decisions: Decision[]; openDecision: (id: string) =>
 const feedTabs = ['Activity', 'Artifacts', 'Phases', 'Repositories'] as const;
 
 export function ActivityPanel({
+  compact,
+  more,
+  setMore,
   activityTab,
   session,
   work,
@@ -60,6 +54,9 @@ export function ActivityPanel({
   reviews,
   choose,
 }: Props & {
+  compact: boolean;
+  more: boolean;
+  setMore: (show: boolean) => void;
   activityTab?: ActivityTab;
   panel: Panel;
   docked: boolean;
@@ -75,12 +72,7 @@ export function ActivityPanel({
   const { attachment, links = [], documents = [], requestedPull } = session;
   const filter = view.artifactFilter ?? 'All';
   const [failedUrl, setFailedUrl] = useState<string>();
-  const [more, setMore] = useState(false);
-  const { fontScale } = useWindowDimensions();
-  const compact =
-    placement && (placement.width - (placement.togglePin ? 88 : 44)) / Math.max(1, fontScale) < 268;
   const { visible, overflow } = panelTabs(feedTabs, compact ? 3 : 4, panel);
-  if (more && !compact) setMore(false);
   function openGit(git: GitState = {}) {
     update({
       tab: 'Git',

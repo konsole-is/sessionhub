@@ -1,6 +1,7 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test } from 'vitest';
+import { BackHandler, Platform } from 'react-native';
+import { afterEach, expect, test, vi } from 'vitest';
 import { SessionWorkspace } from './preview';
 
 afterEach(cleanup);
@@ -27,6 +28,84 @@ function setup(width: number, page: 'Chat' | 'Changes' | 'Overview' | 'Decisions
     press: (name: string) => user.click(screen.getByRole('button', { name })),
   };
 }
+
+test('tablet Activity isolates the sidebar and restores its previous inert state', async () => {
+  const { user, tab, press } = setup(1024, 'Chat');
+  const sidebar = screen.getByLabelText('Search sessions and projects');
+  const trigger = screen.getByRole('tab', { name: 'Activity' });
+  await tab('Activity');
+  const branch = sidebar.closest('[inert]');
+  expect(branch).not.toBeNull();
+  expect(screen.getByLabelText('Close activity panel').closest('[inert]')).toBeNull();
+  await user.keyboard('{Escape}');
+  expect(sidebar.closest('[inert]')).toBeNull();
+  expect(document.activeElement).toBe(trigger);
+  branch!.setAttribute('inert', '');
+  await tab('Activity');
+  await press('Pin activity panel');
+  expect(sidebar.closest('[inert]')).toBe(branch);
+});
+
+test('the session menu keeps keyboard focus on its items until dismissal', async () => {
+  const { user, press } = setup(1024, 'Chat');
+  const button = (name: string) => screen.getByRole('button', { name });
+  const trigger = button('More session views');
+  const input = screen.getByLabelText('Reply to agent');
+  await press('More session views');
+  expect(document.activeElement).toBe(button('Git'));
+  expect(input.closest('[inert]')).not.toBeNull();
+  await user.tab({ shift: true });
+  expect(document.activeElement).toBe(button('Terminal'));
+  await user.tab();
+  expect(document.activeElement).toBe(button('Git'));
+  await user.tab();
+  expect(document.activeElement).toBe(button('Changes'));
+  await user.keyboard('{Escape}');
+  expect(document.activeElement).toBe(trigger);
+  expect(input.closest('[inert]')).toBeNull();
+});
+
+test('dismissing the panel menu restores the trigger without unlocking the modal drawer', async () => {
+  const { user, tab, press } = setup(680, 'Chat');
+  const input = screen.getByLabelText('Reply to agent');
+  await tab('Activity');
+  const trigger = screen.getByLabelText('More panel views');
+  await press('More panel views');
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Repositories' }));
+  await user.keyboard('{Escape}');
+  expect(document.activeElement).toBe(trigger);
+  expect(trigger.closest('[inert]')).toBeNull();
+  expect(input.closest('[inert]')).not.toBeNull();
+  await press('Close activity panel');
+  expect(input.closest('[inert]')).toBeNull();
+});
+
+test('Android Back dismisses More before closing pinned Activity at 680 px', async () => {
+  const original = Platform.OS;
+  const listener = vi.spyOn(BackHandler, 'addEventListener').mockReturnValue({ remove: vi.fn() });
+  try {
+    Object.assign(Platform, { OS: 'android' });
+    const { tab, press } = setup(680, 'Chat');
+    const back = () =>
+      act(() => {
+        const handle = listener.mock.lastCall![1];
+        expect(handle({ type: 'hardwareBackPress', timeStamp: 1 })).toBe(true);
+      });
+    await tab('Activity');
+    await press('Pin activity panel');
+    await press('More panel views');
+    expect(screen.getByLabelText('Dismiss menu')).toBeDefined();
+    back();
+    expect(screen.queryByLabelText('Dismiss menu')).toBeNull();
+    expect(screen.getByLabelText('Unpin activity panel')).toBeDefined();
+    back();
+    expect(screen.queryByLabelText('Close activity panel')).toBeNull();
+    expect(screen.getByLabelText('Reply to agent')).toBeDefined();
+  } finally {
+    Object.assign(Platform, { OS: original });
+    listener.mockRestore();
+  }
+});
 
 test('tablet Activity opens over the draft, pins the selected tool and unpins back to a drawer', async () => {
   const { user, tab, press } = setup(1024, 'Chat');

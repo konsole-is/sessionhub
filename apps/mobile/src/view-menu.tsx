@@ -14,6 +14,7 @@ import Paperclip from 'lucide-react-native/icons/paperclip';
 import SquareTerminal from 'lucide-react-native/icons/square-terminal';
 import { createStyles } from './theme';
 import { useWebEscape } from './use-web-escape';
+import { useWebModalFocus } from './use-web-modal-focus';
 
 const icons = {
   Activity,
@@ -83,11 +84,18 @@ export function ViewMenu<T extends keyof typeof icons>({
 }) {
   const { colors, ui, styles } = useStyles();
   useWebEscape('menu', dismiss);
+  const root = useWebModalFocus('menu');
   return (
-    <View style={styles.overlay} accessibilityViewIsModal onAccessibilityEscape={dismiss}>
+    <View
+      ref={root}
+      style={styles.overlay}
+      accessibilityViewIsModal
+      onAccessibilityEscape={dismiss}
+    >
       <Pressable
         accessibilityLabel="Dismiss menu"
         accessibilityRole="button"
+        tabIndex={-1}
         style={StyleSheet.absoluteFill}
         onPress={dismiss}
       />

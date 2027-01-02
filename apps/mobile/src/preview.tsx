@@ -596,6 +596,7 @@ function Workspace({
   return (
     <>
       <View
+        id="session-workspace"
         style={[
           styles.workspace,
           { gap: centerGap },
@@ -605,9 +606,6 @@ function Workspace({
         {((!open && !project) || showList) && (
           <View style={!wide && ui.fill} aria-hidden={modal}>
             {list}
-            {modal && (
-              <Pressable accessible={false} style={styles.shade} onPress={dismissActivity} />
-            )}
           </View>
         )}
         {(wide || open || project) && (
@@ -679,6 +677,14 @@ function Workspace({
           </Drawer>
         )}
       </View>
+      {modal && showList && !showSettings && !showNew && (
+        <Pressable
+          accessible={false}
+          tabIndex={-1}
+          style={[styles.shade, { width: listWidth }]}
+          onPress={dismissActivity}
+        />
+      )}
       {document && open && (
         <View
           key={document.name}
@@ -734,7 +740,7 @@ function Workspace({
 
 const useStyles = createStyles(({ colors }) =>
   StyleSheet.create({
-    shade: { ...StyleSheet.absoluteFill, backgroundColor: '#0009' },
+    shade: { position: 'absolute', top: 0, bottom: 0, left: 0, backgroundColor: '#0009' },
     readerPane: { position: 'absolute', top: 0, bottom: 0, right: 0 },
     hinge: { position: 'absolute', top: 0, bottom: 0, backgroundColor: '#030304' },
     hidden: { display: 'none' },

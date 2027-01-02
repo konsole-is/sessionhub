@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   AccessibilityInfo,
   Animated,
@@ -11,6 +11,7 @@ import {
 import { createStyles } from './theme';
 import { ThemeArea } from './theme-area';
 import { useWebEscape } from './use-web-escape';
+import { useWebModalFocus } from './use-web-modal-focus';
 import type { ActivityPlacement } from './pane-layout';
 
 type Props = {
@@ -26,7 +27,7 @@ export function Drawer({ edge, close, children, placement }: Props) {
   const modal = !placement || placement.mode === 'drawer';
   const [slideIn] = useState(modal);
   const [offset] = useState(() => new Animated.Value(left ? -420 : 420));
-  const root = useRef<ComponentRef<typeof View>>(null);
+  const root = useWebModalFocus(modal ? 'drawer' : undefined);
   useEffect(() => {
     if (!slideIn) {
       offset.setValue(0);
@@ -49,20 +50,6 @@ export function Drawer({ edge, close, children, placement }: Props) {
       slide.stop();
     };
   }, [offset, slideIn]);
-  useEffect(() => {
-    if (!modal || Platform.OS !== 'web' || !(root.current instanceof HTMLElement)) return;
-    const drawer = root.current;
-    const behind = Array.from(drawer.parentElement?.children ?? []).filter(
-      (el): el is HTMLElement => el !== drawer && el instanceof HTMLElement,
-    );
-    for (const element of behind) element.inert = true;
-    const prior = document.activeElement;
-    drawer.querySelector<HTMLElement>('[aria-label^="Close "]')?.focus({ preventScroll: true });
-    return () => {
-      for (const element of behind) element.inert = false;
-      if (prior instanceof HTMLElement) prior.focus({ preventScroll: true });
-    };
-  }, [modal]);
   useWebEscape('drawer', close);
   return (
     <View

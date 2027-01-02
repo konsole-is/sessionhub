@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
-import { BackHandler, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  BackHandler,
+  Image,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  useWindowDimensions,
+} from 'react-native';
 import { ThemeArea } from './theme-area';
 import { KeyboardScreen } from './keyboard-screen';
 import { MoreButton, ViewMenu } from './view-menu';
@@ -80,8 +89,15 @@ export function SessionDetail({
   const { attachment } = session;
   const [expanded, setExpanded] = useState(false);
   const [voice, setVoice] = useState(false);
-  const [more, setMore] = useState(false);
+  const [menu, setMenu] = useState<'session' | 'panel'>();
+  const more = menu === 'session';
   const panel = view.diffExpanded ? undefined : view.panel;
+  const { fontScale } = useWindowDimensions();
+  const compactPanel =
+    !!panel &&
+    !!placement &&
+    (placement.width - (placement.togglePin ? 88 : 44)) / Math.max(1, fontScale) < 268;
+  if (menu === 'panel' && !compactPanel) setMenu(undefined);
   const tab = view.tab ?? 'Chat';
   const secondary = tab === 'Terminal' || tab === 'Changes' || (!!activityTab && tab === 'Git');
   const attention =
@@ -102,7 +118,7 @@ export function SessionDetail({
   const showActivity = (next: Panel = 'Activity') => {
     onActivate();
     setVoice(false);
-    setMore(false);
+    setMenu(undefined);
     update({ panel: next });
   };
   const openImage = () => {
@@ -112,7 +128,7 @@ export function SessionDetail({
   };
   function go(next: SessionTab, file?: string) {
     setVoice(false);
-    setMore(false);
+    setMenu(undefined);
     update({
       tab: next,
       reviewLine: undefined,
@@ -128,7 +144,7 @@ export function SessionDetail({
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (sessionsOpen) onNavigate();
       else if (view.document) update({ document: undefined });
-      else if (more) setMore(false);
+      else if (menu) setMenu(undefined);
       else if (voice) setVoice(false);
       else if (expanded) setExpanded(false);
       else if (view.diffExpanded) update({ diffExpanded: false });
@@ -147,7 +163,7 @@ export function SessionDetail({
     return () => subscription.remove();
   }, [
     sessionsOpen,
-    more,
+    menu,
     view.document,
     view.diffExpanded,
     view.git,
@@ -178,7 +194,7 @@ export function SessionDetail({
       aria-expanded={phoneDrawers ? sessionsOpen : wide ? sidebarVisible : undefined}
       onPress={() => {
         setVoice(false);
-        setMore(false);
+        setMenu(undefined);
         onNavigate();
       }}
       style={({ pressed }) => [ui.iconButton, pressed && ui.pressed]}
@@ -228,6 +244,9 @@ export function SessionDetail({
   const activePanel = panel && (
     <ActivityPanel
       {...phaseProps}
+      compact={compactPanel}
+      more={menu === 'panel'}
+      setMore={(show) => setMenu(show ? 'panel' : undefined)}
       activityTab={activityTab}
       docked={alongside}
       placement={placement}
@@ -383,7 +402,7 @@ export function SessionDetail({
                 style={ui.iconButton}
                 onPress={() => {
                   setVoice(false);
-                  setMore(false);
+                  setMenu(undefined);
                   openSettings();
                 }}
               >
@@ -416,7 +435,7 @@ export function SessionDetail({
                     }
                     onSelect={(next) => {
                       setVoice(false);
-                      setMore(false);
+                      setMenu(undefined);
                       if (next === 'Activity') {
                         if (!alongside) showActivity();
                         return;
@@ -435,7 +454,7 @@ export function SessionDetail({
                   active={secondary && !inlinePanel}
                   onPress={() => {
                     setVoice(false);
-                    setMore(!more);
+                    setMenu(more ? undefined : 'session');
                   }}
                 />
               </View>
@@ -450,7 +469,7 @@ export function SessionDetail({
                     }
                     selected={inlinePanel ? undefined : tab}
                     onSelect={(name) => go(name)}
-                    dismiss={() => setMore(false)}
+                    dismiss={() => setMenu(undefined)}
                     rightInset={indexSplit?.gap ? indexSplit.width + indexSplit.gap : 0}
                   />
                 )}
