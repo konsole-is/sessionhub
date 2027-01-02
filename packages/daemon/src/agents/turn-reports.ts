@@ -330,12 +330,6 @@ export class TurnReports {
     return end ?? null;
   }
 
-  saveDecisionWait(sessionId: string): void {
-    const end = this.turnEnd(sessionId);
-    if (end?.decisionConversationId)
-      this.options.store?.setValue(decisionWaitKey(sessionId), JSON.stringify(end));
-  }
-
   restoreDecisionWait(session: SessionRecord): void {
     const key = decisionWaitKey(session.id);
     const saved = this.options.store?.value(key);
@@ -344,8 +338,8 @@ export class TurnReports {
     if (
       end.decisionConversationId === session.agentSessionId &&
       session.projectId === end.decisionQuestion?.projectId &&
-      (session.state === 'idle' ||
-        (session.state === 'needs_you' && session.attentionKind === 'question'))
+      session.state !== 'ended' &&
+      session.state !== 'archived'
     )
       this.ends.set(session.id, end);
     else this.options.store?.setValue(key, null);
@@ -439,7 +433,7 @@ export class TurnReports {
           : 'nothing';
       const decisionId = typeof said.decision_id === 'string' && said.decision_id.trim();
       const session = decisionId ? this.options.store?.getSession(sessionId) : null;
-      this.ends.set(sessionId, {
+      const end: TurnEnd = {
         waitingFor,
         ...(session?.projectId && decisionId && waitingFor === 'answer'
           ? {
@@ -456,7 +450,10 @@ export class TurnReports {
           Array.isArray(said.options) && said.options.length > 0
             ? said.options.map((option) => String(option).trim())
             : null,
-      });
+      };
+      if (end.decisionConversationId)
+        this.options.store?.setValue(decisionWaitKey(sessionId), JSON.stringify(end));
+      this.ends.set(sessionId, end);
     }
     if (PROJECT_UPDATE_TOOLS.has(tool)) this.answered.delete(sessionId);
     // After a reminder, the agent goes on in a turn that already ended here.

@@ -593,11 +593,11 @@ export class Daemon {
     await this.hostedMcp.listen();
     this.startedAt = Date.now();
     this.claude.restoreOutsidePrompts();
+    for (const session of this.store.listSessions()) this.turns.restoreDecisionWait(session);
     await this.drainSpool(true);
     const interrupted = this.sessions.recoverAfterStart();
     for (const session of this.store.listSessions()) {
       if (!session.needsReopen) continue;
-      this.turns.restoreDecisionWait(session);
       if (this.sessions.isCodexSession(session))
         collectTranscriptReplies(this.store, session, null, 'codex');
       else if (session.agent === 'gemini') this.recoverReplies(session.id);
@@ -1053,7 +1053,6 @@ export class Daemon {
           this.recoverReplies(session.id, event.at);
         }
         this.turns.saveDependencyWait(session.id);
-        this.turns.saveDecisionWait(session.id);
         this.projects.discussionEnded(session.id);
         this.reviewSessions.turnEnded(session.id, false);
         this.threads.turnEnded(session.id);
@@ -1213,7 +1212,6 @@ export class Daemon {
       this.threads.turnEnded(session.id);
     }
     if (session && spooled && event.event === 'Stop') {
-      this.turns.saveDecisionWait(session.id);
       this.reviewSessions.turnEnded(session.id, false);
       this.threads.turnEnded(session.id);
     }

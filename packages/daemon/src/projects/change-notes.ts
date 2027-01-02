@@ -45,6 +45,7 @@ export interface ChangeNotesOptions {
 export class ChangeNotes {
   private readonly options: ChangeNotesOptions;
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  private readonly refused = new Map<string, { delay: number; retryAt: number }>();
   private readonly held = new Set<string>();
   private readonly sending = new Set<string>();
   private readonly unsubmitted = new Set<() => void>();
@@ -71,6 +72,7 @@ export class ChangeNotes {
     this.options.notifier.off('changed', this.onChanged);
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
+    this.refused.clear();
     for (const retry of this.unsubmitted) retry();
     this.unsubmitted.clear();
   }
@@ -134,7 +136,10 @@ export class ChangeNotes {
       // The session can change while the agents are read.
       if (!this.mayType(sessionId) || !sessions.agentRunning(sessionId)) continue;
       const now = Date.now();
-      const dueAt = projects.noteDueAt(sessionId);
+      const dueAt = Math.max(
+        projects.noteDueAt(sessionId),
+        this.refused.get(sessionId)?.retryAt ?? 0,
+      );
       if (now < dueAt) {
         this.wake(sessionId, dueAt - now);
         continue;
@@ -145,6 +150,11 @@ export class ChangeNotes {
       const note = projects.peekNote(sessionId);
       if (!note) continue;
       const projectId = projects.projectOf(sessionId);
+      // A resumed Codex needs a queued message to start its first hook.
+      const queueAnswer =
+        sessions.queueOpen(sessionId) &&
+        !!projectId &&
+        projects.updates.isAnswer(sessionId, projectId);
       const sameNote = () =>
         projects.projectOf(sessionId) === projectId && projects.peekNote(sessionId) === note;
       let delivery: ReturnType<ProjectService['claimNote']> = null;
@@ -163,12 +173,18 @@ export class ChangeNotes {
       void sessions
         .deliverToAgent(sessionId, note, {
           label: { from: 'sessionhub', purpose: NOTE_PURPOSE },
+          returnOnInboxRejection: queueAnswer,
           beforeSubmit: () => {
             undo = sessions.projectWakes?.().reserveWake(sessionId);
           },
           onInboxRejected: () => {
             undo?.();
             undo = undefined;
+            if (queueAnswer && !this.stopped) {
+              const delay = Math.min(60_000, (this.refused.get(sessionId)?.delay ?? 250) * 2);
+              this.refused.set(sessionId, { delay, retryAt: Date.now() + delay });
+              this.wake(sessionId, delay);
+            }
           },
           onUnconfirmed: () => {
             pending = true;
@@ -188,6 +204,7 @@ export class ChangeNotes {
           },
         })
         .then((sent) => {
+          if (sent || pending) this.refused.delete(sessionId);
           if ((delivery && (sent || !current())) || !sameNote()) this.schedule();
           if (!delivery) return;
           this.unsubmitted.delete(delivery.retry);

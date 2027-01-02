@@ -116,28 +116,34 @@ describe('decision approval', manyGitCommands, () => {
     },
   );
 
-  it('keeps the approval link across a restart after a spooled Stop', async () => {
-    await restartDaemon(undefined, { spoolDrainMs: 100 });
-    const { projectId, ask, hook, current, accept, received } = await propose();
-    try {
-      daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
-      await ask();
-      const event = hookEvent(
-        'Stop',
-        { session_id: 'main' },
-        { sessionEnv: current().id, agent: 'codex' },
-      );
-      writeFileSync(paths.spool, JSON.stringify(event) + '\n');
-      await waitFor(() => current().attentionKind === 'question');
-      await restartDaemon();
-      await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(current().id));
-      await hook('SessionStart');
-      await accept();
-      await received();
-    } finally {
-      await client.request('projects.delete', { projectId });
-    }
-  });
+  it.each(['before', 'after'])(
+    'keeps the approval link when a spooled Stop arrives %s restart',
+    async (when) => {
+      await restartDaemon(undefined, { spoolDrainMs: 100 });
+      const { projectId, ask, hook, current, accept, received } = await propose();
+      try {
+        daemon.projects.setAutopilot({ projectId, enabled: true, limit: 1, prompt: null });
+        await ask();
+        const event = hookEvent(
+          'Stop',
+          { session_id: 'main' },
+          { sessionEnv: current().id, agent: 'codex' },
+        );
+        const spool = () => writeFileSync(paths.spool, JSON.stringify(event) + '\n');
+        if (when === 'before') {
+          spool();
+          await waitFor(() => current().attentionKind === 'question');
+          await restartDaemon();
+        } else await restartDaemon(spool);
+        await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(current().id));
+        await hook('SessionStart');
+        await accept();
+        await received();
+      } finally {
+        await client.request('projects.delete', { projectId });
+      }
+    },
+  );
 
   it('keeps the question for a different decision and sends the answer first', async () => {
     const { projectId, call, ask, stop, current, accept, received } = await propose();
@@ -256,15 +262,16 @@ describe('decision approval', manyGitCommands, () => {
         const { id } = current();
         await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(id));
         const send = vi.fn(async (_text: string) => true);
-        if (result === 'refused') send.mockResolvedValueOnce(false);
+        if (result === 'refused') send.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
         else send.mockRejectedValueOnce(new Error('Lost receipt'));
         daemon.sessions.setInbox(id, { open: async () => ({ send, close: () => {} }) });
         expect(daemon.sessions.queueOpen(id)).toBe(true);
         const delivery = vi.spyOn(daemon.sessions, 'deliverToAgent');
         await accept();
-        await waitFor(() => send.mock.calls.length > 0);
-        expect(await delivery.mock.results[0]!.value).toBe(result === 'refused');
-        expect(send).toHaveBeenCalledTimes(result === 'refused' ? 2 : 1);
+        const attempts = result === 'refused' ? 3 : 1;
+        await waitFor(() => send.mock.calls.length >= attempts);
+        expect(await delivery.mock.results.at(-1)!.value).toBe(result === 'refused');
+        expect(send).toHaveBeenCalledTimes(attempts);
         const [changeId] = daemon.projects.updates.unread(id);
         expect(send.mock.calls.at(-1)![0]).toContain(`read_change({change_id: "${changeId}"})`);
       } finally {
