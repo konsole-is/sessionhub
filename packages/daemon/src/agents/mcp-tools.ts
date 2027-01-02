@@ -289,6 +289,40 @@ export class McpTools {
         'waiting_for "external" needs waiting_on, and only it takes one',
         'invalid',
       );
+    if (args.decision_id !== undefined) {
+      const decision = this.store
+        .projectDesign(this.projectIdOf(session))
+        ?.decisions.find((d) => d.id === args.decision_id);
+      if (
+        args.waiting_for !== 'answer' ||
+        decision?.sessionId !== session.id ||
+        !decision.affected.includes(session.id)
+      )
+        throw new RpcError(
+          'Use decision_id only with "answer" for your own proposal that affects this session.',
+          'invalid',
+        );
+      if (decision.status !== 'pending')
+        throw new RpcError(
+          decision.status === 'accepted'
+            ? `Already accepted. Call read_change({change_id: "${decision.outcome!.changeId}"}) before continuing.`
+            : 'Already rejected. The current design stays.',
+          'invalid',
+        );
+      if (session.outside)
+        throw new RpcError(
+          'This session started outside sessionhub and cannot receive approval notices. Omit decision_id and ask the owner to reply after approval.',
+          'invalid',
+        );
+      if (
+        !this.sessions.tracksTurns(session.id) ||
+        (nativeGemini && !this.sessions.supportsGeminiAnswers(session.id))
+      )
+        throw new RpcError(
+          'This agent cannot receive approval notices. Omit decision_id and ask the owner to reply after approval.',
+          'invalid',
+        );
+    }
     if (args.dependency_step_id !== undefined) {
       const step = this.projects
         .get(this.projectIdOf(session))

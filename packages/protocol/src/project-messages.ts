@@ -21,6 +21,7 @@ export const PROJECT_RULE =
   'If the project has several repositories, name the checkout path for each step. ' +
   'Keep requirements in Design and reasons in Decisions. ' +
   'Use clarify_design for examples, propose_correction for conflicts with an accepted rule and propose_decision for a new rule with all affected edits and links. ' +
+  'When approval of your own proposal alone answers your question and affects your session, give its decision_id to end_turn with waiting_for "answer". ' +
   'Once the owner agrees on a design specification or implementation plan for the whole project, share it with share_project_file without being asked. ' +
   'After you change a shared planning document, also one of another session, share it again with its file_id and its current version as expected_version, both from shared_files in read_project. ' +
   'Share any other file only on explicit request. ' +

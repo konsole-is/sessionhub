@@ -398,11 +398,16 @@ export class GeminiAdapter {
     const ownerLaunch = owner && (owner.id === id ? launch : this.attached(owner.id));
     const workInProgress = (client: Launch) =>
       client.nonIdleStop !== undefined || client.backgroundAt !== undefined;
+    const awaitingAnswer =
+      toolConfirmationPending &&
+      owner?.state === 'idle' &&
+      this.sessions.geminiMessages.hasDecisionAnswer(owner);
     const confirmsWork = (client: Launch) =>
       listedWork ||
       (parentActive && workInProgress(client)) ||
       (toolConfirmationPending &&
         (client !== launch ||
+          awaitingAnswer ||
           (owner?.attentionKind === 'question' && (!parentWorking || client.activitySinceIdle)) ||
           client.turn !== undefined ||
           client.pendingSubmissionAt !== undefined));
@@ -738,6 +743,15 @@ export class GeminiAdapter {
       if (launch.sessionId !== sessionId) continue;
       if (launch.savedAttention?.attentionKind === 'question') this.clearSavedAttention(launch);
     }
+  }
+
+  prepareDecisionAnswer(sessionId: string) {
+    const launch = this.attached(sessionId);
+    if (launch?.savedAttention?.attentionKind !== 'question') return;
+    this.store.setValue(questionKey(sessionId), null);
+    return () => {
+      delete launch.savedAttention;
+    };
   }
 
   async deliver(delivery: GeminiDelivery) {

@@ -37,6 +37,28 @@ const waitForGit = { reminderTimeoutMs: 600_000 };
 describe('hooks and reports of agents', manyGitCommands, () => {
   useDaemon();
 
+  it('starts working when the first Claude hook is a prompt and the cached job is stale', async () => {
+    const { session } = await startSession();
+    const job = vi.spyOn(daemon.host, 'runsJob').mockReturnValue(false);
+    const refresh = vi.spyOn(daemon.host, 'refreshForeground').mockImplementation(async () => {
+      job.mockReturnValue(true);
+    });
+    try {
+      await client.request(
+        'hooks.event',
+        hookEvent(
+          'UserPromptSubmit',
+          { session_id: 'guide', prompt: 'Write the guide' },
+          { sessionEnv: session.id },
+        ),
+      );
+      expect(daemon.sessions.get(session.id)).toMatchObject({ hooksSeen: true, state: 'working' });
+    } finally {
+      refresh.mockRestore();
+      job.mockRestore();
+    }
+  });
+
   it('alerts the desktop when a turn ends with a question even without a code host', async () => {
     const { session } = await startSession();
     const alerts: SessionAlert[] = [];
