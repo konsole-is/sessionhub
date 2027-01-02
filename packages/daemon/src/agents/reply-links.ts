@@ -1,3 +1,4 @@
+/// <reference types="./markdown-it-footnote.d.ts" />
 import MarkdownIt, { type StateInline, type Token } from 'markdown-it';
 import footnote from 'markdown-it-footnote';
 import { parseFragment } from 'parse5';
