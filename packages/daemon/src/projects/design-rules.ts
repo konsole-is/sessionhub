@@ -21,6 +21,7 @@ import {
   type SectionEdit,
 } from '@sessionhub/protocol';
 import { applyChange, type AppliedPlanChange, type ProjectState } from './project-events.ts';
+import { decide } from './project-rules.ts';
 import { focusedChanges } from './design-impact.ts';
 import {
   editedStepIds,
@@ -34,6 +35,7 @@ import {
 } from './design-plan.ts';
 
 interface Author {
+  assignedReviewer?: boolean;
   memberId: string;
   sessionId: string | null;
   changeId: string;
@@ -452,6 +454,17 @@ function checkTargets(view: ProjectView, design: ProjectDesign, decision: Projec
   }
 }
 
+function decisionMode(view: ProjectView, decision: ProjectDecision) {
+  const { sessionId, memberId, proposal } = decision;
+  if (!sessionId || !view.autopilot?.enabled) return 'manual';
+  const plan = decide(
+    view,
+    { kind: 'changePlan', changes: proposal.plan, reason: proposal.reason, touches: [] },
+    { memberId, sessionId, confirmed: [] },
+  );
+  return plan.kind === 'allow' ? (view.autopilot.decisionMode ?? 'manual') : 'manual';
+}
+
 function addComment(
   decision: ProjectDecision,
   command: Extract<DesignCommand, { kind: 'comment' }>,
@@ -584,7 +597,8 @@ export function applyDesignCommand(
       actor.changeId,
     );
     checkPrior(design, proposal, correction);
-    const { before, after, alerts, changes } = preview(view, design, proposal, actor, id);
+    const result = preview(view, design, proposal, actor, id);
+    const { before, after, alerts, changes } = result;
     const submitted = { ...after, links: reviewLinks(design, after.steps, proposal) };
     if (isDeepStrictEqual(before, submitted)) invalid('Propose at least one edit.');
     for (const stepId of editedStepIds(proposal)) {
@@ -620,6 +634,15 @@ export function applyDesignCommand(
       history: previous ? [...previous.history, revisionOf(previous)] : [],
       comments: previous?.comments ?? [],
     };
+    const mode = decisionMode(view, decision);
+    if (mode === 'autonomous' && actor.sessionId) {
+      const { memberId, sessionId, changeId, at } = actor;
+      return save(
+        { ...decision, status: 'accepted', outcome: { memberId, sessionId, mode, changeId, at } },
+        result,
+      );
+    }
+    if (mode === 'delegated') decision.reviewing = true;
     const concerned = Object.entries(alerts).flatMap(([sessionId, alert]) =>
       sessionId !== actor.sessionId &&
       view.steps.some(
@@ -634,8 +657,15 @@ export function applyDesignCommand(
     return save(decision, { design, changes: [], alerts: {}, concerned });
   }
 
-  if (actor.sessionId !== null)
-    throw new RpcError('Only the owner can decide in the app.', 'not_owner');
+  if (
+    actor.sessionId !== null &&
+    (!actor.assignedReviewer ||
+      !prior!.reviewing ||
+      prior!.sessionId === actor.sessionId ||
+      decisionMode(view, prior!) !== 'delegated' ||
+      !command.text?.trim())
+  )
+    throw new RpcError('Only the owner or the assigned reviewer can decide.', 'not_owner');
   const status = command.kind === 'accept' ? 'accepted' : 'rejected';
   const { memberId, changeId, at } = actor;
   const reviewedDecision = command.text?.trim()
@@ -644,8 +674,14 @@ export function applyDesignCommand(
   const decision: ProjectDecision = {
     ...reviewedDecision,
     status,
-    outcome: { memberId, changeId, at },
+    outcome: {
+      memberId,
+      changeId,
+      at,
+      ...(actor.sessionId && { sessionId: actor.sessionId, mode: 'delegated' as const }),
+    },
   };
+  delete decision.reviewing;
   if (status === 'rejected') return save(decision);
 
   checkTargets(view, design, decision);

@@ -3657,7 +3657,7 @@ describe('project design across sessions', () => {
     cwd = stateDir,
     options: Parameters<typeof setup>[0] = {},
   ) {
-    const { store, projects, tools } = setup(options, stateDir);
+    const { store, projects, tools, sessions } = setup(options, stateDir);
     const id = projects.create({ name: 'Cache operator' }).id;
     for (const sessionId of ['api', 'docs', 'other', 'outside']) {
       store.insertSession(sessionRecord({ id: sessionId, ...(cwd && { cwd }) }));
@@ -3665,7 +3665,7 @@ describe('project design across sessions', () => {
     }
     const call = (sessionEnv: string, name: string, args: unknown = {}) =>
       tools.call({ sessionEnv, parentPid: 0 }, name, args);
-    return { store, projects, id, call, tools };
+    return { store, projects, id, call, tools, sessions };
   }
   const first = {
     request_id: 'initial',
@@ -3793,6 +3793,67 @@ describe('project design across sessions', () => {
     projects.rebuild(id);
     expect(await call('api', 'publish_project', first)).toEqual(receipt);
     expect(projects.get(id).design!.sections[0]!.revision).toBe(2);
+  });
+
+  it('allows only the appointed agent to read the project and return its delegated verdict', async () => {
+    const { call, projects, id, store, sessions } = projectSetup();
+    const create = vi
+      .spyOn(sessions, 'create')
+      .mockImplementation(async (_params, _by, options) => {
+        const reviewer = sessionRecord({ id: 'reviewer' });
+        store.insertSession(reviewer);
+        await options!.beforeLaunch!(reviewer);
+        return reviewer;
+      });
+    await call('api', 'publish_project', first);
+    projects.setAutopilot({
+      projectId: id,
+      enabled: true,
+      limit: 1,
+      prompt: null,
+      decisionMode: 'delegated',
+    });
+    const receipt = JSON.parse(
+      await call('api', 'propose_decision', {
+        title: 'Require manual upgrades',
+        reason: 'Avoid restarts',
+        alternatives: 'Rolling',
+        consequences: 'Opt in',
+        sections: [
+          {
+            section_id: projects.get(id).design!.sections[0]!.id,
+            base_revision: 1,
+            title: 'CacheCluster API',
+            body: 'Manual',
+          },
+        ],
+      }),
+    );
+    expect(receipt.reviewing).toBe(true);
+    expect(create).toHaveBeenCalledOnce();
+    expect(create.mock.calls[0]![0].prompt).not.toContain('Require manual upgrades');
+    const target = { decision_id: receipt.decision_id, revision: 1 };
+    const verdict = { ...target, verdict: 'accept', reason: 'The API documents the opt-in.' };
+    expect(JSON.parse(await call('reviewer', 'read_decision', target)).proposal.title).toBe(
+      'Require manual upgrades',
+    );
+    await expect(
+      call('reviewer', 'propose_plan_change', {
+        changes: [{ kind: 'summary', text: 'Override' }],
+        reason: 'Bypass',
+      }),
+    ).rejects.toThrow();
+    await expect(
+      call('reviewer', 'review_decision', { ...verdict, reason: ' ' }),
+    ).rejects.toThrow();
+    await expect(call('api', 'review_decision', verdict)).rejects.toThrow();
+    await expect(call('docs', 'review_decision', verdict)).rejects.toThrow();
+    expect(JSON.parse(await call('reviewer', 'review_decision', verdict)).status).toBe('accepted');
+    await expect(call('reviewer', 'review_decision', verdict)).rejects.toThrow();
+    const recorded = JSON.parse(await call('api', 'read_decision', target));
+    expect(recorded.outcome).toMatchObject({ mode: 'delegated', session_id: 'reviewer' });
+    expect(recorded.comments[0].text).toBe(verdict.reason);
+    expect(projects.get(id).design!.sections[0]?.body).toBe('Manual');
   });
 
   it('separates a review from a pending design decision', async () => {

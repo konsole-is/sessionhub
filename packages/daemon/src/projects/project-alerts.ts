@@ -62,7 +62,7 @@ export function waitingItems(
 ): ProjectAlertItem[] {
   return [
     ...decisions.flatMap((decision) => [
-      ...(decision.status === 'pending' ? [decisionItem(decision)] : []),
+      ...(decision.status === 'pending' && !decision.reviewing ? [decisionItem(decision)] : []),
       ...openAnswers(decision),
     ]),
     ...pending

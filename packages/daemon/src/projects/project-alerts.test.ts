@@ -1,5 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { PlanChange, ProjectAlert, ReviewProposal } from '@sessionhub/protocol';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type {
+  ProjectAutopilot,
+  PlanChange,
+  ProjectAlert,
+  ReviewProposal,
+} from '@sessionhub/protocol';
 import { memoryStore, sessionRecord } from '../../test/helpers.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 import type { Store } from '../store/store.ts';
@@ -18,6 +23,7 @@ describe('project alerts', () => {
   beforeEach(() => {
     store = memoryStore();
     alerts = [];
+    let reviewers = 0;
     const sessions = {
       // Plays the agent of a discussion: its session starts and stays at work.
       create: async (
@@ -25,7 +31,7 @@ describe('project alerts', () => {
         _source: string,
         options: { beforeLaunch: (record: { id: string }) => Promise<void> },
       ) => {
-        const agent = sessionRecord({ id: 'private', hooksSeen: true });
+        const agent = sessionRecord({ id: reviewers++ ? 'another' : 'private', hooksSeen: true });
         store.insertSession(agent);
         await options.beforeLaunch(agent);
         return agent;
@@ -62,7 +68,8 @@ describe('project alerts', () => {
   });
 
   afterEach(async () => {
-    await service.discussions.stop();
+    vi.useRealTimers();
+    await service.stop();
     store.db.close();
   });
 
@@ -80,6 +87,115 @@ describe('project alerts', () => {
 
   const propose = (title = 'Manual upgrades') =>
     service.review(projectId, { kind: 'propose', proposal: proposal(title) }, 'a')!;
+
+  const mode = (decisionMode: ProjectAutopilot['decisionMode'], enabled = true) =>
+    service.setAutopilot({ projectId, enabled, limit: 1, prompt: null, decisionMode });
+
+  describe('autopilot decisions', () => {
+    it('saves the mode, accepts new proposals immediately and keeps their author on replay', () => {
+      const earlier = propose();
+      mode('autonomous');
+      alerts.length = 0;
+      const decision = propose('Change default');
+      expect(decision).toMatchObject({
+        status: 'accepted',
+        outcome: { mode: 'autonomous', sessionId: 'a' },
+      });
+      expect(alerts).toEqual([]);
+      service.rebuild(projectId);
+      const view = service.get(projectId);
+      expect(view.autopilot?.decisionMode).toBe('autonomous');
+      expect(view.design?.sections[0]?.body).toBe('Manual');
+      expect(view.design?.decisions[1]).toEqual(decision);
+      expect(waiting()).toEqual([{ kind: 'decision', decisionId: earlier.id, revision: 1 }]);
+    });
+
+    it('keeps proposals manual when paused and rejects unknown modes', () => {
+      expect(() => mode('other' as never)).toThrow();
+      mode('autonomous', false);
+      expect(propose().status).toBe('pending');
+      expect(alerts).toHaveLength(1);
+    });
+
+    it('leaves edits to another session’s step for the owner', () => {
+      mode('autonomous');
+      const decision = service.review(
+        projectId,
+        {
+          kind: 'propose',
+          proposal: {
+            ...proposal('Update parser'),
+            plan: [{ kind: 'rename', stepId, title: 'Read cache' }],
+          },
+        },
+        'a',
+      )!;
+      expect(decision.status).toBe('pending');
+      expect(service.get(projectId).steps[0]?.title).toBe('Parser');
+      expect(alerts).toHaveLength(1);
+    });
+
+    const verdict = (decisionId: string, revision = 1) => ({
+      kind: 'reject' as const,
+      decisionId,
+      revision,
+      text: 'Keep rolling upgrades.',
+    });
+
+    it('accepts a verdict only from the reviewer of that revision, with no owner alert', () => {
+      mode('delegated');
+      const { id } = propose();
+      expect(waiting()).toEqual([]);
+      expect(alerts).toEqual([]);
+      for (const agent of ['a', 'b'])
+        expect(() => service.review(projectId, verdict(id), agent)).toThrow();
+      service.review(
+        projectId,
+        { kind: 'revise', decisionId: id, revision: 1, proposal: proposal('Revised') },
+        'a',
+      );
+      expect(() => service.review(projectId, verdict(id, 2), 'private')).toThrow();
+      expect(() => service.review(projectId, verdict(id), 'another')).toThrow();
+      const rejected = service.review(projectId, verdict(id, 2), 'another')!;
+      expect(rejected).toMatchObject({
+        status: 'rejected',
+        outcome: { mode: 'delegated', sessionId: 'another' },
+        comments: [{ sessionId: 'another', text: 'Keep rolling upgrades.' }],
+      });
+      expect(() => service.review(projectId, verdict(id, 2), 'another')).toThrow();
+      expect(alerts).toEqual([]);
+      expect(service.get(projectId).design?.sections[0]?.body).toBe('Rolling');
+    });
+
+    it.each(['pause', 'mode change', 'end', 'timeout', 'restart'])(
+      'returns the review to the owner on %s',
+      (cause) => {
+        vi.useFakeTimers();
+        mode('delegated');
+        const { id } = propose();
+        expect(waiting()).toEqual([]);
+        if (cause === 'pause') mode('delegated', false);
+        if (cause === 'mode change') mode('autonomous');
+        if (cause === 'end') service.discussionEnded('private');
+        if (cause === 'timeout') vi.advanceTimersByTime(10 * 60_000);
+        if (cause === 'restart') service.start();
+        mode('delegated');
+        expect(() => service.review(projectId, verdict(id), 'private')).toThrow();
+        expect(waiting()).toEqual([{ kind: 'decision', decisionId: id, revision: 1 }]);
+        expect(alerts).toHaveLength(1);
+        expect(service.review(projectId, verdict(id))?.status).toBe('rejected');
+      },
+    );
+
+    it('lets the owner decide while the reviewer is working', () => {
+      mode('delegated');
+      const { id } = propose();
+      expect(waiting()).toEqual([]);
+      service.review(projectId, { kind: 'accept', decisionId: id, revision: 1 });
+      expect(() => service.review(projectId, verdict(id), 'private')).toThrow();
+      expect(alerts).toEqual([]);
+    });
+  });
 
   const planChange = (changes: PlanChange[], sessionId?: string, reason = 'Out of scope') =>
     service.changePlan({ projectId, changes, reason, sessionId });

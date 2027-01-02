@@ -676,6 +676,23 @@ export class McpTools {
     const parsed = toolSchemas[name].safeParse(rawArgs ?? {});
     if (!parsed.success) throw new RpcError(parsed.error.message, 'invalid');
     const session = this.resolveCaller(caller);
+    if (
+      this.projects.reviews.of(session.id) &&
+      ![
+        'read_status',
+        'read_project',
+        'read_step',
+        'read_design',
+        'read_decision',
+        'search_project',
+        'review_decision',
+        'end_turn',
+      ].includes(name)
+    )
+      throw new RpcError(
+        'A decision reviewer can only read the project and return its verdict.',
+        'invalid',
+      );
     if (Object.hasOwn(designTools, name)) {
       const data = await this.designTool(
         session,
@@ -733,13 +750,16 @@ export class McpTools {
         );
       default: {
         const result = this.projects.review(id, designCommand(name, args), session.id);
-        if (result?.status === 'pending') this.clearArtifactFollowUp(session.id);
+        if (result?.status === 'pending' || result?.outcome?.mode === 'autonomous')
+          this.clearArtifactFollowUp(session.id);
         if (result)
           return {
             decisionId: result.id,
             revision: result.revision,
             status: result.status,
             affected: result.affected,
+            ...(result.reviewing && { reviewing: true }),
+            ...(result.outcome?.mode && { outcome: result.outcome }),
           };
         const published = name === 'publish_project' && view.design?.publicationId;
         return new DesignReader(
@@ -971,6 +991,7 @@ export class McpTools {
     return JSON.stringify(
       {
         project: { name: view.project.name, summary: view.project.summary },
+        ...(view.autopilot?.enabled && { decision_mode: view.autopilot.decisionMode ?? 'manual' }),
         ...(wireKeys(new DesignReader(view).overview()) as object),
         ...(view.design &&
           (this.projects.mirror?.searchLocation(projectId) ?? { directory_status: 'unavailable' })),
@@ -1046,6 +1067,7 @@ export class McpTools {
     if (session.state === 'archived') return null;
     return (
       this.projects.projectOf(session.id) ??
+      this.projects.reviews.of(session.id)?.projectId ??
       this.projects.discussions.of(session.id)?.projectId ??
       null
     );

@@ -192,8 +192,13 @@ export function Decisions({
         </div>
         {shown === decision.revision && decision.outcome && (
           <p>
-            {decision.status} by {context.author({ ...decision.outcome, sessionId: null })} ·{' '}
-            {new Date(decision.outcome.at).toLocaleString()}
+            {decision.status} by{' '}
+            {decision.outcome.sessionId
+              ? (decision.outcome.mode === 'delegated' ? 'delegated reviewer' : 'proposing agent') +
+                ' · ' +
+                context.sessionName(decision.outcome.sessionId)
+              : context.author({ ...decision.outcome, sessionId: null })}{' '}
+            · {new Date(decision.outcome.at).toLocaleString()}
           </p>
         )}
         {shown !== decision.revision && (

@@ -97,7 +97,14 @@ export interface ProjectDecision extends DecisionRevision {
   id: string;
   kind: 'decision' | 'correction';
   status: 'pending' | 'accepted' | 'rejected';
-  outcome?: { memberId: string; at: number; changeId: string };
+  reviewing?: true;
+  outcome?: {
+    memberId: string;
+    at: number;
+    changeId: string;
+    mode?: 'delegated' | 'autonomous';
+    sessionId?: string;
+  };
   memberId: string;
   sessionId: string | null;
   history: DecisionRevision[];

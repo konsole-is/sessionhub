@@ -93,6 +93,12 @@ export const designTools = {
   propose_correction: z.strictObject({ decision_id: id, reason: markdown, section: edit }),
   propose_decision: proposal,
   revise_decision: z.strictObject({ decision_id: id, revision, proposal }),
+  review_decision: z.strictObject({
+    decision_id: id,
+    revision,
+    verdict: z.enum(['accept', 'reject']),
+    reason,
+  }),
   comment_on_decision: z.strictObject({
     decision_id: id,
     revision,
@@ -126,11 +132,13 @@ export const designDescriptions: Record<keyof typeof designTools, string> = {
   clarify_design:
     'Replace supporting notes only. Explain existing behavior. Use propose_correction for a discrepancy with a settled rule or propose_decision to change requirements.',
   propose_correction:
-    'Cite the accepted decision_id and supply the corrected section for one owner confirmation. Changes of intent require propose_decision.',
+    'Cite the accepted decision_id and supply the corrected section for review. Changes of intent require propose_decision.',
   propose_decision:
-    'Propose one consequential choice with rationale, alternatives and complete edits. Check affected links in both directions. Use amends for a partial change and replaces only for a full replacement. Each links entry replaces that step’s direct links. Start with direct_links from read_step and give a reason. Only owner acceptance publishes these edits.',
+    'Propose one consequential choice with rationale, alternatives and complete edits. Check affected links in both directions. Use amends for a partial change and replaces only for a full replacement. Each links entry replaces that step’s direct links. Start with direct_links from read_step and give a reason. Check the returned status. Autopilot can accept immediately or assign a reviewer. While reviewing, check read_decision before relying on the change. Do not ask the owner to approve it.',
   revise_decision:
     'Replace your own pending proposal at the specified revision. Include all edits and links. Each links entry replaces that step’s direct links. Preserve direct_links from read_step unless changing them. Comments alone never change a proposal.',
+  review_decision:
+    'Only the independent agent assigned by autopilot can accept or reject this exact decision revision. Explain the verdict.',
   comment_on_decision:
     'Post an attributed comment on the revision you read. Discussion agents must use reply_to with the question ID. No comment approves a change or wakes an agent.',
   share_project_file:
@@ -186,6 +194,16 @@ export function designCommand(tool: keyof typeof designTools, args: never): Desi
     case 'propose_correction':
       command = { kind: 'correct', ...(args as object) };
       break;
+    case 'review_decision': {
+      const a = args as z.infer<typeof designTools.review_decision>;
+      command = {
+        kind: a.verdict,
+        decision_id: a.decision_id,
+        revision: a.revision,
+        text: a.reason,
+      };
+      break;
+    }
     case 'comment_on_decision':
       command = { kind: 'comment', ...(args as object) };
       break;

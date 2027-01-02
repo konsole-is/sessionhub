@@ -32,8 +32,8 @@ function show(
   const { request } = installBridge({
     'config.get': () => ({ ...defaultConfig(), autopilotPrompt: 'Run tests.' }),
     'projects.get': () => view,
-    'projects.setAutopilot': ({ enabled, limit, prompt }) => {
-      view = { ...view, autopilot: { enabled, limit, prompt, failures: [] } };
+    'projects.setAutopilot': ({ enabled, limit, prompt, decisionMode }) => {
+      view = { ...view, autopilot: { enabled, limit, prompt, decisionMode, failures: [] } };
       return view;
     },
     'projects.changePlan': () => ({ applied: true, skipped: [] }),
@@ -54,6 +54,31 @@ const options = () => screen.findByRole('button', { name: 'Autopilot settings' }
 const dependencies = () => screen.findByRole('button', { name: 'Dependencies for "Docs"' });
 
 describe('Project autopilot', () => {
+  it('defaults to Manual and preserves the saved mode when pausing with unsaved edits', async () => {
+    const { user, request } = show();
+    await user.click(await options());
+    const mode = screen.getByRole('combobox', { name: 'Project decisions' });
+    expect(mode).toHaveValue('manual');
+    await user.selectOptions(mode, 'delegated');
+    await user.click(button('Save changes'));
+    await user.click(button('Start autopilot'));
+    expect(request).toHaveBeenCalledWith(
+      'projects.setAutopilot',
+      expect.objectContaining({ enabled: true, decisionMode: 'delegated' }),
+    );
+    await user.selectOptions(mode, 'autonomous');
+    await user.click(button('Pause autopilot'));
+    expect(request).toHaveBeenCalledWith(
+      'projects.setAutopilot',
+      expect.objectContaining({ enabled: false, decisionMode: 'delegated' }),
+    );
+    await user.click(button('Save changes'));
+    expect(request).toHaveBeenCalledWith(
+      'projects.setAutopilot',
+      expect.objectContaining({ enabled: false, decisionMode: 'autonomous' }),
+    );
+  });
+
   it('starts and pauses for this project without taking away manual starts', async () => {
     const { user, request } = show();
     const plan = within(await screen.findByRole('region', { name: 'Plan' }));

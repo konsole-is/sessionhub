@@ -38,9 +38,9 @@ Agents record in the plan which step has to wait for another one, and why. Such 
 
 Work out the first design in any session in the project. When you agree on it, ask the agent to publish the plan and design and link each step to the requirements it needs. **Design** shows the current requirements across your sessions on this machine.
 
-To change a requirement, ask your agent to propose a decision. Open **Decisions** to review the design and plan changes together. Type a question below the changes and choose **Ask my agent**. The reply appears in the discussion. If you want different edits, ask the proposing session to revise the proposal before you accept it.
+To change a requirement, ask your agent to propose a decision. By default, you decide. Open **Decisions** to review the design and plan changes together. Type a question below the changes and choose **Ask my agent**. The reply appears in the discussion. If you want different edits, ask the proposing session to revise the proposal before you accept it.
 
-The number on the **Decisions** tab counts the proposals and corrections that wait for you. In the list, **New** marks one that you did not open yet, and **To review** marks one that you opened. Sessions that a proposal can affect hear about it before you decide, and keep to the current design until then.
+The number on the **Decisions** tab counts the proposals and corrections that wait for you. In the list, **New** marks one that you did not open yet, and **To review** marks one that you opened. Sessions that a pending proposal can affect keep to the current design until approval.
 
 Choose **Accept** or **Reject** for the entire proposal, with an optional comment. Accepting applies the displayed edits together and tells affected sessions which change to read. Rejecting leaves the plan and design alone.
 
@@ -54,13 +54,27 @@ Autopilot starts independent steps in parallel as the plan changes. For example,
 
 1. Open the project's **Overview**. Under **Plan**, open **Autopilot settings**. Leave **Active session limit** at two if both slots are free.
 2. Open **Dependencies** under each step. If each says **No prerequisites**, choose **Confirm dependencies** for each. If the project has several repositories, select a **Repository** for each step before you confirm. With one repository, Sessionhub uses it automatically.
-3. Choose **Start autopilot**. Each new session uses your default agent in a separate Git worktree. Steps grouped together can share a session in the same repository.
+3. Choose **Start autopilot**. Each new session for a step uses your default agent in a separate Git worktree. Steps grouped together can share a session in the same repository.
 
 If the guide needs the parser first, ask your agent to record that dependency. Check the list again after a change. Autopilot skips steps with unconfirmed dependencies and waits for every prerequisite to finish. A later phase can start before an earlier one finishes. Only the recorded dependencies make a step wait.
 
 An agent that discovers a missing prerequisite can update the plan and wait for it. Autopilot resumes that session when its prerequisites are done. A question for you stays open while other steps continue. Manual sessions at work count toward the limit, but you can still start work by hand. **Pause autopilot** prevents new automatic starts and resumes. Running sessions continue. Choose **Start autopilot** to turn it back on.
 
 Set **Default autopilot prompt** in **Settings** > **Agents** > **Instructions**. To replace it for one project, open **Autopilot settings**, clear **Use default** and edit **Project prompt**. Leave the field empty to give that project no extra instructions. Select **Use default** to follow the current default again. Choose **Save changes** while paused or **Save and retry failed starts** while autopilot is on. Prompt changes apply only to new automatic sessions.
+
+### Choose who approves project decisions
+
+Open **Autopilot settings** in the project plan. Under **Project decisions**, choose a mode and save the change. If autopilot is off, choose **Start autopilot**.
+
+- **Manual** is the default. You accept or reject each proposal.
+- **Delegated** starts a separate agent to review each proposal and explain its verdict. You can decide first. If the review fails or takes over ten minutes, the proposal returns to you.
+- **Fully autonomous** accepts the proposing agent’s choice immediately. No second agent reviews it.
+
+The mode applies to new proposals, corrections and revisions from project sessions while autopilot runs. A mode change never approves older proposals. If you pause autopilot or leave Delegated, you take over pending reviews. Restarting autopilot leaves those reviews with you. Changes to a step that another session holds still need your approval.
+
+Open **Decisions** to see who decided and why. **Agent reviewing** marks a review in progress. The count on the tab and the bell include only proposals that need you.
+
+### Troubleshoot automatic starts
 
 If a start fails, fix the problem shown in the plan and choose **Retry failed starts**. After a restart, **Needs you** can warn that an agent hasn't confirmed a turn. Sessionhub holds the slot to avoid sending the same task twice. Check the agent's terminal. Send a prompt yourself only if the agent is running, idle and has no queued work. If the agent has exited, check for unfinished jobs before choosing **Stop** in the session's **More** menu to release the slot.
 

@@ -6,9 +6,8 @@ export const PROJECT_CHANGED_NOTE =
 
 /** The note to an agent about a proposal that can affect its work. It holds no text of the proposal. */
 export function proposalNote(decisionId: string, state: 'proposed' | 'rejected'): string {
-  if (state === 'rejected')
-    return `The owner rejected decision ${decisionId}. The current design stays.`;
-  return `Decision ${decisionId} is proposed and can affect your work. The owner did not decide yet. Keep to the current design, and avoid work that conflicts with the proposal. Read it with read_decision({decision_id: "${decisionId}"}).`;
+  if (state === 'rejected') return `Decision ${decisionId} was rejected. The current design stays.`;
+  return `Decision ${decisionId} is proposed and can affect your work. The decision is pending. Keep to the current design, and avoid work that conflicts with the proposal. Read it with read_decision({decision_id: "${decisionId}"}).`;
 }
 
 /** The short rule for the agent of a project session. */

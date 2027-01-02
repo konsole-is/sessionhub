@@ -75,6 +75,7 @@ export class DesignReader {
         title: d.proposal.title,
         kind: d.kind,
         status: d.status,
+        ...(d.reviewing && { reviewing: true }),
         revision: d.revision,
       })),
       sharedFiles: [...latest.values()],

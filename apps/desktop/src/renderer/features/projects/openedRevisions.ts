@@ -6,14 +6,15 @@ const KEY = 'sessionhub.openedDecisions';
 /** The latest revision that the owner opened, by the id of the decision. */
 type Opened = Record<string, number>;
 
-export type ReviewTag = 'New' | 'To review';
+export type ReviewTag = 'New' | 'To review' | 'Agent reviewing';
 
 /** What a decision asks of the owner, given the latest revision that they opened. */
 export function reviewTag(
-  { status, revision }: Pick<ProjectDecision, 'status' | 'revision'>,
+  { status, revision, reviewing }: Pick<ProjectDecision, 'status' | 'revision' | 'reviewing'>,
   opened = 0,
 ): ReviewTag | null {
   if (status !== 'pending') return null;
+  if (reviewing) return 'Agent reviewing';
   return revision > opened ? 'New' : 'To review';
 }
 
