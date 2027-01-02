@@ -204,4 +204,37 @@ describe('CodexQuestions', () => {
     questions.read();
     expect(ids()).toEqual([other]);
   });
+
+  it('drops unread questions through an unscoped interrupt and accepts later turns', () => {
+    writeFileSync(file, event(agent).slice(0, -1));
+    questions.read();
+    expect(questions.caughtUp).toBe(false);
+    questions.interrupt(undefined, launch + 1);
+    appendFileSync(
+      file,
+      '\n' +
+        event(
+          { ...agent, id: 'call_y', questions: [{ title: 'Where?' }] },
+          'b',
+          'main',
+          launch + 2,
+        ),
+    );
+    questions.read();
+    expect(questions.caughtUp).toBe(true);
+    expect(ids()).toEqual([other]);
+  });
+
+  it('keeps a later turn already read when an interrupt has only a timestamp', () => {
+    const later = event(
+      { ...agent, id: 'call_y', questions: [{ title: 'Where?' }] },
+      'b',
+      'main',
+      launch + 2,
+    );
+    writeFileSync(file, event(agent) + later);
+    questions.read();
+    questions.interrupt(undefined, launch + 1);
+    expect(ids()).toEqual([other]);
+  });
 });

@@ -1156,4 +1156,23 @@ describe('pending Codex questions', manyGitCommands, () => {
     daemon.sessions.codexPrompts.poll();
     expect(daemon.sessions.takesMessage(id, 'review')).toBe(false);
   });
+
+  it('ignores late questions from the active turn after an interrupt without a turn ID', async () => {
+    const { id, file, ask, send, alerts, shown } = await setup();
+    await client.request(
+      'hooks.event',
+      hookEvent(
+        'Interrupt',
+        { session_id: 'thread', transcript_path: file },
+        { agent: 'codex', sessionEnv: id },
+      ),
+    );
+    await send('UserPromptSubmit', 'second');
+    ask('late', [question], 't', new Date(Date.now() + 1).toISOString());
+    ask('current', [{ title: 'Current?' }], 'second');
+    daemon.sessions.codexPrompts.poll();
+    await vi.waitFor(() => expect(alerts.length).toBeGreaterThan(0), waitTimeout);
+    expect(alerts.map((a) => a.body)).toEqual(['Current?']);
+    expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['Current?']);
+  });
 });

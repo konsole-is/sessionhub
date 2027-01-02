@@ -34,6 +34,7 @@ export class CodexQuestions {
   private readonly open = new Map<string, CodexQuestion>();
   private readonly seen = new Set<string>();
   private readonly interrupted = new Set<string>();
+  private interruptedThrough = -Infinity;
   private source?: string;
   private modified?: bigint;
   private size = 0;
@@ -183,10 +184,14 @@ export class CodexQuestions {
       !groupId ||
       typeof turnId !== 'string' ||
       !turnId ||
-      this.interrupted.has(turnId) ||
-      this.seen.has(groupId)
+      this.interrupted.has(turnId)
     )
       return;
+    if (at <= this.interruptedThrough) {
+      this.interrupt(turnId);
+      return;
+    }
+    if (this.seen.has(groupId)) return;
     this.seen.add(groupId);
     for (const [index, question] of item.questions.entries()) {
       if (typeof question?.title !== 'string' || !question.title.trim()) continue;
@@ -198,13 +203,17 @@ export class CodexQuestions {
     }
   }
 
-  /** Retires the given turn, or all pending turns if Codex supplied no turn ID. */
-  interrupt(turnId?: string): void {
+  /** Without a turn ID, retire turns with questions at or before the interrupt time. */
+  interrupt(turnId?: string, at = Date.now()): void {
     if (turnId) this.interrupted.add(turnId);
+    else {
+      this.interruptedThrough = Math.max(this.interruptedThrough, at);
+      for (const question of this.open.values()) {
+        if (question.at <= this.interruptedThrough) this.interrupted.add(question.turnId);
+      }
+    }
     for (const question of this.open.values()) {
-      if (turnId && question.turnId !== turnId) continue;
-      this.interrupted.add(question.turnId);
-      this.open.delete(question.id);
+      if (this.interrupted.has(question.turnId)) this.open.delete(question.id);
     }
   }
 }

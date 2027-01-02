@@ -17,6 +17,7 @@ interface Run {
   file: string;
   prefix: string;
   reader: CodexQuestions;
+  activeTurn?: string;
   questions: PendingQuestion[];
   queue: PendingQuestion[];
   sent: Set<string>;
@@ -101,20 +102,25 @@ export class CodexPrompts {
       };
       this.runs.set(id, run);
     }
+    const turn = event.payload.turn_id;
+    if (event.event === 'UserPromptSubmit') {
+      if (typeof turn === 'string' && turn) run.activeTurn = turn;
+      else delete run.activeTurn;
+    }
     if (event.event === 'Interrupt') {
-      const turn = event.payload.turn_id;
       run.deferred = [];
       for (const key of run.editing.keys()) if (typeof key === 'number') run.editing.delete(key);
       delete run.nextPosition;
-      this.interrupt(session, typeof turn === 'string' ? turn : undefined);
+      this.interrupt(session, typeof turn === 'string' && turn ? turn : run.activeTurn, event.at);
+      delete run.activeTurn;
     }
   }
 
-  interrupt(session: Session, turn?: string) {
+  interrupt(session: Session, turn?: string, at?: number) {
     const run = this.runs.get(session.id);
     if (!run || !this.current(session, run)) return;
     this.read(run);
-    run.reader.interrupt(turn);
+    run.reader.interrupt(turn, at);
     run.input++;
     this.update(session, run);
   }
