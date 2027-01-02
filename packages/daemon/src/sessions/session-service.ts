@@ -334,14 +334,17 @@ function mayReuseConversation(command: string) {
   const commands = profileCommands(command);
   if (!commands?.length) return true;
   return commands.some(({ program, args }) => {
-    if (program === 'codex') return args.some((arg) => arg === 'resume' || arg === 'fork');
-    if (program === 'claude')
-      return args.some((arg) =>
-        /^(?:--continue|--resume|--fork-session|--session-id|--from-pr|-c|-r)(?:=|$)/.test(arg),
-      );
-    return (
-      isAgyExecutableName(program) &&
-      args.some((arg) => /^(?:--conversation|--continue|--resume)(?:=|$)/.test(arg))
+    const claude =
+      program === 'claude' ||
+      args.some((arg) => /(?:^|\/)(?:claude|claude-code)(?:@.*)?$/.test(arg));
+    return args.some(
+      (arg) =>
+        arg === 'resume' ||
+        arg === 'fork' ||
+        /^(?:--continue|--resume|--fork-session|--session-id|--from-pr|--conversation)(?:=|$)/.test(
+          arg,
+        ) ||
+        (claude && /^-[cr](?:=|$)/.test(arg)),
     );
   });
 }

@@ -1,5 +1,5 @@
 import { RpcError, type ProjectDecision } from '@sessionhub/protocol';
-import type { Store } from '../store/store.ts';
+import type { SessionRecord, Store } from '../store/store.ts';
 import type { SessionService } from '../sessions/session-service.ts';
 
 interface Review {
@@ -30,6 +30,16 @@ export class DecisionReviews {
     this.store = store;
     this.sessions = sessions;
     this.fallback = fallback;
+  }
+
+  canWait(session: SessionRecord) {
+    return (
+      !session.outside &&
+      session.hooksSeen &&
+      (session.agent !== 'gemini' ||
+        !this.sessions.gemini.ownsSession(session.id) ||
+        !!this.sessions.geminiDeliveryStatus(session.id))
+    );
   }
 
   isReviewer(sessionId: string) {

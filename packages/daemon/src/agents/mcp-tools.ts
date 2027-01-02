@@ -292,9 +292,9 @@ export class McpTools {
     if (this.projects.reviews.isReviewer(session.id) && args.waiting_for !== 'nothing')
       throw new RpcError('A decision reviewer must end its turn with "nothing".', 'invalid');
     if (args.delegated_decision_id !== undefined) {
-      if (session.outside || !session.hooksSeen)
+      if (!this.projects.reviews.canWait(session))
         throw new RpcError(
-          'Sessionhub can only resume a hosted session with turn hooks. Omit delegated_decision_id and check read_decision for the verdict.',
+          'Sessionhub cannot resume this session automatically. Omit delegated_decision_id and check read_decision for the verdict.',
           'invalid',
         );
       const decision = this.projects
@@ -789,10 +789,9 @@ export class McpTools {
             ...(result.reviewing && {
               reviewing: true,
               ...(result.sessionId === session.id && {
-                next:
-                  session.outside || !session.hooksSeen
-                    ? 'Sessionhub can only resume a hosted session with turn hooks. Keep to the current design and check read_decision for the verdict.'
-                    : 'Keep to the current design. If blocked, call end_turn with waiting_for "external", waiting_on and this decision ID in delegated_decision_id. Autopilot resumes you after the verdict.',
+                next: !this.projects.reviews.canWait(session)
+                  ? 'Sessionhub cannot resume this session automatically. Keep to the current design and check read_decision for the verdict.'
+                  : 'Keep to the current design. If blocked, call end_turn with waiting_for "external", waiting_on and this decision ID in delegated_decision_id. Autopilot resumes you after the verdict.',
               }),
             }),
             ...(result.outcome?.mode && { outcome: result.outcome }),

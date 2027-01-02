@@ -448,7 +448,7 @@ export class ProjectService {
         const author = this.store.getSession(sessionId);
         if (
           author &&
-          (author.outside || !author.hooksSeen) &&
+          !this.reviews.canWait(author) &&
           (author.state === 'working' || author.state === 'starting')
         )
           blocked.add(sessionId);

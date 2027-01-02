@@ -3926,6 +3926,66 @@ describe('project design across sessions', () => {
     },
   );
 
+  it('keeps Gemini working when it cannot receive a delegated verdict', async () => {
+    const { call, projects, id, store, sessions, tools } = projectSetup();
+    await call('api', 'publish_project', first);
+    projects.setAutopilot({
+      projectId: id,
+      enabled: true,
+      limit: 1,
+      prompt: null,
+      decisionMode: 'delegated',
+    });
+    store.updateSession('api', {
+      agent: 'gemini',
+      agentSessionId: 'root',
+      hooksSeen: true,
+      state: 'working',
+    });
+    vi.spyOn(sessions.gemini, 'ownsSession').mockImplementation((id) => id === 'api');
+    vi.spyOn(sessions.gemini, 'find').mockReturnValue({
+      sessionId: 'api',
+      startedAt: Date.now(),
+      generation: 1,
+      turnRevision: 1,
+      activitySinceIdle: true,
+      turn: { hooksSeen: true, start: { at: Date.now(), revision: 2 } },
+    });
+    vi.spyOn(sessions, 'geminiDeliveryStatus').mockReturnValue(undefined);
+    const caller = {
+      sessionEnv: 'api',
+      parentPid: 0,
+      gemini: { rootConversationId: 'root', conversationId: 'root' },
+    };
+    const section = projects.get(id).design!.sections[0]!;
+    const { decision_id, next } = JSON.parse(
+      await tools.call(caller, 'propose_decision', {
+        title: 'Update policy',
+        reason: 'Avoid restarts',
+        alternatives: 'Rolling',
+        consequences: 'Opt in',
+        sections: [
+          { section_id: section.id, base_revision: 1, title: section.title, body: 'Manual' },
+        ],
+      }),
+    );
+    expect(next).toContain('read_decision');
+    expect(next).not.toContain('delegated_decision_id');
+    await expect(
+      tools.call(caller, 'end_turn', {
+        waiting_for: 'external',
+        waiting_on: 'Review',
+        delegated_decision_id: decision_id,
+      }),
+    ).rejects.toThrow(/delegated_decision_id/);
+    projects.startDecisionReviews(projects.get(id), 0, () => false);
+    expect(projects.waiting([id])[0]?.waiting).toContainEqual({
+      kind: 'decision',
+      decisionId: decision_id,
+      revision: 1,
+    });
+  });
+
   it('separates a review from a pending design decision', async () => {
     const { call, store, tools, projects, id } = projectSetup();
     await call('api', 'publish_project', first);
