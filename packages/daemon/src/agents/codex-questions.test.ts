@@ -194,6 +194,12 @@ describe('CodexQuestions', () => {
     writeFileSync(file, '');
     questions.read();
     expect(ids()).toEqual([]);
+    expect(questions.caughtUp).toBe(false);
+    expect(questions.visible.map((q) => q.id)).toEqual([other]);
+    questions.interrupt('b');
+    expect(questions.visible).toEqual([]);
+    questions.read();
+    expect(questions.caughtUp).toBe(true);
   });
 
   it('discards stale choices if the same file is rewritten past the old offset', () => {

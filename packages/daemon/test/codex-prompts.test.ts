@@ -1395,6 +1395,7 @@ describe('pending Codex questions', manyGitCommands, () => {
 
     writeFileSync(file, '');
     daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toEqual(original);
     replay();
     daemon.sessions.codexPrompts.poll();
     expect(shown().pendingQuestions).toEqual(original);
@@ -1541,5 +1542,33 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(shown().pendingQuestions).toEqual([original]);
     expect(await choose(original.id)).toBe(true);
     expect(write).toHaveBeenLastCalledWith(terminal.id, '2');
+  });
+
+  it('keeps the card visible and disables choices while the transcript stays empty', async () => {
+    const { terminal, ask, file, shown, choose, alerts } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const timestamp = new Date().toISOString();
+    const replay = () => ask('a', [question], 't', timestamp);
+    replay();
+    daemon.sessions.codexPrompts.poll();
+    const original = shown().pendingQuestions![0]!;
+    expect(original.status).toBe('ready');
+    await vi.waitFor(() => expect(alerts).toHaveLength(1), waitTimeout);
+
+    writeFileSync(file, '');
+    for (let poll = 0; poll < 2; poll++) {
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions).toEqual([{ ...original, status: 'terminal' }]);
+      expect(await choose(original.id)).toBe(false);
+    }
+    expect(write).not.toHaveBeenCalled();
+    replay();
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toEqual([original]);
+    expect(await choose(original.id)).toBe(true);
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '2');
+    expect(alerts).toHaveLength(1);
   });
 });

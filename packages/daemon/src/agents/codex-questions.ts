@@ -112,6 +112,7 @@ export class CodexQuestions {
       )
         return;
       this.advance(block.start, block.bytes, onGroup);
+      if (size === 0 && this.beforeRestart?.size) return;
       this.current =
         this.searchEnd === undefined && this.offset === Number(after.size) && !this.skipping;
       if (this.current) delete this.beforeRestart;
