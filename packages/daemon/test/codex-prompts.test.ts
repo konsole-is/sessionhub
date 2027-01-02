@@ -1,4 +1,4 @@
-import { appendFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, renameSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
 import type { SessionAlert } from '@sessionhub/protocol';
@@ -1342,5 +1342,30 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(await choose(current.id)).toBe(false);
     expect(write).not.toHaveBeenCalled();
     expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+  });
+
+  it('rejects a stale click after a same-size rewrite with an identical menu and suffix', async () => {
+    const { terminal, file, ask, shown, choose } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    const timestamp = new Date().toISOString();
+    const rewrite = (group: string, modified: number) => {
+      writeFileSync(file, '');
+      ask(group, [question], 't', timestamp);
+      appendFileSync(file, JSON.stringify({ padding: 'x'.repeat(300) }) + '\n');
+      utimesSync(file, modified, modified);
+    };
+    rewrite('a', 1);
+    daemon.sessions.codexPrompts.poll();
+    const original = shown().pendingQuestions![0]!;
+    expect(original.status).toBe('ready');
+    rewrite('b', 2);
+    expect(await choose(original.id)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+    const replacement = shown().pendingQuestions![0]!;
+    expect(replacement.id).not.toBe(original.id);
+    expect(await choose(replacement.id)).toBe(true);
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '2');
   });
 });

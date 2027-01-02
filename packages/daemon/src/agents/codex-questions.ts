@@ -85,14 +85,25 @@ export class CodexQuestions {
         this.current = true;
         return;
       }
+      if (
+        source !== this.source ||
+        size < this.size ||
+        (size === this.size && this.modified !== stat.mtimeNs)
+      )
+        this.restart(size);
       this.modified = stat.mtimeNs;
-      if (source !== this.source || size < this.size) this.restart(size);
       this.source = source;
       this.size = size;
       const block = this.block();
       if (!block) return;
       const after = statSync(this.file, { bigint: true });
-      if (after.dev !== stat.dev || after.ino !== stat.ino || after.size < stat.size) return;
+      if (
+        after.dev !== stat.dev ||
+        after.ino !== stat.ino ||
+        after.size < stat.size ||
+        (after.size === stat.size && after.mtimeNs !== stat.mtimeNs)
+      )
+        return;
       this.advance(block.start, block.bytes, onGroup);
       this.current =
         this.searchEnd === undefined && this.offset === Number(after.size) && !this.skipping;
