@@ -197,6 +197,16 @@ describe('project alerts', () => {
       text: 'Keep rolling upgrades.',
     });
 
+    it('refuses a reviewer that reports the proposing conversation', () => {
+      mode('delegated');
+      store.updateSession('a', { agentSessionId: 'original' });
+      const { id } = propose();
+      store.updateSession('private', { agent: 'another-profile', agentSessionId: 'original' });
+      expect(() => service.review(projectId, verdict(id), 'private')).toThrow(/conversation/i);
+      service.discussionEnded('private');
+      expect(waiting()).toEqual([{ kind: 'decision', decisionId: id, revision: 1 }]);
+    });
+
     it('accepts a verdict only from the reviewer of that revision, with no owner alert', () => {
       mode('delegated');
       const { id } = propose();

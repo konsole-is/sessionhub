@@ -330,6 +330,20 @@ function programName(path: string): string {
 
 const shellProgram = /^(?:sh|bash|dash|zsh|ksh|fish|t?csh)$/;
 
+function reusesConversation(command: string) {
+  return profileCommands(command)?.some(({ program, args }) => {
+    if (program === 'codex') return args.some((arg) => arg === 'resume' || arg === 'fork');
+    if (program === 'claude')
+      return args.some((arg) =>
+        /^(?:--continue|--resume|--fork-session|--session-id|--from-pr|-c|-r)(?:=|$)/.test(arg),
+      );
+    return (
+      isAgyExecutableName(program) &&
+      args.some((arg) => /^(?:--conversation|--continue|--resume)(?:=|$)/.test(arg))
+    );
+  });
+}
+
 function otherProfileCommand(
   command: string,
   names: (string | null | undefined)[],
@@ -1167,6 +1181,11 @@ export class SessionService {
     const agent = params.agent ?? this.config().defaultAgent;
     const agentConfig = this.agentConfig(agent);
     if (!agentConfig) throw new RpcError(`no agent named ${agent} in the configuration`, 'invalid');
+    if (internal.decisionReview && reusesConversation(agentConfig.command))
+      throw new RpcError(
+        'Decision reviews need a fresh conversation. Remove any resume, continue or fork options from the agent command.',
+        'invalid',
+      );
     if (internal.autopilot || internal.decisionReview) {
       const task = agentPrompt(agentConfig.command, this.shellName());
       if (task !== undefined)

@@ -188,6 +188,45 @@ describe('the plan of a project, with script agents', () => {
     },
   );
 
+  it('keeps returned reviews out of the bell when notifications are off', async () => {
+    const { client } = daemon;
+    const projectId = project.id;
+    const config = await client.request('config.get', {});
+    const { reviews } = config;
+    await client.request('config.set', {
+      config: {
+        ...config,
+        reviews: { ...reviews, notifications: { ...reviews.notifications, enabled: false } },
+      },
+    });
+    await agentA.call('publish_project', {
+      request_id: 'first',
+      summary: 'Export files',
+      sections: [{ id: 'format', title: 'Format', body: 'Text' }],
+    });
+    const section_id = (await view()).design!.sections[0]!.id;
+    const settings = { projectId, limit: 1, prompt: null, decisionMode: 'delegated' as const };
+    try {
+      await client.request('projects.setAutopilot', { ...settings, enabled: true });
+      await agentA.call('propose_decision', {
+        title: 'Export JSON',
+        reason: 'Support readers',
+        alternatives: 'Plain text',
+        consequences: 'Update the guide',
+        sections: [{ section_id, base_revision: 1, title: 'Format', body: 'JSON' }],
+      });
+      await client.request('projects.setAutopilot', { ...settings, enabled: false });
+      const [result] = await client.request('projects.waiting', {
+        projectIds: [projectId],
+        recoverReviews: true,
+      });
+      expect(result?.waiting).toHaveLength(1);
+      expect(result?.returnedReviews).toBeUndefined();
+    } finally {
+      await client.request('projects.delete', { projectId });
+    }
+  });
+
   it('lets a session take a free step: the step shows doing, held by that session', async () => {
     const stepId = await takeParserStep();
 

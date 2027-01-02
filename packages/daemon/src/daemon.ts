@@ -1471,7 +1471,10 @@ export class Daemon {
       'projects.get': ({ projectId }) => this.projects.get(projectId),
       'projects.setAutopilot': (params) => this.projects.setAutopilot(params),
       'projects.waiting': ({ projectIds, recoverReviews }) =>
-        this.projects.waiting(projectIds, recoverReviews),
+        this.projects.waiting(
+          projectIds,
+          recoverReviews && this.config.reviews.notifications.enabled,
+        ),
       'projects.create': (params) => this.projects.create(params),
       'projects.rename': ({ projectId, name }) => (this.projects.rename(projectId, name), null),
       'projects.changePlan': (params) => this.projects.changePlan(params),

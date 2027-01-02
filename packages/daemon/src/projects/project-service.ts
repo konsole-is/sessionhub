@@ -238,8 +238,8 @@ export class ProjectService {
       const assignment = sessionId === null ? undefined : this.reviews.of(sessionId);
       const discussion = sessionId === null ? undefined : this.discussions.of(sessionId);
       if (sessionId !== null) {
-        if (this.store.getSession(sessionId)?.state === 'archived')
-          throw new RpcError('Session was archived', 'invalid');
+        const session = this.store.getSession(sessionId);
+        if (session?.state === 'archived') throw new RpcError('Session was archived', 'invalid');
         if (assignment) {
           if (
             assignment.projectId !== id ||
@@ -248,6 +248,15 @@ export class ProjectService {
             command.revision !== assignment.revision
           )
             throw new RpcError('Review only the assigned decision revision.', 'invalid');
+          const proposer = view.design?.decisions.find(
+            (d) => d.id === assignment.decisionId,
+          )?.sessionId;
+          if (
+            session?.agentSessionId &&
+            proposer &&
+            this.store.getSession(proposer)?.agentSessionId === session.agentSessionId
+          )
+            throw new RpcError('A decision reviewer must use a separate conversation.', 'invalid');
         } else if (discussion) {
           if (
             discussion.projectId !== id ||

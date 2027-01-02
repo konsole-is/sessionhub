@@ -138,16 +138,23 @@ describe('project autopilot', () => {
     expect(starts).not.toHaveBeenCalled();
   });
 
-  it('refuses to combine the reviewer assignment with a task from the default agent command', async () => {
+  it.each([
+    'codex -- "Check the parser."',
+    'codex resume --last',
+    'codex fork 123',
+    'claude --continue',
+    'claude -r previous',
+    'agy --server --conversation previous',
+  ])('requires a fresh task and conversation for a reviewer using %s', async (command) => {
     const { profile, sessions } = context;
-    profile.command = 'codex -- "Check the parser."';
+    profile.command = command;
     await expect(
       sessions.create(
         { cwd: '/missing-review-checkout', prompt: 'Review decision 001.' },
         'owner',
         { decisionReview: { current: () => true, onFailure: () => {} } },
       ),
-    ).rejects.toThrow(/remove the task/i);
+    ).rejects.toThrow(/remove the task|fresh conversation/i);
   });
 
   it.each([
