@@ -262,6 +262,69 @@ describe('pending Codex questions', manyGitCommands, () => {
     expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['First?']);
   });
 
+  it.each([
+    { layout: 'wrapped draft', lines: ['', '  Pick one', '  answer on', '  two rows', ''] },
+    { layout: 'clipped title', lines: ['', '  Pick', '  draft', ''] },
+    { layout: 'hidden title', lines: ['', '  draft', ''] },
+    { layout: 'Other', lines: ['', '  Pick one', '  › 3. draft', ''] },
+  ])(
+    'releases the queued message and private draft after a clipped skip ($layout)',
+    async ({ layout, lines }) => {
+      const { id, terminal, ask, shown } = await setup();
+      daemon.sessions.setInbox(id, null);
+      const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(null);
+      const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+      const inputs = () => write.mock.calls.map(([, keys]) => keys);
+      const sent = daemon.sessions.deliverToAgent(id, 'queued comment', {
+        label: { from: 'sessionhub', purpose: 'test' },
+      });
+      await vi.waitFor(() => expect(inputs()).toEqual(['queued comment']), waitTimeout);
+      daemon.sessions.ownerTypes(terminal.id, 'private draft');
+      const other = layout === 'Other';
+      ask('a', [other ? question : { title: question.title }]);
+      screen.mockReturnValue(other ? menu : clippedEditor);
+      daemon.sessions.codexPrompts.poll();
+      const answer = layout === 'wrapped draft' ? 'answer on two rows' : other ? '3draft' : 'draft';
+      daemon.sessions.ownerTypes(terminal.id, answer);
+      screen.mockReturnValue({
+        ...clippedEditor,
+        lines,
+        cursorY: lines.length - 2,
+        cursorX: lines.at(-2)!.length,
+      });
+      daemon.sessions.codexPrompts.poll();
+      expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+      daemon.sessions.ownerTypes(terminal.id, '\x1d');
+      expect(inputs()).toEqual(['queued comment', answer, '\x1d']);
+      expect(shown().pendingQuestions).toBeUndefined();
+      screen.mockReturnValue(null);
+      daemon.sessions.codexPrompts.poll();
+      expect(await sent).toBe(true);
+      await vi.waitFor(
+        () => expect(inputs()).toEqual(['queued comment', answer, '\x1d', '\r', 'private draft']),
+        waitTimeout,
+      );
+    },
+  );
+
+  it('keeps the active question when resizing hides its title among several pending questions', async () => {
+    const { terminal, ask, shown } = await setup();
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(clippedEditor);
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [{ title: 'First?' }, { title: question.title }]);
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, 'draft');
+    screen.mockReturnValue({
+      ...clippedEditor,
+      lines: ['', '  draft', ''],
+      cursorY: 1,
+      cursorX: 7,
+    });
+    daemon.sessions.codexPrompts.poll();
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    expect(shown().pendingQuestions?.map((q) => q.title)).toEqual(['First?']);
+  });
+
   it('remembers the skip when a clipped editor redraws before its question record arrives', async () => {
     const { terminal, ask, shown } = await setup();
     const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(collapsed);

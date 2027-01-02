@@ -22,15 +22,45 @@ export function foldedQuestionCount(lines: string[], queue = queueRow(lines)) {
   return Number(lines[queue + 1]?.trim().match(/^\? (\d+) questions?$/)?.[1] ?? 0);
 }
 
-function clippedEditor(screen: LiveScreen, questions: readonly Question[], queue: number) {
+function clippedEditor(
+  screen: LiveScreen,
+  questions: readonly Question[],
+  queue: number,
+  editing?: Question,
+) {
   const { lines, cursorY, cursorX } = screen;
-  const row = lines.findLastIndex((line) => !!line.trim());
+  const last = lines.findLastIndex((line) => !!line.trim());
+  const marker = queue >= 0 && lines[last]?.trim() === '›';
+  const row = marker ? last : cursorY;
   const field = lines[row];
-  if (row <= queue || !field?.startsWith('  ')) return null;
-  const marker = queue >= 0 && field.trim() === '›';
-  if (!marker && (row !== cursorY || cursorX < 2)) return null;
-  const title = compact(lines.slice(queue + 1, row).findLast((line) => line.trim()) ?? '');
-  const matches = (q: Question) => !q.options.length && compact(q.title) === title;
+  if (row <= queue || !field?.startsWith('  ') || (!marker && cursorX < 2)) return null;
+  if (lines.slice(row + 1, last + 1).some((line) => line.trim() && !line.startsWith('  ')))
+    return null;
+  const before = lines
+    .slice(queue + 1, row)
+    .map(compact)
+    .filter(Boolean);
+  if (/^\d+ of \d+$/.test(before[0] ?? '')) before.shift();
+  if (editing && queue < 0 && !lines[0]?.trim() && !lines.at(-1)?.trim()) {
+    const other = field.startsWith(`  › ${editing.options.length + 1}. `);
+    const title = before.join(' ');
+    if (
+      (!editing.options.length || other) &&
+      (title || lines.length === 3) &&
+      compact(editing.title).startsWith(title)
+    )
+      return { row, focus: 'unknown' as const };
+  }
+  const matches = (q: Question) => {
+    if (q.options.length) return false;
+    let remaining = compact(q.title);
+    for (const line of before) {
+      if (remaining === line) return true;
+      if (!remaining.startsWith(line + ' ')) return false;
+      remaining = remaining.slice(line.length + 1);
+    }
+    return false;
+  };
   const index = questions.findIndex(matches);
   if (index >= 0 && questions.findLastIndex(matches) === index)
     return { row, focus: { index, count: questions.length } };
@@ -65,7 +95,11 @@ export function menuDrawnAfter(
 }
 
 /** A clipped menu still takes keystrokes, even when it cannot identify a choice. */
-export function codexFocus(screen: LiveScreen | null, questions: readonly Question[] = []) {
+export function codexFocus(
+  screen: LiveScreen | null,
+  questions: readonly Question[] = [],
+  editing?: Question,
+) {
   if (!screen) return null;
   const { lines } = screen;
   const queue = queueRow(lines);
@@ -73,7 +107,7 @@ export function codexFocus(screen: LiveScreen | null, questions: readonly Questi
   if (foldedQuestionCount(lines, queue)) return 'prompt';
   const skip = hasSkip(footer);
   if (!skip) {
-    const editor = clippedEditor(screen, questions, queue);
+    const editor = clippedEditor(screen, questions, queue, editing);
     if (editor) return editor.focus;
   }
   if (queue < 0) {

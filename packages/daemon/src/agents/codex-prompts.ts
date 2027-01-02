@@ -205,8 +205,16 @@ export class CodexPrompts {
     return false;
   }
 
+  private displayedFocus(run: Run, screen: LiveScreen | null) {
+    const editor =
+      run.ownerQuestion && run.editing.has(run.ownerQuestion)
+        ? run.queue.find((q) => q.id === run.ownerQuestion)
+        : undefined;
+    return codexFocus(screen, run.queue, editor);
+  }
+
   private focus(run: Run, screen: LiveScreen | null) {
-    const focus = codexFocus(screen, run.queue);
+    const focus = this.displayedFocus(run, screen);
     if (!focus || focus === 'unknown') return run.navigating ? 'unknown' : focus;
     if (this.consumed(run, screen)) return 'unknown';
     if (run.nextPosition) {
@@ -357,7 +365,7 @@ export class CodexPrompts {
     if (!controls || run.pasteTarget || run.heldInput?.pasting) return '';
     const screen = this.options.host.liveScreen(run.terminal);
     if (screen === 'redrawing' || this.consumed(run, screen)) return '';
-    const focus = codexFocus(screen, run.queue);
+    const focus = this.displayedFocus(run, screen);
     if (focus !== 'prompt') return focus ? controls : '';
     const open = controls.indexOf(NEXT);
     return open < 0 ? '' : controls.slice(open);
@@ -371,7 +379,7 @@ export class CodexPrompts {
     }
     run.heldInput = held;
     const screen = this.options.host.liveScreen(run.terminal);
-    const focus = screen !== 'redrawing' && codexFocus(screen, run.queue);
+    const focus = screen !== 'redrawing' && this.displayedFocus(run, screen);
     const pending =
       held.controls || screen === 'redrawing' || focus === 'prompt' || (held.pasting && focus);
     let draft = '';
@@ -416,7 +424,7 @@ export class CodexPrompts {
       if (run.heldInput?.pasting || run.heldInput?.controls) return false;
       if (this.consumed(run, screen)) return false;
       if (screen === 'redrawing') return !!run.ownerQuestion || !!run.nextPosition;
-      const menu = codexFocus(screen, run.queue);
+      const menu = this.displayedFocus(run, screen);
       return !!menu && (menu === 'prompt' || !run.navigating || !!run.ownerQuestion);
     }
     const focus = screen === 'redrawing' ? 'unknown' : this.focus(run, screen);
@@ -461,7 +469,7 @@ export class CodexPrompts {
     run.input++;
     const live = this.options.host.liveScreen(run.terminal);
     const screen = live === 'redrawing' ? null : live;
-    const displayed = codexFocus(screen, run.queue);
+    const displayed = this.displayedFocus(run, screen);
     const dialog =
       !takesInput(session, 'now') &&
       (!displayed || typeof displayed !== 'object' || this.consumed(run, screen));

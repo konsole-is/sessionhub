@@ -41,6 +41,33 @@ describe('Codex question menu', () => {
     expect(codexFocus({ ...view, lines: ['', '  Which site?', '› draft'] }, questions)).toBeNull();
   });
 
+  it('tracks a wrapped free-text title and draft with the cursor on either draft row', async () => {
+    const questions = [{ title: 'Which site should we use?', options: [] }];
+    const lines = ['', '  Which site', '  should we use?', '  answer on', '  two rows', ''];
+    const view = await screen(lines, '\x1b[5;11H');
+    if (!view || view === 'redrawing') throw Error('Missing terminal screen');
+    for (const cursorY of [3, 4]) {
+      const editor = { ...view, cursorY };
+      expect(codexFocus(editor, questions)).toEqual({ index: 0, count: 1 });
+      expect(codexMenu(editor, questions)).toBeNull();
+    }
+    expect(codexFocus({ ...view, lines: [...lines, '› Main prompt'] }, questions)).toBeNull();
+  });
+
+  it('does not infer an editor from quoted text or a draft alone', async () => {
+    const active = { title: 'Which site?', options: [] };
+    const view = await screen(
+      ['', '  Which site? was the question', '  a draft', ''],
+      '\x1b[3;10H',
+    );
+    if (!view || view === 'redrawing') throw Error('Missing terminal screen');
+    expect(codexFocus(view, [active], active)).toBeNull();
+    const draft = { ...view, lines: ['', '  a draft', ''], cursorY: 1 };
+    expect(codexFocus(draft, [active])).toBeNull();
+    expect(codexFocus(draft, [active], active)).toBe('unknown');
+    expect(codexFocus({ ...draft, lines: ['', '› a draft', ''] }, [active], active)).toBeNull();
+  });
+
   it('matches a wrapped title and every choice on the live screen', async () => {
     const view = await screen([queue, '', ...choices]);
     expect(codexMenu(view, [question])).toEqual({ index: 0, selected: 0 });
