@@ -526,7 +526,7 @@ describe('hooks and reports of agents', manyGitCommands, () => {
     const saved = 'http://localhost:6006/?path=/story/list--full';
     const missing = 'http://localhost:6006/?path=/story/list--empty';
 
-    async function preview() {
+    async function preview(url = saved) {
       const { session } = await startSession();
       const sessionId = session.id;
       const hook = (event: string, payload: Record<string, unknown>) =>
@@ -534,7 +534,7 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       const call = (tool: string, args: Record<string, unknown>) =>
         client.request('mcp.call', { caller: { sessionEnv: sessionId, parentPid: 0 }, tool, args });
       await hook('UserPromptSubmit', { prompt: 'Compare the previews' });
-      await call('add_artifact', { kind: 'other', title: 'Full list', url: saved });
+      await call('add_artifact', { kind: 'other', title: 'Full list', url });
       await call('end_turn', { waiting_for: 'nothing' });
       return { sessionId, stop: (payload: Record<string, unknown>) => hook('Stop', payload) };
     }
@@ -576,6 +576,33 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       const reply = `Try '${saved}' or [${saved}]. (See ${saved}.)\n\n|Page|URL|\n|---|---|\n|Full|${saved}|`;
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
+
+    it('preserves punctuation in saved Markdown destinations in long replies', async () => {
+      const url = `${saved}?!`;
+      const { stop } = await preview(url);
+      const reply = `${'report\n'.repeat(6000)}[Full](${url}), <${url}> or \`${url}\`.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each([`[Full](${saved}!)`, `<${saved}?>`, `\`${saved}.\``])(
+      'distinguishes an unsaved destination from a saved one without punctuation in %s',
+      async (link) => {
+        const { stop } = await preview();
+        const reply = `${'report\n'.repeat(6000)}${link}`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
+    it.each(['short', 'long'])(
+      'keeps URL punctuation before a sentence ends in a %s reply',
+      async (size) => {
+        const url = `${saved}?!`;
+        const { stop } = await preview(url);
+        const prefix = size === 'long' ? 'report\n'.repeat(6000) : '';
+        const reply = `${prefix}Try ${url} now. See **${url}.** Or ${url}.`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
 
     it('still finds a preview next to a long report', async () => {
       const { stop } = await preview();
