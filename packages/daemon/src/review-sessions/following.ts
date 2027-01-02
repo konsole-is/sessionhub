@@ -260,6 +260,7 @@ export interface Following {
   atClosure?: {
     at: number;
     unreadAt?: number;
+    unreadAuthorThreads?: Record<string, number>;
     unknownReview?: true;
     concerns?: { approvalId: string; blocking: string[] };
     originals: Record<string, { body: string; editedAt?: number | null }>;

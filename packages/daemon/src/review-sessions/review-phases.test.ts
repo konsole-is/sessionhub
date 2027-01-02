@@ -3408,6 +3408,87 @@ describe('the phases of a review session', manyGitCommands, () => {
     expect(step().state).toBe(blocked ? 'waiting' : 'done');
   });
 
+  it.each([
+    ['unread', 'waiting'],
+    ['read', 'done'],
+    ['new at approval', 'waiting'],
+    ['known at approval', 'done'],
+    ['answered', 'done'],
+    ['first listed after closure', 'waiting'],
+    ['edited before closure', 'waiting'],
+    ['edited after closure', 'done'],
+    ['posted after closure', 'done'],
+    ['deleted before the first closed poll', 'waiting'],
+  ] as const)('checks the unread author thread at closure (%s)', async (when, expected) => {
+    const { daemon, client, repo } = world.env;
+    const sessionId = world.session.id;
+    await report();
+    const project = await client.request('projects.create', {
+      name: 'Export',
+      fromSessionId: sessionId,
+    });
+    const step = () => daemon.projects.get(project.id).steps.at(-1)!;
+    const approvedAt = comment('ok', 'owner').createdAt;
+    const reviews = { nodes: [world.ownReview('R_2', 'APPROVED', repo.head, approvedAt)] };
+    const question = comment('question', world.author, 'Can we drop the fallback?');
+    if (when === 'known at approval' || when === 'new at approval') question.createdAt = approvedAt;
+    const answer = when === 'answered' ? [comment('answer', 'owner')] : [];
+    const threads = () => [thread('T_1', [question, ...answer])];
+    const edited = when === 'edited before closure' || when === 'edited after closure';
+    const deleted = when === 'deleted before the first closed poll';
+    if (when === 'known at approval') await poll(threads(), { reviews: { nodes: [] } });
+    else if (when === 'read' || edited || deleted) {
+      await poll(threads(), { reviews });
+      if (!deleted) await client.request('reviews.markSeen', { sessionId, ids: [question.id] });
+    } else await poll([], { reviews });
+    const edit = comment('edit', world.author).createdAt;
+    const closedAt = comment('end', 'owner').createdAt;
+    const after = comment('late', world.author).createdAt;
+    if (when === 'posted after closure') question.createdAt = after;
+    if (edited) {
+      question.body = 'What happens to empty rows?';
+      question.lastEditedAt = when === 'edited before closure' ? edit : after;
+    }
+    const closed = { state: 'CLOSED', closedAt, reviews };
+    if (when === 'first listed after closure') {
+      await poll([], closed);
+      world.answer(threads(), closed);
+      await daemon.reviewPoller.read(sessionId);
+    } else await poll(deleted ? [] : threads(), closed);
+    await status();
+    expect(step().state).toBe(expected);
+    world.answer([], closed);
+    await daemon.reviewPoller.read(sessionId);
+    await status();
+    expect(step().state).toBe(expected);
+  });
+
+  it.each([true, false])(
+    'checks a tied author thread when GitHub confirms approval after closure (known %s)',
+    async (known) => {
+      const { daemon, client, repo } = world.env;
+      const sessionId = world.session.id;
+      await report();
+      const question = comment('question', world.author);
+      const threads = [thread('T_1', [question])];
+      const empty = { reviews: { nodes: [] } };
+      await poll(known ? threads : [], empty);
+      const { reviewId } = await client.request('reviews.submit', {
+        sessionId,
+        head: repo.head,
+        event: 'approve',
+        body: '',
+      });
+      const closed = { state: 'CLOSED', closedAt: comment('end', 'owner').createdAt };
+      await poll(threads, { ...closed, ...empty });
+      expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+      const approval = world.ownReview(reviewId!, 'APPROVED', repo.head, question.createdAt);
+      world.answer(threads, { ...closed, reviews: { nodes: [approval] } });
+      await daemon.reviewPoller.read(sessionId);
+      expect((await phases()).flat().includes('Approve the pull request')).toBe(known);
+    },
+  );
+
   it.each(['author comment', 'owner comment', 'inline reply', 'separate thread', 'approval text'])(
     'checks unread feedback with the same timestamp as approval at closure (%s)',
     async (kind) => {
@@ -3841,6 +3922,48 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(updates.mock.calls.map(([, request]) => request)).not.toContainEqual(
         expect.objectContaining({ kind: 'reportStep', stepId: step().id, state: 'done' }),
       );
+    },
+  );
+
+  it.each([
+    ['approve', 'branch'],
+    ['comment', 'head'],
+    ['request_changes', 'tip'],
+  ] as const)(
+    'rejects %s without replies when the %s changes during the merge-base check',
+    async (event, change) => {
+      const { client, host, repo } = world.env;
+      const sessionId = world.session.id;
+      await poll([], { reviews: { nodes: [] } });
+      await client.request('reviews.addDraft', {
+        sessionId,
+        path: 'changed.txt',
+        fromLine: null,
+        toLine: 2,
+        body: 'Check this.',
+        origin: 'you',
+        head: repo.head,
+      });
+      const base = vi.mocked(mergeBase);
+      const calculate = base.getMockImplementation()!;
+      base.mockImplementationOnce(async (...args) => {
+        const pr = host.reviewable.get('acme/widgets#1')!;
+        if (change === 'branch') pr.baseRefName = 'develop';
+        if (change === 'head') pr.headRefOid = repo.baseTip;
+        if (change === 'tip') pr.baseRefOid = repo.mergeBase;
+        return calculate(...args);
+      });
+      await expect(
+        client.request('reviews.submit', {
+          sessionId,
+          head: repo.head,
+          event,
+          body: 'Check this.',
+        }),
+      ).rejects.toMatchObject({ code: 'outdated' });
+      expect(host.submitted).toEqual([]);
+      expect((await world.view()).comments).toMatchObject([{ state: 'draft' }]);
+      expect(world.record().reviewedHead).toBeNull();
     },
   );
 

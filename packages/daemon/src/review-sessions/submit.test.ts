@@ -282,6 +282,24 @@ describe('reviews.submit', manyGitCommands, () => {
     expect(env.host.submitted).toHaveLength(1);
   });
 
+  it.each(['comment', 'reply', 'request_changes'] as const)(
+    'blocks approval but allows %s while the discussion is pending',
+    async (kind) => {
+      const { daemon, host } = env;
+      const { hostData } = daemon.store.review(session.id)!;
+      daemon.store.updateReview(session.id, { hostData: { ...hostData, discussionPending: true } });
+      if (kind === 'reply') comment({ replyTo: 'PRRT_1', toLine: null });
+      else comment();
+      await expect(submit()).rejects.toThrow(/discussion/i);
+      expect(host.submitted).toEqual([]);
+      expect(states()).toEqual(['draft']);
+      const event = kind === 'request_changes' ? kind : 'comment';
+      await submit({ event, body: kind === 'reply' ? '' : 'Check empty rows.' });
+      expect(host.submitted).toMatchObject([{ event }]);
+      expect(states()).toEqual(['submitted']);
+    },
+  );
+
   it('keeps new inline comments local if the live pull request cannot be read', async () => {
     comment();
     env.host.reviewFail = new Error('GitHub is down');

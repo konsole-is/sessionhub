@@ -38,6 +38,16 @@ export function authorThreadKeys({ author, hostThreads }: ReviewRecord) {
   );
 }
 
+export function authorThreadAfterApproval(
+  key: string,
+  at: number,
+  approval: HostReview,
+  { approvalThreads }: ReviewRecord['following'],
+) {
+  if (at !== approval.submittedAt) return at > approval.submittedAt;
+  return approvalThreads?.reviewId !== approval.id || !approvalThreads.known.includes(key);
+}
+
 /** The entry of the Reviews tab that shows `thread`. */
 export function entryOfThread(
   { reviewId }: HostReviewThread,
@@ -60,7 +70,7 @@ export function newComments(review: ReviewRecord): NewComment[] {
   // Without the login, the comments of the owner look like those of someone else.
   if (viewer === null) return [];
   const seen = new Set(review.seenComments);
-  const { updates, approvalThreads } = review.following;
+  const { updates } = review.following;
   const approval = ownApproval(review);
   const ended = endOf(review) ?? 0;
   const ownAt = Math.max(
@@ -85,9 +95,11 @@ export function newComments(review: ReviewRecord): NewComment[] {
     if (publishedAt(comment) < review.newSince || at <= ended) return;
     const opensAuthorThread = login === review.author && thread?.comments[0]?.id === comment.id;
     const key = commentKey(comment);
-    if (approval && at <= approval.submittedAt) {
-      if (at < approval.submittedAt || !opensAuthorThread) return;
-      if (approvalThreads?.reviewId === approval.id && approvalThreads.known.includes(key)) return;
+    if (approval) {
+      const newer = opensAuthorThread
+        ? authorThreadAfterApproval(key, at, approval, review.following)
+        : at > approval.submittedAt;
+      if (!newer) return;
     }
     found.push({
       id: comment.id,

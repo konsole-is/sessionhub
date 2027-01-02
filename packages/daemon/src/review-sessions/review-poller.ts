@@ -812,9 +812,10 @@ export class ReviewPoller {
         delete patch.following.submitted;
       }
       if (readIsNewer && (!open || current.following.atClosure)) {
+        const { seenComments } = this.store.review(sessionId)!;
         const atClosure = open
           ? undefined
-          : feedbackAtClosure(current, { ...current, ...patch }, read.clearedReviews);
+          : feedbackAtClosure(current, { ...current, ...patch, seenComments }, read.clearedReviews);
         if (atClosure !== current.following.atClosure) {
           patch.following = { ...(patch.following ?? this.followingOf(sessionId)) };
           if (atClosure) patch.following.atClosure = atClosure;

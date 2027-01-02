@@ -2271,6 +2271,11 @@ export class ReviewSessionService {
       throw new RpcError('on your own pull request, GitHub takes only a Comment review', 'invalid');
     if (review.state === 'merged' || review.state === 'closed')
       throw new RpcError(`pull request #${review.number} is ${review.state}`, 'invalid');
+    if (event === 'approve' && review.hostData.discussionPending)
+      throw new RpcError(
+        'Wait for the latest discussion from GitHub before approving.',
+        'unavailable',
+      );
     const host = this.hostOf(review);
     // A new base can take the lines of a draft out of the diff before the poller sees it.
     if (await this.outdateOutsideDiffNow(sessionId)) this.notifier.changed('reviews', sessionId);
@@ -2314,13 +2319,20 @@ export class ReviewSessionService {
         'the pull request target needs verification before submission',
         'outdated',
       );
+    const replies = drafts.flatMap((draft) =>
+      draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
+    );
+    const readTarget = () => reading(host, host.pullRequestForReview(review.slug, review.number));
     let verifiedTip: string | undefined;
+    const checkTarget = (live: ReviewTarget | null): undefined => {
+      if (checkedTargetTip(review, live) !== verifiedTip) throw new ReviewTargetChanged();
+    };
     const verify = async () => {
-      const live = await reading(host, host.pullRequestForReview(review.slug, review.number));
-      const tip = checkedTargetTip(review, live);
+      const tip = checkedTargetTip(review, await readTarget());
       if ((await mergeBase(review.mainCheckout, head, tip)) !== review.base)
         throw new ReviewTargetChanged();
       verifiedTip = tip;
+      if (replies.length === 0) checkTarget(await readTarget());
     };
     const submission = host.submitReview({
       slug: review.slug,
@@ -2329,15 +2341,9 @@ export class ReviewSessionService {
       event,
       body: typeof body === 'string' ? body : '',
       threads,
+      replies,
       beforeWrite: repliesOnly ? undefined : verify,
-      checkPendingTarget: repliesOnly
-        ? undefined
-        : (live) => {
-            if (checkedTargetTip(review, live) !== verifiedTip) throw new ReviewTargetChanged();
-          },
-      replies: drafts.flatMap((draft) =>
-        draft.replyTo === null ? [] : [{ threadId: draft.replyTo, body: draft.body }],
-      ),
+      checkPendingTarget: repliesOnly ? undefined : checkTarget,
     });
     const reviewId = await submission.finally(() => this.countWrite(sessionId));
     // The turn kept every comment as it was read, so these are the bodies that went out.

@@ -25,6 +25,7 @@ import {
   shownAt,
   type Following,
 } from './following.ts';
+import { authorThreadAfterApproval, newComments } from './new-comments.ts';
 import { lastUnreadFeedback, unreadComments } from './points.ts';
 import { reviewEvents } from './review-events.ts';
 
@@ -349,6 +350,26 @@ function missingThreadFeedback(
   return missing.filter(({ id }) => blocking.has(id));
 }
 
+function unreadAuthorThreads(previous: ReviewRecord, discussion: ReviewRecord, first: boolean) {
+  const prior = new Map(previous.hostThreads.map((thread) => [thread.id, thread]));
+  const edited = new Set<string>();
+  const hostThreads = [];
+  for (const thread of discussion.hostThreads) {
+    const opening = thread.comments[0]!;
+    const before = prior.get(thread.id)?.comments[0];
+    prior.delete(thread.id);
+    if (opening.author.login !== discussion.author) continue;
+    if (before?.id === opening.id && before.body !== opening.body) edited.add(opening.id);
+    if (first || !before || edited.has(opening.id) || commentKey(before) !== commentKey(opening))
+      hostThreads.push(thread);
+  }
+  if (first) hostThreads.push(...prior.values());
+  if (!hostThreads.length) return [];
+  const seenComments = discussion.seenComments.filter((id) => !edited.has(id));
+  const unread = newComments({ ...discussion, hostThreads, seenComments, endedAt: null });
+  return unread.filter((comment) => comment.opensAuthorThread);
+}
+
 /** Keep the blockers at closure even if someone later settles a concern or deletes a reply. */
 export function feedbackAtClosure(
   current: ReviewRecord,
@@ -381,22 +402,17 @@ export function feedbackAtClosure(
   const discussion = discussionAtClosure({ ...next, hostData }, current);
   let saved = discussion.following.atClosure;
   if (next.isOwn) return saved;
+  const previous = first
+    ? discussionAtClosure({ ...current, endedAt: next.endedAt, hostData: discussion.hostData })
+    : discussionAtClosure(current);
   // GitHub gives no deletion time. A later poll can also be the first to list the approval.
   const deleted =
     first && current.hostThreads !== next.hostThreads
-      ? missingThreadFeedback(
-          discussionAtClosure({ ...current, endedAt: next.endedAt, hostData: discussion.hostData }),
-          discussion,
-          ({ id }) => id,
-        )
+      ? missingThreadFeedback(previous, discussion, ({ id }) => id)
       : [];
   const received =
     first || current.hostThreads !== next.hostThreads
-      ? missingThreadFeedback(
-          discussion,
-          first ? undefined : discussionAtClosure(current),
-          commentKey,
-        )
+      ? missingThreadFeedback(discussion, first ? undefined : previous, commentKey)
       : [];
   const unreadAt = Math.max(
     lastUnreadFeedback(discussion),
@@ -404,6 +420,12 @@ export function feedbackAtClosure(
     ...received.map(({ at }) => at),
   );
   if (unreadAt > (saved?.unreadAt ?? 0)) saved = { at, originals: {}, ...saved, unreadAt };
+  const openings = unreadAuthorThreads(previous, discussion, first);
+  if (openings.length) {
+    const threads = { ...saved?.unreadAuthorThreads };
+    for (const opening of openings) threads[opening.key] = opening.at;
+    saved = { at, originals: {}, ...saved, unreadAuthorThreads: threads };
+  }
   const latest = discussion.hostData.sentReviews.findLast(({ state }) => state === 'approved');
   if (latest && saved?.concerns?.approvalId !== latest.id) {
     const blocking = new Set(blockingConcerns(discussion).map(({ id }) => id));
@@ -516,12 +538,12 @@ function approvedAtClosure(review: ReviewRecord, moment: Moment): boolean {
   const { assessment, approvedDiff } = following;
   const { mergeBase: base, name: branch } = baseAtClosure;
   const approved = hostData.sentReviews.findLast(({ state }) => state === 'approved')!;
-  if (
-    following.atClosure?.at === closedAt &&
-    (following.atClosure.unknownReview ||
-      (following.atClosure.unreadAt ?? 0) >= approved.submittedAt)
-  )
-    return false;
+  const saved = following.atClosure;
+  if (saved?.at === closedAt) {
+    if (saved.unknownReview || (saved.unreadAt ?? 0) >= approved.submittedAt) return false;
+    for (const [key, at] of Object.entries(saved.unreadAuthorThreads ?? {}))
+      if (authorThreadAfterApproval(key, at, approved, following)) return false;
+  }
   const checked =
     (assessment?.head === head &&
       assessment.base === base &&
