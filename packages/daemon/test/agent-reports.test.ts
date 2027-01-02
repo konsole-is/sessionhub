@@ -577,6 +577,55 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect(await stop({ last_assistant_message: reply })).toBeNull();
     });
 
+    it.each(['|', '%7c'])('matches a pipe in a bare URL to a saved %s', async (pipe) => {
+      const { stop } = await preview(`${saved}${pipe}draft&amp;tab=*full*view`);
+      const reply = `Try ${saved}|draft&amp;tab=*full*view.`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['*', '__'])(
+      'matches the rendered link when a pipe is followed by paired %s markers',
+      async (mark) => {
+        const { stop } = await preview(`${saved}%7C${mark}draft`);
+        const reply = `Try ${saved}|${mark}draft${mark}.`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('asks about a bare URL when only the prefix before a pipe is saved', async () => {
+      const { stop } = await preview();
+      const reply = `Try ${saved}|draft.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('keeps a trailing pipe in a bare URL outside a table', async () => {
+      const { stop } = await preview('https://example.org/items/draft%7C');
+      const reply = 'Try https://example.org/items/draft|.';
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['|', '%5C%7C'])(
+      'recognizes an escaped pipe saved as %s in prose and a table cell',
+      async (pipe) => {
+        const { stop } = await preview(`${saved}${pipe}draft`);
+        const url = `${saved}\\|draft`;
+        const reply = `Try ${url}.\n\n|URL|Page|\n|---|---|\n|${url}|Full|`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('distinguishes an ordinary pipe from an encoded backslash and pipe', async () => {
+      const { stop } = await preview(`${saved}%5C%7Cdraft`);
+      const reply = `Try ${saved}|draft.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('checks the links on both sides of a table separator', async () => {
+      const { stop } = await preview();
+      const reply = `Full|Empty\n---|---\n${saved}|${missing}`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
     it('checks a bare www link when the reply contains no scheme', async () => {
       const { stop } = await preview();
       const reply = 'Try **www.example.org/preview**.';

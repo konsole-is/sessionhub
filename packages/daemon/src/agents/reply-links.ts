@@ -26,11 +26,18 @@ function trimProseUrl(url: string) {
   if (url[end] === ';' && /&(?:[a-z][a-z0-9]*|#\d+|#x[\da-f]+)$/i.test(url.slice(0, end))) {
     end++;
   }
+  const marker = url[end - 1];
+  if (marker === '*' || marker === '_') {
+    let start = end - 1;
+    while (url[start - 1] === marker) start--;
+    if (url.slice(0, start).includes(url.slice(start, end))) end = start;
+  }
   return url.slice(0, end);
 }
 
 const PROSE_URL = /(?<!\w)https?:\/\/|(?<![\w@/])www\.(?=[\p{L}\d])/iu;
-const URL_BREAK = /[\s<>"`|“”‘’]/;
+const URL_BREAK = /[\s<>"`“”‘’]/;
+const URL_BOUNDARIES = new RegExp(`(https?://|www\\.)|${URL_BREAK.source}+`, 'gi');
 
 function* proseLinks(text: string) {
   const pattern = new RegExp(PROSE_URL, 'giu');
@@ -56,17 +63,20 @@ function* proseLinks(text: string) {
       end++;
     }
     pattern.lastIndex = end;
-    const full = scheme + text.slice(match.index, end);
-    const url = trimProseUrl(full);
+    const raw = scheme + text.slice(match.index, end);
+    const trimmed = trimProseUrl(raw);
+    const url = trimmed.replaceAll('\\|', '|');
     if (text[match.index - 1] === '<' && /&gt;$/i.test(url)) {
       yield { url: url.slice(0, -4) };
       continue;
     }
-    const boundary = full.search(/\](?:\(|\[)/);
+    const boundary = raw.search(/\](?:\(|\[)/);
+    // The desktop encodes the backslash in a bare link with an escaped pipe.
+    const rendered = (boundary < 0 ? trimmed : raw.slice(0, boundary)).replaceAll('\\|', '%5C%7C');
     yield {
       url,
-      punctuated: url === full ? undefined : full,
-      rendered: boundary < 0 ? undefined : full.slice(0, boundary),
+      punctuated: raw === trimmed ? undefined : raw.replaceAll('\\|', '|'),
+      rendered: rendered === url ? undefined : rendered,
     };
   }
 }
@@ -75,7 +85,7 @@ function* proseLinks(text: string) {
 const MAX_REPLY_LENGTH = 512_000;
 // JSON can use six bytes per UTF-16 code unit, plus metadata around the reply.
 const MAX_REPLY_RECORD_BYTES = 6 * MAX_REPLY_LENGTH + 64 * 1024;
-const markdown = new MarkdownIt('commonmark', { maxNesting: 64 });
+const markdown = new MarkdownIt('commonmark', { maxNesting: 64 }).enable('table');
 
 // The desktop ends a bare URL at ]( or ][ even when Markdown could start a link at [.
 markdown.inline.ruler.before('link', 'bare_url_bracket', (state, silent) => {
@@ -91,15 +101,16 @@ markdown.inline.ruler.before('link', 'bare_url_bracket', (state, silent) => {
 
 // The desktop keeps character references inside bare URLs only when the scheme is literal.
 markdown.inline.ruler2.push('bare_url_text', ({ src, tokens }) => {
-  if (!/[&*_]/.test(src)) return;
+  if (!/[&*_|]/.test(src)) return;
   let urlLevel: number | undefined;
   for (const token of tokens) {
     if (token.type === 'text') {
-      for (const match of token.content.matchAll(/(https?:\/\/|www\.)|[\s<>"`|“”‘’]+/gi)) {
+      for (const match of token.content.matchAll(URL_BOUNDARIES)) {
         urlLevel = match[1] ? token.level : undefined;
       }
     } else if (token.type === 'text_special') {
-      if (urlLevel !== undefined && token.info === 'entity') token.content = token.markup;
+      if (urlLevel !== undefined && (token.info === 'entity' || token.markup === '\\|'))
+        token.content = token.markup;
     } else if (
       urlLevel !== undefined &&
       token.level >= urlLevel &&
@@ -162,7 +173,10 @@ function* webLinks(
     // A parser failure must not discard the other reminders for this turn.
     return;
   }
+  let inTable = false;
   for (const block of blocks) {
+    if (block.type === 'table_open') inTable = true;
+    if (block.type === 'table_close') inTable = false;
     if (block.type === 'html_block') yield* htmlLinks(block.content);
     let inLabel = false;
     for (const token of block.children ?? []) {
@@ -179,7 +193,10 @@ function* webLinks(
       } else if (token.type === 'link_close') inLabel = false;
       else if (!inLabel && token.type === 'code_inline' && !/\s/.test(token.content))
         yield { url: token.content };
-      else if (!inLabel && token.type === 'text') yield* proseLinks(token.content);
+      else if (!inLabel && token.type === 'text') {
+        // The table rule removes the escape from each pipe left inside a cell.
+        yield* proseLinks(inTable ? token.content.replaceAll('|', '\\|') : token.content);
+      }
     }
   }
 }
