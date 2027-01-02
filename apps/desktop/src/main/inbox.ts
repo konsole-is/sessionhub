@@ -10,6 +10,7 @@ import type {
 } from '@sessionhub/protocol';
 import type { Notice, NoticeSource } from '../shared/bridge.ts';
 import type { Alert } from './alerts.ts';
+import { readLatest } from './read-latest.ts';
 
 export function noticeSource(alert: Alert): NoticeSource {
   if ('projectId' in alert)
@@ -308,6 +309,24 @@ export class Inbox {
       });
     });
     if (updated.some((n, i) => n !== this.items[i])) this.save(updated);
+  }
+
+  createProjectSync(
+    read: (params: ParamsOf<'projects.waiting'>) => Promise<ResultOf<'projects.waiting'>>,
+  ) {
+    let recoveryPending = false;
+    const sync = readLatest(() => {
+      const recoverReviews = recoveryPending;
+      recoveryPending = false;
+      return this.syncProjects(
+        (projectIds) => read({ projectIds, recoverReviews }),
+        recoverReviews,
+      );
+    });
+    return (reconnected = false) => {
+      recoveryPending ||= reconnected;
+      sync();
+    };
   }
 
   /**
