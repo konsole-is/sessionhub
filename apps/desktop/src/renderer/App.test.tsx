@@ -2269,6 +2269,40 @@ describe('App focus zones', () => {
     expect(zoneRing()[0]).toContainElement(next);
   });
 
+  it('shows the zone ring when Shift+F10 opens the project menu', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView(),
+    });
+    const group = await screen.findByRole('group', { name: 'Session export' });
+    const project = within(group).getByRole('button', { name: /^Session export/ });
+    await userEvent.setup().click(project);
+    expect(zoneRing()).toHaveLength(0);
+    const menu = group.querySelector<HTMLElement>('[popover]')!;
+    menu.showPopover = () => {
+      menu.style.display = 'block';
+    };
+    fireEvent.keyDown(project, { key: 'F10', code: 'F10', shiftKey: true });
+    fireEvent.contextMenu(project);
+    const rename = screen.getByRole('menuitem', { name: 'Rename project' });
+    expect(rename).toHaveFocus();
+    expect(zoneRing()[0]).toContainElement(rename);
+  });
+
+  it('shows the zone ring when focus moves between native select options', async () => {
+    setup([], { 'config.get': defaultConfig }, <App openAt={{ settings: 'agents' }} />);
+    const select = await screen.findByRole('combobox', { name: 'Default agent' });
+    const options = within(select);
+    const first = options.getByRole('option', { name: 'claude' });
+    const next = options.getByRole('option', { name: 'codex' });
+    await userEvent.setup().click(select);
+    fireEvent.focusIn(first);
+    expect(zoneRing()).toHaveLength(0);
+    fireEvent.keyDown(first, { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.focusIn(next);
+    expect(zoneRing()[0]).toContainElement(next);
+  });
+
   it.each(['typing', 'zoom', 'dictation', 'custom zoom'])(
     'keeps the zone ring hidden after %s and shell exit',
     async (action) => {
@@ -3033,7 +3067,11 @@ describe('App push to talk', () => {
     expect(speech.speech.stop).toHaveBeenCalled();
     act(() => speech.emit({ type: 'final', text: 'rename it' }));
     expect(draft).toHaveValue('First rename it');
-    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    const git = screen.getByRole('tab', { name: 'Git' });
+    expect(git).toHaveAttribute('aria-selected', 'true');
+    act(() => git.focus());
+    expect(git).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
     expect(callsOf(request, 'terminals.write')).toEqual([]);
     expect(callsOf(request, 'git.reply')).toEqual([]);
   });
