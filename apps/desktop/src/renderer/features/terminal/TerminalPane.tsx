@@ -6,7 +6,7 @@ import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'reac
 import { bridge, request } from '../../api/bridge.ts';
 import { afterDialogs, dialogOrInboxOpen } from '../../components/Dialog.tsx';
 import type { Zone } from '../../keys/focus-map.ts';
-import { useFocusZone } from '../../keys/FocusZones.tsx';
+import { useFocusZone, useZones } from '../../keys/FocusZones.tsx';
 import { hasLinkKey, LINK_KEY, platform } from '../../platform.ts';
 import { isInOpenPopup, isTextField } from '../../shortcuts.ts';
 import { token } from '../../styles/tokens.ts';
@@ -265,6 +265,7 @@ export function TerminalPane({
 }: TerminalPaneProps) {
   const host = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLDivElement>(null);
+  const zones = useZones();
   const terminal = useRef<Terminal | null>(null);
   // xterm.js keeps its own focus state, so the zone focuses the terminal through its API.
   useFocusZone(zone ?? null, pane, () => terminal.current?.focus());
@@ -775,7 +776,7 @@ export function TerminalPane({
 
   return (
     <div ref={pane} className={styles.pane}>
-      <div ref={host} className={styles.host} />
+      <div ref={host} className={styles.host} onKeyDownCapture={zones?.terminalInput} />
       {notice && (
         <div role="status" className={styles.linkTip} style={{ top: 0, right: 0 }}>
           {notice === 'expired'

@@ -18,6 +18,8 @@ interface Entry {
 /** The zones on the screen, for the keys that move the focus between them. */
 export interface ZoneRegistry {
   register(zone: Zone, entry: Entry): () => void;
+  /** Excludes a key that reached the terminal from keyboard navigation. */
+  terminalInput(): void;
   /** Puts the focus in a zone. False when the zone is not on the screen or has nothing to focus. */
   focusZone(zone: Zone): boolean;
   /** Whether a zone is on the screen, also in a hidden tab. */
@@ -112,6 +114,7 @@ const items = (element: HTMLElement) =>
  */
 export function useZoneRegistry(): ZoneRegistry {
   const entries = useRef(new Map<string, { zone: Zone; entry: Entry }>());
+  const pressed = useRef<KeyboardEvent | null>(null);
   // The element, because the number of a row changes when a row above it goes away.
   const lastShell = useRef<HTMLElement | null>(null);
   const registry = useMemo<ZoneRegistry>(() => {
@@ -133,6 +136,9 @@ export function useZoneRegistry(): ZoneRegistry {
         return () => {
           if (entries.current.get(key) === value) entries.current.delete(key);
         };
+      },
+      terminalInput() {
+        pressed.current = null;
       },
       focusZone(zone) {
         const entry = entries.current.get(keyOf(zone))?.entry;
@@ -167,7 +173,6 @@ export function useZoneRegistry(): ZoneRegistry {
   // The session switcher stops Ctrl+Tab in a window capture listener it adds in useEffect.
   useLayoutEffect(() => {
     let keyboard = false;
-    let pressed: KeyboardEvent | null = null;
     let marked: HTMLElement | null = null;
     const mark = (element: HTMLElement | null) => {
       if (marked === element) return;
@@ -175,29 +180,30 @@ export function useZoneRegistry(): ZoneRegistry {
       element?.setAttribute('data-zone-focused', '');
       marked = element;
     };
+    const finishKey = () => {
+      // The session switcher consumes the key but opens the session on release of a modifier.
+      if (pressed.current?.defaultPrevented) keyboard = true;
+      pressed.current = null;
+    };
     const onKeyDown = (event: KeyboardEvent) => {
+      finishKey();
       if (keyboard || event.isComposing) return;
-      pressed = event;
+      pressed.current = event;
       if ((event.key === 'Enter' || event.key === ' ') && event.target instanceof HTMLButtonElement)
         keyboard = true;
     };
     const onKeyUp = (event: KeyboardEvent) => {
-      if (!pressed || pressed.code !== event.code) return;
-      // The session switcher consumes the key but opens the session on release of a modifier.
-      if (pressed.defaultPrevented) keyboard = true;
-      pressed = null;
+      if (pressed.current?.code === event.code) finishKey();
     };
     const hideRing = () => {
-      pressed = null;
+      pressed.current = null;
       keyboard = false;
       mark(null);
     };
     const find = (target: Element | null) => {
       if (!target) return null;
-      if (
-        pressed &&
-        (pressed.eventPhase !== Event.NONE || pressed.defaultPrevented || pressed.key === 'Tab')
-      )
+      const key = pressed.current;
+      if (key && (key.eventPhase !== Event.NONE || key.defaultPrevented || key.key === 'Tab'))
         keyboard = true;
       if (!keyboard) return null;
       const zone = registry.zoneOf(target);

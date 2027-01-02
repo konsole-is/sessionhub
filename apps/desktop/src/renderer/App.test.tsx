@@ -2255,6 +2255,28 @@ describe('App focus zones', () => {
     expect(zoneRing()[0]).toContainElement(heading);
   });
 
+  it('keeps the zone ring hidden when a shell closes after typing exit', async () => {
+    let open = true;
+    const { client } = setup([session({ state: 'idle' })], {
+      ...liveTerminals(),
+      'terminals.list': () => [
+        terminal({ id: 'agent' }),
+        ...(open ? [terminal({ id: 'sh1', kind: 'shell', title: 'shell' })] : []),
+      ],
+    });
+    const shell = await screen.findByRole('region', { name: 'Shell' });
+    const input = shell.querySelector<HTMLElement>('.xterm-helper-textarea')!;
+    input.addEventListener('keydown', (event) => event.preventDefault());
+    const user = userEvent.setup();
+    await user.click(input);
+    await user.keyboard('exit{Enter}');
+    open = false;
+    await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+    await waitFor(() => expect(input).not.toBeInTheDocument());
+    expect(await agentTextarea()).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+  });
+
   it('shows the zone ring when the Settings search shortcut moves focus', async () => {
     setup(twoSessions, liveTerminals());
     const user = userEvent.setup();
@@ -2405,6 +2427,19 @@ describe('App session switcher', () => {
     await user.keyboard('{Control>}{Tab}{Escape}{/Control}');
     expect(row(/Fix login/)).not.toHaveAttribute('data-switch-target');
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+  });
+
+  it('keeps the zone ring when Shift overlaps a session switch', async () => {
+    setup(threeSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await user.keyboard('{Control>}{Tab>}{Shift>}{/Tab}{/Shift}{/Control}');
+    expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+    const agent = await agentTextarea();
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(agent);
   });
 
   it('goes back to the first session after a click on another one during the switch', async () => {
