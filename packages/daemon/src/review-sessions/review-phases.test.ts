@@ -5144,6 +5144,67 @@ describe('the phases of a review session', manyGitCommands, () => {
     },
   );
 
+  it.each([
+    ['OPEN', 'different branch'],
+    ['CLOSED', 'different branch'],
+    ['MERGED', 'different branch'],
+    ['OPEN', 'unknown base'],
+    ['CLOSED', 'unknown base'],
+    ['MERGED', 'unknown base'],
+    ['OPEN', 'same target'],
+    ['CLOSED', 'same target'],
+    ['MERGED', 'same target'],
+  ])(
+    'checks the target of an approval seen during a failed fetch (%s, %s)',
+    async (state, target) => {
+      const { daemon, client, repo } = world.env;
+      await report();
+      const project = await client.request('projects.create', {
+        name: 'Export',
+        fromSessionId: world.session.id,
+      });
+      const reviews = {
+        nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())],
+      };
+      const baseRefName = target === 'different branch' ? 'develop' : 'main';
+      const baseRefOid = target === 'unknown base' ? 'c'.repeat(40) : repo.baseTip;
+      if (baseRefName === 'main') vi.mocked(mergeBase).mockResolvedValueOnce(null);
+      vi.mocked(fetchCommits).mockResolvedValueOnce(false);
+      await poll([], { reviews, baseRefName, baseRefOid });
+      expect(await turn()).toBe('verifying');
+      expect(world.record().following.approvedDiff).toBeUndefined();
+      const open = state === 'OPEN';
+      await poll([], { reviews, ...(open ? {} : closePullRequest(state)) });
+      await status();
+      const same = target === 'same target';
+      const pending = open ? 'next' : 'waiting';
+      expect(daemon.projects.get(project.id).steps.at(-1)!.state).toBe(same ? 'done' : pending);
+      expect(world.record().following.approvedDiff?.reviewId).toBe(same ? 'R_1' : undefined);
+    },
+  );
+
+  it('keeps the first target of an approval when the PR closes during a fetch', async () => {
+    const { daemon, repo } = world.env;
+    await report();
+    const reviews = {
+      nodes: [world.ownReview('R_1', 'APPROVED', repo.head, new Date().toISOString())],
+    };
+    const gate = Promise.withResolvers<boolean>();
+    const fetch = vi.mocked(fetchCommits).mockClear().mockReturnValueOnce(gate.promise);
+    world.answer([], { reviews, baseRefName: 'develop' });
+    const reading = daemon.reviewPoller.poll();
+    try {
+      await waitFor(() => fetch.mock.calls.length > 0);
+      world.answer([], { reviews, ...closePullRequest('CLOSED') });
+      await daemon.reviewPoller.read(world.session.id);
+    } finally {
+      gate.resolve(true);
+      await reading;
+    }
+    expect(await phases()).not.toContainEqual(['Approve the pull request', 'done']);
+    expect(world.record().following.approvedDiff).toBeUndefined();
+  });
+
   it('checks an approval first seen at merge when GitHub supplies the merge commit later', async () => {
     const { daemon, repo } = world.env;
     await report();

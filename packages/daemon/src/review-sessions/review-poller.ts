@@ -304,11 +304,13 @@ export class ReviewPoller {
   private captureTarget(
     sessionId: string,
     start: ReadStart,
-    { state, baseRefName: name, closedAt, threads }: PullRequestSnapshot['detail'],
+    read: PullRequestSnapshot,
+    viewer: string | null,
     head: string | null,
     tip: string | null,
     at: number,
   ) {
+    const { state, baseRefName: name, closedAt, threads, viewerReviews = [] } = read.detail;
     return this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
       if (!current || this.superseded(sessionId, start)) return;
@@ -323,7 +325,20 @@ export class ReviewPoller {
       } = hostData;
       if (state === 'open' || state === 'draft') {
         const headRefOid = head ?? previousHead ?? current.head;
+        const changed = headRefOid !== current.head || name !== current.baseRefName;
+        if (tip && current.endedAt === null && !changed && openTarget?.mergeBase !== null) {
+          const base = await mergeBase(mainCheckout, headRefOid, tip);
+          if (base === current.base) return { snapshot: current, checkedBase: base };
+        }
+        const newest = newestReview(current, viewerReviews);
+        const deferredApproval =
+          newest?.state === 'approved' &&
+          newest.id !== current.following.deferredApproval?.id &&
+          hasNewReview(current, read, viewer, viewerReviews, this.store)
+            ? { id: newest.id, baseRefName: name, tip }
+            : undefined;
         if (
+          !deferredApproval &&
           openTarget?.name === name &&
           openTarget.tip === tip &&
           openTarget.mergeBase === null &&
@@ -331,14 +346,12 @@ export class ReviewPoller {
           current.state === state
         )
           return { snapshot: current };
-        const changed = headRefOid !== current.head || name !== current.baseRefName;
-        if (tip && current.endedAt === null && !changed && openTarget?.mergeBase !== null) {
-          const base = await mergeBase(mainCheckout, headRefOid, tip);
-          if (base === current.base) return { snapshot: current, checkedBase: base };
-        }
         this.store.updateReview(sessionId, {
           state,
           endedAt: null,
+          ...(deferredApproval && {
+            following: { ...this.followingOf(sessionId), deferredApproval },
+          }),
           hostData: {
             ...stored,
             headRefOid,
@@ -428,7 +441,15 @@ export class ReviewPoller {
     const merge = detail.state === 'merged' ? commit(read.status.mergeCommitOid) : null;
     const reportedHead = commit(detail.headRefOid);
     const at = Date.now();
-    const captured = await this.captureTarget(sessionId, start, detail, reportedHead, baseTip, at);
+    const captured = await this.captureTarget(
+      sessionId,
+      start,
+      read,
+      viewer,
+      reportedHead,
+      baseTip,
+      at,
+    );
     if (!captured?.snapshot) return;
     const { snapshot, checkedBase } = captured;
     const sentReviews = detail.viewerReviews ?? [];
@@ -473,6 +494,14 @@ export class ReviewPoller {
       !waits && head && wanted && checkApproval
         ? await mergeBase(snapshot.mainCheckout, head, merge ? `${merge}^1` : wanted)
         : null;
+    const deferred = snapshot.following.deferredApproval;
+    const retrying =
+      newReview && !waits && deferred && deferred.id === approved?.id && deferred.id === newest?.id;
+    const branchChanged = retrying && deferred.baseRefName !== baseRefName;
+    const originalBase =
+      retrying && !branchChanged && (!deferred.tip || deferred.tip !== reviewTip)
+        ? deferred.tip && (await mergeBase(snapshot.mainCheckout, reviewed, deferred.tip))
+        : undefined;
     const nextBase = await this.reviews.inTurn(sessionId, async () => {
       const current = this.store.review(sessionId);
       if (!current || this.superseded(sessionId, start)) return;
@@ -653,6 +682,7 @@ export class ReviewPoller {
           if (verifiedBase && verifiedBase !== reviewedBase) baseMoved = true;
         }
       }
+      if (branchChanged) baseMoved = true;
       // Nothing says which base the owner saw. Without a difference to its base, the review
       // covers no file, so each file of the pull request counts as changed.
       if (isNew && baseMoved) reviewedBase = reviewed;
@@ -660,13 +690,16 @@ export class ReviewPoller {
       if (isNew) {
         const following = patch.following ?? this.followingOf(sessionId);
         const reviewedCode = reviewed === current.head ? following.code : reviewed;
-        const predatesTarget =
+        const unverifiedApproval =
           approved &&
-          following.retargetedAt !== undefined &&
-          approved.submittedAt <= following.retargetedAt;
-        const needsCheck = predatesTarget && newest?.id === approved.id;
+          (branchChanged ||
+            (originalBase !== undefined && originalBase !== verifiedBase) ||
+            (following.retargetedAt !== undefined &&
+              approved.submittedAt <= following.retargetedAt));
+        const needsCheck = unverifiedApproval && newest?.id === approved.id;
         const reviewedBaseRef = verifiedBase && !baseMoved && !needsCheck ? baseRefName : null;
         patch.following = afterReview(following, { reviewedCode, reviewedBaseRef });
+        if (!waitsForMerge) delete patch.following.deferredApproval;
         if (needsCheck) {
           const { assessment } = following;
           if (
@@ -679,7 +712,7 @@ export class ReviewPoller {
         }
         if (
           approved &&
-          !predatesTarget &&
+          !unverifiedApproval &&
           approved.commitOid === reviewed &&
           verifiedBase &&
           !baseMoved &&
