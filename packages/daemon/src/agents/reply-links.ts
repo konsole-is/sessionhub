@@ -20,10 +20,15 @@ function replyText(stop: HookEventParams, store: Store, sessionId: string, start
   }
 }
 
-function trimProseUrl(url: string) {
+function trimProseUrl(url: string, parenBalance: number) {
   const ipv6Host = /^https?:\/\/\[[\da-f:.]+\]/i.exec(url)?.[0];
   let end = url.length;
-  while (end > (ipv6Host?.length ?? 0) && ".,;:!?'~]".includes(url[end - 1]!)) end--;
+  while (end > (ipv6Host?.length ?? 0)) {
+    const char = url[end - 1]!;
+    if (char === ')' && parenBalance < 0) parenBalance++;
+    else if (!".,;:!?'~]".includes(char)) break;
+    end--;
+  }
   if (url[end] === ';' && /&(?:[a-z][a-z0-9]*|#\d+|#x[\da-f]+)$/i.test(url.slice(0, end))) {
     end++;
   }
@@ -37,6 +42,7 @@ function trimProseUrl(url: string) {
 }
 
 const PROSE_URL = /(?<!\w)https?:\/\/|(?<![\w@/])www\.(?=[\p{L}\d])/iu;
+const URL_ESCAPE = /\\([|()\\])/g;
 const URL_BREAK = /[\s<>"`“”‘’]/;
 const URL_BOUNDARIES = new RegExp(`(https?://|www\\.)|${URL_BREAK.source}+`, 'gi');
 
@@ -44,38 +50,45 @@ function* proseLinks(text: string) {
   const pattern = new RegExp(PROSE_URL, 'giu');
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const scheme = /^www/i.test(match[0]) ? 'http://' : '';
+    const before = text[match.index - 1];
     // In "(https://example.org/page(v2))." only the outer pair belongs to the sentence.
-    const closers: string[] = [];
+    let parenBalance = 0;
+    let brackets = 0;
     let end = pattern.lastIndex;
     while (end < text.length) {
       const char = text[end]!;
       if (URL_BREAK.test(char)) break;
-      if (
-        char === ']' &&
-        text[end + 1] === '(' &&
-        /^(?:https?:\/\/|www\.)/i.test(text.slice(end + 2))
-      )
-        break;
-      const open = '(['.indexOf(char);
-      if (open !== -1) closers.push(')]'[open]!);
-      else if (closers.at(-1) === char) closers.pop();
-      else if (char === ')' || (char === ']' && text[match.index - 1] === '[')) break;
+      if (char === '(') parenBalance++;
+      else if (char === ')') {
+        if (
+          parenBalance <= 0 &&
+          before === '(' &&
+          /^[/,;|]?\((?:https?:\/\/|www\.)/i.test(text.slice(end + 1))
+        )
+          break;
+        parenBalance--;
+      } else if (char === '[') brackets++;
+      else if (char === ']') {
+        if (!brackets && before === '[') break;
+        if (/^\((?:https?:\/\/|www\.)/i.test(text.slice(end + 1))) break;
+        if (brackets) brackets--;
+      }
       end++;
     }
     pattern.lastIndex = end;
     const raw = scheme + text.slice(match.index, end);
-    const trimmed = trimProseUrl(raw);
-    const url = trimmed.replaceAll('\\|', '|');
-    if (text[match.index - 1] === '<' && /&gt;$/i.test(url)) {
+    const trimmed = trimProseUrl(raw, parenBalance);
+    const url = trimmed.replace(URL_ESCAPE, '$1');
+    if (before === '<' && /&gt;$/i.test(url)) {
       yield { url: url.slice(0, -4) };
       continue;
     }
     const boundary = raw.search(/\](?:\(|\[)/);
-    // The desktop encodes the backslash in a bare link with an escaped pipe.
-    const rendered = (boundary < 0 ? trimmed : raw.slice(0, boundary)).replaceAll('\\|', '%5C%7C');
+    // The desktop percent-encodes backslashes in bare links.
+    const rendered = (boundary < 0 ? trimmed : raw.slice(0, boundary)).replaceAll('\\', '%5C');
     yield {
       url,
-      punctuated: raw === trimmed ? undefined : raw.replaceAll('\\|', '|'),
+      punctuated: raw === trimmed ? undefined : raw.replace(URL_ESCAPE, '$1'),
       rendered: rendered === url ? undefined : rendered,
     };
   }
@@ -158,7 +171,7 @@ function visibleBlocks(blocks: Token[]) {
 
 // The desktop keeps character references inside bare URLs only when the scheme is literal.
 markdown.inline.ruler2.push('bare_url_text', ({ src, tokens }) => {
-  if (!/[&*_|]/.test(src)) return;
+  if (!/[&*_|\\]/.test(src)) return;
   let urlLevel: number | undefined;
   for (const token of tokens) {
     if (token.type === 'text') {
@@ -166,7 +179,10 @@ markdown.inline.ruler2.push('bare_url_text', ({ src, tokens }) => {
         urlLevel = match[1] ? token.level : undefined;
       }
     } else if (token.type === 'text_special') {
-      if (urlLevel !== undefined && (token.info === 'entity' || token.markup === '\\|'))
+      if (
+        urlLevel !== undefined &&
+        (token.info === 'entity' || token.markup.search(URL_ESCAPE) === 0)
+      )
         token.content = token.markup;
     } else if (
       urlLevel !== undefined &&

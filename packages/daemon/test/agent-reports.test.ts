@@ -1016,6 +1016,42 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
     });
 
+    it.each(['a)b', 'a))b', 'a)/preview', 'a).html', 'a)?tab=full', 'a)#view', 'a(v2))b'])(
+      'keeps an internal closing parenthesis in a saved bare link (%s)',
+      async (part) => {
+        const url = `https://example.org/items/${part}`;
+        const { stop } = await preview(url);
+        const reply = `Try ${url}. See (${url}) or **${url}**.`;
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it.each(['a)b', 'a%5C)b'])(
+      'recognizes an escaped internal parenthesis saved as %s',
+      async (part) => {
+        const { stop } = await preview(`https://example.org/items/${part}`);
+        const reply = 'Try https://example.org/items/a\\)b.';
+        expect(await stop({ last_assistant_message: reply })).toBeNull();
+      },
+    );
+
+    it('checks the part after a closing parenthesis when only the prefix is saved', async () => {
+      const { stop } = await preview();
+      const reply = `Try ${saved})draft.`;
+      expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+    });
+
+    it('keeps balanced parentheses and excludes outer punctuation', async () => {
+      const url = 'https://example.org/items/a(v2)';
+      const { stop } = await preview(url);
+      expect(await stop({ last_assistant_message: `See ((${url})).` })).toBeNull();
+    });
+
+    it('recognizes two saved links in a compact comparison', async () => {
+      const { stop } = await preview();
+      expect(await stop({ last_assistant_message: `(${saved})/(${saved})` })).toBeNull();
+    });
+
     it('checks both links in a compact comparison', async () => {
       const { stop } = await preview();
       const answer = await stop({ last_assistant_message: `(${saved})/(${missing})` });
