@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { ignoreFocusKey } from '../../keys/FocusZones.tsx';
 import styles from './Terminal.module.css';
 
 /**
@@ -45,6 +46,7 @@ export function PaneResizer({
     else if (event.key === (vertical ? 'ArrowRight' : 'ArrowDown')) onMove(sizes, step);
     else if (event.key === 'Enter') onReset();
     else return;
+    ignoreFocusKey(event.nativeEvent);
     event.preventDefault();
   };
 

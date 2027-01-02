@@ -2,6 +2,7 @@ import { DEFAULT_ZOOM, stepZoom, type Config } from '@sessionhub/protocol';
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { keys } from '../../api/queries.ts';
+import { ignoreFocusKey } from '../../keys/FocusZones.tsx';
 import { matchShortcut } from '../../keys/shortcuts-map.ts';
 import { useShortcuts } from '../../keys/useShortcuts.ts';
 import { isTextField } from '../../shortcuts.ts';
@@ -28,6 +29,7 @@ export function ZoomKeys() {
       // An older daemon sends no zoom, and it drops the setting from a save.
       const saved: number | undefined = client.getQueryData<Config>(keys.config)?.zoom;
       if (saved === undefined) return;
+      ignoreFocusKey(event);
       event.preventDefault();
       event.stopImmediatePropagation();
       const from = pending.get() ?? saved;

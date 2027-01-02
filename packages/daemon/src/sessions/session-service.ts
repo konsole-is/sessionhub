@@ -627,7 +627,8 @@ export interface SendOptions {
   expireOnRestart?: boolean;
   ciResult?: { key: string; version: string; foundAt: number };
   prNews?: PullRequestNews[];
-  projectNote?: () => { projectId: string; changeId?: string } | undefined;
+  projectNote?: () =>
+    { projectId: string; changeId?: string; decisionAnswer?: boolean } | undefined;
   /** Runs before returning false for a lost inbox reply or a Gemini send still pending at Stop. */
   onUnconfirmed?: () => void;
   /** Tells, just before each try to send the message, if it still has to go out. */
@@ -902,6 +903,10 @@ export class SessionService {
       options.hasReadItem,
       {
         recovered: (id, deliveryId, at) => this.gemini.recoveredSubmission(id, deliveryId, at),
+        reportingPermission: (id) => {
+          const claim = this.gemini.current(id)?.claim;
+          return !!claim?.pending && claim.toolConfirmationPending;
+        },
         questionAnswered: (id) => {
           this.gemini.questionAnswered(id);
           this.notifier.changed('sessions');
@@ -3185,7 +3190,7 @@ export class SessionService {
   }
 
   agentTerminal(sessionId: string): TerminalRecord | null {
-    return this.store.terminalsOf(sessionId).find((terminal) => terminal.kind === 'agent') ?? null;
+    return this.store.agentTerminal(sessionId);
   }
 
   /**
@@ -4733,7 +4738,7 @@ export class SessionService {
    * Marks unfinished hosted sessions for reopening and returns the interrupted conversations.
    * A completed session keeps its report until the owner starts another turn.
    */
-  recoverAfterStart(): Map<string, Interrupted> {
+  recoverAfterStart(waitsForDecision?: (sessionId: string) => boolean): Map<string, Interrupted> {
     removeOldMcpLaunches(this.shellStateDir);
     this.recoverRegistrations();
     const interrupted = new Map<string, Interrupted>();
@@ -4809,7 +4814,9 @@ export class SessionService {
       if (
         keepQuestion ||
         ((session.state === 'waiting' ||
-          (native && session.state === 'needs_you' && session.attentionKind === 'question')) &&
+          (session.state === 'needs_you' &&
+            session.attentionKind === 'question' &&
+            (native || waitsForDecision?.(session.id)))) &&
           session.agentSessionId &&
           this.agentConfig(session.agent)?.resume)
       ) {

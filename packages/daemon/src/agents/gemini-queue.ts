@@ -5,7 +5,7 @@ import { aborted, isDeepStrictEqual } from 'node:util';
 import { RpcError, type Overview } from '@sessionhub/protocol';
 import { sameNews, type PullRequestNews } from '../review/review-service.ts';
 import type { SendOptions, SessionServiceOptions } from '../sessions/session-service.ts';
-import type { PendingComment, Store } from '../store/store.ts';
+import type { PendingComment, SessionRecord, Store } from '../store/store.ts';
 import { entryRevision } from '../review/waiting.ts';
 import { noteDelivery } from '../projects/change-notes.ts';
 import { ProjectUpdates } from '../projects/project-updates.ts';
@@ -84,6 +84,7 @@ type Listener = { sessionId: string; options: SendOptions; resolve: (sent: boole
 interface DeliveryEvents {
   recovered(sessionId: string, deliveryId: string, at: number): void;
   questionAnswered(sessionId: string): void;
+  reportingPermission?(sessionId: string): boolean;
 }
 
 export interface GeminiNews {
@@ -341,6 +342,21 @@ export class GeminiQueue {
         this.write(sessionId, current, true);
       });
     return current;
+  }
+
+  /** After the first attempt, the queue holds the answer until Gemini confirms delivery. */
+  hasDecisionAnswer(session: SessionRecord): boolean {
+    const { id, projectId, agentSessionId } = session;
+    if (!projectId) return false;
+    return (
+      new ProjectUpdates(this.store).isAnswer(id, projectId) ||
+      this.read(id).some(
+        (message) =>
+          message.conversationId === agentSessionId &&
+          message.projectNote?.projectId === projectId &&
+          message.projectNote.decisionAnswer,
+      )
+    );
   }
 
   pending(sessionId: string): Overview['pendingDelivery'] {
@@ -686,6 +702,11 @@ export class GeminiQueue {
           return;
         }
         if (this.awaitingRefresh(message)) return;
+        if (
+          (message.projectNote || options?.projectNote) &&
+          this.deliveryEvents?.reportingPermission?.(sessionId)
+        )
+          return;
         const prompt = options?.pendingPrompt?.();
         if (prompt) {
           await Promise.race([prompt, aborted(runSignal, prompt)]);
@@ -705,7 +726,15 @@ export class GeminiQueue {
           if (
             eligible === 'wait' ||
             (feedback && this.projectWakes?.().canWake(session, batch) === false) ||
-            (note && noteDelivery(session, this.store, true) === 'keep')
+            (note &&
+              noteDelivery(
+                session,
+                this.store,
+                true,
+                note.decisionAnswer &&
+                  session.state === 'idle' &&
+                  this.projectWakes?.().canWake(session, true) !== false,
+              ) === 'keep')
           ) {
             message.deferred = true;
             this.write(sessionId, queue);

@@ -69,6 +69,10 @@ export interface ProjectServiceOptions {
   sessions: SessionService;
   notify: (topic: 'projects' | 'sessions') => void;
   stepsLost?: (sessionId: string) => void;
+  prepareDecisionAnswer?: (
+    projectId: string,
+    decision: ProjectDecision,
+  ) => (() => void) | undefined;
   /** Takes each alert once, when an agent leaves something in a project that waits for the owner. */
   alert?: (alert: ProjectAlert) => void;
   now?: () => number;
@@ -86,6 +90,7 @@ export class ProjectService {
   private readonly sessions: SessionService;
   private readonly notify: (topic: 'projects' | 'sessions') => void;
   private readonly stepsLost: (sessionId: string) => void;
+  private readonly prepareDecisionAnswer: ProjectServiceOptions['prepareDecisionAnswer'];
   private readonly alert: (alert: ProjectAlert) => void;
   private readonly now: () => number;
   /** The sessions whose project changed since their agent last read it. */
@@ -101,6 +106,7 @@ export class ProjectService {
   readonly discussions: DiscussionAgent;
   constructor(options: ProjectServiceOptions) {
     this.updates = new ProjectUpdates(options.store);
+    this.prepareDecisionAnswer = options.prepareDecisionAnswer;
     this.proposals = new ProposalNotes(options.store);
     this.discussions = new DiscussionAgent(options.store, options.sessions, (id, d, c) =>
       this.agentStatus(id, d, c, 'failed'),
@@ -210,6 +216,7 @@ export class ProjectService {
         ((input.kind === 'comment' || input.kind === 'accept' || input.kind === 'reject') &&
           asksAgent(input.text ?? '')));
     const command = askAgent ? { ...input, askAgent } : input;
+    let afterCommit: (() => void) | undefined;
     const result = this.store.transaction(() => {
       const view = this.owner(id);
       const discussion = sessionId === null ? undefined : this.discussions.of(sessionId);
@@ -275,10 +282,16 @@ export class ProjectService {
       this.append(this.loadState(id), id, { kind: 'design.changed', patch, changes }, sessionId);
       this.updates.add(id, alerts);
       if (concerned) this.proposals.proposed(id, decisions[0]!.id, concerned);
-      if (command.kind === 'accept') this.proposals.accepted(id, command.decisionId);
+      if (command.kind === 'accept') {
+        this.proposals.accepted(id, command.decisionId);
+        if (decisions[0]) afterCommit = this.prepareDecisionAnswer?.(id, decisions[0]);
+        if (afterCommit && decisions[0]?.sessionId)
+          this.updates.markAnswer(decisions[0].sessionId, id, String(seq));
+      }
       if (command.kind === 'reject') this.proposals.rejected(id, command.decisionId);
       return decisions[0];
     });
+    afterCommit?.();
     this.notify('projects');
     if (result && sessionId !== null) this.alertDecision(id, result, command);
     if (result && askAgent) this.discussions.ask(id, result, result.comments.at(-1)!);

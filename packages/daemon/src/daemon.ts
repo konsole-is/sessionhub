@@ -301,6 +301,18 @@ export class Daemon {
       geminiCallback: this.geminiCallback,
     });
     this.projects = new ProjectService({
+      prepareDecisionAnswer: (projectId, decision) => {
+        const answer = this.turns.prepareDecisionAnswer(projectId, decision);
+        if (!answer) return;
+        const { id } = answer;
+        const clearQuestion = this.sessions.gemini.prepareDecisionAnswer(id);
+        return () => {
+          answer.commit();
+          clearQuestion?.();
+          this.notifier.changed('sessions', id);
+          this.sessions.statusChanged(id);
+        };
+      },
       store: this.store,
       identity: loadIdentity(this.store, this.paths.stateDir),
       stateDir: this.paths.stateDir,
@@ -455,6 +467,7 @@ export class Daemon {
       ...(options.readMainCheckout ? { readMainCheckout: options.readMainCheckout } : {}),
     });
     this.autopilot = new Autopilot({
+      retryNotes: () => this.changeNotes.schedule(),
       sessions: this.sessions,
       projects: this.projects,
       store: this.store,
@@ -588,8 +601,11 @@ export class Daemon {
     await this.hostedMcp.listen();
     this.startedAt = Date.now();
     this.claude.restoreOutsidePrompts();
+    for (const session of this.store.listSessions()) this.turns.restoreDecisionWait(session);
     await this.drainSpool(true);
-    const interrupted = this.sessions.recoverAfterStart();
+    const interrupted = this.sessions.recoverAfterStart(
+      (id) => !!this.turns.turnEnd(id)?.decisionQuestion,
+    );
     for (const session of this.store.listSessions()) {
       if (session.review && session.state !== 'archived')
         this.reviewSessions.reviewChanged(session.id, this.projects);
@@ -942,7 +958,13 @@ export class Daemon {
         return null;
       }
     }
-    if (event.event === 'SessionStart') await this.sessions.refreshAgents();
+    if (
+      event.event === 'SessionStart' ||
+      (event.agent === 'claude' &&
+        event.sessionEnv &&
+        this.store.getSession(event.sessionEnv)?.hooksSeen === false)
+    )
+      await this.sessions.refreshAgents();
     const shell = this.missingShell(event);
     if (shell !== null) {
       const processes = await processesByPid();

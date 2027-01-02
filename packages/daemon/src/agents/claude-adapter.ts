@@ -625,6 +625,16 @@ export class ClaudeAdapter {
       (!fromPreviousDaemon || payload.reason === 'clear')
     )
       this.turns?.forget(session.id);
+    const saveSession = () => {
+      const conversationId = patch.agentSessionId;
+      if (!session.projectId || session.agentSessionId || !conversationId)
+        return this.store.updateSession(session.id, patch);
+      const commit = this.store.transaction(() => {
+        this.store.updateSession(session.id, patch);
+        return this.turns?.bindDecisionConversation(session.id, conversationId);
+      });
+      commit?.();
+    };
     if (closing) {
       if (closing === 'Stopped' && !session.outside && event.event === 'UserPromptSubmit') {
         // A replay after restart no longer knows that Stop protected the report.
@@ -633,7 +643,7 @@ export class ClaudeAdapter {
           boundaries: boundaries.slice(-TURN_BOUNDARIES_KEPT),
         });
       }
-      this.store.updateSession(session.id, patch);
+      saveSession();
       if (!spooled && patch.agentSessionId) this.newestSocketAt.set(session.id, event.at);
       if (event.event === 'Stop')
         this.collectReplies(this.store.getSession(session.id)!, event.agent);
@@ -655,7 +665,7 @@ export class ClaudeAdapter {
       else if (this.recovering && saved?.pending)
         this.pendingTools.set(session.id, new Map(saved.pending));
     }
-    this.store.updateSession(session.id, patch);
+    saveSession();
 
     this.turnUpdated = false;
     const turnClosed = saved?.closed ?? this.outsideRefusal(session);

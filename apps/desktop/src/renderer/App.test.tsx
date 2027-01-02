@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { invalidateTopic, keys } from './api/queries.ts';
 import { App } from './App.tsx';
+import { ZoomKeys } from './features/zoom/ZoomKeys.tsx';
 import { loadPage } from './load-page.ts';
 import type { Notice } from '../shared/bridge.ts';
 import { installBridge } from './test/bridge.ts';
@@ -2235,7 +2236,219 @@ describe('App focus zones', () => {
     expect(tabs[2]).toHaveFocus();
   });
 
-  it('marks the zone that has the focus, and only that zone', async () => {
+  it('keeps the zone ring hidden on startup and while typing in the terminal', async () => {
+    setup(twoSessions, liveTerminals());
+    expect(await agentTextarea()).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+    await userEvent.setup().keyboard('git status{ArrowLeft}');
+    expect(zoneRing()).toHaveLength(0);
+  });
+
+  it.each(['{Enter}', '[Space]'])('shows the zone ring when %s opens Settings', async (key) => {
+    setup(twoSessions, liveTerminals());
+    await agentTextarea();
+    const gear = screen.getByRole('button', { name: 'Settings' });
+    act(() => gear.focus());
+    await userEvent.setup().keyboard(key);
+    const heading = await screen.findByRole('heading', { name: 'Settings' });
+    expect(heading).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(heading);
+  });
+
+  it('shows the zone ring when an arrow moves between native radio buttons', async () => {
+    setup([], { 'config.get': defaultConfig }, <App openAt={{ settings: 'themes' }} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Customize Midnight' }));
+    const widths = within(screen.getByRole('radiogroup', { name: 'Border width' }));
+    await user.click(widths.getByRole('radio', { name: '1 px' }));
+    await user.keyboard('{ArrowRight}');
+    const next = widths.getByRole('radio', { name: '2 px' });
+    expect(next).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(next);
+  });
+
+  it('shows the zone ring when Shift+F10 opens the project menu', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView(),
+    });
+    const group = await screen.findByRole('group', { name: 'Session export' });
+    const project = within(group).getByRole('button', { name: /^Session export/ });
+    await userEvent.setup().click(project);
+    expect(zoneRing()).toHaveLength(0);
+    const menu = group.querySelector<HTMLElement>('[popover]')!;
+    menu.showPopover = () => {
+      menu.style.display = 'block';
+    };
+    fireEvent.keyDown(project, { key: 'F10', code: 'F10', shiftKey: true });
+    fireEvent.contextMenu(project);
+    const rename = screen.getByRole('menuitem', { name: 'Rename project' });
+    expect(rename).toHaveFocus();
+    expect(zoneRing()[0]).toContainElement(rename);
+  });
+
+  it('shows the zone ring when focus moves between native select options', async () => {
+    setup([], { 'config.get': defaultConfig }, <App openAt={{ settings: 'agents' }} />);
+    const select = await screen.findByRole('combobox', { name: 'Default agent' });
+    const options = within(select);
+    const first = options.getByRole('option', { name: 'claude' });
+    const next = options.getByRole('option', { name: 'codex' });
+    await userEvent.setup().click(select);
+    fireEvent.focusIn(first);
+    expect(zoneRing()).toHaveLength(0);
+    fireEvent.keyDown(first, { key: 'ArrowDown', code: 'ArrowDown' });
+    fireEvent.focusIn(next);
+    expect(zoneRing()[0]).toContainElement(next);
+  });
+
+  it.each(['typing', 'zoom', 'dictation', 'custom zoom'])(
+    'keeps the zone ring hidden after %s and shell exit',
+    async (action) => {
+      let open = true;
+      const { client } = setup(
+        [session({ state: 'idle' })],
+        {
+          ...liveTerminals(),
+          'config.get': () => ({
+            ...defaultConfig(),
+            shortcuts: action === 'custom zoom' ? { zoomIn: 'Ctrl+Enter' } : {},
+          }),
+          'terminals.list': () => [
+            terminal({ id: 'agent' }),
+            ...(open ? [terminal({ id: 'sh1', kind: 'shell', title: 'shell' })] : []),
+          ],
+        },
+        <>
+          <ZoomKeys />
+          <App />
+        </>,
+      );
+      const shell = await screen.findByRole('region', { name: 'Shell' });
+      const input = shell.querySelector<HTMLElement>('.xterm-helper-textarea')!;
+      input.addEventListener('keydown', (event) => event.preventDefault());
+      const user = userEvent.setup();
+      if (action === 'custom zoom') {
+        act(() => within(shell).getByRole('button', { name: 'Close shell' }).focus());
+        await user.keyboard('{Control>}{Enter}{/Control}');
+      } else {
+        await user.click(input);
+        if (action === 'typing') await user.keyboard('exit{Enter}');
+        else await user.keyboard(action === 'zoom' ? '{Control>}={/Control}' : '{Alt>}v{/Alt}');
+      }
+      open = false;
+      await act(() => client.invalidateQueries({ queryKey: ['terminals'] }));
+      await waitFor(() => expect(input).not.toBeInTheDocument());
+      expect(await agentTextarea()).toHaveFocus();
+      expect(zoneRing()).toHaveLength(0);
+    },
+  );
+
+  it.each(['Enter', 'Escape'])('shows the zone ring when %s ends a session rename', async (key) => {
+    setup(twoSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    const name = { name: 'Rename Add retries' };
+    await user.click(screen.getByRole('button', name));
+    fireEvent.keyDown(screen.getByRole('textbox', { name: 'Session title' }), { key, code: key });
+    const title = screen.getByRole('button', name);
+    fireEvent.keyUp(title, { key, code: key });
+    expect(title).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(title);
+  });
+
+  it('shows the zone ring when Enter submits a project rename and focus returns', async () => {
+    setup([session({ projectId: 'p1' })], {
+      'projects.list': () => [projectView().project],
+      'projects.get': () => projectView(),
+      'projects.rename': () => null,
+    });
+    const user = userEvent.setup();
+    const group = await screen.findByRole('group', { name: 'Session export' });
+    await user.click(within(group).getByRole('button', { name: /^Session export/ }));
+    const more = await screen.findByRole('button', { name: 'More' });
+    await user.click(more);
+    await user.click(screen.getByRole('menuitem', { name: /Rename project/ }));
+    expect(screen.getByRole('textbox', { name: 'Project name' })).toHaveFocus();
+    await user.keyboard('Backup{Enter}');
+    await waitFor(() => expect(more).toHaveFocus());
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(more);
+  });
+
+  it('shows the zone ring when the Settings search shortcut moves focus', async () => {
+    setup(twoSessions, liveTerminals());
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Settings' }));
+    await screen.findByRole('heading', { name: 'Settings' });
+    expect(zoneRing()).toHaveLength(0);
+    await user.keyboard('{Control>}f{/Control}');
+    const search = screen.getByLabelText('Search settings');
+    expect(search).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(search);
+  });
+
+  it('shows the zone ring when a custom shortcut moves focus after a click', async () => {
+    setup(twoSessions, { ...liveTerminals(), 'config.get': configWithSingleKeys });
+    const agent = await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+    await user.keyboard('t');
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(agent);
+  });
+
+  it('hides the zone ring on clicks until the keyboard moves focus again', async () => {
+    setup(twoSessions, liveTerminals());
+    await agentTextarea();
+    const user = userEvent.setup();
+    const terminal = screen.getByRole('tab', { name: 'Terminal' });
+    const tabs = screen.getByRole('tablist', { name: 'Session views' });
+    await user.click(terminal);
+    expect(terminal).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveFocus();
+    expect(zoneRing()).toEqual([tabs]);
+    await user.keyboard('{ArrowLeft}');
+    expect(terminal).toHaveFocus();
+    await user.click(terminal);
+    expect(terminal).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+
+    await user.tab({ shift: true });
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('keeps the zone ring hidden when the window regains focus', async () => {
+    setup(twoSessions, liveTerminals());
+    const agent = await agentTextarea();
+    await userEvent.setup().keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expect(zoneRing()).toHaveLength(1);
+    fireEvent.blur(window);
+    act(() => agent.focus());
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+  });
+
+  it('keeps the zone ring hidden after adjusting a terminal pane', async () => {
+    setup(twoSessions, liveTerminals(1));
+    const agent = await agentTextarea();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('separator', { name: 'Agent terminal width' }));
+    await user.keyboard('{ArrowRight}');
+    act(() => agent.focus());
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
+  });
+
+  it('marks only the zone that the keyboard moves focus to', async () => {
     setup(twoSessions, liveTerminals(1));
     const agent = await agentTextarea();
     act(() => agent.focus());
@@ -2245,9 +2458,11 @@ describe('App focus zones', () => {
       expect(ring, label).toHaveLength(1);
       expect(ring[0], label).toContainElement(document.activeElement as HTMLElement);
     };
-    expectRingOn('agent terminal');
     await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     expectRingOn('shell');
+    await user.keyboard('{Shift>}{ArrowLeft}{/Shift}');
+    expectRingOn('agent terminal');
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}');
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
     expectRingOn('shell header');
     await user.keyboard('{Shift>}{ArrowUp}{/Shift}');
@@ -2326,6 +2541,29 @@ describe('App session switcher', () => {
     expect(screen.getByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
   });
 
+  it.each(['{Tab>}{Shift>}{/Tab}{/Shift}', '{Tab}='])(
+    'keeps the zone ring when other keys overlap a session switch with Ctrl and %s',
+    async (keys) => {
+      setup(
+        threeSessions,
+        { ...liveTerminals(), 'config.get': defaultConfig },
+        <>
+          <ZoomKeys />
+          <App />
+        </>,
+      );
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+      await user.keyboard('{Control>}' + keys + '{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument();
+      const agent = await agentTextarea();
+      expect(agent).toHaveFocus();
+      expect(zoneRing()).toHaveLength(1);
+      expect(zoneRing()[0]).toContainElement(agent);
+    },
+  );
+
   it('goes back to the first session after a click on another one during the switch', async () => {
     setup(threeSessions, liveTerminals());
     await agentTextarea();
@@ -2333,10 +2571,15 @@ describe('App session switcher', () => {
     await user.keyboard('{Control>}{Tab}');
     await user.click(row(/Ship docs/));
     expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+    expect(zoneRing()).toHaveLength(0);
     await user.keyboard('{Tab}{Tab}');
     expect(row(/Add retries/)).toHaveAttribute('data-switch-target', 'true');
     await user.keyboard('{/Control}');
     expect(await screen.findByRole('heading', { name: 'Add retries' })).toBeInTheDocument();
+    const agent = await agentTextarea();
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(agent);
   });
 
   it.each([
@@ -2395,6 +2638,24 @@ describe('App session switcher', () => {
       await user.keyboard('{/Alt}{/Control}');
       expect(await screen.findByRole('heading', { name: 'Update deps' })).toBeInTheDocument();
       expect(target()).toBeNull();
+    });
+
+    it('shows the zone ring when reversing a custom session switch after a click', async () => {
+      setup(mixed, {
+        ...liveTerminals(),
+        'config.get': () => ({ ...defaultConfig(), shortcuts: { nextNeedsYou: 'Ctrl+Shift+N' } }),
+      });
+      await agentTextarea();
+      const user = userEvent.setup();
+      await user.keyboard('{Control>}{Shift>}N{/Shift}');
+      expect(target()).toBe('s0');
+      await user.click(screen.getByRole('tab', { name: 'Terminal' }));
+      await user.keyboard('n{/Control}');
+      expect(await screen.findByRole('heading', { name: 'Ship docs' })).toBeInTheDocument();
+      const agent = await agentTextarea();
+      expect(agent).toHaveFocus();
+      expect(zoneRing()).toHaveLength(1);
+      expect(zoneRing()[0]).toContainElement(agent);
     });
 
     it('goes on to the next one, back with Shift, and wraps at the end', async () => {
@@ -2806,7 +3067,11 @@ describe('App push to talk', () => {
     expect(speech.speech.stop).toHaveBeenCalled();
     act(() => speech.emit({ type: 'final', text: 'rename it' }));
     expect(draft).toHaveValue('First rename it');
-    expect(screen.getByRole('tab', { name: 'Git' })).toHaveAttribute('aria-selected', 'true');
+    const git = screen.getByRole('tab', { name: 'Git' });
+    expect(git).toHaveAttribute('aria-selected', 'true');
+    act(() => git.focus());
+    expect(git).toHaveFocus();
+    expect(zoneRing()).toHaveLength(0);
     expect(callsOf(request, 'terminals.write')).toEqual([]);
     expect(callsOf(request, 'git.reply')).toEqual([]);
   });
@@ -5420,6 +5685,29 @@ describe('App phase links', () => {
     expect(within(panel).getByText('Please check.')).toBeVisible();
   });
 
+  it('shows the zone ring when Enter follows a phase link into Repositories', async () => {
+    setup([session()], {
+      'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
+      'git.get': () => ({
+        items: [prItem(7, { url: prUrl, repo: 'acme/widgets-api' })],
+        hosts: [],
+        threads: [],
+      }),
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('tab', { name: 'Overview' }));
+    const link = await overviewLink(pr.title);
+    act(() => link.focus());
+    fireEvent.blur(window);
+    fireEvent.focus(window);
+    expect(zoneRing()).toHaveLength(0);
+    await user.keyboard('{Enter}');
+    const target = await screen.findByRole('link', { name: /PR #7/ });
+    await waitFor(() => expect(target).toHaveFocus());
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(target);
+  });
+
   it('restores the filtered issue after visiting Repositories from a phase PR', async () => {
     setup([session()], {
       'overview.get': () => withLinks([{ kind: 'artifact', artifactId: pr.id }]),
@@ -6609,6 +6897,27 @@ describe('App: starting a session', () => {
     expect(sidebar.getAllByText('widgets-api')).toHaveLength(1);
   });
 
+  it.each([
+    ['typing', 'git status{Shift}'],
+    ['resetting the sidebar width', '{Enter}'],
+    ['holding Right on the divider', '{ArrowRight>}'],
+    ['holding Down on the divider', '{ArrowDown>}'],
+  ])('keeps the zone ring hidden when %s before automatic terminal focus', async (action, keys) => {
+    const { refresh, request } = startSetup(async () =>
+      session({ id: 's9', title: 'widgets-api' }),
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Open a repo/ }));
+    await user.click(await screen.findByRole('option', { name: /widgets-api/ }));
+    await refresh();
+    await screen.findByText('Session ready');
+    if (action !== 'typing')
+      await user.click(screen.getByRole('separator', { name: 'Sidebar width' }));
+    await user.keyboard(keys);
+    await expectTerminal(request, 2000);
+    expect(zoneRing()).toHaveLength(0);
+  });
+
   it('keeps the session the owner chose during the logo animation', async () => {
     const { refresh } = startSetup(async () => session({ id: 's9', title: 'widgets-api' }));
     await screen.findByRole('heading', { name: 'Add retries' });
@@ -7130,13 +7439,17 @@ describe('App prompt bar', () => {
     expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull();
   });
 
-  it('opens from the header button and closes after a send', async () => {
+  it('opens from the header button and restores the zone ring after sending with Enter', async () => {
     const { request } = withPrompts();
-    await agentTextarea();
+    const agent = await agentTextarea();
     await userEvent.click(screen.getByRole('button', { name: 'Saved prompts' }));
     const bar = await screen.findByRole('group', { name: 'Saved prompts' });
-    fireEvent.keyDown(bar, { key: 'Enter' });
+    fireEvent.keyDown(bar, { key: 'Enter', code: 'Enter' });
+    fireEvent.keyUp(bar, { key: 'Enter', code: 'Enter' });
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Saved prompts' })).toBeNull());
+    expect(agent).toHaveFocus();
+    expect(zoneRing()).toHaveLength(1);
+    expect(zoneRing()[0]).toContainElement(agent);
     expect(callsOf(request, 'sessions.sendPrompt')).toEqual([
       ['sessions.sendPrompt', { sessionId: 's1', text: 'Run the review loop.', submit: true }],
     ]);
