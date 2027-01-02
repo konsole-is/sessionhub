@@ -611,6 +611,27 @@ describe('hooks and reports of agents', manyGitCommands, () => {
       expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
     });
 
+    it('ignores code-only URLs in a blockquote in a long reply', async () => {
+      const { stop } = await preview();
+      const reply = `${'report\n'.repeat(6000)}> ~~~text\n> ${missing}\n> ~~~\n${saved}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it('keeps a deeper quote marker inside a quoted code block', async () => {
+      const { stop } = await preview();
+      const reply = `> ~~~\r\n> > ~~~\r\n> ${missing}\r\n> ~~~\r\n${'report\n'.repeat(6000)}`;
+      expect(await stop({ last_assistant_message: reply })).toBeNull();
+    });
+
+    it.each(['> > ~~~\n> > ', '> ', '', '\n> > '])(
+      'finds a preview after a quoted code block ends with %j',
+      async (boundary) => {
+        const { stop } = await preview();
+        const reply = `${'report\n'.repeat(6000)}> > ~~~text\n> > example\n${boundary}${missing}`;
+        expect((await stop({ last_assistant_message: reply }))?.stdout).toContain('add_artifact');
+      },
+    );
+
     it.each(['>', '- ', '1. '])(
       'keeps the end_turn reminder alongside a deeply nested link (%s)',
       async (marker) => {

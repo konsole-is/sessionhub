@@ -69,15 +69,21 @@ function* webLinks(text: string) {
       // A parser failure must not discard the other reminders for this turn.
     }
   }
-  let fence: string | undefined;
-  for (const [line] of text.matchAll(/[^\r\n]+/g)) {
+  let fence: { marker: string; depth: number } | undefined;
+  for (const [raw] of text.matchAll(/[^\r\n]*(?:\r\n?|\n|$)/g)) {
+    const quote = /^(?: {0,3}>[ \t]?)+/.exec(raw)?.[0] ?? '';
+    const depth = quote.match(/>/g)?.length ?? 0;
+    const line = raw.slice(quote.length);
+    if (fence && depth < fence.depth) fence = undefined;
     if (fence) {
       const marker = line.trim();
-      if (marker.startsWith(fence) && /^(`+|~+)$/.test(marker)) fence = undefined;
+      if (depth === fence.depth && marker.startsWith(fence.marker) && /^(`+|~+)$/.test(marker))
+        fence = undefined;
       continue;
     }
-    fence = /^ {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})/.exec(line)?.[1];
-    if (!fence) yield* proseLinks(line);
+    const marker = /^ {0,3}(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)?(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker) fence = { marker, depth };
+    else yield* proseLinks(line);
   }
 }
 
