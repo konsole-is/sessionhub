@@ -940,7 +940,13 @@ export class Daemon {
         return null;
       }
     }
-    if (event.event === 'SessionStart') await this.sessions.refreshAgents();
+    if (
+      event.event === 'SessionStart' ||
+      (event.agent === 'claude' &&
+        event.sessionEnv &&
+        this.store.getSession(event.sessionEnv)?.hooksSeen === false)
+    )
+      await this.sessions.refreshAgents();
     const shell = this.missingShell(event);
     if (shell !== null) {
       const processes = await processesByPid();

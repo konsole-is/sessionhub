@@ -17,6 +17,12 @@ import { fakeClaude, fakeCodexAgent, waitFor, waitForAgentOutput } from './revie
 describe('decision approval', manyGitCommands, () => {
   useDaemon();
 
+  async function waitForReopen(id: string) {
+    await waitFor(() => !daemon.sessions.get(id).needsReopen && daemon.sessions.agentRunning(id));
+    const terminal = daemon.sessions.agentTerminal(id)!;
+    await waitForAgentOutput(() => daemon.host.buffer(terminal.id), 'fake agent ready');
+  }
+
   async function propose(agent: 'codex' | 'claude' = 'codex') {
     const command = agent === 'claude' ? fakeClaude(home) : fakeCodexAgent(home);
     await setConfig({ agents: { fake: { command, resume: command + ' --resume {id}' } } });
@@ -122,7 +128,7 @@ describe('decision approval', manyGitCommands, () => {
             if (when === 'after spooled Stop')
               writeFileSync(paths.spool, JSON.stringify(event) + '\n');
           });
-          await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(current().id));
+          await waitForReopen(current().id);
           await hook('SessionStart');
           expect(current().attentionKind).toBe('question');
           await accept();
@@ -147,7 +153,7 @@ describe('decision approval', manyGitCommands, () => {
         await ask();
         if (when === 'before') await accept();
         await restartDaemon();
-        await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(id));
+        await waitForReopen(id);
         expect(daemon.sessions.agentTerminal(id)!.id).not.toBe(original);
         await hook('SessionStart', { session_id: 'replacement' });
         expect(current().agentSessionId).toBe('replacement');
@@ -204,7 +210,7 @@ describe('decision approval', manyGitCommands, () => {
           await waitFor(() => current().attentionKind === 'question');
           await restartDaemon();
         } else await restartDaemon(spool);
-        await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(current().id));
+        await waitForReopen(current().id);
         await hook('SessionStart');
         await accept();
         await received();
@@ -225,7 +231,7 @@ describe('decision approval', manyGitCommands, () => {
         const send = vi.fn(async (_text: string) => true).mockResolvedValueOnce(false);
         if (mode === 'restarted') {
           await restartDaemon();
-          await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(current().id));
+          await waitForReopen(current().id);
           daemon.sessions.setInbox(current().id, { open: async () => ({ send, close: () => {} }) });
         }
         await accept(other);
@@ -364,7 +370,7 @@ describe('decision approval', manyGitCommands, () => {
         await stop();
         await restartDaemon();
         const { id } = current();
-        await waitFor(() => !current().needsReopen && daemon.sessions.agentRunning(id));
+        await waitForReopen(id);
         const send = vi.fn(async (_text: string) => true);
         if (result === 'refused') send.mockResolvedValueOnce(false).mockResolvedValueOnce(false);
         else send.mockRejectedValueOnce(new Error('Lost receipt'));
