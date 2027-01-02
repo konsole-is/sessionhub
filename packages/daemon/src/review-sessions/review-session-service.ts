@@ -2153,16 +2153,14 @@ export class ReviewSessionService {
     );
   }
 
-  finishSelfReview({
-    sessionId,
-    head,
-    base,
-    baseRefName,
-    feedback,
-  }: ParamsOf<'reviews.finishSelfReview'>) {
+  finishSelfReview(
+    { sessionId, head, base, baseRefName, feedback }: ParamsOf<'reviews.finishSelfReview'>,
+    isCurrent: () => boolean,
+  ) {
     return this.inOwnerTurn(sessionId, async () => {
       const review = this.reviewOf(sessionId);
       if (
+        !isCurrent() ||
         review.head !== head ||
         review.base !== base ||
         review.baseRefName !== baseRefName ||

@@ -1571,10 +1571,10 @@ describe('the phases of a review session', manyGitCommands, () => {
       if (stage === 'save') {
         const save = daemon.reviewSessions.finishSelfReview.bind(daemon.reviewSessions);
         vi.spyOn(daemon.reviewSessions, 'finishSelfReview').mockImplementationOnce(
-          async (params) => {
+          async (...args) => {
             held = true;
             await release.promise;
-            return save(params);
+            return save(...args);
           },
         );
       } else {
@@ -1602,6 +1602,43 @@ describe('the phases of a review session', manyGitCommands, () => {
       expect(daemon.store.db.isOpen).toBe(false);
     },
   );
+
+  it('rejects a self-review when a newer read takes over before the save', async () => {
+    const { daemon, repo } = world.env;
+    const sessionId = world.session.id;
+    daemon.store.updateReview(sessionId, { isOwn: true, author: 'owner' });
+    const reviews = { nodes: [] };
+    const first = comment('one', 'sam', 'Looks fine.');
+    const before = await poll([], { reviews, comments: { totalCount: 1, nodes: [first] } });
+    const service = daemon.reviewSessions;
+    const save = service.finishSelfReview.bind(service);
+    let newer: Promise<void> | undefined;
+    vi.spyOn(service, 'finishSelfReview').mockImplementationOnce(async (...args) => {
+      const release = Promise.withResolvers<void>();
+      void service.inTurn(sessionId, () => release.promise);
+      const turns = vi.spyOn(service, 'inTurn');
+      try {
+        const nodes = [first, comment('two', 'pat', 'Check the empty export.')];
+        world.answer([], { reviews, comments: { totalCount: nodes.length, nodes } });
+        newer = daemon.reviewPoller.poll();
+        await waitFor(() => turns.mock.calls.length > 0);
+        return save(...args);
+      } finally {
+        turns.mockRestore();
+        release.resolve();
+      }
+    });
+    try {
+      await expect(finishSelfReview(before)).rejects.toMatchObject({ code: 'outdated' });
+    } finally {
+      await newer;
+    }
+    expect(world.record().reviewedHead).toBeNull();
+    const current = await world.view();
+    expect(current.selfReviewFeedback).not.toBe(before.selfReviewFeedback);
+    await finishSelfReview(current);
+    expect(world.record().reviewedHead).toBe(repo.head);
+  });
 
   it.each(['review', 'inline', 'edit', 'verdict'])(
     'requires another look at new external feedback before finishing a self-review (%s)',

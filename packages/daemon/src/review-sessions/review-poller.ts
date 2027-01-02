@@ -161,6 +161,11 @@ export class ReviewPoller {
    * the agent nor the owner. Rejects when the host does not answer.
    */
   async refresh(sessionId: string): Promise<string | null> {
+    return (await this.refreshWithRevision(sessionId))?.baseTip ?? null;
+  }
+
+  /** As `refresh`. Call `isCurrent` in the review turn that saves the result. */
+  async refreshWithRevision(sessionId: string) {
     const review = this.store.review(sessionId);
     const ref = review && this.hosts.parseUrl(review.url);
     const host = ref && this.hosts.get(ref);
@@ -175,13 +180,14 @@ export class ReviewPoller {
     await updating.finally(() => this.refreshing.delete(start.read));
     const now = this.store.review(sessionId);
     const { headRefOid, baseRefName, baseRefOid } = read.detail;
-    const isTaken =
+    const isCurrent = () =>
       this.takenRead.get(sessionId) === start.read &&
       this.reviews.writes(sessionId) === start.writes;
-    if (!now || !isTaken || now.head !== headRefOid || now.baseRefName !== baseRefName) return null;
+    if (!now || !isCurrent() || now.head !== headRefOid || now.baseRefName !== baseRefName)
+      return null;
     if (!baseRefOid || !isCommitId(baseRefOid)) return null;
     const base = await mergeBase(now.mainCheckout, now.head, baseRefOid);
-    return base === now.base ? baseRefOid : null;
+    return base === now.base ? { baseTip: baseRefOid, isCurrent } : null;
   }
 
   private live(): ReviewRecord[] {

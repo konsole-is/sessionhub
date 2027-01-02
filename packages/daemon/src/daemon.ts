@@ -1481,9 +1481,9 @@ export class Daemon {
       'reviews.discard': ({ sessionId }) => this.reviewSessions.discard(sessionId),
       'reviews.finishSelfReview': (params) => {
         if (this.stopping) throw new RpcError('the daemon is stopping', 'stopping');
-        const finish = this.reviewPoller.refresh(params.sessionId).then((tip) => {
-          if (!tip) throw new ReviewTargetChanged();
-          return this.reviewSessions.finishSelfReview(params);
+        const finish = this.reviewPoller.refreshWithRevision(params.sessionId).then((read) => {
+          if (!read) throw new ReviewTargetChanged();
+          return this.reviewSessions.finishSelfReview(params, read.isCurrent);
         });
         this.finishingSelfReviews.add(finish);
         return finish.finally(() => this.finishingSelfReviews.delete(finish));
