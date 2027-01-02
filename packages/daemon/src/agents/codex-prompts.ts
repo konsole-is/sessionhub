@@ -3,7 +3,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { HookEventParams, PendingQuestion, Session, SessionAlert } from '@sessionhub/protocol';
 import type { TerminalHost } from '../pty/terminal-host.ts';
-import { codexMenu } from './codex-menu.ts';
+import { codexFocus, codexMenu } from './codex-menu.ts';
 import { CodexQuestions } from './codex-questions.ts';
 
 interface Run {
@@ -17,6 +17,7 @@ interface Run {
   sent: Set<string>;
   skipped: Set<string>;
   opening: boolean;
+  navigatingFrom?: number | 'prompt';
   input: number;
 }
 
@@ -112,8 +113,28 @@ export class CodexPrompts {
     }
   }
 
+  private focus(run: Run, screen = this.options.host.liveScreen(run.terminal)) {
+    const focus = codexFocus(screen);
+    if (run.navigatingFrom !== undefined) {
+      if (
+        !focus ||
+        focus === 'unknown' ||
+        run.navigatingFrom === (focus === 'prompt' ? focus : focus.index)
+      )
+        return 'unknown';
+      delete run.navigatingFrom;
+    }
+    return focus;
+  }
+
   private menu(run: Run) {
-    return codexMenu(this.options.host.liveScreen(run.terminal), run.questions);
+    const screen = this.options.host.liveScreen(run.terminal);
+    const focus = this.focus(run, screen);
+    if (!focus || focus === 'unknown') return null;
+    const menu = codexMenu(screen, run.questions);
+    if (focus !== 'prompt' && (focus.count !== run.questions.length || menu?.index !== focus.index))
+      return null;
+    return menu;
   }
 
   private update(session: Session, run: Run) {
@@ -136,6 +157,7 @@ export class CodexPrompts {
       });
     }
     run.questions = questions;
+    if (!questions.length) delete run.navigatingFrom;
     if (
       run.reader.caughtUp &&
       questions.length &&
@@ -162,28 +184,41 @@ export class CodexPrompts {
 
   blocksInput(id: string) {
     const run = this.runs.get(id);
-    if (!run?.questions.length) return false;
-    const screen = this.options.host.liveScreen(run.terminal);
-    return (
-      run.opening ||
-      !screen ||
-      screen.lines.some((line) => line.trim() === '• Queued follow-up inputs')
-    );
+    if (!run) return false;
+    if (run.opening) return true;
+    const focus = this.focus(run);
+    return focus !== 'prompt' && (!!focus || !!run.questions.length);
   }
 
   /** True when the owner typed into the question menu rather than the main input box. */
   ownerInput(id: string, data: string): boolean {
     const run = this.runs.get(id);
-    if (!run?.questions.length) return false;
+    if (!run) return false;
     run.input++;
-    const menu = this.menu(run);
-    if (!menu || menu.selected === null) return false;
-    const q = run.questions[menu.index]!;
+    const focus = this.focus(run);
+    if (!focus) return false;
+    if (focus === 'unknown') return true;
+    if (data === '\x1b[1;2D' || data === '\x1b[1;2C') {
+      if (focus === 'prompt') {
+        if (data === '\x1b[1;2D') run.navigatingFrom = 'prompt';
+      } else if (data === '\x1b[1;2C' || focus.count > 1) run.navigatingFrom = focus.index;
+      return true;
+    }
+    if (focus === 'prompt') return false;
+    const session = this.options.session(id);
+    if (session && data === '\x1d') {
+      run.reader.read();
+      this.update(session, run);
+    }
+    const q = run.questions[focus.index];
+    if (!q || run.questions.length !== focus.count) return true;
     // Skip removes a question locally. Codex writes no reply to the transcript.
     if (data === '\x1d') run.skipped.add(q.id);
-    else if (data === '\r' || (/^[1-9]$/.test(data) && Number(data) <= q.options.length))
+    else if (
+      this.menu(run) &&
+      (data === '\r' || (/^[1-9]$/.test(data) && Number(data) <= q.options.length))
+    )
       run.sent.add(q.id);
-    const session = this.options.session(id);
     if (session) this.update(session, run);
     return true;
   }

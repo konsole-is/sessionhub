@@ -66,8 +66,8 @@ async function setup() {
         payload: { type: 'item_completed', thread_id: 'thread', turn_id: 't', item },
       }) + '\n',
     );
-  const ask = (call = 'a') =>
-    append({ type: 'AgentMessage', id: call, delivery: 'async', questions: [question] });
+  const ask = (call = 'a', questions: { title: string; options?: string[] }[] = [question]) =>
+    append({ type: 'AgentMessage', id: call, delivery: 'async', questions });
   const reply = () =>
     append({
       type: 'UserMessage',
@@ -144,6 +144,84 @@ describe('pending Codex questions', manyGitCommands, () => {
       ]);
     },
   );
+
+  it('rejects a click while the terminal still shows the menu the owner just left', async () => {
+    const { terminal, ask, shown, choose } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    const q = shown().pendingQuestions![0]!;
+    daemon.sessions.ownerTypes(terminal.id, '\x1b[1;2C');
+    daemon.sessions.codexPrompts.poll();
+    expect(await choose(q.id)).toBe(false);
+    expect(write).toHaveBeenCalledExactlyOnceWith(terminal.id, '\x1b[1;2C');
+    screen.mockReturnValue(collapsed);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions?.[0]?.status).toBe('ready');
+  });
+
+  it('blocks saved prompts in a new or clipped menu before the first poll', async () => {
+    const { id, ask } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    const screen = vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(menu);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    expect(await daemon.sessions.sendPrompt(id, 'review', true)).toBe(false);
+    screen.mockReturnValue({ ...menu, lines: menu.lines.slice(3) });
+    expect(await daemon.sessions.sendPrompt(id, 'review', true)).toBe(false);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('lets the main prompt take an independent end-of-turn answer with a folded queue', async () => {
+    const { id, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'foreground').mockReturnValue('codex');
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue(collapsed);
+    const write = vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask();
+    daemon.sessions.codexPrompts.poll();
+    daemon.store.updateSession(id, {
+      state: 'needs_you',
+      attentionKind: 'question',
+      attention: 'Continue?',
+      attentionOptions: ['Yes'],
+    });
+    expect(await daemon.sessions.chooseOption(id, 0)).toBe(true);
+    expect(write.mock.calls[0]?.[1]).toBe('Yes');
+    expect(shown().pendingQuestions).toHaveLength(1);
+  });
+
+  it('retires a skipped free-text question without relying on a choice marker', async () => {
+    const { terminal, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...menu,
+      lines: [...menu.lines.slice(0, 4), '  › ', menu.lines.at(-1)!],
+      inverse: [],
+    });
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [{ title: 'Pick one' }]);
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions?.[0]?.status).toBe('terminal');
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toBeUndefined();
+  });
+
+  it('uses the queue position to skip the second of two identical questions', async () => {
+    const { terminal, ask, shown } = await setup();
+    vi.spyOn(daemon.host, 'liveScreen').mockReturnValue({
+      ...menu,
+      lines: menu.lines.map((s, i) => (i === 1 ? '  2 of 2' : s)),
+    });
+    vi.spyOn(daemon.host, 'write').mockImplementation(() => {});
+    ask('a', [question, question]);
+    daemon.sessions.codexPrompts.poll();
+    const [first] = shown().pendingQuestions!;
+    daemon.sessions.ownerTypes(terminal.id, '\x1d');
+    daemon.sessions.codexPrompts.poll();
+    expect(shown().pendingQuestions).toEqual([first]);
+  });
 
   it('retires a question skipped locally without a transcript reply', async () => {
     const { terminal, ask, shown, choose } = await setup();

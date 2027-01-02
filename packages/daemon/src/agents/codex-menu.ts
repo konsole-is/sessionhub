@@ -4,6 +4,26 @@ type Question = { title: string; options: string[] };
 
 const compact = (value: string) => value.trim().replace(/\s+/g, ' ');
 
+/** A clipped menu still takes keystrokes, even when it cannot identify a choice. */
+export function codexFocus(screen: LiveScreen | null) {
+  if (!screen) return null;
+  const { lines } = screen;
+  const queue = lines.findLastIndex((line) => line.trim() === '• Queued follow-up inputs');
+  const footer = lines.findLast((line) => !!line.trim()) ?? '';
+  if (queue < 0) return /\^\] skip|shift\+→ main prompt/.test(footer) ? 'unknown' : null;
+  if (
+    /^\? \d+ questions?$/.test(lines[queue + 1]?.trim() ?? '') &&
+    lines[queue + 2]?.trim() === 'shift+← to answer'
+  )
+    return 'prompt';
+  if (!footer.includes('^] skip')) return 'unknown';
+  const first = lines.slice(queue + 1).find((line) => !!line.trim());
+  const position = first?.trim().match(/^(\d+) of (\d+)$/);
+  return position
+    ? { index: Number(position[1]) - 1, count: Number(position[2]) }
+    : { index: 0, count: 1 };
+}
+
 /** A null selection means the owner can open the queue, but cannot select a number yet. */
 export function codexMenu(
   screen: LiveScreen | null,
