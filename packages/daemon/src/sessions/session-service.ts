@@ -4509,7 +4509,7 @@ export class SessionService {
     const blocked = () =>
       (prompt && !prompt.current()) ||
       changed() ||
-      (!ready && this.codexPrompts.blocksInput(sessionId)) ||
+      (!ready && this.codexPrompts.blocksInput(sessionId, 'prompt')) ||
       (native && this.gemini.blocksInput(id));
     const redrawing = () => prompt && this.codexPrompts.redrawing(sessionId);
     if (!redrawing() && blocked()) return null;
@@ -4566,7 +4566,7 @@ export class SessionService {
         }
         this.codexPrompts.sendHeldControls(sessionId, this.heldKeys.get(id));
         // No wait can come between this look and the Enter, which would answer a dialog.
-        if (!ready || !this.dialogOpen(sessionId)) break;
+        if (!ready || !this.dialogOpen(sessionId, held.cancelled ? 'release' : 'automation')) break;
         if (signal?.aborted) cancelled?.resolve(false);
         await this.nextChange(signal?.aborted ? undefined : signal);
       }

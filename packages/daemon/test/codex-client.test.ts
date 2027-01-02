@@ -143,86 +143,82 @@ async function startCodex(bin: string) {
 
 useDaemon();
 
-it.runIf(bin).each(['hook', 'dialog'])(
-  'keeps stale choices out of approvals and later questions when the Codex %s arrives first',
-  manyGitCommands,
-  async (order) => {
-    const { sessionId, terminal, threadId, turnId, visible, text, emit, replies, approval } =
-      await startCodex(bin!);
-    const file = join(home, 'questions.jsonl');
-    writeFileSync(file, '');
-    const hook = (event: string) =>
-      client.request(
-        'hooks.event',
-        hookEvent(
-          event,
-          { session_id: threadId, turn_id: turnId, transcript_path: file },
-          { agent: 'codex', sessionEnv: sessionId },
-        ),
-      );
-    const notify = (method: string, params: object) =>
-      emit({ method, params: { threadId, ...params } });
-    const questions = [{ title: 'Which site?', options: ['Alpine', 'Baltic'] }];
-    const record = (id: string) =>
-      appendFileSync(
-        file,
-        JSON.stringify({
-          type: 'event_msg',
-          timestamp: new Date().toISOString(),
-          payload: {
-            type: 'item_completed',
-            thread_id: threadId,
-            turn_id: turnId,
-            item: { type: 'AgentMessage', id, delivery: 'async', questions },
-          },
-        }) + '\n',
-      );
-    const openQuestion = async (id: string) => {
-      notify('item/completed', {
-        turnId,
-        item: {
-          type: 'agentMessage',
-          id,
-          delivery: 'async',
-          questions,
-          text: '',
+async function startTurn(bin: string) {
+  const { sessionId, terminal, threadId, turnId, visible, text, emit, replies, approval } =
+    await startCodex(bin);
+  const file = join(home, 'questions.jsonl');
+  writeFileSync(file, '');
+  const hook = (event: string) =>
+    client.request(
+      'hooks.event',
+      hookEvent(
+        event,
+        { session_id: threadId, turn_id: turnId, transcript_path: file },
+        { agent: 'codex', sessionEnv: sessionId },
+      ),
+    );
+  const notify = (method: string, params: object) =>
+    emit({ method, params: { threadId, ...params } });
+  const questions = [{ title: 'Which site?', options: ['Alpine', 'Baltic'] }];
+  const record = (id: string) =>
+    appendFileSync(
+      file,
+      JSON.stringify({
+        type: 'event_msg',
+        timestamp: new Date().toISOString(),
+        payload: {
+          type: 'item_completed',
+          thread_id: threadId,
+          turn_id: turnId,
+          item: { type: 'AgentMessage', id, delivery: 'async', questions },
         },
-        completedAtMs: Date.now(),
-      });
-      await visible('1 question');
-      daemon.sessions.ownerTypes(terminal, '\x1b[1;2D');
-      await visible('^] skip');
-      await wait(() => expect(question()?.status, text()).toBe('ready'));
-    };
-    const question = () => {
-      daemon.sessions.codexPrompts.poll();
-      return daemon.overview(sessionId).session.pendingQuestions?.[0];
-    };
-    const choose = (questionId: string) =>
-      client.request('sessions.choose', { sessionId, questionId, option: 1 });
-    await hook('SessionStart');
-    await hook('UserPromptSubmit');
-    expect(daemon.overview(sessionId).session).toMatchObject({
-      state: 'working',
-      agentSessionId: threadId,
-      transcriptPath: file,
-    });
-    notify('turn/started', {
-      turn: {
-        id: turnId,
-        items: [],
-        itemsView: 'full',
-        status: 'inProgress',
-        startedAt: Math.floor(Date.now() / 1000),
+      }) + '\n',
+    );
+  const owner = (keys: string) => daemon.sessions.ownerTypes(terminal, keys);
+  const showQuestion = (id: string) => {
+    notify('item/completed', {
+      turnId,
+      item: {
+        type: 'agentMessage',
+        id,
+        delivery: 'async',
+        questions,
+        text: '',
       },
+      completedAtMs: Date.now(),
     });
-    record('first');
-    await openQuestion('first');
-    const first = question()!.id;
-    if (order === 'hook') {
-      await hook('PermissionRequest');
-      expect(await choose(first)).toBe(false);
-    }
+  };
+  const openQuestion = async (id: string) => {
+    showQuestion(id);
+    await visible('1 question');
+    owner('\x1b[1;2D');
+    await visible('^] skip');
+    await wait(() => expect(question()?.status, text()).toBe('ready'));
+  };
+  const question = () => {
+    daemon.sessions.codexPrompts.poll();
+    return daemon.overview(sessionId).session.pendingQuestions?.[0];
+  };
+  const choose = (questionId: string) =>
+    client.request('sessions.choose', { sessionId, questionId, option: 1 });
+  await hook('SessionStart');
+  await hook('UserPromptSubmit');
+  expect(daemon.overview(sessionId).session).toMatchObject({
+    state: 'working',
+    agentSessionId: threadId,
+    transcriptPath: file,
+  });
+  notify('turn/started', {
+    turn: {
+      id: turnId,
+      items: [],
+      itemsView: 'full',
+      status: 'inProgress',
+      startedAt: Math.floor(Date.now() / 1000),
+    },
+  });
+
+  const requestApproval = async () => {
     emit({
       id: approvalId,
       method: 'item/commandExecution/requestApproval',
@@ -240,10 +236,56 @@ it.runIf(bin).each(['hook', 'dialog'])(
       },
     });
     await visible('Local approval');
+  };
+  return {
+    sessionId,
+    terminal,
+    turnId,
+    visible,
+    text,
+    replies,
+    approval,
+    owner,
+    hook,
+    record,
+    showQuestion,
+    openQuestion,
+    question,
+    choose,
+    requestApproval,
+  };
+}
+
+it.runIf(bin).each(['hook', 'dialog'])(
+  'keeps stale choices out of approvals and later questions when the Codex %s arrives first',
+  manyGitCommands,
+  async (order) => {
+    const {
+      turnId,
+      visible,
+      text,
+      replies,
+      approval,
+      owner,
+      hook,
+      record,
+      openQuestion,
+      question,
+      choose,
+      requestApproval,
+    } = await startTurn(bin!);
+    record('first');
+    await openQuestion('first');
+    const first = question()!.id;
+    if (order === 'hook') {
+      await hook('PermissionRequest');
+      expect(await choose(first)).toBe(false);
+    }
+    await requestApproval();
     expect(await choose(first)).toBe(false);
     expect(approval()).toBeUndefined();
     if (order === 'dialog') await hook('PermissionRequest');
-    daemon.sessions.ownerTypes(terminal, '1');
+    owner('1');
     await wait(() => expect(approval()).toBe('accept'));
     await visible('^] skip');
     await hook('PostToolUse');
@@ -251,7 +293,7 @@ it.runIf(bin).each(['hook', 'dialog'])(
     expect(replies).toEqual([]);
 
     record('second');
-    daemon.sessions.ownerTypes(terminal, '\x1d');
+    owner('\x1d');
     const second = question()!;
     expect(second.id).not.toBe(first);
     expect(second.status).toBe('terminal');
@@ -270,5 +312,71 @@ it.runIf(bin).each(['hook', 'dialog'])(
         answer: 'Baltic',
       },
     ]);
+  },
+);
+
+it.runIf(bin).each(['approve', 'cancel'])(
+  'keeps a private draft and a card click separate from a queued message during Codex approval (%s)',
+  manyGitCommands,
+  async (action) => {
+    const {
+      sessionId,
+      terminal,
+      text,
+      visible,
+      replies,
+      approval,
+      hook,
+      record,
+      showQuestion,
+      question,
+      choose,
+      requestApproval,
+      owner,
+    } = await startTurn(bin!);
+    daemon.sessions.setInbox(sessionId, null);
+    const write = vi.spyOn(daemon.host, 'write');
+    const sent = daemon.sessions.deliverToAgent(sessionId, 'queued comment', {
+      label: { from: 'sessionhub', purpose: 'test' },
+    });
+    await wait(() => expect(write).toHaveBeenCalledWith(terminal, 'queued comment'));
+    owner(action === 'cancel' ? 'private draft' : '\x1b[200~private');
+    await hook('PermissionRequest');
+    await requestApproval();
+    record('queued');
+    showQuestion('queued');
+    const id = question()!.id;
+    expect(await choose(id)).toBe(false);
+    expect(approval()).toBeUndefined();
+    expect(replies).toEqual([]);
+
+    if (action === 'cancel') {
+      owner('\x03');
+      await wait(() => {
+        expect(text()).toContain('› ');
+        expect(text()).not.toContain('Local approval');
+      });
+      await hook('Interrupt');
+      expect(await sent).toBe(false);
+      await visible('private draft');
+      expect(text()).not.toContain('queued comment');
+      expect(replies).toEqual([]);
+      return;
+    }
+
+    owner(' draft\x1b[201~1');
+    await wait(() => expect(approval()).toBe('accept'));
+    await hook('PostToolUse');
+    await visible('1 question');
+    expect(await choose(id)).toBe(false);
+    owner('\x1b[1;2D');
+    await visible('^] skip');
+    expect(replies).toEqual([]);
+    owner('\x1d');
+    await wait(() => expect(question()).toBeUndefined());
+    expect(await sent).toBe(true);
+    await wait(() => expect(replies).toHaveLength(1));
+    expect(replies[0]!.input[0]!.text).toBe('queued comment');
+    await visible('private draft');
   },
 );

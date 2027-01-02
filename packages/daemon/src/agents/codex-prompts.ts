@@ -10,7 +10,7 @@ import type { SessionRecord } from '../store/store.ts';
 import { codexFocus, codexMenu, foldedQuestionCount, menuDrawnAfter } from './codex-menu.ts';
 import { CodexQuestions } from './codex-questions.ts';
 
-export type InputSource = 'owner' | 'automation' | 'release';
+export type InputSource = 'owner' | 'prompt' | 'automation' | 'release';
 
 export interface HeldKeys {
   keys: string[];
@@ -36,7 +36,7 @@ interface Run {
   closedAtOutput?: number;
   choiceAfterOutput?: number;
   opening: boolean;
-  waitingForPrompt?: boolean;
+  waitingForPrompt?: InputSource;
   heldInput?: HeldKeys;
   navigating?: boolean;
   ownerQuestion?: string;
@@ -190,7 +190,7 @@ export class CodexPrompts {
       this.update(session, run);
       if (
         run.waitingForPrompt &&
-        (!this.blocksInput(id) || (run.heldInput?.controls && this.menuVisible(run)))
+        (!this.blocksInput(id, run.waitingForPrompt) || this.heldControls(run))
       ) {
         delete run.waitingForPrompt;
         this.options.changed(id);
@@ -352,12 +352,15 @@ export class CodexPrompts {
     return !!run && this.options.host.liveScreen(run.terminal) === 'redrawing';
   }
 
-  private menuVisible(run: Run) {
-    if (run.pasteTarget) return false;
+  private heldControls(run: Run) {
+    const controls = run.heldInput?.controls;
+    if (!controls || run.pasteTarget || run.heldInput?.pasting) return '';
     const screen = this.options.host.liveScreen(run.terminal);
-    if (this.consumed(run, screen)) return false;
-    const focus = screen !== 'redrawing' && codexFocus(screen, run.queue);
-    return !!focus && focus !== 'prompt';
+    if (screen === 'redrawing' || this.consumed(run, screen)) return '';
+    const focus = codexFocus(screen, run.queue);
+    if (focus !== 'prompt') return focus ? controls : '';
+    const open = controls.indexOf(NEXT);
+    return open < 0 ? '' : controls.slice(open);
   }
 
   holdInput(id: string, held: HeldKeys, data: string) {
@@ -367,10 +370,10 @@ export class CodexPrompts {
       return '';
     }
     run.heldInput = held;
+    const screen = this.options.host.liveScreen(run.terminal);
+    const focus = screen !== 'redrawing' && codexFocus(screen, run.queue);
     const pending =
-      held.controls ||
-      this.options.host.liveScreen(run.terminal) === 'redrawing' ||
-      (held.pasting && this.menuVisible(run));
+      held.controls || screen === 'redrawing' || focus === 'prompt' || (held.pasting && focus);
     let draft = '';
     let write = '';
     for (const { key, paste, pasting } of terminalKeys(data, held.pasting)) {
@@ -391,8 +394,9 @@ export class CodexPrompts {
   sendHeldControls(id: string, held?: HeldKeys) {
     if (!held?.controls || held.pasting) return;
     const run = this.active(id)?.run;
-    if (!run || run.heldInput !== held || !this.menuVisible(run)) return;
-    const { controls } = held;
+    if (!run || run.heldInput !== held) return;
+    const controls = this.heldControls(run);
+    if (!controls) return;
     held.controls = '';
     const { write } = this.ownerInput(id, controls, held);
     if (write) this.options.host.write(run.terminal, write);
@@ -411,17 +415,19 @@ export class CodexPrompts {
       if (run.pasteTarget) return true;
       if (run.heldInput?.pasting || run.heldInput?.controls) return false;
       if (this.consumed(run, screen)) return false;
-      if (run.navigating && !run.ownerQuestion) return false;
       if (screen === 'redrawing') return !!run.ownerQuestion || !!run.nextPosition;
       const menu = codexFocus(screen, run.queue);
-      return !!menu && menu !== 'prompt';
+      return !!menu && (menu === 'prompt' || !run.navigating || !!run.ownerQuestion);
     }
     const focus = screen === 'redrawing' ? 'unknown' : this.focus(run, screen);
     const releasingPaste = source === 'release' && run.pasteTarget === this.options.drafts;
     const pasting = !!run.pasteTarget && !releasingPaste;
+    // Codex drops folded questions when a queued message submits at the main prompt.
     const blocked =
-      pasting || run.opening || (focus !== 'prompt' && (!!focus || !!run.questions.length));
-    if (blocked) run.waitingForPrompt = true;
+      pasting ||
+      run.opening ||
+      (focus === 'prompt' ? source === 'automation' : !!focus || !!run.questions.length);
+    if (blocked) run.waitingForPrompt = source;
     else if (run.heldInput) run.heldInput.controls = '';
     return blocked;
   }
