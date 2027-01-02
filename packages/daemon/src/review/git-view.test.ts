@@ -54,6 +54,43 @@ describe('ReviewService items', () => {
     ]);
   });
 
+  it('keeps the registered title of a child issue before the first host read', () => {
+    const { store, reviews } = setup(false);
+    store.addArtifact('other', {
+      kind: 'issue',
+      title: 'Other title',
+      url: ISSUE + '#issuecomment-456',
+    });
+    store.addArtifact('child', { kind: 'issue', title: 'Fix login', url: ISSUE });
+    expect(reviews.gitView('parent').items).toMatchObject([
+      { title: '', registration: { url: ISSUE, title: 'Fix login' } },
+    ]);
+  });
+
+  it.each(['parent', 'child'])(
+    'keeps the main pull request title when the %s registers first',
+    (first) => {
+      const { store, reviews } = setup(false);
+      const addFiles = () =>
+        store.addArtifact('parent', { kind: 'pr', title: 'Review files', url: PR + '/files' });
+      if (first === 'parent') addFiles();
+      store.addArtifact('child', { kind: 'pr', title: 'Fix login', url: PR });
+      if (first === 'child') addFiles();
+      expect(reviews.gitView('parent').items).toMatchObject([
+        { registration: { url: PR, title: 'Fix login' } },
+      ]);
+    },
+  );
+
+  it('keeps a files label separate from a main URL registered in another session', () => {
+    const { store, reviews } = setup(false);
+    store.addArtifact('other', { kind: 'pr', title: 'Fix login', url: PR });
+    store.addArtifact('parent', { kind: 'pr', title: 'Review files', url: PR + '/files' });
+    expect(reviews.gitView('parent').items).toMatchObject([
+      { url: PR, title: '', registration: { url: PR + '/files', title: 'Review files' } },
+    ]);
+  });
+
   it('lists the items of a session and of its child sessions, with their full state', async () => {
     const { store, reviews } = setup();
     store.addArtifact('child', { kind: 'pr', title: '#5', url: PR });
@@ -80,6 +117,7 @@ describe('ReviewService items', () => {
       error: null,
       issue: null,
       pullRequest: { approvals: 1, requiredApprovals: 2, mergeable: 'conflicting' },
+      pullRequestStatus: { checks: { failing: ['test'] }, reviewDecision: 'review_required' },
     });
     expect(view.items[1]).toMatchObject({ kind: 'issue', linkedOnly: true, fetchedAt: null });
     expect(keys(reviews.gitView('other'))).toEqual(['github:acme/widgets#12']);
@@ -152,6 +190,7 @@ describe('ReviewService items', () => {
         url: PR,
         ownerSessionId: 'child',
         pullRequest: { state: 'merged' },
+        pullRequestStatus: null,
       });
       expect(keys(reviews.gitView('parent'))).toEqual([]);
     });

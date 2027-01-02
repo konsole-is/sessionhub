@@ -65,10 +65,15 @@ describe('the life of a session', () => {
     expect(changed).toHaveBeenCalledWith('worktrees', parent.id);
   });
 
-  it('archives every descendant and shows their artifacts in the overview', async () => {
+  it('keeps artifacts in their own session and archives every descendant', async () => {
     const parent = await client.request('sessions.create', { cwd: repo });
     const child = await daemon.sessions.create({ cwd: '.', prompt: 'A', parentId: parent.id });
     const grandchild = await daemon.sessions.create({ cwd: '.', prompt: 'B', parentId: child.id });
+    daemon.store.addArtifact(child.id, {
+      kind: 'file',
+      title: 'Plan',
+      path: join(repo, 'plan.md'),
+    });
     daemon.store.addArtifact(grandchild.id, {
       kind: 'issue',
       title: 'app #3',
@@ -76,7 +81,11 @@ describe('the life of a session', () => {
     });
     const overview = await client.request('overview.get', { sessionId: parent.id });
     expect(overview.children.map((session) => session.id)).toEqual([child.id]);
-    expect(overview.artifacts.map((artifact) => artifact.title)).toEqual(['app #3']);
+    expect(overview.artifacts).toEqual([]);
+    const childView = await client.request('overview.get', { sessionId: child.id });
+    expect(childView.artifacts.map((artifact) => artifact.title)).toEqual(['Plan']);
+    const grandchildView = await client.request('overview.get', { sessionId: grandchild.id });
+    expect(grandchildView.artifacts.map((artifact) => artifact.title)).toEqual(['app #3']);
     await daemon.sessions.archive(parent.id, 'archive');
     for (const session of [parent, child, grandchild])
       expect(daemon.sessions.get(session.id).state).toBe('archived');

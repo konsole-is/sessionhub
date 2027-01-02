@@ -172,6 +172,7 @@ export interface TrackedItem {
   id: number;
   sessionId: string;
   kind: 'pr' | 'issue';
+  title: string;
   url: string;
   createdAt: number;
   pr: PullRequestStatus | null;
@@ -1095,6 +1096,7 @@ export class Store {
       id: row.id as number,
       sessionId: row.session_id as string,
       kind: row.kind as ArtifactKind,
+      ...(row.url && !(row.kind === 'file' && row.path) ? { listed: row.shown === 1 } : {}),
       title: row.title as string,
       url: str(row.url),
       path: str(row.path),
@@ -1104,13 +1106,22 @@ export class Store {
     }));
   }
 
-  /** Sets what the agent asks the owner to look at. It replaces the request before it. */
+  /** Replaces the active request. Links from earlier requests stay in Artifacts. */
   setArtifactRequest(sessionId: string, artifactIds: number[], note: string | null): void {
-    this.db
-      .prepare(
-        'INSERT OR REPLACE INTO artifact_requests (session_id, artifact_ids, note, at) VALUES (?, ?, ?, ?)',
-      )
-      .run(sessionId, JSON.stringify(artifactIds), note, Date.now());
+    const ids = JSON.stringify(artifactIds);
+    this.transaction(() => {
+      this.db
+        .prepare(
+          'INSERT OR REPLACE INTO artifact_requests (session_id, artifact_ids, note, at) VALUES (?, ?, ?, ?)',
+        )
+        .run(sessionId, ids, note, Date.now());
+      this.db
+        .prepare(
+          `UPDATE artifacts SET shown = 1
+           WHERE session_id = ? AND id IN (SELECT value FROM json_each(?))`,
+        )
+        .run(sessionId, ids);
+    });
   }
 
   artifactRequest(sessionId: string): ArtifactRequest | null {
@@ -1177,7 +1188,7 @@ export class Store {
     return (
       this.db
         .prepare(
-          `SELECT a.id, a.session_id, a.kind, a.url, a.created_at, a.pr, s.parent_id, s.state
+          `SELECT a.id, a.session_id, a.kind, a.title, a.url, a.created_at, a.pr, s.parent_id, s.state
            FROM artifacts a
            JOIN sessions s ON s.id = a.session_id
            WHERE a.kind IN ('pr', 'issue') AND a.url IS NOT NULL AND ${where}`,
@@ -1187,6 +1198,7 @@ export class Store {
       id: row.id as number,
       sessionId: row.session_id as string,
       kind: row.kind as 'pr' | 'issue',
+      title: row.title as string,
       url: row.url as string,
       createdAt: row.created_at as number,
       pr: pullRequestStatus(row.pr),

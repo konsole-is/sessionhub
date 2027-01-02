@@ -448,6 +448,7 @@ export interface PhaseLinkContext {
   onOpenFile?: (path: string) => void;
   /** Shows an artifact in the side panel. */
   onShowArtifact?: (id: number) => void;
+  canShowArtifact?: (id: number) => boolean;
 }
 
 /**
@@ -458,8 +459,16 @@ export function phaseLinkContext(
   artifacts: Artifact[],
   gitItems: HostItem[],
   handlers: {
-    [K in 'asked' | 'sessionId' | 'cwd' | 'onOpenGitItem' | 'onOpenFile' | 'onShowArtifact']?:
-      PhaseLinkContext[K] | undefined;
+    [
+      K in
+        | 'asked'
+        | 'sessionId'
+        | 'cwd'
+        | 'onOpenGitItem'
+        | 'onOpenFile'
+        | 'onShowArtifact'
+        | 'canShowArtifact'
+    ]?: PhaseLinkContext[K] | undefined;
   },
 ): PhaseLinkContext {
   return {
@@ -472,6 +481,7 @@ export function phaseLinkContext(
     ...(handlers.onOpenGitItem ? { onOpenGitItem: handlers.onOpenGitItem } : {}),
     ...(handlers.onOpenFile ? { onOpenFile: handlers.onOpenFile } : {}),
     ...(handlers.onShowArtifact ? { onShowArtifact: handlers.onShowArtifact } : {}),
+    ...(handlers.canShowArtifact ? { canShowArtifact: handlers.canShowArtifact } : {}),
   };
 }
 
@@ -615,7 +625,8 @@ export function LinkLabel({ link, context }: { link: PhaseLink; context: PhaseLi
       href = artifact.url ?? undefined;
       state = (artifact.url && context.states?.get(artifact.url)) || artifact.pr?.state;
       const onShow = context.onShowArtifact;
-      inApp = onShow ? () => onShow(artifact.id) : undefined;
+      if (onShow && context.canShowArtifact?.(artifact.id) !== false)
+        inApp = () => onShow(artifact.id);
       outside =
         artifact.url || artifact.path ? () => openArtifact(artifact, context.sessionId) : undefined;
       title = artifact.path ?? artifact.title;

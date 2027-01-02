@@ -300,7 +300,7 @@ describe('WorktreeService.list', () => {
 
   it('finds the pull request of a branch on GitHub, adds it, and asks once per interval', async () => {
     let head = '';
-    const { pushCommit, service, session, store, graphql, pollPullRequests } = setup({
+    const { pushCommit, service, session, store, graphql, pollPullRequests, notifier } = setup({
       graphql: async () => ({
         r0: {
           b0: {
@@ -318,8 +318,12 @@ describe('WorktreeService.list', () => {
         },
       }),
     });
+    store.insertSession(sessionRecord({ id: 'parent' }));
+    store.updateSession('s', { parentId: 'parent' });
+    const changed = vi.spyOn(notifier, 'changed');
     head = pushCommit();
     await service.list(session());
+    expect(changed).toHaveBeenCalledWith('git', 'parent');
     expect(graphql).toHaveBeenCalledTimes(1);
     expect(graphql.mock.calls[0]![0]).toContain('headRefName: "feat/a"');
     expect(store.artifactsOf(['s'])).toEqual([

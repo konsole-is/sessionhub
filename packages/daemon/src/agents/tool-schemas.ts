@@ -421,11 +421,11 @@ export const toolSchemas = {
   }),
   show_artifacts: z.object({
     artifacts: z
-      .array(z.string().min(1).max(2048))
+      .array(z.string().min(1))
       .min(1)
       .max(10)
       .describe(
-        'The artifacts to look at, each by the url or the path that you gave to add_artifact. The first one scrolls into view.',
+        'Use the URL or path of each artifact registered in this session. A child session has its own artifacts. The first item scrolls into view.',
       ),
     note: z
       .string()
@@ -840,7 +840,7 @@ export const toolDescriptions: Record<ToolName, string> = {
   link_tests: 'Link a test file to the code it covers, with one line per new test.',
   report_coverage: 'Give sessionhub a coverage report from the full test suite.',
   add_artifact:
-    'Register a result of this session. Use kind "pr" or "issue" with a title and full URL to track a new or existing item in the Repositories side panel and Git tab of a regular session. Skip links you only read for context. Register each document and each missing preview URL or file you invite the owner to try. To request review now, follow with show_artifacts.',
+    'Register a result of this session. Use kind "pr" or "issue" with a title and full URL to track a new or existing item in the Repositories side panel and Git tab of a regular session. Skip links you only read for context. Register each document and each missing preview URL or file you invite the owner to try. Web links appear in Artifacts only when you request review with show_artifacts in this session.',
   show_artifacts:
     'Open the artifact list and highlight the items you ask the owner to review now, including previews to try or compare. Register any missing URLs or files with add_artifact first. Before ending the turn, call show_artifacts once for the whole set, starting point first, with a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait. The request stays visible until the owner marks it as read or a new call replaces it.',
   reply_to_comment: 'Answer a comment that starts with [sessionhub comment N ...].',
@@ -880,7 +880,7 @@ export const serverInstructions = [
   `- A message that starts with [sessionhub message from session ...] comes from your parent or child session. Do the work it asks for. When it waits for an answer, answer with send_to_session. ${CHILD_REPORT_RULE} ${SESSION_MESSAGE_RULE}`,
   '- Only in a review session, propose review comments with propose_review_comments, and only when the owner asks for them or a message says that you run the review. Change a comment that the owner discusses with you with update_review_comment, only after they agree on the text. When a message says that the pull request changed after the review, answer it with assess_review first. When the owner answers in the chat what a concern waited for, call assess_review again.',
   '- Call add_artifact for each pull request or issue you create. To track an existing one, use the same tool with kind "pr" or "issue", its title and full URL. Skip links you only read for context. Also register each document you write for the owner and each missing preview URL or file you invite them to try, inspect, compare or review.',
-  '- Registration and links in chat or phase details do not request review. For review now, including previews or a plan to approve, call show_artifacts once before ending the turn with the whole set, starting point first, and a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait.',
+  '- Registration and links in chat or phase details do not request review. Only show_artifacts puts web links in Artifacts. For review now, including previews or a plan to approve, call show_artifacts once before ending the turn with the whole set, starting point first, and a short note on what to check. For more than ten items, show ten at a time and wait for a reply between groups. Skip incidental links and work that can wait.',
   `- When read_status shows a project, follow the ${PROJECT_SKILL_NAME} skill, or without skills: ${PROJECT_RULE}`,
   '- When you know what the session is about, call name_session with a short title for its task. When you know what you will build or deliver, such as after an investigation or an approved plan, look at the title again, and call name_session if it no longer names the work. It keeps a title that the owner chose.',
   '- When the session runs in a git worktree on a session/ branch, work in that worktree, not in the main checkout. Rename the branch with git branch -m before the first push, to a name that fits the task and the conventions of the repository.',

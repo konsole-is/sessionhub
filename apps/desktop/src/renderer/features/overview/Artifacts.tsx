@@ -49,24 +49,26 @@ export { useOpenedArtifacts };
 
 export function ReviewBadges({
   includeState = true,
-  artifact,
+  pr,
+  url,
   onOpenThreads,
 }: {
   includeState?: boolean;
-  artifact: Artifact;
+  pr: Artifact['pr'];
+  url: string | null;
   onOpenThreads: (url: string) => void;
 }) {
   return (
-    artifact.pr && (
+    pr && (
       <div className={styles.badges}>
-        {prBadges(artifact.pr, includeState).map((badge) =>
-          badge.opensThreads && artifact.url ? (
+        {prBadges(pr, includeState).map((badge) =>
+          badge.opensThreads && url ? (
             <button
               key={badge.text}
               type="button"
               className={styles.badgeButton}
               data-artifact-link
-              onClick={() => onOpenThreads(artifact.url!)}
+              onClick={() => onOpenThreads(url)}
             >
               <Badge tone={badge.tone}>{badge.text}</Badge>
             </button>
@@ -311,7 +313,7 @@ export function Artifacts({
                     </>
                   )}
                   {artifact.savedCopy && <span className={styles.muted}> · saved copy</span>}
-                  <ReviewBadges artifact={artifact} onOpenThreads={onOpenThreads} />
+                  <ReviewBadges pr={artifact.pr} url={artifact.url} onOpenThreads={onOpenThreads} />
                 </div>
               </li>
             ))}
